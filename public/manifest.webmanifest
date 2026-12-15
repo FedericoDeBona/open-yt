@@ -1,0 +1,9 @@
+{
+  "name": "Open YT",
+  "short_name": "Open YT",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#131412",
+  "theme_color": "#131412",
+  "icons": [{"src": "/icon.png", "sizes": "512x512", "type": "image/png"}]
+}

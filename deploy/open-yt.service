@@ -1,0 +1,30 @@
+[Unit]
+Description=Open YT
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=opc
+Group=opc
+WorkingDirectory=/open-yt
+Environment=PORT=8186
+Environment=OPEN_YT_DATA_DIR=/var/lib/open-yt
+Environment=OPEN_YT_YTDLP=/usr/local/libexec/open-yt/yt-dlp
+EnvironmentFile=-/etc/open-yt.env
+ExecStart=/usr/local/libexec/open-yt/node /open-yt/src/server.js
+StateDirectory=open-yt
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=3
+PrivateTmp=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

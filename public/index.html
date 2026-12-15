@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#131412">
+  <meta name="apple-mobile-web-app-title" content="Open YT">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <title>Open YT</title>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="/" aria-label="Open YT"><span class="brand-icon" aria-hidden="true"></span>Open<span>YT</span></a>
+      <button id="account-open" class="button subtle" type="button" hidden>Account YouTube</button>
+    </div>
+  </header>
+
+  <div id="pull-refresh" role="status" hidden><span aria-hidden="true">↓</span><span id="pull-label"></span></div>
+
+  <main class="wrap">
+    <section class="gate" id="gate" aria-labelledby="gate-title" hidden>
+      <span class="brand-icon gate-icon" aria-hidden="true"></span>
+      <h1 id="gate-title">Accesso privato</h1>
+      <p id="gate-text">Richiedi l’accesso per usare Open YT da questo browser.</p>
+      <output id="pair-code" hidden></output>
+      <button type="button" id="pair" class="button accent">Richiedi accesso</button>
+      <p id="gate-status" class="status" role="status"></p>
+    </section>
+
+    <div id="app" hidden>
+      <nav class="tabs" aria-label="Libreria">
+        <button type="button" data-tab="search" aria-current="page">Cerca</button>
+        <button type="button" data-tab="history">Cronologia</button>
+        <button type="button" data-tab="library">Playlist</button>
+      </nav>
+
+      <section id="search-panel" aria-label="Cerca su YouTube">
+        <form id="search">
+          <label for="query">Cosa vuoi guardare o ascoltare?</label>
+          <div class="search-field">
+            <input id="query" name="query" type="search" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off">
+            <button type="submit" class="button accent">Cerca</button>
+          </div>
+        </form>
+      </section>
+      <section id="player" class="player" aria-label="Riproduzione" hidden>
+        <div class="player-media">
+          <video id="video" controls playsinline disablepictureinpicture preload="none" hidden></video>
+          <div id="audio-panel" hidden>
+            <img id="cover" alt="">
+            <audio id="audio" controls preload="none"></audio>
+          </div>
+        </div>
+        <div class="player-details">
+          <div>
+            <h2 id="now-title"></h2>
+            <p class="muted" id="now-author"></p>
+          </div>
+          <div class="actions">
+            <button class="button subtle" type="button" id="save-playlist">Salva in playlist</button>
+            <button class="button subtle" type="button" id="next">Successivo</button>
+          </div>
+        </div>
+        <p id="player-status" class="status" role="status"></p>
+        <button id="player-retry" class="button subtle player-retry" type="button" hidden>Riprova</button>
+        <p id="history-status" class="status" role="status"></p>
+      </section>
+
+      <section class="mode-strip" aria-label="Modalità di riproduzione">
+        <span>Riproduci come</span>
+        <div class="segmented">
+          <button type="button" data-mode="video" aria-pressed="true">Video</button>
+          <button type="button" data-mode="audio" aria-pressed="false">Solo audio</button>
+        </div>
+      </section>
+
+      <div class="layout">
+        <section id="library-view" aria-labelledby="section-title">
+          <div class="section-heading">
+            <div>
+              <button type="button" class="text-button" id="back-library" hidden>← Tutte le playlist</button>
+              <h2 id="section-title">Risultati</h2>
+            </div>
+            <button class="button subtle" type="button" id="refresh" hidden>Aggiorna</button>
+          </div>
+          <p id="view-status" class="status" role="status">Cerca un titolo o incolla un link di YouTube.</p>
+          <div id="list"></div>
+          <button class="text-button" type="button" id="load-more" hidden>Carica altro</button>
+        </section>
+        <aside class="queue" aria-labelledby="queue-title">
+          <div class="section-heading"><h2 id="queue-title">Coda</h2><button class="text-button" type="button" id="queue-clear" hidden>Svuota</button></div>
+          <p id="queue-empty" class="muted">Aggiungi alla coda i video o i brani da riprodurre dopo.</p>
+          <ol id="queue-list"></ol>
+        </aside>
+      </div>
+    </div>
+  </main>
+
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="dialog-heading">
+      <h2 id="account-title">Account YouTube</h2>
+      <button type="button" class="icon-button" data-close="account-dialog" aria-label="Chiudi">×</button>
+    </div>
+    <p id="account-status" class="status" role="status"></p>
+    <div id="account-connected" hidden>
+      <p id="account-name"></p>
+      <button type="button" class="button subtle" id="disconnect">Scollega YouTube</button>
+    </div>
+    <div id="account-offline">
+      <button type="button" class="button accent" id="google-connect" hidden>Accedi con Google</button>
+      <div id="google-code" hidden>
+        <p>Apri Google e inserisci questo codice.</p>
+        <output id="device-code"></output>
+        <a id="device-link" target="_blank" rel="noopener noreferrer" class="button accent">Apri Google</a>
+      </div>
+      <details>
+        <summary>Configura il login Google</summary>
+        <p>Crea un client OAuth di tipo TV e dispositivi con input limitato nella <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>.</p>
+        <form id="device-config">
+          <label for="client-id">ID client Google</label>
+          <input id="client-id" maxlength="210" required autocomplete="off">
+          <label for="client-secret">Segreto client Google</label>
+          <input id="client-secret" type="password" maxlength="180" required autocomplete="new-password">
+          <button class="button subtle" type="submit">Salva configurazione</button>
+        </form>
+      </details>
+      <details>
+        <summary>Collega una sessione YouTube esistente</summary>
+        <p>Carica il file Netscape dei cookie di YouTube. Il file viene inviato solo al tuo server.</p>
+        <form id="cookie-upload">
+          <label for="cookie-file">File cookie YouTube</label>
+          <input id="cookie-file" type="file" accept=".txt,text/plain" required>
+          <button class="button subtle" type="submit">Collega sessione</button>
+        </form>
+      </details>
+    </div>
+    <button class="text-button exit" type="button" id="browser-logout">Esci da questo browser</button>
+  </dialog>
+
+  <dialog id="save-dialog" aria-labelledby="save-title">
+    <div class="dialog-heading">
+      <h2 id="save-title">Salva in playlist</h2>
+      <button type="button" class="icon-button" data-close="save-dialog" aria-label="Chiudi">×</button>
+    </div>
+    <form id="save-form">
+      <label for="playlist-choice">Playlist YouTube</label>
+      <select id="playlist-choice" required></select>
+      <button type="button" class="text-button" id="save-more" hidden>Carica altre playlist</button>
+      <button type="submit" class="button accent" id="save-submit" disabled>Salva</button>
+    </form>
+    <p id="save-status" class="status" role="status"></p>
+  </dialog>
+  <noscript>Attiva JavaScript per aprire Open YT.</noscript>
+</body>
+</html>
