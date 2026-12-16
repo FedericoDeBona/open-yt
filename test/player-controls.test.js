@@ -23,7 +23,8 @@ function setup(t, pip, orientPhone) {
     if (!elements.has(name)) elements.set(name, element())
     return elements.get(name)
   }
-  globalThis.document = Object.assign(new EventTarget(), { createElementNS: element })
+  globalThis.document = Object.assign(new EventTarget(), { createElementNS: element, querySelector: get })
+  get('meta[name="theme-color"]').content = '#091215'
   const orientation = new EventTarget()
   const touch = { matches: true }
   const reduced = { matches: false }
@@ -109,35 +110,69 @@ test('desktop cinema survives fullscreen and exits on audio, minimize and narrow
   assert.equal(cinema['aria-pressed'], 'false')
 })
 
-test('iPhone requests native video fullscreen and lets iOS own the rotation', t => {
+test('iPhone keeps custom controls and follows the actual viewport even with native video fullscreen available', t => {
   const modes = []
   const { get, controls, rotate } = setup(t, null, mode => modes.push(mode))
   const player = get('#player')
+  const theme = get('meta[name="theme-color"]')
   const video = get('#video')
+  let nativeCalls = 0
   video.readyState = 4
-  video.webkitEnterFullscreen = () => video.dispatchEvent(new Event('webkitbeginfullscreen'))
-  let exits = 0
-  video.webkitExitFullscreen = () => { exits++ }
+  video.webkitEnterFullscreen = () => { nativeCalls++ }
   assert.equal(modes.at(-1), 'auto')
   get('#fullscreen').click()
-  assert.ok(controls.nativeFullscreen())
   assert.equal(modes.at(-1), 'landscape')
+  assert.ok(player.classList.contains('theater'))
   assert.ok(!player.classList.contains('rotated'))
-  video.dispatchEvent(new Event('webkitendfullscreen'))
-  assert.ok(!controls.nativeFullscreen())
+  assert.equal(theme.content, '#000000')
+  rotate(true)
+  assert.ok(player.classList.contains('theater'))
+  rotate(false)
   assert.ok(!player.classList.contains('theater'))
+  assert.equal(theme.content, '#091215')
   assert.equal(modes.at(-1), 'auto')
   rotate(true)
-  assert.ok(controls.nativeFullscreen())
+  assert.ok(player.classList.contains('theater'))
   assert.equal(modes.at(-1), 'auto')
-  rotate(false)
-  assert.equal(exits, 1)
-  assert.ok(!controls.nativeFullscreen())
-  get('#fullscreen').click()
   player.classList.add('floating')
   controls.reset()
-  assert.equal(exits, 2)
   assert.equal(modes.at(-1), 'portrait')
+  assert.ok(!player.classList.contains('theater'))
+  assert.equal(nativeCalls, 0)
+})
+
+test('fullscreen targets the player with its controls, retries orientation and follows system exit', t => {
+  const modes = []
+  const { get } = setup(t, null, (mode, retry) => modes.push([mode, retry]))
+  const player = get('#player')
+  let options
+  document.fullscreenEnabled = true
+  player.requestFullscreen = opts => { options = opts }
+  get('#fullscreen').click()
+  assert.deepEqual(options, { navigationUI: 'hide' })
+  document.fullscreenElement = player
+  document.dispatchEvent(new Event('fullscreenchange'))
+  assert.deepEqual(modes.at(-1), ['landscape', true])
+  document.fullscreenElement = null
+  document.dispatchEvent(new Event('fullscreenchange'))
+  assert.ok(!player.classList.contains('theater'))
+  assert.deepEqual(modes.at(-1), ['auto', true])
+})
+
+test('prefixed WebKit element fullscreen exits even if the player was minimized during entry', t => {
+  const { get, controls } = setup(t)
+  const player = get('#player')
+  document.webkitFullscreenEnabled = true
+  let requests = 0, exits = 0
+  player.webkitRequestFullscreen = () => { requests++ }
+  document.webkitExitFullscreen = () => { exits++ }
+  get('#fullscreen').click()
+  assert.equal(requests, 1)
+  player.classList.add('floating')
+  controls.reset()
+  document.webkitFullscreenElement = player
+  document.dispatchEvent(new Event('webkitfullscreenchange'))
+  assert.equal(exits, 1)
   assert.ok(!player.classList.contains('theater'))
 })
 
@@ -146,9 +181,8 @@ test('a phone held sideways keeps browsing, PiP and audio upright, including den
   let pip = false
   const { get, controls, rotate } = setup(t, { active: () => pip }, mode => modes.push(mode))
   const player = get('#player')
-  const video = get('#video')
-  video.readyState = 4
-  video.webkitEnterFullscreen = () => { throw new Error('User gesture required') }
+  document.fullscreenEnabled = true
+  player.requestFullscreen = () => Promise.reject(new Error('User gesture required'))
   player.hidden = true
   controls.reset()
   rotate(true)
@@ -158,7 +192,6 @@ test('a phone held sideways keeps browsing, PiP and audio upright, including den
   controls.reset()
   assert.equal(modes.at(-1), 'auto')
   assert.ok(player.classList.contains('theater'))
-  assert.ok(!controls.nativeFullscreen())
   controls.setMode('audio')
   assert.equal(modes.at(-1), 'portrait')
   pip = true

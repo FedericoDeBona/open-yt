@@ -7,7 +7,6 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const surface = stage.querySelector('#surface')
   const toggle = stage.querySelector('[data-toggle]')
   const fullscreen = stage.querySelector('#fullscreen')
-  const video = stage.querySelector('#video')
   const cinema = stage.querySelector('#cinema')
   const feedback = stage.querySelector('#skip-feedback')
   const settings = stage.querySelector('#playback-settings')
@@ -174,8 +173,9 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const landscape = matchMedia('(orientation: landscape)')
   const touch = matchMedia('(pointer: coarse)')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  const theme = document.querySelector('meta[name="theme-color"]')
+  const normalColor = theme.content
   let autoFullscreen = false
-  let nativeVideo = false
   let watching = false
   function updateOrientation(retry = false) {
     if (!orientPhone) return
@@ -229,6 +229,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   desktop?.addEventListener('change', () => setCinema(false))
   function theater(on, automatic = false) {
     autoFullscreen = on && automatic
+    theme.content = on ? '#000000' : normalColor
     resizeStage(() => {
       player.classList.toggle('theater', on)
       rotatePlayer()
@@ -238,67 +239,54 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     updateOrientation()
     reveal()
   }
+  function fullscreenElement() {
+    return document.fullscreenElement || document.webkitFullscreenElement
+  }
+  async function leaveBrowserFullscreen() {
+    if (fullscreenElement() !== player) return
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen()
+      else await document.webkitExitFullscreen()
+    } catch { /* The browser may already be closing fullscreen. */ }
+  }
   function exitFullscreen() {
     if (!player.classList.contains('theater')) return false
     theater(false)
-    if (nativeVideo) {
-      nativeVideo = false
-      try { video.webkitExitFullscreen() } catch { /* Already closing. */ }
-    }
-    if (document.fullscreenElement === player) document.exitFullscreen().catch(() => {})
+    leaveBrowserFullscreen()
     return true
   }
-  function enterFullscreen(automatic = false) {
+  async function enterFullscreen(automatic = false) {
     if (pip?.active()) {
       if (automatic) return
       pip.exit()
     }
     theater(true, automatic)
-    // On iPhone the system video player can enter real fullscreen even when
-    // requestFullscreen() is unavailable for the surrounding controls.
-    if (orientPhone && video.webkitEnterFullscreen && video.readyState && video.webkitSupportsFullscreen !== false) {
-      try {
-        video.webkitEnterFullscreen()
-        return
-      } catch { /* Rotation alone may lack user activation. Keep the viewport player. */ }
-    }
-    // Rotation alone may not grant permission to hide the browser chrome.
-    if (document.fullscreenEnabled && (!automatic || navigator.userActivation?.isActive)) {
-      player.requestFullscreen().catch(() => {})
-    }
+    // Only fullscreen the container. iPhone's video-only API replaces our controls.
+    if (automatic && !navigator.userActivation?.isActive) return
+    try {
+      if (document.fullscreenEnabled) await player.requestFullscreen({ navigationUI: 'hide' })
+      else if (document.webkitFullscreenEnabled) await player.webkitRequestFullscreen()
+    } catch { /* Keep the viewport layout when the browser denies fullscreen. */ }
   }
   fullscreen.addEventListener('click', () => {
     if (!exitFullscreen()) enterFullscreen()
   })
-  if (orientPhone) {
-    function nativeChanged(on) {
-      if (nativeVideo === on) return
-      nativeVideo = on
-      if (!on) return theater(false)
-      if (!watching || !player.classList.contains('theater')) {
-        nativeVideo = false
-        try { video.webkitExitFullscreen() } catch { /* The player was minimized during entry. */ }
-        return
-      }
-      updateOrientation(true)
-    }
-    video.addEventListener('webkitbeginfullscreen', () => nativeChanged(true))
-    video.addEventListener('webkitendfullscreen', () => nativeChanged(false))
-    video.addEventListener('webkitpresentationmodechanged', () => nativeChanged(video.webkitPresentationMode === 'fullscreen'))
-  }
   landscape.addEventListener('change', event => {
     if (player.classList.contains('theater')) {
-      if (autoFullscreen && !event.matches) exitFullscreen()
+      if ((autoFullscreen || orientPhone) && !event.matches) exitFullscreen()
       else if (touch.matches) resizeStage(rotatePlayer, true)
       return
     }
     if (event.matches && touch.matches && !player.hidden && !player.classList.contains('floating') && !stage.classList.contains('audio')) enterFullscreen(true)
   })
-  document.addEventListener('fullscreenchange', () => {
-    if (document.fullscreenElement === player && !player.classList.contains('theater')) document.exitFullscreen().catch(() => {})
-    else if (!document.fullscreenElement && !nativeVideo && player.classList.contains('theater')) theater(false)
+  function fullscreenChanged() {
+    const current = fullscreenElement()
+    if (current === player && !player.classList.contains('theater')) leaveBrowserFullscreen()
+    else if (!current && player.classList.contains('theater')) theater(false)
     updateOrientation(true)
-  })
+  }
+  document.addEventListener('fullscreenchange', fullscreenChanged)
+  document.addEventListener('webkitfullscreenchange', fullscreenChanged)
 
   player.addEventListener('keydown', event => {
     if (event.altKey || event.ctrlKey || event.metaKey) return
@@ -340,6 +328,5 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     reset()
   }
 
-  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings, updateOrientation,
-    nativeFullscreen: () => nativeVideo }
+  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings, updateOrientation }
 }

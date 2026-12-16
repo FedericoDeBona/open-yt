@@ -1200,7 +1200,7 @@ function clearVisualTimers(now) {
 
 // The system window stays visible even in another app or with the deck closed.
 function pictureVisible() {
-  return (!!state.now && !document.hidden) || pip.active() || controls.nativeFullscreen()
+  return (!!state.now && !document.hidden) || pip.active()
 }
 
 function unloadVisual() {
@@ -1825,8 +1825,6 @@ function syncVideo(resume = false) {
   const now = state.now
   const { audio, video } = ui
   if (!pictureVisible() || !now?.visual || now.visualPause || audio.paused || audioSession?.state === 'interrupted') return
-  // Let the iPhone's native scrubber finish before seeked moves the audio clock.
-  if (controls.nativeFullscreen() && video.seeking && now.visualSeek === null) return
   if (!now.mediaStarted || now.mediaRetry) return
   if (now.visualRetry) return
   if (!video.hasAttribute('src')) return loadVisual(now)
@@ -1886,7 +1884,7 @@ ui.video.addEventListener('play', () => {
   const now = state.now
   if (!now?.visual || ui.video.paused || now.alignTimer || !pictureVisible() || !ui.audio.paused || ui.audio.ended) return
   // The system window can resume the muted track directly after a user pause.
-  if (pip.active() || controls.nativeFullscreen()) resumePlayback()
+  if (pip.active()) resumePlayback()
   else if (now.wantsPlayback) ui.audio.play().catch(() => {})
 })
 ui.video.addEventListener('seeked', () => {
@@ -1900,7 +1898,7 @@ ui.video.addEventListener('seeked', () => {
 ui.video.addEventListener('pause', () => {
   const now = state.now
   if (!ui.video.paused || !pictureVisible() || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
-  if (pip.active() || controls.nativeFullscreen()) return pausePlayback()
+  if (pip.active()) return pausePlayback()
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
   now.visualPause = setTimeout(() => {
