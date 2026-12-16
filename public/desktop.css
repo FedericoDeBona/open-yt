@@ -275,6 +275,11 @@ footer .back-top { bottom: calc(100% + 20px); }
 #comments h2 { font-size: 18px; }
 #comment-sort { vertical-align: middle; padding: 8px 12px; }
 #stage .player-top, #stage #resolution { display: none; }
+#resume-reload {
+  position: absolute; top: 50%; left: 50%; translate: -50% -50%; z-index: 1;
+  background: #09191dd9; color: white; border-radius: 24px; padding: 0 20px;
+}
+#player.floating #resume-reload, #stage.audio #resume-reload { display: none; }
 #player.theater { z-index: 20; }
 #player #stage #playback-settings {
   top: auto; bottom: 76px; right: calc(var(--right) + 8px); transform-origin: bottom right;

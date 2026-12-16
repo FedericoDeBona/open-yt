@@ -189,6 +189,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const theme = document.querySelector('meta[name="theme-color"]')
   const normalColor = theme.content
   let autoFullscreen = false
+  let pendingFullscreen = false
   let watching = false
   function updateOrientation(retry = false) {
     if (!orientPhone) return
@@ -241,6 +242,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   })
   desktop?.addEventListener('change', () => setCinema(false))
   function theater(on, automatic = false) {
+    pendingFullscreen = false
     autoFullscreen = on && automatic
     theme.content = on ? '#000000' : normalColor
     resizeStage(() => {
@@ -268,7 +270,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     leaveBrowserFullscreen()
     return true
   }
-  async function enterFullscreen(automatic = false) {
+  function enterFullscreen(automatic = false) {
     if (pip?.active()) {
       if (automatic) return
       pip.exit()
@@ -276,13 +278,32 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     theater(true, automatic)
     // Only fullscreen the container. iPhone's video-only API replaces our controls.
     if (automatic && !navigator.userActivation?.isActive) return
+    requestBrowserFullscreen()
+  }
+  async function requestBrowserFullscreen() {
     try {
       if (document.fullscreenEnabled) await player.requestFullscreen({ navigationUI: 'hide' })
       else if (document.webkitFullscreenEnabled) await player.webkitRequestFullscreen()
     } catch { /* Keep the viewport layout when the browser denies fullscreen. */ }
   }
+  function restoreFullscreen() {
+    // A reload loses the original gesture. Fill the viewport immediately,
+    // and let Play or F finish native fullscreen if the browser blocks it.
+    if (!player.classList.contains('theater')) theater(true)
+    if (fullscreenElement() === player || !(document.fullscreenEnabled || document.webkitFullscreenEnabled)) return
+    pendingFullscreen = true
+    setButton(fullscreen, 'fullscreen', 'Schermo intero')
+    requestBrowserFullscreen()
+  }
+  function completeFullscreen() {
+    if (!pendingFullscreen) return false
+    pendingFullscreen = false
+    setButton(fullscreen, 'shrink', 'Esci da schermo intero')
+    requestBrowserFullscreen()
+    return true
+  }
   fullscreen.addEventListener('click', () => {
-    if (!exitFullscreen()) enterFullscreen()
+    if (!completeFullscreen() && !exitFullscreen()) enterFullscreen()
   })
   landscape.addEventListener('change', event => {
     if (player.classList.contains('theater')) {
@@ -294,6 +315,10 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   })
   function fullscreenChanged() {
     const current = fullscreenElement()
+    if (current === player && pendingFullscreen) {
+      pendingFullscreen = false
+      setButton(fullscreen, 'shrink', 'Esci da schermo intero')
+    }
     if (current === player && !player.classList.contains('theater')) leaveBrowserFullscreen()
     else if (!current && player.classList.contains('theater')) theater(false)
     updateOrientation(true)
@@ -341,5 +366,6 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     reset()
   }
 
-  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings, updateOrientation }
+  return { setMode, reveal, resumed, skip, reset, exitFullscreen, restoreFullscreen, completeFullscreen,
+    setCinema, closeSettings, updateOrientation }
 }

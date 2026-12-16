@@ -14,6 +14,8 @@ Con `Spazio` o `K` metti in pausa o riprendi. Usa ← e → oppure `J` e `L` per
 
 Premi `T` o scegli **Modalità cinema** accanto a **Schermo intero** per centrare il video nella finestra con due bande nere sopra e sotto. Scorri verso il basso per leggere i commenti. Premi `T` o `Esc` per tornare alla vista normale. Con `F` attivi o disattivi lo schermo intero.
 
+Se ricarichi la scheda con un video aperto, il lettore torna alla stessa vista e allo stesso punto. Se avevi messo in pausa, resta in pausa. A schermo intero il video riempie subito la finestra. Se il browser richiede un gesto per ripartire, scegli **Riprendi** o premi `Spazio`. Se il video è già in riproduzione e vedi ancora le barre del browser, premi `F`.
+
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Su desktop riparte sempre in video, anche se sul telefono ascoltavi solo l’audio. Trasferisce la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
 
 L’account ha una sola riproduzione attiva. Quando il nuovo lettore parte, anche se scegli un altro video, il precedente si ferma. Se il primo dispositivo è offline o il sistema ha sospeso la webapp, riceverà il comando alla riconnessione. Puoi mettere in pausa per riprendere più tardi. La × del mini-player attivo chiude la sessione condivisa e svuota la coda.

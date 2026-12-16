@@ -41,10 +41,39 @@ export class WatchPositions {
     } catch { /* Playback still works with in-memory positions. */ }
   }
 
-  rememberPlayer({ id, title, author, duration, fromMusic, isMusic }, mode) {
+  playerItem({ id, title, author, duration, fromMusic, isMusic }) {
     const item = { id, title, author, duration, fromMusic: !!fromMusic }
     if (isMusic || this.music.has(id)) item.isMusic = true
+    return item
+  }
+
+  rememberPlayer(video, mode) {
+    const item = this.playerItem(video)
     try { localStorage.setItem(this.playerKey, JSON.stringify({ item, mode })) } catch { /* Storage may be full. */ }
+  }
+
+  // The exact playhead (including Music) and the open view belong only to
+  // this tab. Never use them for a fresh visit or to resume another account.
+  rememberReload(item, { time, playing, fullscreen, cinema } = {}) {
+    try {
+      if (!item) return sessionStorage.removeItem('openyt-reload')
+      sessionStorage.setItem('openyt-reload', JSON.stringify({
+        key: this.playerKey, item: this.playerItem(item), time, playing, fullscreen, cinema
+      }))
+    } catch { /* The regular mini-player can still use local storage. */ }
+  }
+
+  takeReload(type) {
+    try {
+      const raw = sessionStorage.getItem('openyt-reload')
+      sessionStorage.removeItem('openyt-reload')
+      if (!raw || type !== 'reload') return null
+      const { key, item, time, playing, fullscreen, cinema } = JSON.parse(raw)
+      if (key !== this.playerKey || typeof item?.id !== 'string' || !/^[\w-]{11}$/.test(item.id) ||
+          !Number.isFinite(time) || time < 0) return null
+      return { item: this.playerItem(item), keepPosition: time, paused: playing !== true,
+        fullscreen: fullscreen === true, cinema: cinema === true }
+    } catch { return null }
   }
 
   lastPlayer() {

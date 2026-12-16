@@ -159,6 +159,37 @@ test('iPhone keeps custom controls and follows the actual viewport even with nat
   assert.equal(nativeCalls, 0)
 })
 
+test('reload fills the viewport until a gesture can finish native fullscreen', t => {
+  const { get, controls } = setup(t)
+  const player = get('#player')
+  let requests = 0
+  document.fullscreenEnabled = true
+  player.requestFullscreen = () => {
+    if (++requests === 1) throw new Error('Gesture required')
+    document.fullscreenElement = player
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+  controls.restoreFullscreen()
+  assert.ok(player.classList.contains('theater'))
+  assert.equal(get('#fullscreen')['aria-label'], 'Schermo intero')
+  assert.ok(controls.completeFullscreen())
+  assert.equal(document.fullscreenElement, player)
+  assert.equal(get('#fullscreen')['aria-label'], 'Esci da schermo intero')
+  assert.equal(controls.completeFullscreen(), false)
+  assert.equal(requests, 2)
+})
+
+test('leaving the restored player discards the pending fullscreen request', t => {
+  const { get, controls } = setup(t)
+  document.webkitFullscreenEnabled = true
+  get('#player').webkitRequestFullscreen = () => {}
+  controls.restoreFullscreen()
+  get('#player').classList.add('floating')
+  controls.reset()
+  assert.ok(!get('#player').classList.contains('theater'))
+  assert.equal(controls.completeFullscreen(), false)
+})
+
 test('fullscreen targets the player with its controls, retries orientation and follows system exit', t => {
   const modes = []
   const { get } = setup(t, null, (mode, retry) => modes.push([mode, retry]))

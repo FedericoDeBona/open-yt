@@ -107,6 +107,40 @@ test('the last player is scoped to the account and ignores invalid or expired st
   }
 })
 
+test('only a reload of this account restores the expanded video and its exact playhead', t => {
+  const tab = new Map()
+  globalThis.sessionStorage = {
+    getItem: key => tab.get(key), setItem: (key, value) => tab.set(key, value), removeItem: key => tab.delete(key)
+  }
+  t.after(() => { delete globalThis.sessionStorage })
+  const positions = new WatchPositions()
+  positions.open('first')
+  const item = { id: 'abcdefghijk', title: 'Music', fromMusic: true, ticket: 'private' }
+  const view = { time: 23.75, playing: true, fullscreen: true, cinema: false }
+  positions.rememberReload(item, view)
+  assert.ok(!tab.get('openyt-reload').includes('private'))
+  const reload = positions.takeReload('reload')
+  assert.equal(reload.item.id, item.id)
+  assert.equal(reload.keepPosition, view.time)
+  assert.equal(reload.paused, false)
+  assert.equal(reload.fullscreen, true)
+  assert.equal(positions.takeReload('reload'), null)
+
+  positions.rememberReload(item, { ...view, playing: false, fullscreen: false, cinema: true })
+  const paused = positions.takeReload('reload')
+  assert.ok(paused.paused && paused.cinema && !paused.fullscreen)
+  for (const type of ['navigate', 'back_forward']) {
+    positions.rememberReload(item, view)
+    assert.equal(positions.takeReload(type), null)
+  }
+  positions.rememberReload(item, view)
+  positions.rememberReload(null)
+  assert.equal(positions.takeReload('reload'), null)
+  positions.rememberReload(item, view)
+  positions.open('second')
+  assert.equal(positions.takeReload('reload'), null)
+})
+
 test('video labels are compact, localized, and absent when unknown', () => {
   assert.equal(viewCount(3500), '3,5K')
   assert.equal(viewCount('3,1 Mln di visualizzazioni'), '3,1 Mln')

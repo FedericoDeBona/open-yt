@@ -391,9 +391,15 @@ async function checkSession() {
     try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
     handoff.connect()
     const last = positions.lastPlayer()
+    const reload = positions.takeReload(performance.getEntriesByType('navigation')[0]?.type)
     if (resume && !state.now) {
       start({ id: resume.id }, { mode: 'video', expand: true, paused: true, keepPosition: resume.time })
       state.now.fromPip = true
+    } else if (visibleItem(reload?.item) && !state.now) {
+      start(reload.item, { mode: 'video', expand: true, paused: reload.paused, keepPosition: reload.keepPosition })
+      if (!reload.paused) state.now.reload = 'starting'
+      if (reload.cinema && desktop.matches) controls.setCinema(true)
+      if (reload.fullscreen) controls.restoreFullscreen()
     } else if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
     showPage()
   } catch (error) {
@@ -1519,6 +1525,7 @@ function renderPlayback(resumed = false) {
   if (resumed) controls.resumed()
   else controls.reveal()
   const playing = (state.now?.alignTimer || !ui.audio.paused) && !ui.audio.ended
+  $('#resume-reload').hidden = state.now?.reload !== 'blocked' || playing
   ui.app.classList.toggle('playing', playing)
   $$('[data-toggle]').forEach(button => {
     if (button.querySelector(playing ? '.pause' : '.play')) return
@@ -1560,7 +1567,10 @@ function resumePlayback() {
   if (state.now.exhausted || activeMedia().error) return ui.retry.click()
   state.now.resuming = true
   activeMedia().play().catch(() => expandPlayer(true))
+  controls.completeFullscreen()
 }
+
+$('#resume-reload').addEventListener('click', resumePlayback)
 
 $$('[data-toggle]').forEach(button => button.addEventListener('click', () => {
   const media = activeMedia()
@@ -1940,9 +1950,10 @@ function openPrimary(now, media) {
     if (state.now !== now || now.ticket !== ticket || media.error || now.mediaRetry) return
     if (now.recovery?.pending) return
     if (error.name === 'NotAllowedError') {
-      reportPlayback(now, media, 'denied')
       now.wantsPlayback = false
-      status(ui.playerStatus, 'Tocca Play per continuare.')
+      if (now.reload) now.reload = 'blocked'
+      else reportPlayback(now, media, 'denied')
+      status(ui.playerStatus, now.reload && desktop.matches ? '' : 'Tocca Play per continuare.')
       if (!state.expanded) notify('Tocca Play per continuare.')
       renderPlayback()
     } else if (now.wantsPlayback && error.name !== 'AbortError') recoverMedia(now, media)
@@ -2046,6 +2057,7 @@ window.addEventListener('online', () => {
       rememberMusic('played', [state.now.item.id], 100)
     }
     const firstPlay = !state.now.mediaStarted
+    state.now.reload = null
     state.now.mediaStarted = performance.now()
     rememberPlayer()
     publishPlayback(state.now, media)
@@ -2667,7 +2679,17 @@ function savePosition(flush = true) {
   }
   if (flush) sendHistory(now, true)
 }
-window.addEventListener('pagehide', () => savePosition())
+window.addEventListener('pagehide', () => {
+  const now = state.now
+  const media = activeMedia()
+  if (state.expanded && now?.visual && now.progressKey === positions.key && !media.ended) {
+    positions.rememberReload(now.item, {
+      time: now.initialPosition || media.currentTime, playing: now.wantsPlayback,
+      fullscreen: ui.player.classList.contains('theater'), cinema: ui.player.classList.contains('cinema')
+    })
+  } else positions.rememberReload(null)
+  savePosition()
+})
 
 function updateFeatureLabel() {
   const label = resumePosition(state.featured) ? 'Riprendi' : state.browseMode === 'audio' ? 'Ascolta' : 'Riproduci'
