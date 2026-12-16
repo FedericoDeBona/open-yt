@@ -1,4 +1,5 @@
 import express from 'express'
+import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
@@ -100,6 +101,16 @@ app.use('/api', (req, res, next) => {
   req.sessionId = browserSession(req)
   if (!req.sessionId) return next(new AppError(401, 'Accedi con Google per usare NanniTube.', 'login_required'))
   next()
+})
+
+const shortcuts = createShortcuts()
+app.get('/api/quick', (req, res) => {
+  allow('quick-read', req.sessionId, 120, 60_000)
+  shortcuts.watch(currentAccount().sub, req.query.after, res, () => browserSession(req) === req.sessionId)
+})
+app.post('/api/quick', (req, res) => {
+  allow('quick-write', req.sessionId, 90, 60_000)
+  res.json(shortcuts.change(currentAccount().sub, req.body))
 })
 
 const handoff = createHandoff()

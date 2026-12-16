@@ -1,21 +1,20 @@
-// Shortcuts are browser-only. Keep just enough information to open the
-// original video, library playlist or feed collection (including seeded mixes).
+// Shared by the browser and server. Strip all fields unrelated to reopening an item.
 const videoId = /^[\w-]{11}$/
 const playlistId = /^[\w-]{2,100}$/
 const cover = /^https:\/\/(?:i\.ytimg\.com|(?:yt3|lh3)\.googleusercontent\.com|music\.youtube\.com\/image)\//
 
-function shortcut(item) {
+export function shortcut(item) {
   const playlist = item?.kind === 'playlist'
   if (typeof item?.id !== 'string' || !(playlist ? playlistId : videoId).test(item.id)) return
   const entry = {
     kind: playlist ? 'playlist' : 'video', id: item.id,
-    title: typeof item.title === 'string' ? item.title : '',
-    author: typeof item.author === 'string' ? item.author : ''
+    title: typeof item.title === 'string' ? item.title.slice(0, 360) : '',
+    author: typeof item.author === 'string' ? item.author.slice(0, 160) : ''
   }
   if (playlist) {
     entry.source = ['library', 'search', 'music', 'home'].includes(item.source) ? item.source : 'home'
     if (typeof item.seed === 'string' && videoId.test(item.seed)) entry.seed = item.seed
-    if (typeof item.thumbnail === 'string' && cover.test(item.thumbnail)) entry.thumbnail = item.thumbnail
+    if (typeof item.thumbnail === 'string' && item.thumbnail.length <= 2048 && cover.test(item.thumbnail)) entry.thumbnail = item.thumbnail
   } else if (Number.isFinite(item.duration)) entry.duration = item.duration
   return entry
 }
@@ -31,10 +30,18 @@ export function quickLinks(key) {
   } catch { return [] }
 }
 
-export function setQuickLink(key, item, add) {
-  const entry = shortcut(item)
-  if (!entry) throw new Error('Contenuto non valido')
-  const entries = quickLinks(key).filter(other => !sameShortcut(other, entry))
-  if (add) entries.unshift(entry)
-  localStorage.setItem(key, JSON.stringify(entries))
+export const shortcutId = item => item.kind + ':' + item.id
+
+// Move relative to a neighbour instead of overwriting another device's list.
+export function applyQuickChange(entries, { action, item, before }) {
+  const index = entries.findIndex(entry => sameShortcut(item, entry))
+  if (action === 'move' && index < 0) return entries
+  const result = entries.slice()
+  if (index >= 0) result.splice(index, 1)
+  if (action === 'add') result.unshift(item)
+  if (action === 'move') {
+    const target = result.findIndex(entry => shortcutId(entry) === before)
+    result.splice(target < 0 ? result.length : target, 0, entries[index])
+  }
+  return result
 }

@@ -1136,3 +1136,19 @@ noscript { display: block; padding: 22px; }
   :is(.item-title,#feature-title,#now-title)[aria-haspopup=dialog] { transform-origin: left center; }
   :is(.item-title,#feature-title,#now-title).holding { scale: .97; }
 }
+
+/* Only the held cover follows the pointer. The other covers make room. */
+#quick-row.reordering { scroll-snap-type: none; cursor: grabbing; }
+#quick-row.reordering .quick-open { cursor: grabbing; }
+.quick-open.lifted {
+  position: relative; z-index: 1;
+  box-shadow: 0 4px 12px #000b;
+}
+.quick-open.lifted .poster { filter: brightness(1.18); }
+@media (prefers-reduced-motion: no-preference) {
+  .quick-open.lifted .poster { scale: .97; }
+  #quick-row.reordering .quick-open:not(.lifted) {
+    transition: translate .18s var(--settle), scale .2s var(--settle);
+    scale: .94;
+  }
+}

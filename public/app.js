@@ -7,7 +7,9 @@ import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
-import { quickLinks, sameShortcut, setQuickLink } from './quick.js'
+import { sameShortcut, shortcutId } from './quick.js'
+import { createQuickSync } from './quick-sync.js'
+import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
 import { glyph } from './icons.js'
 
@@ -2239,6 +2241,7 @@ document.addEventListener('touchmove', event => {
     return cancelPull()
   }
   if (!pull) return
+  if (event.defaultPrevented) return cancelPull()
   const touch = event.touches[0]
   const dy = touch.clientY - pull.y
   const dx = Math.abs(touch.clientX - pull.x)
@@ -2469,24 +2472,48 @@ function collectionTile(item) {
   return button
 }
 
-const quickKey = () => 'openyt-quick-' + state.progressKey
-
 const quickSection = $('#quick-section')
 const quickRow = $('#quick-row')
+const quickMenus = new WeakMap()
+let renderedQuick = []
+const quick = createQuickSync(api, () => {
+  if (state.page === homePages.home) drawQuickLinks()
+  if (actions.open && selectedItem) updateQuickToggle(selectedItem)
+}, notify)
+const reorder = quickDrag(quickRow, {
+  hold: card => quickMenus.get(card)?.(),
+  move(from, to) {
+    const ordered = renderedQuick.slice()
+    const [item] = ordered.splice(from, 1)
+    const before = ordered[to] ? shortcutId(ordered[to]) : null
+    quick.edit({ action: 'move', item, before })
+  },
+  release: () => drawQuickLinks()
+})
 addRailControls(quickSection.querySelector('.section-heading'), quickRow)
 
 function drawQuickLinks() {
-  const entries = state.page === homePages.home ? quickLinks(quickKey()) : []
+  const home = state.page === homePages.home
+  watchQuickLinks()
+  if (reorder.active()) return
+  const entries = home ? quick.entries() : []
+  if (entries.length === renderedQuick.length && entries.every((item, i) => item === renderedQuick[i])) return
+  const scroll = quickRow.scrollLeft
+  const previous = new Map(renderedQuick.map((item, i) => [item, quickRow.children[i]]))
+  renderedQuick = entries
   quickSection.hidden = !entries.length
   quickRow.replaceChildren(...entries.map(item => {
+    const existing = previous.get(item)
+    if (existing) return existing
     const playlist = item.kind === 'playlist'
     const open = node('button', 'quick-open')
     const poster = playlist ? collectionPoster(item) : videoPoster(item, 'mqdefault', true)
     const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
     open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
+    open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
     poster.append(node('span', 'item-title', title))
     open.append(poster)
-    enableItemActions(open, () => item)
+    quickMenus.set(open, enableItemActions(open, () => item, true))
     tapFeedback(open)
     open.addEventListener('click', () => {
       if (!playlist) return playItem(item)
@@ -2494,11 +2521,19 @@ function drawQuickLinks() {
     })
     return open
   }))
+  // Don't let scroll snap follow a moved cover on other devices.
+  quickRow.scrollLeft = scroll
 }
 
-window.addEventListener('storage', event => {
-  if (state.page === homePages.home && (event.key === quickKey() || event.key === null)) drawQuickLinks()
+function watchQuickLinks() {
+  quick.show(!document.hidden && (state.page === homePages.home || actions.open))
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) reorder.cancel()
+  watchQuickLinks()
 })
+window.addEventListener('online', quick.resume)
+window.addEventListener('pageshow', quick.resume)
 
 function feedTile(item) {
   return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: state.section !== 'channel' })
@@ -2667,6 +2702,7 @@ async function drawView(cursor = null, restore = false) {
   pagination(null)
   const searchResults = section === 'search' && !!query
   if (!cursor) {
+    reorder.cancel()
     drawQuickLinks()
     page.emptyPages = 0
     ui.app.classList.toggle('search-results', searchResults)
@@ -2887,6 +2923,7 @@ async function removeFromPlaylist(item) {
 
 const actions = $('#item-actions')
 const quickToggle = $('#quick-toggle')
+actions.addEventListener('close', watchQuickLinks)
 let selectedItem
 // A touch that opened the sheet can dispatch its click on the new backdrop.
 // Only act on a fresh pointer gesture or a keyboard activation.
@@ -2898,7 +2935,13 @@ actions.addEventListener('click', event => {
   event.stopImmediatePropagation()
 }, true)
 
-function enableItemActions(element, getItem) {
+function updateQuickToggle(item) {
+  const pinned = quick.entries().some(other => sameShortcut(item, other))
+  quickToggle.querySelector('span').textContent = pinned ? 'Rimuovi da Rapidi' : 'Aggiungi a Rapidi'
+  quickToggle.classList.toggle('pinned', pinned)
+}
+
+function enableItemActions(element, getItem, reorderable = false) {
   if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
   let press
@@ -2917,21 +2960,20 @@ function enableItemActions(element, getItem) {
     cancelPull()
     selectedItem = item
     const playlist = item.kind === 'playlist'
-    const pinned = quickLinks(quickKey()).some(other => sameShortcut(item, other))
-    quickToggle.querySelector('span').textContent = pinned ? 'Rimuovi da Rapidi' : 'Aggiungi a Rapidi'
-    quickToggle.classList.toggle('pinned', pinned)
+    updateQuickToggle(item)
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     $('#enqueue-item').hidden = playlist || queueDialog.open || element === $('#surface') || element === ui.nowTitle || element === $('#expand')
     awaitingRelease = !explicit
     actions.showModal()
+    watchQuickLinks()
     suppressClick = !explicit
   }
   element.addEventListener('pointerdown', event => {
     cancel()
     suppressClick = false
-    if (!event.isPrimary || event.button !== 0) return
+    if (reorderable || !event.isPrimary || event.button !== 0) return
     const x = event.clientX, y = event.clientY
     // Let a normal tap or scroll pass without flashing the hold indicator.
     const feedback = setTimeout(() => {
@@ -2948,7 +2990,7 @@ function enableItemActions(element, getItem) {
     event.preventDefault()
     // Touch long presses already have a cancellable timer. A late native
     // contextmenu must not reopen the sheet after a scroll or queue swipe.
-    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return
+    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || (reorderable && reorder.active())) return
     open()
   })
   element.addEventListener('keydown', event => {
@@ -2980,12 +3022,8 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   if (queueDialog.open) queueDialog.close()
   if (button === quickToggle) {
     const add = !quickToggle.classList.contains('pinned')
-    try { setQuickLink(quickKey(), item, add) }
-    catch { return notify('Impossibile aggiornare i Rapidi in questo browser.') }
-    if (state.page === homePages.home) {
-      drawQuickLinks()
-      if (add) quickRow.scrollLeft = 0
-    }
+    if (!quick.edit({ action: add ? 'add' : 'remove', item })) return notify('Impossibile aggiornare i Rapidi.')
+    if (add) quickRow.scrollLeft = 0
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return
   }
@@ -3134,6 +3172,7 @@ async function refreshConnection(reset = false, connection = null) {
   if (state.now?.restored && state.progressKey !== key) $('#stop').click()
   if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
     state.progressKey = key
+    quick.connect('openyt-quick-' + key)
     positions.open(key)
     previews.clear()
     channelByVideo.clear()

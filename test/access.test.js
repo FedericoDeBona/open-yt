@@ -426,3 +426,39 @@ test('quality stays bound to HLS segments and metadata without changing the defa
   assert.equal(await (await read(base + '/' + segment)).text(), 'ab')
   assert.deepEqual(upstream, ['/720', '/1080', '/720'])
 })
+
+test('Rapidi are private to the owner, merged once and ordered across sessions', async t => {
+  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => remove(accountFile))
+  const endpoint = origin + '/api/quick'
+  const first = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  const second = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  const post = (body, headers = first) => fetch(endpoint, {
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+  })
+  const a = { kind: 'video', id: 'abcdefghijk', title: 'Uno', author: '' }
+  const b = { kind: 'playlist', id: 'PLtest', source: 'library', title: 'Due', author: '' }
+  const c = { ...a, id: 'lmnopqrstuv', title: 'Tre' }
+  assert.equal((await fetch(endpoint)).status, 401)
+  assert.equal((await post({ action: 'add', item: a }, {})).status, 401)
+  assert.equal((await post({ action: 'add', item: a }, { ...first, Origin: 'https://example.net' })).status, 403)
+  assert.equal((await post({ action: 'add', item: { id: '../' } })).status, 400)
+  assert.equal((await post({ action: 'move', item: a, before: 'bad' })).status, 400)
+  const one = await (await post({ action: 'import', items: [{ ...a, ticket: 'private' }, b, a] })).json()
+  assert.deepEqual(one.entries, [a, b])
+  const watching = fetch(endpoint + '?after=' + one.revision, { headers: second, signal: AbortSignal.timeout(3000) })
+  await post({ action: 'import', items: [b, c] }, second)
+  assert.deepEqual((await (await watching).json()).entries, [a, b, c])
+  assert.deepEqual((await (await post({ action: 'move', item: c, before: 'playlist:PLtest' })).json()).entries, [a, c, b])
+  await post({ action: 'remove', item: a }, second)
+  await post({ action: 'move', item: a, before: null })
+  await post({ action: 'import', items: [a, b] })
+  assert.deepEqual((await (await fetch(endpoint, { headers: first })).json()).entries, [c, b])
+  await post({ action: 'add', item: a })
+  assert.deepEqual((await (await fetch(endpoint, { headers: second })).json()).entries, [a, c, b])
+  const { createShortcuts } = await import('../src/shortcuts.js')
+  const restarted = createShortcuts()
+  const get = sub => restarted.watch(sub, undefined, { json: data => data.entries })
+  assert.deepEqual(get(identity.sub), [a, c, b])
+  assert.deepEqual(get('someone-else'), [])
+})

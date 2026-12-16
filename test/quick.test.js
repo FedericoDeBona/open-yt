@@ -1,45 +1,68 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { quickLinks, sameShortcut, setQuickLink } from '../public/quick.js'
+import { applyQuickChange, quickLinks, sameShortcut, shortcut, shortcutId } from '../public/quick.js'
+import { createQuickSync } from '../public/quick-sync.js'
 
 function browser(t) {
   const data = new Map()
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', {
-    configurable: true, value: { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) }
+    configurable: true, value: {
+      getItem: key => data.get(key), setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key)
+    }
   })
   t.after(() => {
     if (original) Object.defineProperty(globalThis, 'localStorage', original)
     else delete globalThis.localStorage
   })
-  t.mock.method(globalThis, 'fetch', () => assert.fail('Shortcuts must not contact the server'))
 }
 
-test('quick links stay local and distinguish playlists from videos with the same id', t => {
-  browser(t)
-  const item = { id: 'abcdefghijk', title: 'Film', author: 'Autore', duration: 123 }
-  const playlist = { kind: 'playlist', source: 'library', id: item.id, title: 'Viaggi', author: '' }
-  setQuickLink('a', { ...item, ticket: 'private', url: 'stream', canDismiss: true }, true)
-  setQuickLink('a', item, true)
-  setQuickLink('a', playlist, true)
-  assert.deepEqual(quickLinks('a'), [playlist, { kind: 'video', ...item }])
-  assert.deepEqual(quickLinks('b'), [])
-  assert.ok(sameShortcut(item, quickLinks('a')[1]))
-  setQuickLink('a', item, false)
-  assert.deepEqual(quickLinks('a'), [playlist])
-  setQuickLink('a', playlist, false)
-  assert.deepEqual(quickLinks('a'), [])
-})
+const video = { kind: 'video', id: 'abcdefghijk', title: 'Film', author: 'Autore', duration: 123 }
+const playlist = { kind: 'playlist', source: 'library', id: video.id, title: 'Viaggi', author: '' }
+const mix = { kind: 'playlist', source: 'music', id: 'RDfake', seed: video.id,
+  title: 'Mix', author: 'Radio', thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' }
 
-test('mixes keep the seed and source, invalid local entries are ignored', t => {
+test('import keeps only shortcut metadata, including mix source and seed', t => {
   browser(t)
-  const mix = { kind: 'playlist', source: 'music', id: 'RDfake', seed: 'abcdefghijk',
-    title: 'Mix', author: 'Radio', thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' }
   localStorage.setItem('a', 'broken')
   assert.deepEqual(quickLinks('a'), [])
-  localStorage.setItem('a', JSON.stringify([null, {}, { ...mix, id: '../' }]))
-  setQuickLink('a', mix, true)
-  assert.deepEqual(quickLinks('a'), [mix])
-  setQuickLink('a', { ...mix, source: '../', seed: '?', thumbnail: '/api/session' }, true)
-  assert.deepEqual(quickLinks('a'), [{ kind: 'playlist', id: mix.id, title: 'Mix', author: 'Radio', source: 'home' }])
+  localStorage.setItem('a', JSON.stringify([null, {}, { ...mix, id: '../' }, mix,
+    { ...video, ticket: 'private', url: 'stream', canDismiss: true }]))
+  assert.deepEqual(quickLinks('a'), [mix, video])
+  assert.deepEqual(quickLinks('b'), [])
+  assert.deepEqual(shortcut({ ...mix, source: '../', seed: '?', thumbnail: '/api/session' }),
+    { kind: 'playlist', id: mix.id, title: 'Mix', author: 'Radio', source: 'home' })
+})
+
+test('reordering is relative, distinguishes equal ids and never restores a deleted item', () => {
+  const initial = [video, mix, playlist]
+  assert.ok(!sameShortcut(video, playlist))
+  const moved = applyQuickChange(initial, { action: 'move', item: video, before: shortcutId(playlist) })
+  assert.deepEqual(moved, [mix, video, playlist])
+  assert.deepEqual(initial, [video, mix, playlist])
+  assert.deepEqual(applyQuickChange(moved, { action: 'move', item: mix, before: null }), [video, playlist, mix])
+  assert.deepEqual(applyQuickChange([playlist], { action: 'move', item: video, before: null }), [playlist])
+  assert.deepEqual(applyQuickChange([playlist, mix], { action: 'move', item: playlist, before: shortcutId(video) }), [mix, playlist])
+})
+
+test('migration waits for confirmation and a failed edit restores the confirmed order', async t => {
+  browser(t)
+  localStorage.setItem('old', JSON.stringify([video, playlist]))
+  const errors = []
+  const sync = createQuickSync(async (url, options) => {
+    if (!options.body) return new Promise(resolve => options.signal.addEventListener('abort', () => resolve(null)))
+    if (options.body.action === 'import') return { revision: 1, entries: [mix, ...options.body.items] }
+    throw new Error('offline')
+  }, () => {}, message => errors.push(message))
+  t.after(() => sync.show(false))
+  sync.connect('old')
+  sync.show(true)
+  assert.deepEqual(sync.entries(), [video, playlist])
+  await t.waitFor(() => assert.equal(localStorage.getItem('old'), undefined))
+  assert.deepEqual(sync.entries(), [mix, video, playlist])
+  sync.edit({ action: 'move', item: mix, before: null })
+  assert.deepEqual(sync.entries(), [video, playlist, mix])
+  await t.waitFor(() => assert.ok(errors.length))
+  assert.deepEqual(sync.entries(), [mix, video, playlist])
+  assert.deepEqual(quickLinks('old-shared'), [mix, video, playlist])
 })
