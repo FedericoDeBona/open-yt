@@ -1,3 +1,5 @@
+import { uiPoint, uiRect } from './orientation.js'
+
 // The fixed player supplies the usable rectangle, including the safe areas.
 // Keep alignment in CSS so rotation, resizing and queue height changes
 // preserve the chosen corner without recalculating pixel coordinates.
@@ -38,11 +40,11 @@ export function floatingPlayer(player, animate) {
   }
 
   function snap(corner) {
-    const from = deck.getBoundingClientRect()
+    const from = uiRect(deck)
     cancelMotion()
     deck.style.removeProperty('translate')
     player.dataset.corner = corner
-    const to = deck.getBoundingClientRect()
+    const to = uiRect(deck)
     animate(deck, [
       { transform: 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px)' },
       { transform: 'none' }
@@ -58,19 +60,21 @@ export function floatingPlayer(player, animate) {
     // Capture before the first move, which can already be outside the card.
     const handle = event.target.closest('button') || mini
     handle.setPointerCapture(event.pointerId)
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, handle }
+    const { clientX: x, clientY: y } = uiPoint(event)
+    drag = { id: event.pointerId, x, y, handle }
   })
   deck.addEventListener('pointermove', event => {
     if (!drag || event.pointerId !== drag.id) return
-    const dx = event.clientX - drag.x, dy = event.clientY - drag.y
+    const { clientX, clientY } = uiPoint(event)
+    const dx = clientX - drag.x, dy = clientY - drag.y
     if (!drag.rect) {
       if (Math.hypot(dx, dy) < 6) return
       ignoreClick = true
       deck.classList.add('moving')
       cancelMotion()
-      drag.rect = deck.getBoundingClientRect()
+      drag.rect = uiRect(deck)
     }
-    const bounds = player.getBoundingClientRect()
+    const bounds = uiRect(player)
     const x = Math.max(bounds.left - drag.rect.left, Math.min(dx, bounds.right - drag.rect.right))
     const y = Math.max(bounds.top - drag.rect.top, Math.min(dy, bounds.bottom - drag.rect.bottom))
     deck.style.translate = x + 'px ' + y + 'px'
@@ -84,7 +88,7 @@ export function floatingPlayer(player, animate) {
     if (!drag || event.pointerId !== drag.id) return
     if (event.type === 'lostpointercapture' && event.target !== drag.handle) return
     if (drag.rect) {
-      const corner = nearestCorner(deck.getBoundingClientRect(), player.getBoundingClientRect())
+      const corner = nearestCorner(uiRect(deck), uiRect(player))
       deck.classList.remove('moving')
       snap(event.type === 'pointercancel' ? player.dataset.corner : corner)
     }

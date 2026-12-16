@@ -2,11 +2,12 @@ import { glyph } from './icons.js'
 
 // The stage drives the audible clock, including when a muted video follows
 // a separate audio element on iPhone.
-export function playerControls(player, activeMedia, jump, pip, desktop) {
+export function playerControls(player, activeMedia, jump, pip, desktop, orientPhone) {
   const stage = player.querySelector('#stage')
   const surface = stage.querySelector('#surface')
   const toggle = stage.querySelector('[data-toggle]')
   const fullscreen = stage.querySelector('#fullscreen')
+  const video = stage.querySelector('#video')
   const cinema = stage.querySelector('#cinema')
   const feedback = stage.querySelector('#skip-feedback')
   const settings = stage.querySelector('#playback-settings')
@@ -174,6 +175,17 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
   const touch = matchMedia('(pointer: coarse)')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let autoFullscreen = false
+  let nativeVideo = false
+  let watching = false
+  function updateOrientation(retry = false) {
+    if (!orientPhone) return
+    const open = !player.hidden && !player.classList.contains('floating') && !stage.classList.contains('audio') && !pip?.active()
+    const opening = open && !watching
+    watching = open
+    const manual = player.classList.contains('theater') && !autoFullscreen
+    orientPhone(!open ? 'portrait' : manual ? 'landscape' : 'auto', retry)
+    if (opening && landscape.matches && !manual && !autoFullscreen) enterFullscreen(true)
+  }
   let transition
   function resizeStage(change, physicalRotation = false) {
     transition?.cancel()
@@ -184,8 +196,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
     const after = stage.getBoundingClientRect()
     if (!before.width || !after.width) return
     const rotated = player.classList.contains('rotated')
-    // The device handles physical rotation. Only turn the picture ourselves
-    // when the fullscreen button rotates the deck inside a portrait viewport.
+    // Keep the existing quarter-turn transition for upright tablets.
     const turn = physicalRotation || wasRotated === rotated ? 0 : rotated ? -90 : 90
     const entering = player.classList.contains('theater')
     const scale = turn ? (rotated ? before.width / after.height : before.height / after.width)
@@ -200,9 +211,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
     ], { id: 'cinema', duration: 390, easing: 'cubic-bezier(.2,.8,.25,1)' })
   }
   function rotatePlayer() {
-    // Rotate the whole deck when the phone stays upright, including in a
-    // standalone web app where native orientation locking may be unavailable.
-    player.classList.toggle('rotated', player.classList.contains('theater') && !landscape.matches && touch.matches)
+    // Phones always follow the real viewport, even if the OS denies a lock.
+    player.classList.toggle('rotated', !orientPhone && player.classList.contains('theater') && !landscape.matches && touch.matches)
     cancelTap()
   }
   function setCinema(on) {
@@ -225,11 +235,16 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
       player.scrollTop = 0
     })
     setButton(fullscreen, on ? 'shrink' : 'fullscreen', on ? 'Esci da schermo intero' : 'Schermo intero')
+    updateOrientation()
     reveal()
   }
   function exitFullscreen() {
     if (!player.classList.contains('theater')) return false
     theater(false)
+    if (nativeVideo) {
+      nativeVideo = false
+      try { video.webkitExitFullscreen() } catch { /* Already closing. */ }
+    }
     if (document.fullscreenElement === player) document.exitFullscreen().catch(() => {})
     return true
   }
@@ -239,6 +254,14 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
       pip.exit()
     }
     theater(true, automatic)
+    // On iPhone the system video player can enter real fullscreen even when
+    // requestFullscreen() is unavailable for the surrounding controls.
+    if (orientPhone && video.webkitEnterFullscreen && video.readyState && video.webkitSupportsFullscreen !== false) {
+      try {
+        video.webkitEnterFullscreen()
+        return
+      } catch { /* Rotation alone may lack user activation. Keep the viewport player. */ }
+    }
     // Rotation alone may not grant permission to hide the browser chrome.
     if (document.fullscreenEnabled && (!automatic || navigator.userActivation?.isActive)) {
       player.requestFullscreen().catch(() => {})
@@ -247,6 +270,22 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
   fullscreen.addEventListener('click', () => {
     if (!exitFullscreen()) enterFullscreen()
   })
+  if (orientPhone) {
+    function nativeChanged(on) {
+      if (nativeVideo === on) return
+      nativeVideo = on
+      if (!on) return theater(false)
+      if (!watching || !player.classList.contains('theater')) {
+        nativeVideo = false
+        try { video.webkitExitFullscreen() } catch { /* The player was minimized during entry. */ }
+        return
+      }
+      updateOrientation(true)
+    }
+    video.addEventListener('webkitbeginfullscreen', () => nativeChanged(true))
+    video.addEventListener('webkitendfullscreen', () => nativeChanged(false))
+    video.addEventListener('webkitpresentationmodechanged', () => nativeChanged(video.webkitPresentationMode === 'fullscreen'))
+  }
   landscape.addEventListener('change', event => {
     if (player.classList.contains('theater')) {
       if (autoFullscreen && !event.matches) exitFullscreen()
@@ -257,7 +296,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
   })
   document.addEventListener('fullscreenchange', () => {
     if (document.fullscreenElement === player && !player.classList.contains('theater')) document.exitFullscreen().catch(() => {})
-    else if (!document.fullscreenElement && player.classList.contains('theater')) theater(false)
+    else if (!document.fullscreenElement && !nativeVideo && player.classList.contains('theater')) theater(false)
+    updateOrientation(true)
   })
 
   player.addEventListener('keydown', event => {
@@ -286,6 +326,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
       setCinema(false)
       keyboard = false
     }
+    updateOrientation()
     reveal()
   }
 
@@ -299,5 +340,6 @@ export function playerControls(player, activeMedia, jump, pip, desktop) {
     reset()
   }
 
-  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings }
+  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings, updateOrientation,
+    nativeFullscreen: () => nativeVideo }
 }

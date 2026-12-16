@@ -1,3 +1,5 @@
+import { uiPoint } from './orientation.js'
+
 function canAnimate(element) {
   return element?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches
 }
@@ -10,12 +12,14 @@ export function swipeToRemove(row, remove) {
     if (!event.isPrimary || event.button !== 0) return
     swiped = false
     if (event.target.closest('.icon-button')) return
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0 }
+    const { clientX: x, clientY: y } = uiPoint(event)
+    drag = { id: event.pointerId, x, y, dx: 0 }
   })
   row.addEventListener('pointermove', event => {
     if (drag?.id !== event.pointerId) return
-    const dx = event.clientX - drag.x
-    const dy = event.clientY - drag.y
+    const { clientX, clientY } = uiPoint(event)
+    const dx = clientX - drag.x
+    const dy = clientY - drag.y
     if (!swiped) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) < 10) return
       if (Math.abs(dx) < Math.abs(dy) * 1.3) {
@@ -139,14 +143,14 @@ export function swipeBrowse(view, activePage, back) {
     cancel()
     const page = activePage()
     if (!page || event.touches.length !== 1 || event.target?.closest('input, textarea, select, .rail, .channel-tabs, #search-filters')) return
-    const { clientX: x, clientY: y } = event.touches[0]
+    const { clientX: x, clientY: y } = uiPoint(event.touches[0])
     const tab = page.section === 'channel' ? view.querySelector('.channel-tabs [aria-current]') : null
     swipe = { page, tab, x, y }
   }, { passive: true })
   view.addEventListener('touchmove', event => {
     if (!swipe || settling) return
     if (event.touches.length !== 1 || swipe.page !== activePage()) return cancel()
-    const touch = event.touches[0]
+    const touch = uiPoint(event.touches[0])
     const dx = touch.clientX - swipe.x
     const dy = Math.abs(touch.clientY - swipe.y)
     if (!swipe.next) {
@@ -186,7 +190,7 @@ export function swipeBrowse(view, activePage, back) {
   view.addEventListener('touchend', event => {
     if (!swipe || settling) return
     if (!swipe.next) return cancel()
-    const touch = event.changedTouches[0]
+    const touch = uiPoint(event.changedTouches[0])
     const distance = (touch.clientX - swipe.x) * swipe.direction
     if (event.cancelable) event.preventDefault()
     finish(distance >= Math.max(48, 1.4 * Math.abs(touch.clientY - swipe.y)))

@@ -1,9 +1,12 @@
+import { uiPoint, uiRect } from './orientation.js'
+
 // Leave ordinary swipes to native scrolling. Once a stationary press lifts
 // a cover, keep the DOM still and translate the neighbours into their slots.
 export function quickDrag(row, { hold, move, release }) {
   let drag, frame, blockClick = false
 
-  function start(target, point, mouse) {
+  function start(target, input, mouse) {
+    const point = uiPoint(input)
     if (drag) return finish(false)
     blockClick = false
     const open = target.closest('.quick-open')
@@ -27,7 +30,7 @@ export function quickDrag(row, { hold, move, release }) {
 
   function position(time) {
     const d = drag
-    const bounds = row.getBoundingClientRect()
+    const bounds = uiRect(row)
     const edge = Math.min(60, bounds.width / 6)
     const speed = Math.max(0, d.current - bounds.right + edge) - Math.max(0, bounds.left + edge - d.current)
     const delta = Math.max(0, Math.min(48, time - (d.last || time)))
@@ -50,7 +53,8 @@ export function quickDrag(row, { hold, move, release }) {
     }
   }
 
-  function update(event, point) {
+  function update(event, input) {
+    const point = uiPoint(input)
     const dx = Math.abs(point.clientX - drag.x), dy = Math.abs(point.clientY - drag.y)
     if (!drag.ready) {
       if (Math.max(dx, dy) >= 8) finish(false)

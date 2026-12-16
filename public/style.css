@@ -89,7 +89,7 @@ a { color: inherit; }
 .loading-cards.compact { grid-template-columns: 1fr; gap: 14px; }
 .compact .placeholder-card { grid-template-columns: 80px 1fr; align-items: center; }
 .compact .placeholder-art { aspect-ratio: 1.5; }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   .loading-cards { grid-template-columns: repeat(2,1fr); }
   [data-section=music] .loading-cards { grid-template-columns: repeat(4,1fr); }
 }
@@ -450,8 +450,8 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   box-shadow: 0 6px 24px #0004;
 }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
-#video::-webkit-media-controls { display: none !important; }
-#video::-webkit-media-controls-start-playback-button { display: none !important; }
+#player:not(.theater) #video::-webkit-media-controls { display: none !important; }
+#player:not(.theater) #video::-webkit-media-controls-start-playback-button { display: none !important; }
 #surface { position: absolute; inset: 0; height: 100%; width: 100%; }
 #stage #surface:active { scale: 1; opacity: 1; }
 #stage:not(.audio)::after {
@@ -644,7 +644,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   #related .tile .poster { border-radius: 15px; }
   #related .channel-link { padding-left: 0; }
 }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   #player:has(#video:not([hidden])) #related { grid-template-columns: repeat(2, minmax(0,1fr)); align-items: start; }
 }
 #save-later { width: 100%; margin-bottom: 9px; }
@@ -783,7 +783,7 @@ dialog details[open] summary { margin-bottom: 8px; }
 dialog details p { color: var(--muted); }
 .exit { margin-top: 9px; }
 noscript { display: block; padding: 22px; }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   #feature { min-height: clamp(430px,60svh,630px); }
   #art::after { background: linear-gradient(0deg,#091215,transparent 75%), linear-gradient(105deg,#091215ad,transparent 75%); }
   [data-section=music] #feature { display: flex; align-items: center; justify-content: center; gap: 38px; }
@@ -976,7 +976,7 @@ noscript { display: block; padding: 22px; }
 .channel-post { grid-column: 1/-1; padding: 16px; border-radius: 18px; background: #ffffff0a; }
 .channel-post p { margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .channel-post > img { display: block; margin-top: 12px; width: 100%; max-height: 60svh; object-fit: contain; border-radius: 12px; }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   [data-section=channel] #list, [data-section=channel] .loading-cards { grid-template-columns: repeat(3,minmax(0,1fr)); }
   .channel-post { width: min(100%,660px); margin: auto; }
 }
@@ -1105,7 +1105,7 @@ noscript { display: block; padding: 22px; }
   .quick-controls { transition: opacity .2s, scale .25s var(--spring); }
   .quick-card.lifted .quick-controls { opacity: .6; scale: .9; }
 }
-@media (min-width: 720px) {
+@media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   #quick-section { padding-inline: 0; }
 }
 @media (hover: hover) and (pointer: fine) {
@@ -1188,3 +1188,30 @@ noscript { display: block; padding: 22px; }
 #list .tile:has(> .channel-link) .item-stats span + span::before { content: '·'; margin-right: 7px; }
 #list .tile:has(> .channel-link) .item-stats .views { display: none; }
 #list .tile:has(> .channel-link) .duration { right: 11px; bottom: 12px; padding: 4px 8px; border-radius: 14px; background: #061012c9; }
+
+/* When portrait locking isn't available, keep the page, dock and floating
+   player in one portrait coordinate system. Modal dialogs use the top layer. */
+body[data-upright] {
+  --edge: clamp(16px, 5dvh, 36px);
+  --top: max(14px, env(safe-area-inset-left), env(safe-area-inset-right));
+  --bottom: max(14px, env(safe-area-inset-bottom));
+  --turn: -90deg;
+  position: fixed; inset: 0 auto auto 0; width: 100dvh; height: 100dvw;
+  transform-origin: top left; transform: translateY(100dvh) rotate(var(--turn));
+}
+body[data-upright=right] { --turn: 90deg; transform: translateX(100dvw) rotate(var(--turn)); }
+[data-upright] main { height: 100%; overflow-y: auto; overscroll-behavior-y: none; scroll-padding-block: calc(70px + var(--top)) 150px; }
+[data-upright]:is(.expanded,:has(dialog[open])) main { overflow: hidden; }
+[data-upright] .dock { padding: 0 0 var(--bottom); }
+[data-upright] h1 { font-size: clamp(24px, 8dvh, 36px); }
+[data-upright] .quick-card { width: clamp(98px, 28dvh, 144px); }
+[data-upright] #app[data-section=music] #art { width: min(63dvh,31dvw,330px); }
+[data-upright] #stage.audio #audio-panel { width: min(72dvh,35dvw,390px); }
+[data-upright] #player:not(.floating) .deck { --inset: var(--edge); padding-top: var(--top); }
+[data-upright] #app #player.floating { inset: calc(var(--top) + 10px) 10px calc(var(--bottom) + 66px); }
+[data-upright] #app #player.floating .deck { --card: min(64dvh, 260px, 83cqh); }
+[data-upright] #queue-content { max-height: min(46dvw, 470px); }
+[data-upright] dialog:modal {
+  position: fixed; inset: 50% auto auto 50%; margin: 0; translate: -50% -50%; rotate: var(--turn);
+  width: min(500px, 100dvh); max-height: 86dvw; border-radius: 24px;
+}

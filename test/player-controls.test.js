@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { playerControls } from '../public/player-controls.js'
 
-function setup(t, pip) {
+function setup(t, pip, orientPhone) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const elements = new Map()
   function element() {
@@ -46,7 +46,7 @@ function setup(t, pip) {
   const media = { currentTime: 30, readyState: 4, paused: false }
   const jump = time => { media.currentTime = time; return true }
   const desktop = Object.assign(new EventTarget(), { matches: false })
-  const controls = playerControls(get('#player'), () => media, jump, pip, desktop)
+  const controls = playerControls(get('#player'), () => media, jump, pip, desktop, orientPhone)
   controls.setMode('video')
   function tap(x, y) {
     get('#surface').dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: y, detail: 1 }))
@@ -107,6 +107,71 @@ test('desktop cinema survives fullscreen and exits on audio, minimize and narrow
   desktop.matches = false
   desktop.dispatchEvent(new Event('change'))
   assert.equal(cinema['aria-pressed'], 'false')
+})
+
+test('iPhone requests native video fullscreen and lets iOS own the rotation', t => {
+  const modes = []
+  const { get, controls, rotate } = setup(t, null, mode => modes.push(mode))
+  const player = get('#player')
+  const video = get('#video')
+  video.readyState = 4
+  video.webkitEnterFullscreen = () => video.dispatchEvent(new Event('webkitbeginfullscreen'))
+  let exits = 0
+  video.webkitExitFullscreen = () => { exits++ }
+  assert.equal(modes.at(-1), 'auto')
+  get('#fullscreen').click()
+  assert.ok(controls.nativeFullscreen())
+  assert.equal(modes.at(-1), 'landscape')
+  assert.ok(!player.classList.contains('rotated'))
+  video.dispatchEvent(new Event('webkitendfullscreen'))
+  assert.ok(!controls.nativeFullscreen())
+  assert.ok(!player.classList.contains('theater'))
+  assert.equal(modes.at(-1), 'auto')
+  rotate(true)
+  assert.ok(controls.nativeFullscreen())
+  assert.equal(modes.at(-1), 'auto')
+  rotate(false)
+  assert.equal(exits, 1)
+  assert.ok(!controls.nativeFullscreen())
+  get('#fullscreen').click()
+  player.classList.add('floating')
+  controls.reset()
+  assert.equal(exits, 2)
+  assert.equal(modes.at(-1), 'portrait')
+  assert.ok(!player.classList.contains('theater'))
+})
+
+test('a phone held sideways keeps browsing, PiP and audio upright, including denied fullscreen', t => {
+  const modes = []
+  let pip = false
+  const { get, controls, rotate } = setup(t, { active: () => pip }, mode => modes.push(mode))
+  const player = get('#player')
+  const video = get('#video')
+  video.readyState = 4
+  video.webkitEnterFullscreen = () => { throw new Error('User gesture required') }
+  player.hidden = true
+  controls.reset()
+  rotate(true)
+  assert.equal(modes.at(-1), 'portrait')
+  assert.ok(!player.classList.contains('theater'))
+  player.hidden = false
+  controls.reset()
+  assert.equal(modes.at(-1), 'auto')
+  assert.ok(player.classList.contains('theater'))
+  assert.ok(!controls.nativeFullscreen())
+  controls.setMode('audio')
+  assert.equal(modes.at(-1), 'portrait')
+  pip = true
+  controls.setMode('video')
+  assert.equal(modes.at(-1), 'portrait')
+  assert.ok(!player.classList.contains('theater'))
+  pip = false
+  controls.updateOrientation()
+  assert.equal(modes.at(-1), 'auto')
+  rotate(false)
+  get('#fullscreen').click()
+  assert.ok(player.classList.contains('theater'))
+  assert.ok(!player.classList.contains('rotated'))
 })
 
 test('fullscreen animates in both directions, replaces unfinished motion and respects reduced motion', t => {

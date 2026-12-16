@@ -16,6 +16,7 @@ import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
 import { createReading } from './reading.js'
 import { createNavigation } from './navigation.js'
+import { phoneOrientation, browseScroll, uiPoint, uiRect } from './orientation.js'
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
@@ -651,7 +652,7 @@ function channelHeader(page) {
     button.addEventListener('click', () => {
       if (page.channelTab === key) return
       cancelBackSwipe()
-      if (page.responses) page.pages.set(page.channelTab, { responses: page.responses, scroll: window.scrollY })
+      if (page.responses) page.pages.set(page.channelTab, { responses: page.responses, scroll: browseScroll().scrollTop })
       const direction = info.tabs.findIndex(tab => tab.key === key) > info.tabs.findIndex(tab => tab.key === page.channelTab) ? 1 : -1
       tabs.querySelector('[aria-current]')?.removeAttribute('aria-current')
       button.setAttribute('aria-current', 'page')
@@ -663,7 +664,7 @@ function channelHeader(page) {
       page.responses = saved?.responses
       page.scroll = saved?.scroll || 0
       drawView(null, true)
-      window.scrollTo(0, page.scroll)
+      browseScroll().scrollTo(0, page.scroll)
       slideIn(ui.list, direction)
       if (!page.responses) slideIn(ui.status, direction)
     })
@@ -1117,6 +1118,7 @@ const pip = pictureInPicture(ui.video, $('#pip'), on => {
     safariDialog.close()
     controls.exitFullscreen()
   }
+  controls.updateOrientation()
   controls.reveal()
   updateVisual()
   updateBuffer()
@@ -1124,7 +1126,7 @@ const pip = pictureInPicture(ui.video, $('#pip'), on => {
   controls.exitFullscreen()
   notify(message)
 }, installedAppleApp ? offerSafari : null)
-const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop)
+const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop, phoneOrientation())
 const speed = $('#speed')
 const quality = $('#quality')
 
@@ -1198,7 +1200,7 @@ function clearVisualTimers(now) {
 
 // The system window stays visible even in another app or with the deck closed.
 function pictureVisible() {
-  return (!!state.now && !document.hidden) || pip.active()
+  return (!!state.now && !document.hidden) || pip.active() || controls.nativeFullscreen()
 }
 
 function unloadVisual() {
@@ -1366,7 +1368,7 @@ ui.player.addEventListener('touchstart', event => {
   if (!state.expanded || dismissal || event.touches.length !== 1 || $('dialog:modal') ||
       event.target.closest('#queue-panel, #reading, #description-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
-  const touch = event.touches[0]
+  const touch = uiPoint(event.touches[0])
   drag = { x: touch.clientX, y: touch.clientY, distance: 0, time: event.timeStamp, reduced: reducedMotion.matches }
 }, { passive: true, capture: true })
 
@@ -1437,7 +1439,7 @@ function settlePlayer(distance, close, folding = false) {
 
 ui.player.addEventListener('touchmove', event => {
   if (!drag) return
-  const touch = event.touches[0]
+  const touch = uiPoint(event.touches[0])
   const rotated = ui.player.classList.contains('rotated')
   const dy = rotated ? drag.x - touch.clientX : touch.clientY - drag.y
   const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
@@ -1823,6 +1825,8 @@ function syncVideo(resume = false) {
   const now = state.now
   const { audio, video } = ui
   if (!pictureVisible() || !now?.visual || now.visualPause || audio.paused || audioSession?.state === 'interrupted') return
+  // Let the iPhone's native scrubber finish before seeked moves the audio clock.
+  if (controls.nativeFullscreen() && video.seeking && now.visualSeek === null) return
   if (!now.mediaStarted || now.mediaRetry) return
   if (now.visualRetry) return
   if (!video.hasAttribute('src')) return loadVisual(now)
@@ -1882,7 +1886,7 @@ ui.video.addEventListener('play', () => {
   const now = state.now
   if (!now?.visual || ui.video.paused || now.alignTimer || !pictureVisible() || !ui.audio.paused || ui.audio.ended) return
   // The system window can resume the muted track directly after a user pause.
-  if (pip.active()) resumePlayback()
+  if (pip.active() || controls.nativeFullscreen()) resumePlayback()
   else if (now.wantsPlayback) ui.audio.play().catch(() => {})
 })
 ui.video.addEventListener('seeked', () => {
@@ -1896,7 +1900,7 @@ ui.video.addEventListener('seeked', () => {
 ui.video.addEventListener('pause', () => {
   const now = state.now
   if (!ui.video.paused || !pictureVisible() || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
-  if (pip.active()) return pausePlayback()
+  if (pip.active() || controls.nativeFullscreen()) return pausePlayback()
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
   now.visualPause = setTimeout(() => {
@@ -2178,7 +2182,7 @@ function registerTransport() {
 }
 
 function rememberPage() {
-  state.page.scroll = window.scrollY
+  state.page.scroll = browseScroll().scrollTop
   state.page.rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
   if (state.section === 'search') state.page.draft = ui.query.value
   if (state.section === 'channel') state.page.tabScroll = $('.channel-tabs')?.scrollLeft
@@ -2281,7 +2285,7 @@ function goBack() {
 
 function switchTab(tab) {
   if (tab === state.tab && stacks[tab].length === 1) {
-    window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    browseScroll().scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
     return
   }
   rememberPage()
@@ -2395,7 +2399,7 @@ async function showPage(direction = 0) {
   ui.accountOpen.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
-  window.scrollTo(0, 0)
+  browseScroll().scrollTo(0, 0)
   const rendering = drawView(null, true)
   if (direction && !desktop.matches) {
     slideIn($('#library-view'), direction)
@@ -2404,7 +2408,7 @@ async function showPage(direction = 0) {
   await rendering
   if (state.page !== page) return
   if (section === 'search' && page.draft && page.draft !== page.query) updateSuggestions()
-  if (page.scroll) window.scrollTo(0, page.scroll)
+  if (page.scroll) browseScroll().scrollTo(0, page.scroll)
   updateToolbar()
   $$('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
@@ -2425,7 +2429,8 @@ let ignoreTabClick = false
 tabs.addEventListener('pointerdown', event => {
   if (!event.isPrimary || event.button !== 0) return
   ignoreTabClick = false
-  tabGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, bounds: tabs.getBoundingClientRect() }
+  const { clientX: x, clientY: y } = uiPoint(event)
+  tabGesture = { id: event.pointerId, x, y, bounds: uiRect(tabs) }
   // Capture on the button so an ordinary tap still produces its native click.
   const origin = event.target.closest('button') || tabs
   origin.setPointerCapture(event.pointerId)
@@ -2434,12 +2439,13 @@ tabs.addEventListener('pointerdown', event => {
 function previewTab(event) {
   const gesture = tabGesture
   if (!gesture || event.pointerId !== gesture.id) return
-  if (!ignoreTabClick && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return
+  const { clientX, clientY } = uiPoint(event)
+  if (!ignoreTabClick && Math.hypot(clientX - gesture.x, clientY - gesture.y) < 6) return
   ignoreTabClick = true
   const { top, bottom, left, width } = gesture.bounds
-  const position = (event.clientX - left) / width * tabButtons.length
+  const position = (clientX - left) / width * tabButtons.length
   const index = Math.max(0, Math.min(tabButtons.length - 1, Math.floor(position)))
-  const inside = event.clientY >= top - 40 && event.clientY <= bottom + 40
+  const inside = clientY >= top - 40 && clientY <= bottom + 40
   gesture.target = inside ? tabButtons[index] : null
   tabs.classList.toggle('dragging', inside)
   const offset = Math.max(0, Math.min(tabButtons.length - 1, position - .5))
@@ -2471,9 +2477,10 @@ tabs.addEventListener('click', event => {
 $('#search-open').addEventListener('click', () => setSection('search'))
 ui.back.addEventListener('click', () => goBack())
 function updateToolbar() {
-  ui.app.classList.toggle('scrolled', window.scrollY > 8)
+  ui.app.classList.toggle('scrolled', browseScroll().scrollTop > 8)
 }
 window.addEventListener('scroll', updateToolbar, { passive: true })
+$('main').addEventListener('scroll', updateToolbar, { passive: true })
 
 function backToTop(container, ...views) {
   const button = node('button', 'back-top glass icon-button')
@@ -2493,7 +2500,7 @@ function backToTop(container, ...views) {
   container.append(button)
 }
 
-backToTop($('footer'), window)
+backToTop($('footer'), window, $('main'))
 backToTop(ui.player, ui.player, $('#watch-rail'))
 for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 
@@ -2531,11 +2538,11 @@ for (const type of ['gesturestart', 'gesturechange']) {
 }
 document.addEventListener('touchstart', event => {
   cancelPull()
-  if (event.touches.length !== 1 || window.scrollY > 1 || ui.app.hidden ||
+  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden ||
       ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
       event.target.closest(`footer, #player, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
-  const touch = event.touches[0]
+  const touch = uiPoint(event.touches[0])
   pull = { x: touch.clientX, y: touch.clientY, dragging: false, distance: 0 }
 }, { passive: true })
 
@@ -2546,10 +2553,10 @@ document.addEventListener('touchmove', event => {
   }
   if (!pull) return
   if (event.defaultPrevented) return cancelPull()
-  const touch = event.touches[0]
+  const touch = uiPoint(event.touches[0])
   const dy = touch.clientY - pull.y
   const dx = Math.abs(touch.clientX - pull.x)
-  if (!event.cancelable || window.scrollY > 1 || (!pull.dragging && (dy < -7 || dx > Math.max(10, dy)))) return cancelPull()
+  if (!event.cancelable || browseScroll().scrollTop > 1 || (!pull.dragging && (dy < -7 || dx > Math.max(10, dy)))) return cancelPull()
   if (!pull.dragging && dy < 8) return
   event.preventDefault()
   pull.dragging = true
@@ -3232,7 +3239,7 @@ function search(query, filter = 'all') {
   ui.query.value = query
   state.page.query = query
   state.page.scroll = 0
-  window.scrollTo(0, 0)
+  browseScroll().scrollTo(0, 0)
   if (query) {
     ui.query.blur()
     if (visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
@@ -3257,7 +3264,7 @@ function updateSuggestions() {
     return
   }
   if (/https?:\/\/|youtu(?:be\.com|\.be)\//i.test(query)) return
-  if (!desktop.matches) window.scrollTo(0, 0)
+  if (!desktop.matches) browseScroll().scrollTo(0, 0)
   const local = recentSearches.filter(text => text.toLowerCase().startsWith(query.toLowerCase()))
   function render(matches) {
     const rows = [...new Set([...local, ...matches])].slice(0, 8).map(text => {
