@@ -83,20 +83,20 @@ test('channel swipes distinguish tab changes, edge back, scroll and cancellation
   }
   assert.deepEqual(steps, ['next', 'previous', 'back'])
 
-  // On the first tab the entire width can be used to dismiss the channel.
+  // Even on the first tab, only the left edge can dismiss the channel.
   tab.previousElementSibling = null
   fire('touchstart', 124, 280)
   fire('touchmove', 233, 280)
   fire('touchend', 240, 280)
-  assert.deepEqual(steps, ['next', 'previous', 'back', 'back'])
+  assert.deepEqual(steps, ['next', 'previous', 'back'])
   fire('touchstart', 124, 280)
   fire('touchmove', 22, 280)
   fire('touchmove', 245, 280)
   fire('touchend', 245, 280)
-  assert.equal(steps.length, 4)
+  assert.equal(steps.length, 3)
 })
 
-test('playlist back supports left swipes and a swipe from the left edge, ignoring scrolls and page changes', () => {
+test('playlist back requires a rightward swipe from the left edge, ignoring scrolls and page changes', () => {
   const handlers = {}
   let count = 0
   let page = { section: 'library' }
@@ -106,8 +106,8 @@ test('playlist back supports left swipes and a swipe from the left edge, ignorin
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
   }
   for (const [x, dx, dy, action] of [
-    [230, -80, 3], [10, 95, 10], [180, -20, 2], [180, -80, 140],
-    [180, 95, 4], [150, -90, 2, 'cancel'], [150, -90, 2, 'change']
+    [385, -220, 3], [230, -80, 3], [35, -30, 2], [10, 95, 10], [10, 20, 2], [12, 80, 140],
+    [180, 95, 4], [15, 90, 2, 'cancel'], [15, 90, 2, 'change']
   ]) {
     fire('touchstart', x, 300)
     fire('touchmove', x + dx, 300 + dy)
@@ -115,7 +115,7 @@ test('playlist back supports left swipes and a swipe from the left edge, ignorin
     if (action === 'change') page = {}
     fire('touchend', x + dx, 300 + dy)
   }
-  assert.equal(count, 2)
+  assert.equal(count, 1)
 })
 
 test('playlist back reveals the underlying page until the opaque foreground settles', t => {
@@ -149,36 +149,44 @@ test('playlist back reveals the underlying page until the opaque foreground sett
     const touches = [{ clientX, clientY: 200 }]
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
   }
-  fire('touchstart', 210)
-  fire('touchmove', 178)
-  assert.equal(view.style.translate, '-32px')
+  for (const [from, to] of [[384, 120], [210, 115], [120, 240]]) {
+    fire('touchstart', from)
+    fire('touchmove', to)
+    assert.equal(view.style.translate, undefined)
+    assert.equal(revealed, false)
+    fire('touchend', to)
+    assert.equal(motion, undefined)
+    assert.equal(backs, 0)
+  }
+
+  fire('touchstart', 12)
+  fire('touchmove', 44)
+  assert.equal(view.style.translate, '32px')
   assert.equal(view.style.opacity, undefined)
-  fire('touchcancel', 178)
+  fire('touchcancel', 44)
   assert.equal(revealed, true)
-  assert.deepEqual(motion.frames, [{ translate: '-32px' }, { translate: '0px' }])
+  assert.deepEqual(motion.frames, [{ translate: '32px' }, { translate: '0px' }])
   motion.onfinish()
   assert.equal(revealed, false)
   assert.equal(view.style.translate, undefined)
   assert.equal(backs, 0)
 
-  for (const [from, to, end] of [[210, 115, '-390px'], [12, 118, '390px']]) {
-    fire('touchstart', from)
-    fire('touchmove', to)
-    fire('touchend', to)
-    assert.equal(revealed, true)
-    assert.equal(motion.frames[1].translate, end)
-    motion.onfinish()
-    assert.equal(revealed, false)
-  }
-  assert.equal(backs, 2)
+  fire('touchstart', 12)
+  fire('touchmove', 118)
+  fire('touchend', 118)
+  assert.equal(revealed, true)
+  assert.equal(motion.frames[1].translate, '390px')
+  motion.onfinish()
+  assert.equal(revealed, false)
+  assert.equal(backs, 1)
 
-  fire('touchstart', 210)
+  fire('touchstart', 10)
   fire('touchmove', 115)
   fire('touchend', 115)
   cancel()
   motion.oncancel()
   assert.equal(revealed, false)
-  assert.equal(backs, 2)
+  assert.equal(backs, 1)
 
   reduce = true
   fire('touchstart', 12)
@@ -186,7 +194,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
   assert.equal(view.style.translate, undefined)
   assert.equal(revealed, false)
   fire('touchend', 118)
-  assert.equal(backs, 3)
+  assert.equal(backs, 2)
 })
 
 test('queue exit finishes before closing the gap and ignores a replaced row', t => {
@@ -231,6 +239,8 @@ test('back works before the channel loads and leaves native horizontal controls 
   }
   drag(120)
   drag(20, '.channel-tabs')
+  assert.equal(backs, 0)
+  drag(20)
   assert.equal(backs, 1)
   page.section = 'search'
   drag(20, 'input')

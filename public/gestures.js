@@ -76,10 +76,8 @@ export function tapFeedback(button) {
 
 // Pick a single destination when the drag becomes horizontal. Reversing the
 // gesture can cancel it, but cannot turn a tab change into a page dismissal.
-function destination(page, tab, x, direction) {
-  const edge = x <= 42
-  if (direction > 0 && (edge || (page.section === 'channel' && !tab?.previousElementSibling))) return 'back'
-  if (page.section === 'library' && direction < 0) return 'back'
+function destination(tab, x, direction) {
+  if (x <= 42 && direction > 0) return 'back'
   if (!tab || x >= window.innerWidth - 18) return null
   return direction < 0 ? tab.nextElementSibling : tab.previousElementSibling
 }
@@ -111,7 +109,7 @@ export function swipeBrowse(view, activePage, back) {
 
   function finish(commit) {
     if (!swipe || settling) return
-    const { element, page, tab, hide, width, direction, next } = swipe
+    const { element, page, tab, hide, width, next } = swipe
     function complete() {
       cancel()
       if (!commit || page !== activePage()) return
@@ -120,7 +118,7 @@ export function swipeBrowse(view, activePage, back) {
     }
     if (!canAnimate(element) || (commit && !hide)) return complete()
     const { translate, opacity } = element.style
-    const end = commit ? direction * width : 0
+    const end = commit ? width : 0
     const frames = hide
       ? [{ translate }, { translate: end + 'px' }]
       : [{ translate, opacity }, { translate: '0px', opacity: 1 }]
@@ -155,7 +153,7 @@ export function swipeBrowse(view, activePage, back) {
       if (dy > 10 && dy > Math.abs(dx)) return cancel()
       if (Math.abs(dx) < Math.max(10, dy * 1.25)) return
       swipe.direction = Math.sign(dx)
-      swipe.next = destination(swipe.page, swipe.tab, swipe.x, swipe.direction)
+      swipe.next = destination(swipe.tab, swipe.x, swipe.direction)
       if (!swipe.next) return cancel()
       const fullPage = swipe.next === 'back'
       const element = fullPage ? swipe.page.reveal && view : view.querySelector('#list')
@@ -175,7 +173,7 @@ export function swipeBrowse(view, activePage, back) {
     if (!swipe.width) return
     const distance = Math.max(0, dx * swipe.direction)
     if (swipe.hide) {
-      swipe.element.style.translate = swipe.direction * distance + 'px'
+      swipe.element.style.translate = distance + 'px'
     } else {
       previewTab(swipe.tab, swipe.next, Math.min(1, distance / 48))
       const limit = swipe.width * .5
