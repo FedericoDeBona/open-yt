@@ -10,7 +10,7 @@
 }
 body, #app[data-section=account] { background: var(--bg); }
 main { max-width: none; }
-#app[data-section=library] #browse-page { display: contents; }
+#app:is([data-section=library],[data-section=channel],[data-section=history],[data-section=search]) #browse-page { display: contents; }
 html { scroll-padding-top: calc(var(--header) + 12px); }
 #app {
   --side: clamp(206px,15.5vw,245px);
@@ -221,6 +221,13 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app:is([data-section=history],[data-section=library]) .result .item-title { font-size: 17px; }
 #app:is([data-section=history],[data-section=library]) .result .item-stats { margin-top: 5px; }
 #app[data-section=channel] .channel-tabs { top: var(--header); }
+#app[data-section=channel] #library-view { --channel-art: clamp(178px, 17vw, 275px); }
+#app[data-section=channel] #list:not([data-channel-tab=community]) { row-gap: 19px; }
+#app[data-section=channel] #list > .result { max-width: 1050px; margin-right: 0; }
+#app[data-section=channel] #list > .result .item-main { gap: 20px; }
+#app[data-section=channel] #list > .result .item-title { font-size: 18px; }
+#app[data-section=channel] #list > .result .item-stats { font-size: 14px; margin-top: 8px; gap: 10px; }
+#app[data-section=channel] #list > .result .duration { font-size: 12px; bottom: 8px; right: 8px; }
 #app .channel-profile .channel-avatar { width: 74px; height: 74px; }
 #app .channel-profile h2 { font-size: 28px; }
 #app #library-view > .section-heading:has(h2:empty):has(#list-actions[hidden]) { display: none; }
@@ -376,7 +383,7 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 }
 
 @media (hover: hover) and (pointer: fine) {
-  #nav-toggle:hover, .icon-button:hover { background-color: #ffffff10; }
+  #nav-toggle:hover, .icon-button:not([data-close]):hover { background-color: #ffffff10; }
   .top [data-queue]:hover, #desk-return:hover { background: #ffffff10; }
   #search .accent:hover { color: white; }
   #suggestions .result:hover { background: #ffffff10; }

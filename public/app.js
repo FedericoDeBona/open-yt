@@ -3,7 +3,7 @@ import { watchBuffer } from './buffer.js'
 import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { playerControls } from './player-controls.js'
-import { swipeChannel, swipePlaylist, swipeToRemove, tapFeedback } from './gestures.js'
+import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
@@ -286,9 +286,10 @@ function invalidatePreview(path) {
   if (entry) entry.expires = 0
 }
 
-function showLoading(target, compact = false) {
+function showLoading(target, compact = false, rows = false) {
   target.classList.remove('error')
   const loader = node('span', 'loading-cards' + (compact ? ' compact' : ''))
+  if (rows) loader.classList.add('rows')
   loader.setAttribute('role', 'status')
   loader.setAttribute('aria-label', 'Caricamento')
   for (let i = 0; i < (compact ? 2 : 4); i++) {
@@ -491,7 +492,7 @@ function itemContent(item, duration = true, size) {
   const copy = node('span', 'item-copy')
   const subtitle = node('span', 'item-subtitle', item.author)
   copy.append(node('span', 'item-title', item.title || 'Video YouTube'), subtitle)
-  if (duration && (state.tab !== 'music' || state.section === 'search')) {
+  if (duration && (state.tab !== 'music' || state.section === 'search' || state.section === 'channel')) {
     const views = viewCount(item.views)
     const published = publication(item.published)
     if (views || published) {
@@ -579,49 +580,50 @@ function channelLink(item, copy) {
   button.addEventListener('click', () => {
     const channel = channelByVideo.get(item.id)
     if (state.expanded) expandPlayer(false)
-    rememberPage()
-    stacks[state.tab].push({
+    pushPage({
       section: 'channel', channel: channel || { id: item.id, name: item.author },
       channelTab: 'home', pages: new Map()
     })
-    showPage(1)
   })
   return button
 }
 
-swipeChannel($('#library-view'), () => {
-  if (state.section !== 'channel' || state.expanded || $('dialog[open]')) return null
-  return $('.channel-tabs [aria-current]')
-})
-
-const cancelBackSwipe = swipePlaylist(ui.browse, () => {
-  if (state.section !== 'library' || desktop.matches || state.expanded || $('dialog[open]')) return null
+const cancelBackSwipe = swipeBrowse(ui.browse, () => {
+  if (stacks[state.tab].length < 2 || state.expanded || $('dialog[open]')) return null
   return state.page
 }, () => goBack(0))
 
 function channelHeader(page) {
   const info = page.channel
   const header = $('#channel-header')
-  header.hidden = false
+  if (page.tabs?.isConnected) return
   const profile = node('div', 'channel-profile')
   const text = node('div', 'item-copy')
   text.append(node('h2', '', info.name || 'Canale'))
   if (info.handle) text.append(node('span', 'item-subtitle', info.handle))
   profile.append(avatar(info, info.name), text)
   const tabs = node('nav', 'channel-tabs')
+  page.tabs = tabs
   tabs.setAttribute('aria-label', 'Contenuti del canale')
   for (const { key, title } of info.tabs || []) {
     const button = node('button', '', title)
     if (key === page.channelTab) button.setAttribute('aria-current', 'page')
     button.addEventListener('click', () => {
       if (page.channelTab === key) return
-      if (page.responses) page.pages.set(page.channelTab, page.responses)
+      cancelBackSwipe()
+      if (page.responses) page.pages.set(page.channelTab, { responses: page.responses, scroll: window.scrollY })
       const direction = info.tabs.findIndex(tab => tab.key === key) > info.tabs.findIndex(tab => tab.key === page.channelTab) ? 1 : -1
+      tabs.querySelector('[aria-current]')?.removeAttribute('aria-current')
+      button.setAttribute('aria-current', 'page')
+      const left = button.offsetLeft - (tabs.clientWidth - button.clientWidth) / 2
+      tabs.scrollTo({ left, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+      delete page.tabScroll
       page.channelTab = key
-      page.responses = page.pages.get(key)
-      page.scroll = 0
-      window.scrollTo(0, 0)
+      const saved = page.pages.get(key)
+      page.responses = saved?.responses
+      page.scroll = saved?.scroll || 0
       drawView(null, true)
+      window.scrollTo(0, page.scroll)
       slideIn(ui.list, direction)
       if (!page.responses) slideIn(ui.status, direction)
     })
@@ -629,14 +631,21 @@ function channelHeader(page) {
   }
   header.replaceChildren(profile, tabs)
   const active = tabs.querySelector('[aria-current]')
-  if (active) tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.clientWidth) / 2
+  if (active) tabs.scrollLeft = page.tabScroll ?? active.offsetLeft - (tabs.clientWidth - active.clientWidth) / 2
 }
 
 function displayChannel(response, append) {
   const page = state.page
-  if (!append) {
+  if (!append && page.channel !== response.channel) {
+    const previous = page.channel
     page.channel = response.channel
-    channelHeader(page)
+    // Keep focus and horizontal scroll when only the channel's content changes.
+    if (previous.name !== page.channel.name || previous.handle !== page.channel.handle ||
+        previous.avatar !== page.channel.avatar || !previous.tabs || previous.tabs.length !== page.channel.tabs.length ||
+        previous.tabs.some((tab, i) => tab.key !== page.channel.tabs[i].key || tab.title !== page.channel.tabs[i].title)) {
+      delete page.tabs
+      channelHeader(page)
+    }
   }
   if (response.posts) {
     for (const post of response.posts) {
@@ -723,7 +732,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     row.append(icon('close', 'Rimuovi dalla coda', remove))
   } else {
     row.append(icon('add', 'Aggiungi alla coda', () => addToQueue(item)))
-    if (home) {
+    if (home || (!tile && state.section === 'channel')) {
       const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(true))
       more.classList.add('desktop-only', 'more-options')
       row.append(more)
@@ -1922,6 +1931,7 @@ function rememberPage() {
   state.page.scroll = window.scrollY
   state.page.rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
   if (state.section === 'search') state.page.draft = ui.query.value
+  if (state.section === 'channel') state.page.tabScroll = $('.channel-tabs')?.scrollLeft
 }
 
 // Preserve the page we are leaving, including the loaded thumbnails. The
@@ -1936,8 +1946,7 @@ function saveBackPreview() {
     backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode())
     ui.app.before(backPreview)
   }
-  const { scroll, rails } = state.page
-  const tabScroll = $('.channel-tabs')?.scrollLeft
+  const { scroll, rails, tabScroll } = state.page
   const copy = ui.app.cloneNode(false)
   // drawView is about to clear this list. Move the rows instead of cloning
   // an entire infinite feed, and never copy the player or bottom dock.
@@ -1961,15 +1970,18 @@ function revealBackPreview({ copy, scroll, rails, tabScroll }) {
   }
 }
 
-function setSection(section, listId = null, collection = null) {
+function pushPage(page) {
   rememberPage()
-  const page = { section, listId, collection }
-  if (section === 'library' && !desktop.matches) {
+  if (!desktop.matches) {
     const preview = saveBackPreview()
     page.reveal = () => revealBackPreview(preview)
   }
   stacks[state.tab].push(page)
   showPage(1)
+}
+
+function setSection(section, listId = null, collection = null) {
+  pushPage({ section, listId, collection })
   if (section === 'search') ui.query.focus({ preventScroll: true })
 }
 
@@ -2489,7 +2501,7 @@ window.addEventListener('storage', event => {
 })
 
 function feedTile(item) {
-  return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: true })
+  return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: state.section !== 'channel' })
 }
 
 function recentMusic(key) {
@@ -2689,7 +2701,10 @@ async function drawView(cursor = null, restore = false) {
     if (section === 'channel') {
       ui.list.dataset.channelTab = page.channelTab
       channelHeader(page)
-    } else delete ui.list.dataset.channelTab
+    } else {
+      delete ui.list.dataset.channelTab
+      $('#channel-header').replaceChildren()
+    }
     ui.title.textContent = ''
   }
   status(ui.status)
@@ -2713,7 +2728,9 @@ async function drawView(cursor = null, restore = false) {
     return
   }
   if (cursor) moreStatus.hidden = false
-  showLoading(cursor ? moreStatus : ui.status, Boolean(cursor))
+  const rows = section === 'history' || (section === 'library' && page.listId) ||
+    (section === 'channel' && ['home', 'videos', 'live_streams'].includes(page.channelTab))
+  showLoading(cursor ? moreStatus : ui.status, Boolean(cursor), rows)
   try {
     const params = new URLSearchParams()
     if (query) params.set('q', query)
@@ -2781,11 +2798,9 @@ function search(query, filter = 'all') {
   if (state.expanded) expandPlayer(false)
   closeSuggestions()
   if (state.section !== 'search') {
-    rememberPage()
-    stacks[state.tab].push({ section: 'search', query, filter })
     if (query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
     ui.query.blur()
-    showPage(1)
+    pushPage({ section: 'search', query, filter })
     return
   }
   state.page.filter = filter
@@ -3128,6 +3143,8 @@ async function refreshConnection(reset = false, connection = null) {
     for (const page of [...Object.values(homePages), ...Object.values(stacks).flat()]) {
       delete page.responses
       page.pages?.clear()
+      delete page.reveal
+      delete page.tabs
       page.scroll = 0
       page.rails = []
     }

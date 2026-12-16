@@ -11,7 +11,10 @@ export function addRailControls(header, rail) {
     const button = document.createElement('button')
     button.append(glyph(dir < 0 ? 'back' : 'right'))
     button.setAttribute('aria-label', dir < 0 ? 'Scorri a sinistra' : 'Scorri a destra')
-    button.onclick = () => rail.scrollBy({ left: dir * rail.clientWidth * .85, behavior: 'smooth' })
+    button.onclick = () => rail.scrollBy({
+      left: dir * rail.clientWidth * .85,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+    })
     box.append(button)
   }
   function update() {

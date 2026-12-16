@@ -74,109 +74,97 @@ export function tapFeedback(button) {
   })
 }
 
-// A channel keeps its heading in place. A playlist slides back as one page.
-export function swipeChannel(view, activeTab) {
-  horizontalSwipe(view, activeTab, {
-    panel: () => view.querySelector?.('#list'),
-    destination: (tab, dx) => dx < 0 ? tab.nextElementSibling : tab.previousElementSibling,
-    preview(tab, next, progress) {
-      if (!next) return tab.style.removeProperty('--indicator')
-      const shift = (next.offsetLeft - tab.offsetLeft) * progress
-      const scale = 1 + (next.offsetWidth / tab.offsetWidth - 1) * progress
-      tab.style.setProperty('--indicator', 'translateX(' + shift + 'px) scaleX(' + scale + ')')
-    },
-    commit: next => next.click()
-  })
+// Pick a single destination when the drag becomes horizontal. Reversing the
+// gesture can cancel it, but cannot turn a tab change into a page dismissal.
+function destination(page, tab, x, direction) {
+  const edge = x <= 42
+  if (direction > 0 && (edge || (page.section === 'channel' && !tab?.previousElementSibling))) return 'back'
+  if (page.section === 'library' && direction < 0) return 'back'
+  if (!tab || x >= window.innerWidth - 18) return null
+  return direction < 0 ? tab.nextElementSibling : tab.previousElementSibling
 }
 
-export function swipePlaylist(view, activePage, back) {
-  return horizontalSwipe(view, activePage, {
-    fullPage: true,
-    panel: page => page.reveal && view,
-    // Left across the playlist, or right from the iOS back edge.
-    destination: (_, dx, x) => dx < 0 ? 1 : x <= 42 ? -1 : null,
-    commit: back
-  })
+function previewTab(tab, next, progress) {
+  const shift = (next.offsetLeft - tab.offsetLeft) * progress
+  const scale = 1 + (next.offsetWidth / tab.offsetWidth - 1) * progress
+  tab.style.setProperty('--indicator', 'translateX(' + shift + 'px) scaleX(' + scale + ')')
 }
 
-function swipeThreshold(dy) {
-  return Math.max(48, 1.4 * Math.abs(dy))
-}
-
-function horizontalSwipe(view, activeTarget, { panel, destination, preview, commit, fullPage }) {
+export function swipeBrowse(view, activePage, back) {
   let swipe
   let settling
-  function reset() {
+  function cancel() {
     const current = swipe
     swipe = null
+    const motion = settling
+    settling = null
+    motion?.cancel()
     if (!current?.element) return
-    const { element, target, hide } = current
+    const { element, tab, hide } = current
     if (hide) {
       hide()
       element.classList.remove('sliding-back')
-    } else preview(target, null, 0)
+    } else tab.style.removeProperty('--indicator')
     element.style.removeProperty('translate')
     element.style.removeProperty('opacity')
   }
 
-  function cancel() {
-    const motion = settling
-    settling = null
-    motion?.cancel()
-    reset()
-  }
-
-  function finish(next) {
+  function finish(commit) {
     if (!swipe || settling) return
-    const { element, target, hide, width } = swipe
-    if (!element || !canAnimate(element) || (next && !hide)) {
-      reset()
-      if (next) commit(next)
-      return
+    const { element, page, tab, hide, width, direction, next } = swipe
+    function complete() {
+      cancel()
+      if (!commit || page !== activePage()) return
+      if (next === 'back') back()
+      else next.click()
     }
+    if (!canAnimate(element) || (commit && !hide)) return complete()
     const { translate, opacity } = element.style
-    const end = next ? -next * width : 0
+    const end = commit ? direction * width : 0
     const frames = hide
       ? [{ translate }, { translate: end + 'px' }]
       : [{ translate, opacity }, { translate: '0px', opacity: 1 }]
-    if (!hide) preview(target, null, 0)
+    if (!hide) tab.style.removeProperty('--indicator')
     const motion = element.animate(frames, {
-      duration: next ? Math.max(100, 255 * Math.abs(end - parseFloat(translate)) / width) : 230,
-      easing: next ? 'cubic-bezier(.15,.64,.32,1)' : 'cubic-bezier(.2,.82,.32,1)',
+      duration: commit ? Math.max(100, 255 * Math.abs(end - parseFloat(translate)) / width) : 230,
+      easing: commit ? 'cubic-bezier(.15,.64,.32,1)' : 'cubic-bezier(.2,.82,.32,1)',
       fill: 'forwards', id: 'cinema'
     })
     settling = motion
     motion.onfinish = motion.oncancel = () => {
-      if (settling !== motion) return
-      cancel()
-      if (next && target === activeTarget()) commit(next)
+      if (settling === motion) complete()
     }
   }
+
   view.addEventListener('touchstart', event => {
     if (settling) return
     cancel()
-    const target = activeTarget()
-    if (!target || event.touches.length !== 1) return
+    const page = activePage()
+    if (!page || event.touches.length !== 1 || event.target?.closest('input, textarea, select, .rail, .channel-tabs, #search-filters')) return
     const { clientX: x, clientY: y } = event.touches[0]
-    if (fullPage || (x > 18 && x < window.innerWidth - 18)) swipe = { target, x, y }
+    const tab = page.section === 'channel' ? view.querySelector('.channel-tabs [aria-current]') : null
+    swipe = { page, tab, x, y }
   }, { passive: true })
   view.addEventListener('touchmove', event => {
     if (!swipe || settling) return
-    if (event.touches.length !== 1 || swipe.target !== activeTarget()) return cancel()
+    if (event.touches.length !== 1 || swipe.page !== activePage()) return cancel()
     const touch = event.touches[0]
     const dx = touch.clientX - swipe.x
     const dy = Math.abs(touch.clientY - swipe.y)
-    if (!swipe.horizontal) {
+    if (!swipe.next) {
       if (dy > 10 && dy > Math.abs(dx)) return cancel()
       if (Math.abs(dx) < Math.max(10, dy * 1.25)) return
-      swipe.horizontal = true
-      const element = panel(swipe.target)
+      swipe.direction = Math.sign(dx)
+      swipe.next = destination(swipe.page, swipe.tab, swipe.x, swipe.direction)
+      if (!swipe.next) return cancel()
+      const fullPage = swipe.next === 'back'
+      const element = fullPage ? swipe.page.reveal && view : view.querySelector('#list')
       if (canAnimate(element)) {
         for (const effect of element.getAnimations()) {
           if (effect.id === 'cinema') effect.cancel()
         }
         if (fullPage) {
-          swipe.hide = swipe.target.reveal()
+          swipe.hide = swipe.page.reveal()
           element.classList.add('sliding-back')
         }
         swipe.element = element
@@ -184,30 +172,26 @@ function horizontalSwipe(view, activeTarget, { panel, destination, preview, comm
       }
     }
     if (event.cancelable) event.preventDefault()
-    const next = destination(swipe.target, dx, swipe.x)
-    if (swipe.hide) {
-      // Keep the entire opaque page under the finger until release.
-      swipe.element.style.translate = (next ? dx : 0) + 'px'
-      return
-    }
-    const threshold = swipeThreshold(dy)
-    if (swipe.element) preview(swipe.target, next, Math.min(1, Math.abs(dx) / threshold))
     if (!swipe.width) return
-    const limit = swipe.width * (next ? .5 : .08)
-    const offset = limit * Math.tanh(dx * (next ? .82 : .18) / limit)
-    swipe.element.style.translate = offset + 'px'
-    swipe.element.style.opacity = String(1 - Math.abs(offset) / swipe.width)
+    const distance = Math.max(0, dx * swipe.direction)
+    if (swipe.hide) {
+      swipe.element.style.translate = swipe.direction * distance + 'px'
+    } else {
+      previewTab(swipe.tab, swipe.next, Math.min(1, distance / 48))
+      const limit = swipe.width * .5
+      const offset = limit * Math.tanh(distance * .82 / limit)
+      swipe.element.style.translate = swipe.direction * offset + 'px'
+      swipe.element.style.opacity = String(1 - offset / swipe.width)
+    }
   }, { passive: false })
-  view.addEventListener('touchcancel', () => finish(null))
+  view.addEventListener('touchcancel', () => finish(false))
   view.addEventListener('touchend', event => {
     if (!swipe || settling) return
-    const { target, x, y, horizontal } = swipe
+    if (!swipe.next) return cancel()
     const touch = event.changedTouches[0]
-    const dx = touch.clientX - x
-    const next = horizontal && target === activeTarget() &&
-      Math.abs(dx) >= swipeThreshold(touch.clientY - y) && destination(target, dx, x)
-    if (horizontal && event.cancelable) event.preventDefault()
-    finish(next)
+    const distance = (touch.clientX - swipe.x) * swipe.direction
+    if (event.cancelable) event.preventDefault()
+    finish(distance >= Math.max(48, 1.4 * Math.abs(touch.clientY - swipe.y)))
   }, { passive: false })
   return cancel
 }

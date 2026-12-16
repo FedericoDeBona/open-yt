@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { swipeChannel, swipePlaylist, swipeToRemove } from '../public/gestures.js'
+import { swipeBrowse, swipeToRemove } from '../public/gestures.js'
 
 function queueRow() {
   const handlers = {}
@@ -54,7 +54,7 @@ test('scrolling, reversing, cancelling and pressing queue controls keep the item
   assert.equal(count(), 0)
 })
 
-test('channel swipes advance one available tab and ignore scrolls, edges and cancelled gestures', t => {
+test('channel swipes distinguish tab changes, edge back, scroll and cancellation', t => {
   const handlers = {}
   const steps = []
   const tab = {
@@ -63,7 +63,12 @@ test('channel swipes advance one available tab and ignore scrolls, edges and can
   }
   globalThis.window = { innerWidth: 390 }
   t.after(() => { delete globalThis.window })
-  swipeChannel({ addEventListener(type, handler) { handlers[type] = handler } }, () => tab)
+  const page = { section: 'channel' }
+  const view = {
+    addEventListener(type, handler) { handlers[type] = handler },
+    querySelector(selector) { return selector === '#list' ? null : tab }
+  }
+  swipeBrowse(view, () => page, () => steps.push('back'))
   const fire = (type, clientX, clientY) => {
     const touches = [{ clientX, clientY }]
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
@@ -76,14 +81,26 @@ test('channel swipes advance one available tab and ignore scrolls, edges and can
     if (cancel) fire('touchcancel', x, 300)
     fire('touchend', x + dx, 300 + dy)
   }
-  assert.deepEqual(steps, ['next', 'previous'])
+  assert.deepEqual(steps, ['next', 'previous', 'back'])
+
+  // On the first tab the entire width can be used to dismiss the channel.
+  tab.previousElementSibling = null
+  fire('touchstart', 124, 280)
+  fire('touchmove', 233, 280)
+  fire('touchend', 240, 280)
+  assert.deepEqual(steps, ['next', 'previous', 'back', 'back'])
+  fire('touchstart', 124, 280)
+  fire('touchmove', 22, 280)
+  fire('touchmove', 245, 280)
+  fire('touchend', 245, 280)
+  assert.equal(steps.length, 4)
 })
 
 test('playlist back supports left swipes and a swipe from the left edge, ignoring scrolls and page changes', () => {
   const handlers = {}
   let count = 0
-  let page = {}
-  swipePlaylist({ addEventListener(type, handler) { handlers[type] = handler } }, () => page, () => count++)
+  let page = { section: 'library' }
+  swipeBrowse({ addEventListener(type, handler) { handlers[type] = handler } }, () => page, () => count++)
   function fire(type, clientX, clientY) {
     const touches = [{ clientX, clientY }]
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
@@ -103,13 +120,14 @@ test('playlist back supports left swipes and a swipe from the left edge, ignorin
 
 test('playlist back reveals the underlying page until the opaque foreground settles', t => {
   const handlers = {}
-  const directions = []
+  let backs = 0
   let reduce = false
   let revealed = false
   let motion
   globalThis.matchMedia = () => ({ matches: reduce })
   t.after(() => { delete globalThis.matchMedia })
   const page = {
+    section: 'library',
     reveal() {
       revealed = true
       return () => { revealed = false }
@@ -126,7 +144,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
       return motion
     }
   }
-  const cancel = swipePlaylist(view, () => page, direction => directions.push(direction))
+  const cancel = swipeBrowse(view, () => page, () => backs++)
   function fire(type, clientX) {
     const touches = [{ clientX, clientY: 200 }]
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
@@ -141,7 +159,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
   motion.onfinish()
   assert.equal(revealed, false)
   assert.equal(view.style.translate, undefined)
-  assert.deepEqual(directions, [])
+  assert.equal(backs, 0)
 
   for (const [from, to, end] of [[210, 115, '-390px'], [12, 118, '390px']]) {
     fire('touchstart', from)
@@ -152,7 +170,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
     motion.onfinish()
     assert.equal(revealed, false)
   }
-  assert.deepEqual(directions, [1, -1])
+  assert.equal(backs, 2)
 
   fire('touchstart', 210)
   fire('touchmove', 115)
@@ -160,7 +178,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
   cancel()
   motion.oncancel()
   assert.equal(revealed, false)
-  assert.deepEqual(directions, [1, -1])
+  assert.equal(backs, 2)
 
   reduce = true
   fire('touchstart', 12)
@@ -168,7 +186,7 @@ test('playlist back reveals the underlying page until the opaque foreground sett
   assert.equal(view.style.translate, undefined)
   assert.equal(revealed, false)
   fire('touchend', 118)
-  assert.deepEqual(directions, [1, -1, -1])
+  assert.equal(backs, 3)
 })
 
 test('queue exit finishes before closing the gap and ignores a replaced row', t => {
@@ -192,4 +210,36 @@ test('queue exit finishes before closing the gap and ignores a replaced row', t 
     assert.equal(count(), connected ? 1 : 0)
     assert.equal(row.style.translate, undefined)
   }
+})
+
+test('back works before the channel loads and leaves native horizontal controls alone', () => {
+  const handlers = {}
+  let backs = 0
+  const page = { section: 'channel' }
+  const view = {
+    addEventListener(type, fn) { handlers[type] = fn },
+    querySelector() { return null }
+  }
+  swipeBrowse(view, () => page, () => backs++)
+  function drag(x, selector) {
+    const target = { closest: selectors => selector && selectors.includes(selector) }
+    const touches = [{ clientX: x, clientY: 210 }]
+    handlers.touchstart({ target, touches })
+    touches[0].clientX += 90
+    handlers.touchmove({ touches })
+    handlers.touchend({ changedTouches: touches })
+  }
+  drag(120)
+  drag(20, '.channel-tabs')
+  assert.equal(backs, 1)
+  page.section = 'search'
+  drag(20, 'input')
+  drag(20, '#search-filters')
+  drag(120)
+  assert.equal(backs, 1)
+  drag(24)
+  assert.equal(backs, 2)
+  page.section = 'history'
+  drag(18)
+  assert.equal(backs, 3)
 })
