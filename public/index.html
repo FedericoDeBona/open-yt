@@ -259,10 +259,18 @@
                     <div class="queue-tools">
                       <button id="queue-save" data-icon="save" title="Salva coda in playlist">Salva</button>
                       <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
+                      <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
                       <div id="playback-options">
-                        <span>Autoplay</span>
-                        <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
-                        <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica"></button>
+                        <label data-icon="all">Ripeti
+                          <select id="repeat-mode" autocomplete="off" aria-label="Ripetizione">
+                            <option value="off">No</option>
+                            <option value="all">Tutti</option>
+                            <option value="one">Uno</option>
+                          </select>
+                        </label>
+                        <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica">
+                          <span data-icon="autoplay">Autoplay</span>
+                        </button>
                       </div>
                       <button id="queue-clear" class="icon-button" data-icon="clear" aria-label="Svuota coda" title="Svuota coda"></button>
                     </div>

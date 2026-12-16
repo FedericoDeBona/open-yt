@@ -486,21 +486,43 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #player-mode .glyph { width: 17px; height: 17px; }
 #player-settings[aria-expanded=true] { color: var(--accent-text); }
 #playback-settings {
-  position: absolute; z-index: 4; right: var(--right); top: 52px;
-  padding: 2px 14px; width: min(250px, 92%); border-radius: 17px;
-  background: #18282dec; border: 1px solid #ffffff24; box-shadow: 0 6px 24px #0005;
-  -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px);
+  position: absolute; z-index: 4; right: var(--right); top: 54px;
+  display: flex; flex-direction: column; padding: 6px; width: min(268px, 92%);
+  max-height: calc(100% - 62px); overflow-y: auto; overscroll-behavior: contain;
+  border-radius: 18px; background: linear-gradient(145deg, #25363bf2, #101c20f5);
+  box-shadow: var(--rim), 0 8px 26px #0005;
+  -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
 }
 #player.theater #playback-settings { top: calc(52px + env(safe-area-inset-top)); }
-#playback-settings label {
-  display: flex; align-items: center; gap: 9px; font-size: 14px; font-weight: 580;
+#playback-settings :is(label,#autoplay) {
+  display: flex; position: relative; align-items: center; flex: 0 1 46px; min-height: 36px;
+  width: 100%; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 560;
 }
-#playback-settings .glyph { width: 18px; height: 18px; }
-#stage.audio #quality-row { display: none; }
-#stage:not(.audio) #quality-row { border-bottom: 1px solid #ffffff20; }
+#playback-settings label, #playback-settings #autoplay span {
+  display: flex; align-items: center; gap: 12px;
+}
+#stage #playback-settings .glyph { width: 19px; height: 19px; color: #c4d2d5; filter: none; }
+#stage.audio :is(#quality-row,#playback-options label) { display: none; }
+#playback-settings label::after {
+  content: ''; margin: 0 3px 4px auto; width: 6px; height: 6px;
+  border: solid var(--muted); border-width: 0 1.6px 1.6px 0; rotate: 45deg;
+}
+#playback-settings label:has(:disabled)::after { visibility: hidden; }
 #playback-settings select {
-  margin-left: auto; text-align: right; padding: 0 4px; background: transparent;
-  cursor: pointer; border: none; color: #eeeef3; color-scheme: dark; font-size: 15px;
+  -webkit-appearance: none; appearance: none; position: absolute; inset: 0; width: 100%; height: 100%;
+  min-height: 0; padding: 0 34px 0 46%; text-align: right; text-align-last: right;
+  font: inherit; letter-spacing: inherit; color: #c4d2d5; background: none; border: 0; border-radius: inherit;
+  color-scheme: dark; cursor: pointer;
+}
+#playback-settings select:disabled { cursor: default; opacity: .7; }
+@media (hover: hover) {
+  #playback-settings :is(label:has(select:enabled),#autoplay):hover { background: #ffffff10; }
+}
+@media (max-width: 460px) {
+  #player:not(.theater) #stage:not(.audio) #playback-settings {
+    top: 8px; right: calc(var(--right) + 48px); width: min(268px, 100% - 112px); max-height: calc(100% - 16px);
+  }
+  #player:not(.theater) #stage:not(.audio):has(#playback-settings:not([hidden])) #player-mode { visibility: hidden; }
 }
 #playback-settings option { background: var(--panel); }
 #playback-settings:not([hidden]) ~ :is(.transport,#timeline) { opacity: 0; }
@@ -1176,8 +1198,6 @@ noscript { display: block; padding: 22px; }
 }
 #player-settings .glyph, #minimize .glyph { width: 22px; height: 22px; }
 #stage #resolution { border-radius: 12px; background: #061418a6; padding: 4px 8px; }
-#stage #playback-settings { border-radius: 22px; border: 0; box-shadow: var(--rim), 0 10px 24px #0005; }
-#playback-settings .glyph { color: var(--rose); }
 .dialog-heading [data-close] { background: #ffffff0b; width: 36px; min-height: 36px; }
 .dialog-heading [data-close] .glyph { width: 18px; }
 @media (hover: hover) { #comment-preview:hover { background-color: #1c3035; } }

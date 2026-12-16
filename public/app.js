@@ -803,6 +803,7 @@ const queueDialog = $('#queue-dialog')
 const queuePanel = $('#queue-panel')
 const queueFeedback = $('#queue-feedback')
 const playbackOptions = $('#playback-options')
+const repeatMode = $('#repeat-mode')
 let undoTimer
 let undoQueue = null
 
@@ -938,6 +939,7 @@ function renderQueue() {
   }
   renderNext()
   $$('[data-shuffle]').forEach(button => button.setAttribute('aria-pressed', String(queue.shuffle)))
+  repeatMode.value = queue.repeat
   $$('[data-repeat]').forEach(button => {
     button.setAttribute('aria-pressed', String(queue.repeat !== 'off'))
     button.setAttribute('aria-label', repeatLabels[queue.repeat])
@@ -1029,6 +1031,10 @@ $$('[data-shuffle]').forEach(button => button.addEventListener('click', () => {
   renderQueue()
   if (!$('#queue-dialog').open) notify(queue.shuffle ? 'Ordine casuale attivo' : 'Ordine originale')
 }))
+repeatMode.addEventListener('change', () => {
+  queue.repeat = repeatMode.value
+  renderQueue()
+})
 $$('[data-repeat]').forEach(button => button.addEventListener('click', () => {
   queue.repeat = { off: 'all', all: 'one', one: 'off' }[queue.repeat]
   renderQueue()
