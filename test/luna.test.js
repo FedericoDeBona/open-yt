@@ -36,7 +36,7 @@ test('Luna uses an isolated one-shot process with no shell, web search or app se
   const probe = async () => JSON.parse(await readFile(join(dir, 'probe'), 'utf8'))
   const { args, input, cwd, config, leaked } = await probe()
   assert.equal(leaked, false)
-  assert.ok(input.endsWith(JSON.stringify(data)))
+  assert.deepEqual(input.split('\n').slice(-3).map(line => JSON.parse(line)), [{ title: data.title }, ...data.lines])
   assert.equal(args.at(-1), '-')
   assert.ok(!args.join(' ').includes(data.title))
   for (const flag of ['--ephemeral', '--ignore-user-config', 'read-only', 'gpt-6-luna',
@@ -44,7 +44,7 @@ test('Luna uses an isolated one-shot process with no shell, web search or app se
   assert.equal(args[args.indexOf('shell_tool') - 1], '--disable')
   assert.notEqual(cwd, process.cwd())
   await assert.rejects(stat(config), { code: 'ENOENT' })
-  await assert.rejects(generateGuide({ title: 'error-case' }), error =>
+  await assert.rejects(generateGuide({ ...data, title: 'error-case' }), error =>
     error.code === 'guide_failed' && !error.message.includes('error-case'))
   await assert.rejects(stat((await probe()).config), { code: 'ENOENT' })
 })
