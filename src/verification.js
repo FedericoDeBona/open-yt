@@ -94,6 +94,9 @@ function namesInSpeech(lines) {
 
 const numbers = value => value.match(/\d+/g) || []
 
+// A chronological sequence is not sufficient evidence for causation.
+const causation = /\b(?:sblocc\w*|caus(?:a|ano|ato|ata|ed|es)?|provoc\w*|determina\w*|grazie a|per colpa|ha portato a|led to|triggered|paved the way|resulted in|enabled|unlocked)\b/i
+
 async function review(checks, lines, complete) {
   const names = namesInSpeech(lines)
   const claims = []
@@ -103,7 +106,8 @@ async function review(checks, lines, complete) {
     const unsupported = names.some(name => check.claim.includes(name) && !cited.includes(name.toLowerCase()))
     const figures = new Set(numbers(cited))
     const asserted = check.verdict === 'confirmed' ? check.claim + ' ' + check.reason : check.reason
-    if (unsupported || numbers(asserted).some(n => !figures.has(n))) {
+    const causal = check.verdict === 'confirmed' && causation.test(check.claim) && !causation.test(cited)
+    if (unsupported || causal || numbers(asserted).some(n => !figures.has(n))) {
       checks[id] = { ...inconclusive(check.claim), start: check.start }
       continue
     }

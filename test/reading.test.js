@@ -425,3 +425,15 @@ test('inconclusive claims can show a relevant passage for inspection without con
   assert.equal(checks[1].evidence.length, 0)
   assert.equal(checks[2].evidence.length, 0)
 })
+
+test('evidence of a proposal alone cannot establish that it caused an agreement', async () => {
+  const complete = async (_, data, tokens, tool) => {
+    await tool.run({ query: 'accordo' })
+    return { checks: [{ start: 5, claim: 'La proposta sblocca il negoziato.', verdict: 'confirmed',
+      reason: 'Ci fu una proposta.', evidence: [{ id: 0 }] }] }
+  }
+  const checks = await verify([[5, 'La proposta sblocca il negoziato.']], {}, complete, async () => [
+    { title: 'Documento', url: 'https://www.camera.it/', text: 'Il ministro ha presentato una proposta.' }
+  ])
+  assert.equal(checks[0].verdict, 'unknown')
+})
