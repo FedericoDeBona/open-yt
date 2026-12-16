@@ -20,7 +20,7 @@ html { scroll-padding-top: calc(var(--header) + 12px); }
 #app.compact-nav { --side: 76px; }
 #app.has-mini { padding-bottom: 125px; }
 #app #mini-queue { display: none; }
-.has-mini .top [data-queue] { display: flex; }
+:is(.expanded, .has-mini) .top [data-queue] { display: flex; }
 html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #app .desktop-only, #app #desktop-profile { display: flex; }
 #page-title, #home-switch, #account-open, #refresh, #search-open, footer .tabs,
