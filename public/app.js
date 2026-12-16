@@ -31,7 +31,7 @@ function animate(element, frames, duration = 260, easing = 'cubic-bezier(.2,.8,.
   for (const effect of element.getAnimations()) {
     if (effect.id === 'cinema') effect.cancel()
   }
-  element.animate(frames, { duration, easing, id: 'cinema' })
+  return element.animate(frames, { duration, easing, id: 'cinema' })
 }
 
 reducedMotion.addEventListener('change', () => {
@@ -1292,10 +1292,6 @@ function expandPlayer(expanded, from) {
   const wasExpanded = state.expanded
   state.expanded = expanded
   if (!expanded) ui.app.classList.remove('watch-nav')
-  if (!state.now) {
-    watchOpen = null
-    miniOpen = false
-  }
   ui.player.hidden = !state.now
   ui.app.classList.toggle('has-mini', !!state.now && !expanded)
   syncQueuePanel()
@@ -1447,33 +1443,47 @@ ui.player.addEventListener('touchend', event => {
 ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
 $('#stop').addEventListener('click', () => {
   queue.clear()
-  closePlayer()
+  closePlayer(floating.exit())
   localStorage.removeItem(positions.playerKey)
 })
-function closePlayer() {
+function closePlayer(exit) {
   handoff.clear()
-  stopPlayer()
+  stopPlayer(exit)
 }
-function stopPlayer() {
+function stopPlayer(exit) {
   safariDialog.close()
   quickRequest?.abort()
   savePosition()
   clearPlaybackTimers(state.now)
   state.now = null
+  watchOpen = null
+  miniOpen = false
   pip.exit()
   showDetails(null)
-  for (const media of [ui.video, ui.audio]) {
-    media.pause()
-    media.removeAttribute('src')
-    media.load()
-  }
+  ui.video.pause()
+  ui.audio.pause()
+  ui.audio.removeAttribute('src')
+  ui.audio.load()
   if (navigator.mediaSession) {
     navigator.mediaSession.playbackState = 'none'
     navigator.mediaSession.metadata = null
     clearPublishedPosition()
   }
-  expandPlayer(false)
-  renderQueue()
+  // Keep the last frame and the queue together until the card fades out.
+  // Starting another track cancels the dismissal in expandPlayer.
+  function finish() {
+    ui.video.removeAttribute('src')
+    ui.video.load()
+    expandPlayer(false)
+    renderQueue()
+  }
+  if (!exit) return finish()
+  ui.player.inert = true
+  dismissal = exit
+  const settle = () => {
+    if (dismissal === exit) finish()
+  }
+  exit.finished.then(settle, settle)
 }
 
 function renderPlayback() {

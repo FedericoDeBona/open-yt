@@ -189,6 +189,18 @@ export function floatingPlayer(player, animate) {
     animate(mini, [{ opacity: 0 }, { opacity: 1 }], 230)
   }
 
+  // The fixed container shares the pinned corner with the card. Animating
+  // it leaves the deck's own snap or queue transition undisturbed.
+  function exit() {
+    if (mini.hidden) return
+    const transformOrigin = player.dataset.corner.replace('-', ' ')
+    return animate(player, [
+      { transformOrigin, transform: 'scale(1)', opacity: 1 },
+      { transformOrigin, transform: 'scale(.94)', opacity: .8, offset: .45 },
+      { transformOrigin, transform: 'scale(.8)', opacity: 0 }
+    ], 200, 'cubic-bezier(.35,0,.7,1)')
+  }
+
   function show(visible, from) {
     if (visible === !mini.hidden) return
     drag = null
@@ -204,5 +216,5 @@ export function floatingPlayer(player, animate) {
     else if (visible) animate(deck, [{ opacity: 0, transform: 'scale(.91)' }, { opacity: 1, transform: 'none' }], 240)
     else cancelMotion()
   }
-  return { show, pull, resetPull, returnPull, pullTarget }
+  return { show, exit, pull, resetPull, returnPull, pullTarget }
 }

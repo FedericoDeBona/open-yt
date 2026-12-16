@@ -35,7 +35,7 @@ test('a long vertical pull stays centred and leaves room for the mini title and 
   assert.equal(pullFrame(520, rect, bottom, 220).x + rect.width * scale, rect.width)
 })
 
-test('pulling from a saved top-left corner batches moves and lands bottom-right', t => {
+function setupPlayer(t, animate = () => {}) {
   const frames = new Map()
   let reads = 0
   const rect = { left: 0, top: 40, width: 390, height: 219.375 }
@@ -62,10 +62,30 @@ test('pulling from a saved top-left corner batches moves and lands bottom-right'
     t.after(() => original ? Object.defineProperty(globalThis, key, original) : delete globalThis[key])
   }
 
-  const floating = floatingPlayer(player, () => {})
+  const floating = floatingPlayer(player, animate)
+  return { floating, player, mini: parts['#mini'], frames, rect, panel, details, shade, get reads() { return reads } }
+}
+
+test('closing the mini-player fades the whole card towards the current corner', t => {
+  const { floating, player, mini } = setupPlayer(t, (element, frames) => ({ element, frames }))
+  assert.equal(floating.exit(), undefined)
+  mini.hidden = false
+  for (const corner of ['bottom-right', 'top-left', 'top-right', 'bottom-left']) {
+    player.dataset.corner = corner
+    const { element, frames } = floating.exit()
+    assert.equal(element, player)
+    assert.equal(frames[0].opacity, 1)
+    assert.equal(frames.at(-1).opacity, 0)
+    assert.ok(frames.every(frame => frame.transformOrigin === corner.replace('-', ' ')))
+  }
+})
+
+test('pulling from a saved top-left corner batches moves and lands bottom-right', t => {
+  const fixture = setupPlayer(t)
+  const { floating, player, frames, rect, panel, details, shade } = fixture
   assert.equal(player.dataset.corner, 'top-left')
   for (const y of [15, 55, 125]) floating.pull(y, 0)
-  assert.equal(reads, 1)
+  assert.equal(fixture.reads, 1)
   assert.equal(frames.size, 1)
   const [paint] = frames.values()
   frames.clear()
