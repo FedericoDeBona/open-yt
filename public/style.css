@@ -1094,7 +1094,7 @@ noscript { display: block; padding: 22px; }
 #quick-toggle { background: #ff536411; }
 #quick-toggle.pinned .bolt, #quick-title .bolt { fill: currentColor; }
 #action-preview .collection-type { display: none; }
-#action-preview .poster:has(.queue,.music), .quick-open .poster:has(.queue) {
+#action-preview .poster:has(.queue,.music), .quick-card:has(.icon-button) .poster {
   display: grid; place-items: center; background: linear-gradient(140deg,#823246,#331b31 60%,#1d1b25);
 }
 :is(#action-preview,.quick-open) .poster .thumb { position: absolute; inset: 0; }
@@ -1104,10 +1104,11 @@ noscript { display: block; padding: 22px; }
 #quick-title { display: flex; align-items: center; gap: 6px; font-size: 19px; }
 #quick-title .bolt { width: 18px; height: 18px; color: var(--rose); }
 #quick-row { gap: 10px; overscroll-behavior-inline: contain; }
-.quick-open {
-  flex: none; width: clamp(98px, 28vw, 144px); scroll-snap-align: start;
-  border-radius: 15px; text-align: left;
+.quick-card {
+  position: relative; flex: none; width: clamp(98px, 28vw, 144px);
+  scroll-snap-align: start; border-radius: 15px;
 }
+.quick-open { display: flex; width: 100%; border-radius: inherit; text-align: left; }
 .quick-open .poster { width: 100%; aspect-ratio: 1; border-radius: inherit; isolation: isolate; }
 .quick-open .poster::before {
   content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit;
@@ -1119,14 +1120,18 @@ noscript { display: block; padding: 22px; }
   position: absolute; inset: auto 9px 10px; z-index: 1; font-size: 13px;
   line-height: 1.22; text-shadow: 0 1px 3px #0009;
 }
-.quick-open .queue {
-  position: absolute; inset: 7px auto auto 7px; z-index: 1;
-  width: 25px; height: 25px; padding: 5px; background: #101015ad; border-radius: 8px;
+.quick-card .icon-button {
+  position: absolute; top: 7px; left: 7px; width: 30px; min-height: 30px;
+  background: #09090ac2; box-shadow: inset 0 0 0 1px #ffffff24;
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
-.quick-open .poster:not(:has(.thumb)) .queue {
-  inset: 14% auto auto 12%; width: 35%; height: auto; padding: 0;
-  background: none; color: #ffccd3; -webkit-backdrop-filter: none; backdrop-filter: none;
+.quick-card .icon-button:last-child { left: auto; right: 7px; }
+.quick-card .icon-button::after { content: ''; position: absolute; inset: -7px; }
+.quick-card .glyph { width: 17px; height: 17px; }
+.quick-card .play { translate: 1px; }
+.quick-card .loading { stroke-dasharray: 43 63; }
+@media (prefers-reduced-motion: no-preference) {
+  .quick-card .loading { animation: orbit 1s linear infinite; }
 }
 @media (min-width: 720px) {
   #quick-section { padding-inline: 0; }
@@ -1157,14 +1162,14 @@ noscript { display: block; padding: 22px; }
 /* Only the held cover follows the pointer. The other covers make room. */
 #quick-row.reordering { scroll-snap-type: none; cursor: grabbing; }
 #quick-row.reordering .quick-open { cursor: grabbing; }
-.quick-open.lifted {
-  position: relative; z-index: 1;
+.quick-card.lifted {
+  z-index: 1;
   box-shadow: 0 4px 12px #000b;
 }
-.quick-open.lifted .poster { filter: brightness(1.18); }
+.quick-card.lifted .poster { filter: brightness(1.18); }
 @media (prefers-reduced-motion: no-preference) {
-  .quick-open.lifted .poster { scale: .97; }
-  #quick-row.reordering .quick-open:not(.lifted) {
+  .quick-card.lifted .poster { scale: .97; }
+  #quick-row.reordering .quick-card:not(.lifted) {
     transition: translate .18s var(--settle), scale .2s var(--settle);
     scale: .94;
   }

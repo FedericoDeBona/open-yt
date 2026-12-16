@@ -6,20 +6,21 @@ export function quickDrag(row, { hold, move, release }) {
   function start(target, point, mouse) {
     if (drag) return finish(false)
     blockClick = false
-    const card = target.closest('.quick-open')
-    if (!card) return
+    const open = target.closest('.quick-open')
+    if (!open) return
+    const card = open.parentElement
     const cards = [...row.children]
     const from = cards.indexOf(card)
     const timer = setTimeout(() => {
       if (!card.isConnected || row.hidden) return finish(false)
       drag.ready = true
-      card.classList.remove('holding')
+      open.classList.remove('holding')
       row.classList.add('reordering')
       card.classList.add('lifted')
     }, 350)
     drag = {
-      card, cards, from, to: from, mouse, timer,
-      feedback: setTimeout(() => card.classList.add('holding'), 90),
+      open, card, cards, from, to: from, mouse, timer,
+      feedback: setTimeout(() => open.classList.add('holding'), 90),
       x: point.clientX, y: point.clientY, scroll: row.scrollLeft
     }
   }
@@ -79,7 +80,8 @@ export function quickDrag(row, { hold, move, release }) {
       cancelAnimationFrame(frame)
     }
     drag = null
-    d.card.classList.remove('holding', 'lifted')
+    d.open.classList.remove('holding')
+    d.card.classList.remove('lifted')
     if (d.ready) {
       row.classList.remove('reordering')
       for (const card of d.cards) card.style.removeProperty('translate')
@@ -107,7 +109,7 @@ export function quickDrag(row, { hold, move, release }) {
   row.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch' || event.button !== 0 || !event.isPrimary) return
     start(event.target, event, true)
-    drag?.card.setPointerCapture(event.pointerId)
+    drag?.open.setPointerCapture(event.pointerId)
   })
   row.addEventListener('pointermove', event => { if (drag?.mouse) update(event, event) })
   row.addEventListener('pointerup', event => { if (drag?.mouse) finish(true, event) })
@@ -128,11 +130,11 @@ export function quickDrag(row, { hold, move, release }) {
     }
     if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
     event.preventDefault()
-    const from = [...row.children].indexOf(event.target)
+    const from = [...row.children].indexOf(event.target.closest('.quick-card'))
     const to = from + (event.key === 'ArrowLeft' ? -1 : 1)
     if (from < 0 || !row.children[to]) return
     move(from, to)
-    row.children[to]?.focus()
+    row.children[to]?.querySelector('.quick-open').focus()
   })
   const cancel = () => finish(false)
   window.addEventListener('blur', cancel)

@@ -7,7 +7,7 @@ import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
-import { sameShortcut, shortcutId } from './quick.js'
+import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
@@ -1300,6 +1300,7 @@ function closePlayer() {
   stopPlayer()
 }
 function stopPlayer() {
+  quickRequest?.abort()
   savePosition()
   clearPlaybackTimers(state.now)
   state.now = null
@@ -1510,6 +1511,7 @@ function rememberPlayer() {
 }
 
 function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false } = {}) {
+  quickRequest?.abort()
   if (resume) keepPosition = resumePosition(item)
   savePosition()
   state.mode = mode
@@ -2126,6 +2128,7 @@ function slideIn(element, direction) {
 }
 
 async function showPage(direction = 0) {
+  quickRequest?.abort()
   cancelBackSwipe()
   closeSuggestions()
   const { page, section } = state
@@ -2406,12 +2409,12 @@ function playItem(item) {
   start(item, { mode, expand: true, resume: true })
 }
 
-function playSelection(shuffle, tracks = state.items) {
+function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(), mode = state.browseMode) {
   if (!tracks.length) return
   queue.replace(tracks.map(item => positions.classified(item)), shuffle)
-  queue.playlist = activePlaylist()
+  queue.playlist = playlist
   const first = queue.items[0]
-  start(first, { queued: first, mode: state.browseMode, expand: true, resume: true })
+  start(first, { queued: first, mode, expand: true, resume: true })
 }
 $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
@@ -2490,9 +2493,9 @@ function feature(item) {
   updateFeatureLabel()
 }
 
-function collectionPoster(item) {
+function collectionPoster(item, showIcon = true) {
   const cover = node('span', 'poster')
-  cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
+  if (showIcon) cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
   if (state.tab === 'music' && state.section !== 'search' && (item.thumbnail || item.seed)) {
     cover.append(thumbFor(item, 'music'))
   } else if (item.thumbnail) {
@@ -2551,6 +2554,37 @@ const reorder = quickDrag(quickRow, {
 })
 addRailControls(quickSection.querySelector('.section-heading'), quickRow)
 
+let quickRequest
+async function playQuickPlaylist(item, shuffle, button) {
+  if (button.hasAttribute('aria-busy')) return
+  quickRequest?.abort()
+  const request = new AbortController()
+  quickRequest = request
+  button.setAttribute('aria-busy', 'true')
+  const symbol = button.firstChild
+  button.replaceChildren(glyph('loading'))
+  // Give WebKit the initial play gesture before waiting for the playlist.
+  if (isIOS && !ui.audio.hasAttribute('src')) {
+    ui.audio.play().catch(() => {})
+    ui.audio.pause()
+  }
+  try {
+    const tracks = await quickTracks(item, path => api(path, { signal: request.signal }), limit)
+    if (request.signal.aborted) return
+    if (!tracks.length) return notify('Nessun contenuto riproducibile in questa playlist.')
+    quickRequest = null
+    positions.remember(tracks)
+    const mode = item.source === 'music' || item.fromMusic ? 'audio' : 'video'
+    playSelection(shuffle, tracks, { id: item.id, title: item.title || 'Playlist' }, mode)
+  } catch (error) {
+    if (!request.signal.aborted) notify(error.message)
+  } finally {
+    if (quickRequest === request) quickRequest = null
+    button.replaceChildren(symbol)
+    button.removeAttribute('aria-busy')
+  }
+}
+
 function drawQuickLinks() {
   const home = state.page === homePages.home
   watchQuickLinks()
@@ -2566,20 +2600,26 @@ function drawQuickLinks() {
     const existing = previous.get(item)
     if (existing) return existing
     const playlist = item.kind === 'playlist'
+    const card = node('div', 'quick-card')
     const open = node('button', 'quick-open')
-    const poster = playlist ? collectionPoster(item) : videoPoster(item, 'mqdefault', true)
+    const poster = playlist ? collectionPoster(item, false) : videoPoster(item, 'mqdefault', true)
     const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
     open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
     open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
     poster.append(node('span', 'item-title', title))
     open.append(poster)
-    quickMenus.set(open, enableItemActions(open, () => item, true))
+    quickMenus.set(card, enableItemActions(open, () => item, true))
     tapFeedback(open)
     open.addEventListener('click', () => {
       if (!playlist) return playItem(item)
       setSection('library', item.id, item.source === 'library' ? null : item)
     })
-    return open
+    card.append(open)
+    if (playlist) {
+      card.append(icon('play', 'Riproduci ' + title, event => playQuickPlaylist(item, false, event.currentTarget)),
+        icon('shuffle', 'Mescola ' + title, event => playQuickPlaylist(item, true, event.currentTarget)))
+    }
+    return card
   }))
   // Don't let scroll snap follow a moved cover on other devices.
   quickRow.scrollLeft = scroll
@@ -2724,8 +2764,7 @@ function pagePath(page) {
   if (page.section === 'music' || page.section === 'home') return '/feeds/' + (page.source || page.section)
   if (page.section === 'search') return '/search'
   if (page.section === 'history') return '/library/history'
-  if (page.collection) return '/' + (page.collection.source || state.tab) + '/collections/' + encodeURIComponent(page.listId)
-  return page.listId ? '/library/playlists/' + encodeURIComponent(page.listId) : '/library/playlists'
+  return page.listId ? playlistPath(page.listId, page.collection?.source) : '/library/playlists'
 }
 
 // The server issues single-use cursors. Keep a pending page with its parent

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { applyQuickChange, quickLinks, sameShortcut, shortcut, shortcutId } from '../public/quick.js'
+import { applyQuickChange, quickLinks, quickTracks, sameShortcut, shortcut, shortcutId } from '../public/quick.js'
 import { createQuickSync } from '../public/quick-sync.js'
 
 function browser(t) {
@@ -21,6 +21,36 @@ const video = { kind: 'video', id: 'abcdefghijk', title: 'Film', author: 'Autore
 const playlist = { kind: 'playlist', source: 'library', id: video.id, title: 'Viaggi', author: '' }
 const mix = { kind: 'playlist', source: 'music', id: 'RDfake', seed: video.id,
   title: 'Mix', author: 'Radio', thumbnail: 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg' }
+
+test('quick playback follows library pages in order, preserves duplicates and stops at the queue limit', async () => {
+  const second = { ...video, id: 'bcdefghijkl' }
+  const paths = []
+  const tracks = await quickTracks(playlist, async path => {
+    paths.push(path)
+    return paths.length === 1 ? { items: [video, playlist], next: 'more' }
+      : { items: [second, video, second], next: 'unused' }
+  }, 3)
+  assert.deepEqual(paths, ['/library/playlists/abcdefghijk', '/library/playlists/abcdefghijk?cursor=more'])
+  assert.deepEqual(tracks, [video, second, video])
+})
+
+test('direct mixes keep the seed and Music context without changing cached videos', async () => {
+  for (const source of ['home', 'music', 'search']) {
+    const tracks = await quickTracks({ ...mix, source }, async path => {
+      assert.equal(path, '/' + source + '/collections/RDfake?seed=abcdefghijk')
+      return { items: [video] }
+    }, 100)
+    assert.deepEqual(tracks, [source === 'music' ? { ...video, fromMusic: true } : video])
+  }
+  assert.equal(video.fromMusic, undefined)
+})
+
+test('empty quick playlists stop after two empty pages and request errors reach the caller', async () => {
+  let requests = 0
+  assert.deepEqual(await quickTracks(playlist, async () => ({ items: [], next: ++requests }), 100), [])
+  assert.equal(requests, 2)
+  await assert.rejects(quickTracks(playlist, async () => { throw new Error('offline') }, 100), /offline/)
+})
 
 test('import keeps only shortcut metadata, including mix source and seed', t => {
   browser(t)

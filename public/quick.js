@@ -34,6 +34,32 @@ export function quickLinks(key) {
 
 export const shortcutId = item => item.kind + ':' + item.id
 
+export function playlistPath(id, source = 'library') {
+  const prefix = source === 'library' ? '/library/playlists/' : '/' + source + '/collections/'
+  return prefix + encodeURIComponent(id)
+}
+
+export async function quickTracks(item, fetchPage, limit) {
+  const path = playlistPath(item.id, item.source)
+  const params = new URLSearchParams()
+  if (item.seed) params.set('seed', item.seed)
+  const music = item.source === 'music' || item.fromMusic
+  const tracks = []
+  let emptyPages = 0
+  while (tracks.length < limit) {
+    const { items, next } = await fetchPage(path + (params.size ? '?' + params : ''))
+    const videos = items.filter(track => track.kind !== 'playlist')
+    for (const track of videos) {
+      tracks.push(music ? { ...track, fromMusic: true } : track)
+      if (tracks.length === limit) break
+    }
+    emptyPages = videos.length ? 0 : emptyPages + 1
+    if (!next || emptyPages >= 2) break
+    params.set('cursor', next)
+  }
+  return tracks
+}
+
 // Move relative to a neighbour instead of overwriting another device's list.
 export function applyQuickChange(entries, { action, item, before }) {
   const index = entries.findIndex(entry => sameShortcut(item, entry))
