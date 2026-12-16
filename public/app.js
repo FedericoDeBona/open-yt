@@ -56,7 +56,6 @@ const sections = ['home', 'music', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePages = {
   home: stacks.home[0],
-  quick: { section: 'home', source: 'quick' },
   subscriptions: { section: 'home', source: 'subscriptions' }
 }
 const state = {
@@ -315,14 +314,7 @@ function preloadTabs() {
     const request = preview(path)
     request.then(data => {
       if (previews.get(path)?.request !== request) return
-      if (path === '/library/history') {
-        positions.remember(data.items)
-        const byId = new Map(data.items.map(item => [item.id, item]))
-        for (const poster of $$('#list .poster[data-video]')) {
-          const item = byId.get(poster.dataset.video)
-          if (item) updateProgress(poster, item)
-        }
-      }
+      if (path === '/library/history') rememberProgress(data.items, $('#library-view'))
       if (!navigator.connection?.saveData) warmCovers(data, path)
     }).catch(() => {}) // A failed preview is retried when its tab opens.
   }
@@ -477,13 +469,18 @@ function icon(name, title, action) {
   return result
 }
 
-function itemContent(item, duration = true, size) {
+function videoPoster(item, size, progress) {
   const poster = node('span', 'poster')
   poster.append(thumbFor(item, size))
-  if (duration && !item.fromMusic) {
+  if (progress && !item.fromMusic) {
     poster.dataset.video = item.id
     updateProgress(poster, item)
   }
+  return poster
+}
+
+function itemContent(item, duration = true, size) {
+  const poster = videoPoster(item, size, duration)
   if (duration && item.duration) poster.append(node('span', 'duration', durationText(item.duration)))
   const copy = node('span', 'item-copy')
   const subtitle = node('span', 'item-subtitle', item.author)
@@ -1917,7 +1914,7 @@ function registerTransport() {
 
 function rememberPage() {
   state.page.scroll = window.scrollY
-  state.page.rails = $$('#list .rail').map(rail => rail.scrollLeft)
+  state.page.rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
   if (state.section === 'search') state.page.draft = ui.query.value
 }
 
@@ -1950,7 +1947,7 @@ function revealBackPreview({ copy, scroll, rails, tabScroll }) {
   backPreview.shadowRoot.append(copy)
   backPreview.hidden = false
   backPreview.scrollTop = scroll
-  copy.querySelectorAll('#list .rail').forEach((rail, index) => { rail.scrollLeft = rails[index] || 0 })
+  copy.querySelectorAll('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = rails[index] || 0 })
   if (tabScroll) copy.querySelector('.channel-tabs').scrollLeft = tabScroll
   return () => {
     backPreview.hidden = true
@@ -2017,7 +2014,7 @@ function desktopHeader() {
   else $('#page-title').before(ui.back)
   $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
   $('#desktop-heading h1').textContent = {
-    home: 'Per te', quick: 'Rapidi', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
+    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
     history: 'Cronologia', library: 'Playlist', search: 'Cerca'
   }[route] || ''
   if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
@@ -2079,8 +2076,6 @@ async function showPage(direction = 0) {
   const { page, section } = state
   ui.query.value = page.draft ?? page.query ?? ''
   ui.app.dataset.section = section
-  ui.app.toggleAttribute('data-quick', page === homePages.quick)
-  $('#desktop-quick').hidden = page !== homePages.home
   ui.app.dataset.tab = state.tab
   $$('.tabs [data-tab]').forEach(button => {
     if (button.dataset.tab === state.tab) button.setAttribute('aria-current', 'page')
@@ -2110,17 +2105,15 @@ async function showPage(direction = 0) {
   if (section === 'search' && page.draft && page.draft !== page.query) updateSuggestions()
   if (page.scroll) window.scrollTo(0, page.scroll)
   updateToolbar()
-  $$('#list .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
+  $$('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
 
 $$('[data-feed]').forEach(button => button.addEventListener('click', () => {
   const page = homePages[button.dataset.feed]
   if (state.page === page) return
-  const pages = Object.values(homePages)
-  const direction = Math.sign(pages.indexOf(page) - pages.indexOf(state.page))
   rememberPage()
   stacks.home[0] = page
-  showPage(direction)
+  showPage(page.source ? 1 : -1)
 }))
 
 const tabs = $('.tabs')
@@ -2270,8 +2263,19 @@ function updateProgress(poster, item) {
   else poster.removeAttribute('aria-label')
 }
 
+function rememberProgress(items, container) {
+  positions.remember(items)
+  const posters = container.querySelectorAll('.poster[data-video]')
+  if (!posters.length) return
+  const byId = new Map(items.map(item => [item.id, item]))
+  for (const poster of posters) {
+    const item = byId.get(poster.dataset.video)
+    if (item) updateProgress(poster, item)
+  }
+}
+
 function refreshProgress(item) {
-  for (const poster of $$('#list .poster[data-video]')) {
+  for (const poster of $$('#library-view .poster[data-video]')) {
     if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
   if (state.featured?.id === item.id) updateFeatureLabel()
@@ -2406,7 +2410,7 @@ function feature(item) {
   updateFeatureLabel()
 }
 
-function collectionContent(item) {
+function collectionPoster(item) {
   const cover = node('span', 'poster')
   cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
   if (state.tab === 'music' && state.section !== 'search' && (item.thumbnail || item.seed)) {
@@ -2419,6 +2423,11 @@ function collectionContent(item) {
     img.src = item.thumbnail
     cover.append(img)
   }
+  return cover
+}
+
+function collectionContent(item) {
+  const cover = collectionPoster(item)
   const label = state.page.channelTab === 'podcasts' ? 'Podcast'
     : item.id.startsWith('RD') ? 'Mix' : /^(OLAK|MPR)/.test(item.id) ? 'Album' : 'Playlist'
   const badge = node('span', 'collection-type', label)
@@ -2444,36 +2453,33 @@ function collectionTile(item) {
 
 const quickKey = () => 'openyt-quick-' + state.progressKey
 
+const quickSection = $('#quick-section')
+const quickRow = $('#quick-row')
+addRailControls(quickSection.querySelector('.section-heading'), quickRow)
+
 function drawQuickLinks() {
-  const entries = quickLinks(quickKey())
-  state.items = entries.filter(item => item.kind === 'video')
-  ui.list.replaceChildren()
-  if (!entries.length) {
-    const empty = node('div', 'quick-empty')
-    empty.append(glyph('bolt'), node('h2', '', 'I tuoi Rapidi'),
-      node('p', '', 'Tieni premuto un video o una playlist e scegli “Aggiungi a Rapidi”.'),
-      node('span', '', 'Salvati solo in questo browser.'))
-    ui.list.append(empty)
-    return
-  }
-  for (const item of entries) {
+  const entries = state.page === homePages.home ? quickLinks(quickKey()) : []
+  quickSection.hidden = !entries.length
+  quickRow.replaceChildren(...entries.map(item => {
     const playlist = item.kind === 'playlist'
-    const card = node('article', 'quick-card')
     const open = node('button', 'quick-open')
-    open.append(...(playlist ? collectionContent(item) : itemContent(item)))
-    const menu = enableItemActions(open, () => item)
+    const poster = playlist ? collectionPoster(item) : videoPoster(item, 'mqdefault', true)
+    const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
+    open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
+    poster.append(node('span', 'item-title', title))
+    open.append(poster)
+    enableItemActions(open, () => item)
     tapFeedback(open)
     open.addEventListener('click', () => {
       if (!playlist) return playItem(item)
       setSection('library', item.id, item.source === 'library' ? null : item)
     })
-    card.append(open, icon('more', 'Opzioni per ' + item.title, () => menu(true)))
-    ui.list.append(card)
-  }
+    return open
+  }))
 }
 
 window.addEventListener('storage', event => {
-  if (state.page === homePages.quick && (event.key === quickKey() || event.key === null)) drawQuickLinks()
+  if (state.page === homePages.home && (event.key === quickKey() || event.key === null)) drawQuickLinks()
 })
 
 function feedTile(item) {
@@ -2550,7 +2556,7 @@ function showFeed(data) {
   const shelves = (data.shelves || [data]).map(row => ({ title: row.title, items: entriesForTab(row.items) }))
   const entries = shelves.flatMap(row => row.items)
   const videos = entries.filter(item => item.kind !== 'playlist')
-  if (!fromMusic) positions.remember(videos)
+  if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
   if (music) {
     for (const row of shelves) musicRow(row.title || 'Consigliati per te', row.items)
@@ -2643,6 +2649,7 @@ async function drawView(cursor = null, restore = false) {
   pagination(null)
   const searchResults = section === 'search' && !!query
   if (!cursor) {
+    drawQuickLinks()
     page.emptyPages = 0
     ui.app.classList.toggle('search-results', searchResults)
     $('#search-filters').hidden = !searchResults
@@ -2680,7 +2687,6 @@ async function drawView(cursor = null, restore = false) {
     ui.title.textContent = ''
   }
   status(ui.status)
-  if (page === homePages.quick) return drawQuickLinks()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {
@@ -2860,7 +2866,6 @@ async function removeFromPlaylist(item) {
 
 const actions = $('#item-actions')
 const quickToggle = $('#quick-toggle')
-const holdFeedback = $('#hold-feedback')
 let selectedItem
 // A touch that opened the sheet can dispatch its click on the new backdrop.
 // Only act on a fresh pointer gesture or a keyboard activation.
@@ -2881,11 +2886,7 @@ function enableItemActions(element, getItem) {
     if (!press) return
     clearTimeout(press.timer)
     clearTimeout(press.feedback)
-    if (element.classList.contains('holding')) {
-      element.classList.remove('holding')
-      holdFeedback.hidePopover?.()
-      holdFeedback.hidden = true
-    }
+    element.classList.remove('holding')
     press = null
   }
   function open(explicit = false) {
@@ -2915,10 +2916,6 @@ function enableItemActions(element, getItem) {
     const feedback = setTimeout(() => {
       if (!element.isConnected || actions.open) return cancel()
       element.classList.add('holding')
-      holdFeedback.style.left = Math.max(26, Math.min(innerWidth - 26, x)) + 'px'
-      holdFeedback.style.top = (y < 95 ? y + 72 : y - 64) + 'px'
-      holdFeedback.hidden = false
-      holdFeedback.showPopover?.()
     }, 90)
     press = { x, y, feedback, timer: setTimeout(open, 500) }
   })
@@ -2964,7 +2961,10 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
     const add = !quickToggle.classList.contains('pinned')
     try { setQuickLink(quickKey(), item, add) }
     catch { return notify('Impossibile aggiornare i Rapidi in questo browser.') }
-    if (state.page === homePages.quick) drawQuickLinks()
+    if (state.page === homePages.home) {
+      drawQuickLinks()
+      if (add) quickRow.scrollLeft = 0
+    }
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return
   }
@@ -3001,9 +3001,9 @@ async function dismissSuggestion({ id }) {
     previews.delete(pagePath(page))
   }
   if ((state.page === homePages.home || state.page === stacks.music[0]) && state.items.some(item => item.id === id)) {
-    const rails = $$('#list .rail').map(rail => rail.scrollLeft)
+    const rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
     drawView(null, true)
-    $$('#list .rail').forEach((rail, i) => { rail.scrollLeft = rails[i] || 0 })
+    $$('#library-view .rail').forEach((rail, i) => { rail.scrollLeft = rails[i] || 0 })
   }
   const now = state.now
   if (now?.suggestions?.some(item => item.id === id)) {
