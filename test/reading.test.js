@@ -48,14 +48,17 @@ test('caption retrieval prefers Italian, rejects other destinations and never pa
 
 test('one guide per account groups distant cues and derives playback ranges across topics', async () => {
   let calls = 0
-  const account = { version: 'a', transcript: async () => video }
+  const account = { version: 'a', transcript: async () => ({ ...video, author: 'Archivio TV' }) }
   const read = createReader(assert.fail, assert.fail, async data => {
     calls++
     assert.equal(data.title, video.title)
+    assert.equal(data.channel, 'Archivio TV')
+    assert.equal(data.author, undefined)
+    assert.equal(data.description, undefined)
     assert.deepEqual(data.lines, cues.map(({ start, text }) => [start, text]))
     return { clickbait, overview, topics: [topic('Fisco', 210, 75), topic('Esteri', 4, 150)] }
   })
-  const request = { action: 'summary', title: 'Titolo dal browser' }
+  const request = { action: 'summary', title: 'Titolo dal browser', channel: 'Altro', description: 'Ospite precedente' }
   const [a, b] = await Promise.all([read(account, id, request), read(account, id, request)])
   assert.equal(a, b)
   assert.equal(calls, 1)
@@ -81,10 +84,12 @@ test('long transcripts reach the last cue in a single request', async () => {
 })
 
 test('a failed guide can be retried manually and chat keeps its references', async () => {
-  const account = { version: 'v1', transcript: async () => video }
+  const account = { version: 'v1', transcript: async () => ({ ...video, author: 'Archivio TV' }) }
   let calls = 0
   const read = createReader(async (_, data) => {
     assert.equal(data.question, 'Perché?')
+    assert.equal(data.title, video.title)
+    assert.equal(data.channel, 'Archivio TV')
     assert.equal(data.history.length, 1)
     assert.deepEqual(data.sottotitoli[0], [4, 'Riga 4'])
     return { answer: 'Risposta', starts: [60, 4000, -1, 4, 60] }

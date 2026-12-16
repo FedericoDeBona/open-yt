@@ -36,11 +36,18 @@
   padding: 11px var(--pad); min-height: 48px; font-size: 14.5px; font-weight: 650;
   list-style: none; touch-action: manipulation;
 }
-#reading-content .reading-rating > summary { min-height: 44px; padding-block: 8px; }
+#reading-content .reading-rating > summary {
+  width: fit-content; min-height: 44px; padding-block: 8px; gap: 9px;
+}
+.reading-rating summary span {
+  padding: 3px 8px; border-radius: 12px; background: #ffffff0c;
+  color: #c3d0d2; font-size: 12px; font-weight: 560; line-height: 1.35;
+}
+.reading-rating[open] .rating-why, .reading-rating:not([open]) .rating-hide { display: none; }
 #reading-content summary::-webkit-details-marker { display: none; }
 #reading-content summary:focus-visible { outline: 2px solid var(--rose); outline-offset: -3px; }
-#reading-content summary .glyph { color: var(--muted); }
-#reading-content details[open] > summary .glyph { color: var(--rose); transform: rotate(180deg); }
+.reading-topic > summary .glyph { color: var(--muted); }
+.reading-topic[open] > summary .glyph { color: var(--rose); transform: rotate(180deg); }
 .reading-topic:has([aria-current]) > summary { background: var(--tint); box-shadow: inset 3px 0 var(--rose); }
 .topic-body { padding: 3px var(--pad) 9px; }
 .topic-body p { padding-block: 4px 8px; }
@@ -120,6 +127,7 @@
   #reading { background: var(--panel); border-radius: 16px; margin-bottom: 16px; }
 }
 @media (hover:hover) {
+  .reading-rating summary:hover span { color: var(--bright); background: #ffffff1a; }
   .reading-tabs button:hover, .reading-topic > summary:hover, .moment-jump:hover, .reading-back:hover { color: var(--accent-text); }
   .topic-check:enabled:hover { background: #88e1cf20; }
   .reading-source:hover { text-decoration: underline; }

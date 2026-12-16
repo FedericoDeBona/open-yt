@@ -180,7 +180,7 @@ export function createReading(api, desktop, audio, seek) {
     const toggle = node('summary', '')
     const levelText = node('strong', '')
     const explanation = node('p', '')
-    toggle.append(levelText, glyph('down'))
+    toggle.append(levelText, node('span', 'rating-why', 'Perché?'), node('span', 'rating-hide', 'Nascondi'))
     rating.append(toggle, explanation)
     const overview = node('p', 'reading-overview')
     rating.hidden = overview.hidden = true

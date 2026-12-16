@@ -1,3 +1,4 @@
+import { attribution, speakerContext } from './guide.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
@@ -70,7 +71,7 @@ function visibleTopic(topic, starts, duration) {
 }
 
 export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit) {
-  const { title, author, published, language, duration, captionsUntil } = video
+  const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const starts = new Set(lines.map(([start]) => start))
   const pending = new Set(starts)
@@ -84,7 +85,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
     const topic = visibleTopic(item, pending, duration)
     if (topic) emit({ type: 'topic', topic })
   })
-  const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines }, onText)
+  const guide = await summarize({ ...speakerContext(video), published, language, duration, captionsUntil, lines }, onText)
   const clickbait = visibleRating(video, guide?.clickbait)
   const overview = visibleOverview(guide?.overview)
   if (!clickbait || !overview || !Array.isArray(guide.topics)) throw invalidGuide()
@@ -117,7 +118,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   return { clickbait, overview, topics }
 }
 
-const ask = 'Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. In answer scrivi solo la risposta concisa senza markdown né riferimenti temporali. In starts riporta fino a 4 secondi iniziali esatti delle righe pertinenti, o [] se assenti. Formato {"answer":"...","starts":[12,34]}.'
+const ask = attribution + ' Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. In answer scrivi solo la risposta concisa senza markdown né riferimenti temporali. In starts riporta fino a 4 secondi iniziali esatti delle righe pertinenti, o [] se assenti. Formato {"answer":"...","starts":[12,34]}.'
 const timestamps = maxItems => ({ type: 'array', maxItems, items: { type: 'integer' } })
 const selectionSchema = {
   type: 'object', additionalProperties: false, required: ['starts'], properties: { starts: timestamps(8) }
@@ -144,7 +145,7 @@ async function chat(video, body, complete, emit, signal) {
       lines.push(...group.filter(([start]) => starts.includes(start) || Math.abs(start - body.time) < 30))
     }
   }
-  const result = await complete(ask, { ...context, sottotitoli: lines }, 1300, { schema: answerSchema, onText: emit && answerUpdates(emit), signal })
+  const result = await complete(ask, { ...context, ...speakerContext(video), sottotitoli: lines }, 1300, { schema: answerSchema, onText: emit && answerUpdates(emit), signal })
   const answer = string(result.answer, 4000)
   if (!answer) throw badOutput()
   const starts = Array.isArray(result.starts) ? result.starts : []
