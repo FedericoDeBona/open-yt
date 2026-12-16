@@ -185,8 +185,9 @@ export function createHandoff({ api, read, display, receive, release, notify }) 
     tick() {
       if (owner && Date.now() - lastTick >= 4000) changed()
     },
-    take() {
+    take(videoId) {
       if (!canTake()) return
+      if (videoId && (remote.data.item.id !== videoId || remote.data.mode !== 'video')) return
       retryStart = null
       pending = remote
       present()

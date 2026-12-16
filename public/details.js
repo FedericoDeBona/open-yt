@@ -92,6 +92,7 @@ function commentRow(comment, seek) {
 }
 
 export function createDetails(api, seek, notify) {
+  const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
   const descriptionSheet = $('#description-sheet')
@@ -110,7 +111,7 @@ export function createDetails(api, seek, notify) {
       document.querySelector('#queue-dialog.docked[open]')?.close()
       closeSheets()
     }
-    const pin = wide || (docked.matches && !$('#video').hidden)
+    const pin = wide || (docked.matches && !video.hidden)
     sheet.classList.toggle('docked', pin)
     if (pin) sheet.show()
     else sheet.showModal()

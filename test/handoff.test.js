@@ -77,3 +77,15 @@ test('a browser remembers its own playback across login renewal and still accept
   assert.equal(player.take().owner, remote.owner)
   assert.equal(offer, null)
 })
+
+test('opening a Safari video link can take only the matching video session', async t => {
+  browser(t)
+  const player = createHandoff({
+    api: async () => ({ ...remote, data: { ...remote.data, mode: 'video' } }),
+    read: () => null, display() {}
+  })
+  player.connect()
+  await Promise.resolve()
+  assert.equal(player.take('12345678901'), undefined)
+  assert.equal(player.take(remote.data.item.id).owner, remote.owner)
+})

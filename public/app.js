@@ -2,7 +2,7 @@ import { watchVideoScreen } from './screen.js'
 import { watchBuffer } from './buffer.js'
 import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
-import { pictureInPicture } from './pip.js'
+import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
@@ -340,6 +340,9 @@ function status(element, message = '', error = false) {
 }
 
 async function checkSession() {
+  const fragment = location.hash
+  let resume = pipPosition(fragment)
+  if (resume) window.history.replaceState(null, '', location.pathname + location.search)
   const reason = new URLSearchParams(location.search).get('login')
   if (reason) window.history.replaceState(null, '', '/')
   const messages = {
@@ -358,13 +361,24 @@ async function checkSession() {
       else status(ui.gateStatus, messages[reason], true)
       if (reason === 'consent') ui.googleLogin.href = '/auth/google?renew=1'
     }
+    // Safari may need its own sign-in after leaving an installed app.
+    try {
+      if (!authenticated && resume) sessionStorage.setItem('pip-resume', fragment)
+      if (authenticated) {
+        resume ??= pipPosition(sessionStorage.getItem('pip-resume'))
+        sessionStorage.removeItem('pip-resume')
+      }
+    } catch { /* Session storage may be disabled. */ }
     if (!authenticated) return
     renderQueue()
     renderMode()
     try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
     handoff.connect()
     const last = positions.lastPlayer()
-    if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
+    if (resume && !state.now) {
+      start({ id: resume.id }, { mode: 'video', expand: true, paused: true, keepPosition: resume.time })
+      state.now.fromPip = true
+    } else if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
     showPage()
   } catch (error) {
     ui.gate.hidden = false
@@ -989,13 +1003,54 @@ ui.next.addEventListener('click', () => showQueueNext())
 $('#mini-next').addEventListener('click', () => showQueueNext())
 $('#previous').addEventListener('click', previous)
 
+const installedAppleApp = navigator.standalone ||
+  (matchMedia('(display-mode: standalone)').matches && (isIOS || /Mac/.test(navigator.platform)))
+const safariDialog = $('#pip-dialog')
+function offerSafari() {
+  if (!state.expanded || !state.now?.visual || safariDialog.open) return
+  controls.exitFullscreen()
+  safariDialog.showModal()
+}
+
+function safariLink() {
+  const now = state.now
+  const time = Math.floor(now.initialPosition || ui.audio.currentTime || 0)
+  return location.origin + '/#pip=' + now.item.id + '&t=' + time
+}
+
+$('#pip-open').addEventListener('click', () => {
+  const link = safariLink()
+  pausePlayback()
+  safariDialog.close()
+  location.href = 'x-safari-' + link
+})
+$('#pip-copy').addEventListener('click', async () => {
+  const link = safariLink()
+  try {
+    await navigator.clipboard.writeText(link)
+    safariDialog.close()
+    notify('Link copiato. Incollalo in Safari.')
+  } catch {
+    $('#pip-link').value = link
+    $('#pip-link').hidden = false
+    $('#pip-link').select()
+  }
+})
+safariDialog.addEventListener('close', () => { $('#pip-link').hidden = true })
+
 const pip = pictureInPicture(ui.video, $('#pip'), on => {
   if (on && !state.now?.visual) return pip.exit()
-  if (on) controls.exitFullscreen()
+  if (on) {
+    safariDialog.close()
+    controls.exitFullscreen()
+  }
   controls.reveal()
   updateVisual()
   updateBuffer()
-}, notify)
+}, message => {
+  controls.exitFullscreen()
+  notify(message)
+}, installedAppleApp ? offerSafari : null)
 const controls = playerControls(ui.player, activeMedia, jumpTo, pip)
 const speed = $('#speed')
 const quality = $('#quality')
@@ -1335,6 +1390,7 @@ function closePlayer() {
   stopPlayer()
 }
 function stopPlayer() {
+  safariDialog.close()
   quickRequest?.abort()
   savePosition()
   clearPlaybackTimers(state.now)
@@ -1860,6 +1916,10 @@ window.addEventListener('online', () => {
   const media = ui.audio
   media.addEventListener('play', () => {
     if (state.now && media === activeMedia() && !media.paused) {
+      if (state.now.fromPip) {
+        handoff.take(state.now.item.id)
+        state.now.fromPip = false
+      }
       state.now.wantsPlayback = true
       state.now.clock.reset(media.currentTime, performance.now())
     }
@@ -3370,7 +3430,7 @@ async function openAccount() {
 }
 ui.accountOpen.addEventListener('click', openAccount)
 $$('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()))
-for (const dialog of [queueDialog, ui.saveDialog, actions, ...$$('.watch-sheet')]) {
+for (const dialog of [queueDialog, ui.saveDialog, safariDialog, actions, ...$$('.watch-sheet')]) {
   dialog.addEventListener('click', event => {
     if (event.target !== dialog) return
     const box = dialog.getBoundingClientRect()

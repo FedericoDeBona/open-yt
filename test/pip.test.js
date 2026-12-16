@@ -1,16 +1,16 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pictureInPicture } from '../public/pip.js'
+import { pictureInPicture, pipPosition } from '../public/pip.js'
 
-function setup() {
-  const page = {}
+function setup(offerSafari, defaultView) {
+  const page = { defaultView }
   const video = Object.assign(new EventTarget(), { ownerDocument: page, readyState: 0 })
   const button = Object.assign(new EventTarget(), {
     setAttribute(name, value) { this[name] = value },
     click() { this.dispatchEvent(new Event('click')) }
   })
   const changes = [], messages = []
-  const pip = pictureInPicture(video, button, on => changes.push(on), text => messages.push(text))
+  const pip = pictureInPicture(video, button, on => changes.push(on), text => messages.push(text), offerSafari)
   function load() {
     video.readyState = 1
     video.dispatchEvent(new Event('loadedmetadata'))
@@ -90,4 +90,96 @@ test('a denied request leaves the inline player active and gives feedback', asyn
   assert.deepEqual(changes, [])
   assert.equal(button['aria-pressed'], 'false')
   assert.match(messages[0], /Picture in Picture/)
+})
+
+test('Home Screen app checks the video even when the document claims to support PiP', () => {
+  let offers = 0, requests = 0
+  const { page, video, button, changes, messages, load } = setup(() => offers++)
+  page.pictureInPictureEnabled = true
+  video.requestPictureInPicture = () => { requests++ }
+  video.webkitSupportsPresentationMode = () => false
+  video.webkitSetPresentationMode = mode => {
+    video.webkitPresentationMode = mode
+    video.dispatchEvent(new Event('webkitpresentationmodechanged'))
+  }
+  load()
+  assert.match(button.title, /Safari/)
+  button.click()
+  assert.equal(offers, 1)
+  assert.deepEqual(messages, [])
+  video.webkitSupportsPresentationMode = () => true
+  video.dispatchEvent(new Event('playing'))
+  button.click()
+  assert.deepEqual(changes, [true])
+  assert.equal(requests, 0)
+})
+
+test('a silent presentation request can be retried with a fresh gesture using the standard API', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { page, video, button, changes, messages, load } = setup()
+  page.pictureInPictureEnabled = true
+  video.webkitSupportsPresentationMode = () => true
+  video.webkitSetPresentationMode = () => {}
+  video.requestPictureInPicture = () => {
+    page.pictureInPictureElement = video
+    video.dispatchEvent(new Event('enterpictureinpicture'))
+  }
+  load()
+  button.click()
+  t.mock.timers.tick(2600)
+  assert.equal(messages.length, 1)
+  button.click()
+  assert.deepEqual(changes, [true])
+  t.mock.timers.tick(3000)
+  assert.equal(messages.length, 1)
+})
+
+test('a stalled request offers Safari only for the current video', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let offers = 0
+  const { page, video, button, load } = setup(() => offers++)
+  page.pictureInPictureEnabled = true
+  video.requestPictureInPicture = () => new Promise(() => {})
+  load()
+  button.click()
+  video.dispatchEvent(new Event('emptied'))
+  t.mock.timers.tick(3000)
+  assert.equal(offers, 0)
+  load()
+  button.click()
+  t.mock.timers.tick(3000)
+  assert.equal(offers, 1)
+})
+
+test('installed Chrome moves the existing video into a native PiP window and returns it on close', async () => {
+  const win = Object.assign(new EventTarget(), {
+    document: { body: { style: {}, append(child) { this.child = child } } },
+    close() { this.dispatchEvent(new Event('pagehide')) }
+  })
+  const { video, button, pip, changes, load } = setup(() => {}, {
+    documentPictureInPicture: { requestWindow: async () => win }
+  })
+  const next = {}
+  let restored
+  Object.assign(video, {
+    style: { removeProperty() {} }, setAttribute() {}, removeAttribute() {},
+    parentNode: { insertBefore(child, target) { restored = [child, target] } }, nextSibling: next
+  })
+  load()
+  button.click()
+  await Promise.resolve()
+  assert.equal(win.document.body.child, video)
+  assert.ok(video.controls)
+  assert.ok(pip.active())
+  await pip.exit()
+  assert.equal(restored[0], video)
+  assert.equal(restored[1], next)
+  assert.equal(video.controls, false)
+  assert.deepEqual(changes, [true, false])
+})
+
+test('Safari resume link accepts only a video ID and a bounded position', () => {
+  assert.deepEqual(pipPosition('#pip=abc_-012345&t=1168'), { id: 'abc_-012345', time: 1168 })
+  for (const hash of ['', '#pip=bad&t=2', '#pip=abc_-012345&t=-1', '#pip=abc_-012345&t=99999999',
+    '#pip=abc_-012345&t=4&next=https://example.com']) assert.equal(pipPosition(hash), undefined)
 })
