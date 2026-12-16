@@ -1,6 +1,53 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { swipeBrowse, swipeToRemove } from '../public/gestures.js'
+import { pullToClose, swipeBrowse, swipeToRemove } from '../public/gestures.js'
+
+test('only a downward drag or flick on the open comments heading closes the sheet', () => {
+  const sheet = Object.assign(new EventTarget(), {
+    open: true, scrollTop: 140,
+    classList: { add() {}, remove() {} },
+    style: { removeProperty(name) { delete this[name] } },
+    close() { this.open = false; this.dispatchEvent(new Event('close')) }
+  })
+  const handlers = {}
+  const heading = {
+    addEventListener(type, handler) { handlers[type] = handler },
+    setPointerCapture() {}
+  }
+  pullToClose(sheet, heading)
+  function fire(type, y, { x = 10, time = 300, button = false } = {}) {
+    handlers[type]({ type, isPrimary: true, pointerId: 1, button: 0, target: { closest: () => button },
+      clientX: x, clientY: y, timeStamp: type === 'pointerdown' ? 0 : time })
+  }
+  for (const end of ['pointercancel', 'lostpointercapture', 'pointerup']) {
+    fire('pointerdown', 40)
+    fire('pointermove', 140)
+    assert.equal(sheet.style.transform, 'translateY(100px)')
+    if (end === 'pointerup') fire('pointermove', 50)
+    fire(end, end === 'pointerup' ? 50 : 140)
+    assert.ok(sheet.open)
+    assert.equal(sheet.style.transform, undefined)
+  }
+  fire('pointerdown', 40, { button: true })
+  fire('pointermove', 145)
+  fire('pointerup', 145)
+  fire('pointerdown', 40)
+  fire('pointermove', 60, { x: 100 })
+  fire('pointerup', 150)
+  assert.ok(sheet.open)
+  for (const [distance, time] of [[85, 400], [35, 100]]) {
+    sheet.open = true
+    fire('pointerdown', 40)
+    fire('pointermove', 40 + distance, { time })
+    fire('pointerup', 40 + distance, { time })
+    assert.ok(!sheet.open)
+    assert.equal(sheet.scrollTop, 140)
+    assert.equal(sheet.style.transform, undefined)
+  }
+  fire('pointerdown', 40)
+  fire('pointermove', 140)
+  assert.equal(sheet.style.transform, undefined)
+})
 
 function queueRow() {
   const handlers = {}

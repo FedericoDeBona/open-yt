@@ -717,6 +717,11 @@ dialog.watch-sheet {
 .watch-sheet .dialog-heading {
   position: sticky; top: 0; z-index: 1; min-height: 58px; margin: 0 -18px 14px;
   background: #142429f7; padding: 0 7px 0 18px; border-bottom: 1px solid var(--line);
+  touch-action: none;
+}
+.watch-sheet .dialog-heading::before {
+  content: ''; position: absolute; top: 5px; left: 50%; translate: -50% 0;
+  width: 32px; height: 3px; border-radius: 2px; background: #ffffff47;
 }
 .watch-sheet h2 { font-size: 18px; }
 .initial img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -895,8 +900,10 @@ noscript { display: block; padding: 22px; }
   #app:not(.playing) #audio-panel { scale: .93; }
   #audio-panel:not([hidden]), #video:not([hidden]), #cover.loaded { animation: fade-in .28s ease-out; }
   dialog[open] { animation: sheet-in .3s var(--settle); }
+  #comments-sheet[open]:not(.dragging) { transition: transform .22s var(--settle); }
   dialog[open]::backdrop { animation: fade-in .22s ease-out; }
   @supports (transition-behavior: allow-discrete) {
+    #comments-sheet:not([open]) { transform: translateY(100%); }
     dialog:not([open]) {
       pointer-events: none; opacity: 0; transform: translateY(36px) scale(.97);
       transition: opacity .16s, transform .2s ease-in, display .2s allow-discrete, overlay .2s allow-discrete;

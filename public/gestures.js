@@ -4,6 +4,43 @@ function canAnimate(element) {
   return element?.animate && !matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+// Only the sticky heading owns this gesture. The comments below scroll normally.
+export function pullToClose(sheet, heading) {
+  let drag
+  function reset() {
+    drag = null
+    sheet.classList.remove('dragging')
+    sheet.style.removeProperty('transform')
+  }
+  heading.addEventListener('pointerdown', event => {
+    if (!sheet.open || !event.isPrimary || event.button !== 0 || event.target.closest('button')) return
+    const { clientX: x, clientY: y } = uiPoint(event)
+    drag = { id: event.pointerId, x, y, start: event.timeStamp }
+    heading.setPointerCapture(event.pointerId)
+  })
+  heading.addEventListener('pointermove', event => {
+    if (event.pointerId !== drag?.id) return
+    const { clientX, clientY } = uiPoint(event)
+    const dy = clientY - drag.y
+    if (!drag.moving) {
+      if (Math.max(Math.abs(dy), Math.abs(clientX - drag.x)) < 6) return
+      if (dy <= Math.abs(clientX - drag.x)) return reset()
+      drag.moving = true
+      sheet.classList.add('dragging')
+    }
+    sheet.style.transform = 'translateY(' + Math.max(0, dy) + 'px)'
+  })
+  function end(event) {
+    if (event.pointerId !== drag?.id) return
+    const distance = uiPoint(event).clientY - drag.y
+    const flick = distance >= 28 && event.timeStamp - drag.start < 160
+    if (event.type === 'pointerup' && drag.moving && (distance >= 60 || flick)) sheet.close()
+    reset()
+  }
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) heading.addEventListener(type, end)
+  sheet.addEventListener('close', reset)
+}
+
 // Leave vertical movement to the queue. A swipe is committed on release only.
 export function swipeToRemove(row, remove) {
   let drag

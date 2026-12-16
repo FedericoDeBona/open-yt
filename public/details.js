@@ -1,4 +1,5 @@
 import { viewCount, publication } from './progress.js'
+import { pullToClose } from './gestures.js'
 
 const $ = selector => document.querySelector(selector)
 const number = new Intl.NumberFormat('it-IT')
@@ -111,6 +112,7 @@ export function createDetails(api, seek, notify, desktop) {
 
   const commentsSheet = $('#comments-sheet')
   const comments = $('#comments')
+  pullToClose(commentsSheet, comments.querySelector('.dialog-heading'))
   const commentPreview = $('#comment-preview')
   function placeComments() {
     commentsSheet.close()
