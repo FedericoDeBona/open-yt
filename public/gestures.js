@@ -115,10 +115,12 @@ export function swipeBrowse(view, activePage, back) {
     if (!swipe || settling) return
     const { element, page, tab, hide, width, next } = swipe
     function complete() {
+      // A history traversal is asynchronous. Keep the final frame on screen
+      // until restoreView swaps the page, or the outgoing page flashes back.
+      const accepted = commit && page === activePage()
+      if (accepted && next === 'back' && back() === true) return
       cancel()
-      if (!commit || page !== activePage()) return
-      if (next === 'back') back()
-      else next.click()
+      if (accepted && next !== 'back') next.click()
     }
     if (!canAnimate(element) || (commit && !hide)) return complete()
     const { translate, opacity } = element.style

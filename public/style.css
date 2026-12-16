@@ -119,6 +119,12 @@ main { max-width: 1080px; margin: auto; }
 #browse-page.sliding-back {
   box-shadow: 0 0 28px #0006; will-change: translate;
 }
+#app.previewing-watch #player { z-index: 0; animation: none; }
+#app.previewing-watch :is(#mini,footer) { display: none; }
+#app.previewing-watch #browse-page::after {
+  content: ''; position: absolute; inset: 100% 0 auto; height: calc(178px + var(--bottom)); background: var(--bg);
+}
+#app.previewing-watch #queue-fold { transition: none; }
 #browse-page.restoring *, :host(#back-preview) * {
   animation: none !important; transition: none !important;
 }

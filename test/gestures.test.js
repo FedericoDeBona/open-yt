@@ -144,7 +144,10 @@ test('playlist back reveals the underlying page until the opaque foreground sett
       return motion
     }
   }
-  const cancel = swipeBrowse(view, () => page, () => backs++)
+  const cancel = swipeBrowse(view, () => page, () => {
+    backs++
+    return true
+  })
   function fire(type, clientX) {
     const touches = [{ clientX, clientY: 200 }]
     handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() {} })
@@ -177,6 +180,10 @@ test('playlist back reveals the underlying page until the opaque foreground sett
   assert.equal(revealed, true)
   assert.equal(motion.frames[1].translate, '390px')
   motion.onfinish()
+  // Keep the destination visible while waiting for the browser's popstate.
+  assert.equal(revealed, true)
+  assert.equal(backs, 1)
+  cancel()
   assert.equal(revealed, false)
   assert.equal(backs, 1)
 

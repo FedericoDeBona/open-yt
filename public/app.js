@@ -842,8 +842,8 @@ function revealCurrent() {
   queueScroll.scrollTop = current.offsetTop - 8
 }
 
-function syncQueuePanel() {
-  const open = !!state.now && !queuePanel.hidden && (state.expanded ? watchOpen ?? true : miniOpen)
+function syncQueuePanel(expanded = state.expanded) {
+  const open = !!state.now && !queuePanel.hidden && (expanded ? watchOpen ?? true : miniOpen)
   queueHeading.setAttribute('aria-expanded', String(open))
   queueFold.inert = !open
 }
@@ -2196,21 +2196,37 @@ function visitPage(direction = 0) {
   showPage(direction)
 }
 
+function restoreWatchScroll(view) {
+  if (!view.watch || view.watch.id !== state.now?.item.id) return
+  ui.player.scrollTop = view.watch.scroll
+  $('#watch-rail').scrollTop = view.watch.rail
+}
+
 async function restoreView(view, direction) {
+  cancelBackSwipe()
   closeSuggestions()
   for (const dialog of $$('dialog[open]')) dialog.close()
+  const expanded = view.expanded && !!state.now
+  const changingPage = state.page !== view.pages.at(-1)
+  const returning = expanded && changingPage
   let rendering
-  if (state.page !== view.pages.at(-1)) {
+  if (changingPage) {
     rememberPage()
     state.tab = view.tab
     stacks[state.tab] = [...view.pages]
     // The touch gesture has already animated the page into place.
     if (!direction) ui.browse.classList.add('restoring')
-    rendering = showPage(direction)
+    rendering = showPage(returning ? 0 : direction)
   }
-  const expanded = view.expanded && !!state.now
+  if (returning) ui.player.classList.add('landing')
   if (expanded !== state.expanded) expandPlayer(expanded, null, false)
   if (expanded && view.cinema && state.now.visual && desktop.matches) controls.setCinema(true)
+  if (returning) {
+    finishPlayerEntry()
+    restoreWatchScroll(view)
+    ui.player.classList.remove('landing')
+    if (direction) animate(ui.player.querySelector('.deck'), [{ opacity: .8 }, { opacity: 1 }], 150)
+  }
   if (!direction) {
     await rendering
     requestAnimationFrame(() => ui.browse.classList.remove('restoring'))
@@ -2221,6 +2237,7 @@ async function restoreView(view, direction) {
 // player as the previous destination, even though it now floats over the page.
 function browseFromPlayer() {
   if (!state.expanded) return
+  navigation.current.watch = { id: state.now.item.id, scroll: ui.player.scrollTop, rail: $('#watch-rail').scrollTop }
   navigation.current.cinema = ui.player.classList.contains('cinema')
   expandPlayer(false, null, false)
 }
@@ -2248,7 +2265,26 @@ function saveBackPreview() {
   return { copy, scroll, rails, tabScroll }
 }
 
+// Slide the channel off the live watch page. Keep playback and navigation
+// untouched until the gesture commits, including when the user reverses it.
+function revealWatch(view) {
+  ui.app.classList.add('previewing-watch')
+  ui.player.classList.remove('floating')
+  ui.player.inert = true
+  syncQueuePanel(true)
+  restoreWatchScroll(view)
+  controls.reveal()
+  return () => {
+    ui.app.classList.remove('previewing-watch')
+    ui.player.classList.toggle('floating', !$('#mini').hidden)
+    ui.player.inert = !state.now
+    syncQueuePanel()
+  }
+}
+
 function revealBackPreview({ copy, scroll, rails, tabScroll }) {
+  const view = navigation.previous
+  if (view?.expanded && state.now && ui.player.classList.contains('floating')) return revealWatch(view)
   copy.classList.toggle('has-mini', ui.app.classList.contains('has-mini'))
   backPreview.shadowRoot.append(copy)
   backPreview.hidden = false

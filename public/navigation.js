@@ -20,6 +20,7 @@ export function createNavigation(browser, initial, restore) {
 
   return {
     get current() { return entries[index] },
+    get previous() { return entries[index - 1] },
     push(entry) {
       const current = entries[index]
       if (current.pages.at(-1) === entry.pages.at(-1) && current.expanded === entry.expanded) return
@@ -27,9 +28,10 @@ export function createNavigation(browser, initial, restore) {
       history.pushState({ session, index }, '')
     },
     back(gesture = false) {
-      if (!index) return
+      if (!index) return false
       swiped = gesture
       history.back()
+      return true
     }
   }
 }
