@@ -11,6 +11,8 @@ export function shortcut(item) {
     title: typeof item.title === 'string' ? item.title.slice(0, 360) : '',
     author: typeof item.author === 'string' ? item.author.slice(0, 160) : ''
   }
+  if (item.fromMusic === true) entry.fromMusic = true
+  if (item.isMusic === true) entry.isMusic = true
   if (playlist) {
     entry.source = ['library', 'search', 'music', 'home'].includes(item.source) ? item.source : 'home'
     if (typeof item.seed === 'string' && videoId.test(item.seed)) entry.seed = item.seed

@@ -34,6 +34,13 @@ test('import keeps only shortcut metadata, including mix source and seed', t => 
     { kind: 'playlist', id: mix.id, title: 'Mix', author: 'Radio', source: 'home' })
 })
 
+test('shortcuts retain music context across devices without saving a bookmark', () => {
+  for (const item of [{ ...video, fromMusic: true }, { ...video, isMusic: true }, { ...mix, fromMusic: true }]) {
+    assert.deepEqual(shortcut(shortcut({ ...item, resumeSeconds: 60, watchedPercent: 50 })), item)
+  }
+  assert.deepEqual(shortcut({ ...video, fromMusic: 'false', isMusic: 1 }), video)
+})
+
 test('reordering is relative, distinguishes equal ids and never restores a deleted item', () => {
   const initial = [video, mix, playlist]
   assert.ok(!sameShortcut(video, playlist))

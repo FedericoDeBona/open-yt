@@ -11,8 +11,8 @@ function deviceName() {
 // Send only metadata needed to rebuild the queue. A new stream and playback
 // ticket are opened locally, in the user gesture, before claiming ownership.
 export function track(item) {
-  const { id, title, author, duration, fromMusic, order } = item
-  return { id, title: title?.slice(0, 180), author: author?.slice(0, 100), duration, fromMusic, order }
+  const { id, title, author, duration, fromMusic, isMusic, order } = item
+  return { id, title: title?.slice(0, 180), author: author?.slice(0, 100), duration, fromMusic, isMusic, order }
 }
 
 export function isLive(remote) {

@@ -142,7 +142,11 @@ app.get('/api/search', async (req, res) => {
   if (!query || query.length > 200) throw new AppError(400, 'Scrivi un titolo o incolla un link YouTube.')
   if (/\/shorts\//i.test(query)) return res.json({ items: [] })
   const id = videoId(query)
-  if (id) return res.json({ items: [{ id, title: 'Link YouTube', thumbnail: youtubeThumb(id) }], direct: true })
+  if (id) {
+    const item = { id, title: 'Link YouTube', thumbnail: youtubeThumb(id) }
+    if (URL.parse(query)?.hostname === 'music.youtube.com') item.fromMusic = true
+    return res.json({ items: [item], direct: true })
+  }
   allow('search', req.sessionId, 35, 60_000)
   try {
     res.json(await searchYouTube(query, req.sessionId, req.query.cursor, req.query.type))

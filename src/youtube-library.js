@@ -46,6 +46,11 @@ export function videoLabels(parts, start, percent) {
   }
 }
 
+export function musicEndpoint(watch) {
+  const type = watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType
+  return type === 'MUSIC_VIDEO_TYPE_ATV' || type === 'MUSIC_VIDEO_TYPE_OMV'
+}
+
 export function tvTile(node) {
   const tile = node?.tileRenderer
   if (!tile) return null
@@ -67,6 +72,7 @@ export function tvTile(node) {
   const progress = overlays?.find(item => item.thumbnailOverlayResumePlaybackRenderer)?.thumbnailOverlayResumePlaybackRenderer
   return {
     kind: 'video', id, title: title || 'Video YouTube', author,
+    ...(musicEndpoint(watched) && { isMusic: true }),
     ...videoLabels(parts, watched?.startTimeSeconds, progress?.percentDurationWatched),
     duration: durationSeconds(tvText(duration)), thumbnail: youtubeThumb(id)
   }

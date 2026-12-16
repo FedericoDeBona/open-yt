@@ -22,11 +22,13 @@ export function viewCount(value) {
 export class WatchPositions {
   local = new Map()
   remote = new Map()
+  music = new Set()
 
   open(key) {
     this.key = 'openyt-positions-' + key
     this.playerKey = 'openyt-player-' + key
     this.remote.clear()
+    this.music.clear()
     this.local.clear()
     try {
       const records = JSON.parse(localStorage.getItem(this.key) || '[]')
@@ -39,8 +41,9 @@ export class WatchPositions {
     } catch { /* Playback still works with in-memory positions. */ }
   }
 
-  rememberPlayer({ id, title, author, duration, fromMusic }, mode) {
+  rememberPlayer({ id, title, author, duration, fromMusic, isMusic }, mode) {
     const item = { id, title, author, duration, fromMusic: !!fromMusic }
+    if (isMusic || this.music.has(id)) item.isMusic = true
     try { localStorage.setItem(this.playerKey, JSON.stringify({ item, mode })) } catch { /* Storage may be full. */ }
   }
 
@@ -54,7 +57,9 @@ export class WatchPositions {
   }
 
   remember(items) {
-    for (const { id, resumeSeconds, watchedPercent, duration } of items) {
+    for (const { id, resumeSeconds, watchedPercent, duration, isMusic, fromMusic } of items) {
+      if (isMusic) this.music.add(id)
+      if (fromMusic || this.music.has(id)) continue
       if (!resumeSeconds && !watchedPercent) continue
       const previous = this.remote.get(id)
       if (!resumeSeconds && previous?.resumeSeconds && previous.watchedPercent === watchedPercent) continue
@@ -62,8 +67,19 @@ export class WatchPositions {
     }
   }
 
+  // The Music tab is a playback context. Only an explicit classification
+  // from YouTube applies to the same ID across different views.
+  isMusic(item) {
+    return !!(item.fromMusic || item.isMusic || this.music.has(item.id))
+  }
+
+  classified(item) {
+    return !item.isMusic && item.kind !== 'playlist' && this.music.has(item.id)
+      ? { ...item, isMusic: true } : item
+  }
+
   get(item) {
-    if (item.fromMusic) return { time: 0, percent: 0 }
+    if (this.isMusic(item)) return { time: 0, percent: 0 }
     const saved = this.local.get(item.id)
     const remote = this.remote.get(item.id) || item
     const duration = saved?.duration || item.duration || remote.duration

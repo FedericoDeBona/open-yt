@@ -9,7 +9,7 @@ import { accountFile, currentAccount, renewTokens, webClient } from './google.js
 import { videoId, youtubeThumb } from './media.js'
 import { createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
-import { durationSeconds, googleVideoItem, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
+import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
 Log.setLevel(Log.Level.NONE)
@@ -102,6 +102,7 @@ function normalizeVideo(node) {
   const endpoint = node.renderer_context?.command_context?.on_tap?.payload || node.endpoint?.payload
   return {
     id, title: title || 'Video YouTube',
+    ...(musicEndpoint(endpoint) && { isMusic: true }),
     ...(validChannel(node.author?.id) && { channel: { id: node.author.id, avatar: channelImage(node.author.thumbnails) } }),
     author,
     ...videoLabels([labelOf(node.short_view_count || node.view_count), labelOf(node.published),
@@ -207,7 +208,7 @@ export async function videoChannels(ids) {
   if (!ids.length || ids.length > 50 || ids.some(id => !id || videoId(id) !== id)) throw new AppError(400, 'Video non validi.')
   return withAccount(async (_, account) => {
     const videos = await youtubeData(account, 'videos', {
-      part: 'snippet', id: ids.join(','), fields: 'items(id,snippet(channelId,channelTitle))'
+      part: 'snippet', id: ids.join(','), fields: 'items(id,snippet(channelId,channelTitle,categoryId))'
     })
     const rows = (videos.items || []).filter(row => validChannel(row.snippet?.channelId))
     if (!rows.length) return {}
@@ -217,7 +218,8 @@ export async function videoChannels(ids) {
     }).catch(() => ({}))
     const avatars = new Map((channels.items || []).map(row => [row.id, channelImage(Object.values(row.snippet?.thumbnails || {}))]))
     return Object.fromEntries(rows.map(({ id, snippet }) => [id, {
-      id: snippet.channelId, name: snippet.channelTitle, avatar: avatars.get(snippet.channelId)
+      id: snippet.channelId, name: snippet.channelTitle, avatar: avatars.get(snippet.channelId),
+      isMusic: snippet.categoryId === '10'
     }]))
   })
 }
@@ -316,7 +318,7 @@ async function fillVideoDetails(account, videos) {
   const id = [...new Set(missing.map(item => item.id))].slice(0, 50).join(',')
   const data = await youtubeData(account, 'videos', {
     part: 'snippet,statistics,contentDetails,player', id, maxWidth: '640',
-    fields: 'items(id,snippet(publishedAt),statistics(viewCount),contentDetails(duration),player(embedHeight,embedWidth))'
+    fields: 'items(id,snippet(publishedAt,categoryId),statistics(viewCount),contentDetails(duration),player(embedHeight,embedWidth))'
   })
   const hidden = new Set()
   const details = new Map(data.items.map(item => [item.id, item]))
@@ -324,6 +326,7 @@ async function fillVideoDetails(account, videos) {
     const row = details.get(item.id)
     if (!row) continue
     item.published ||= row.snippet?.publishedAt
+    if (row.snippet?.categoryId === '10') item.isMusic = true
     if (row.statistics?.viewCount != null) item.views = Number(row.statistics.viewCount)
     const time = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(row.contentDetails?.duration)
     if (time) item.duration ||= Number(time[1] || 0) * 3600 + Number(time[2] || 0) * 60 + Number(time[3] || 0)

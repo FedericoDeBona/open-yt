@@ -514,11 +514,11 @@ function itemContent(item, duration = true, size) {
 function addToQueue(item) {
   const media = activeMedia()
   const idle = !state.now || media.paused || media.ended || media.error
-  if (!queue.add(item, idle)) return notify('La coda contiene già 100 contenuti.')
+  if (!queue.add(positions.classified(item), idle)) return notify('La coda contiene già 100 contenuti.')
   if (idle) {
     if (state.now && state.now.item.id !== item.id) queue.remember(state.now.item)
     const queued = queue.items[0]
-    start(queued, { queued, mode: state.browseMode, expand: false, keepPosition: resumePosition(item) })
+    start(queued, { queued, mode: state.browseMode, expand: false, resume: true })
     return
   }
   renderQueue()
@@ -550,14 +550,30 @@ function avatar(channel, name) {
 
 async function loadAvatars(videos) {
   const key = state.progressKey
-  const ids = videos.map(v => v.id).filter(id => !channelByVideo.has(id) && !pendingAvatars.has(id))
+  const ids = videos.filter(item => !channelByVideo.has(item.id) ||
+    (channelByVideo.get(item.id).isMusic === undefined && resumePosition(item)))
+    .map(item => item.id).filter(id => !pendingAvatars.has(id))
   for (const id of ids) pendingAvatars.add(id)
   while (ids.length) {
     const batch = ids.splice(0, 50)
     try {
       const channels = await api('/video-channels?ids=' + batch.join(','))
       if (state.progressKey !== key) return
-      for (const [id, channel] of Object.entries(channels)) channelByVideo.set(id, channel)
+      for (const [id, channel] of Object.entries(channels)) {
+        channelByVideo.set(id, channel)
+        if (channel.isMusic) {
+          positions.remember([{ id, isMusic: true }])
+          refreshProgress({ id })
+          const now = state.now
+          if (now?.item.id === id) {
+            now.item = positions.classified(now.item)
+            // Metadata can arrive between the tap and loadedmetadata. Drop
+            // only a pending bookmark, never a handoff, retry or active seek.
+            if (now.resume && now.initialPosition) now.initialPosition = now.previousTime = 0
+            if (now.mediaStarted) rememberPlayer()
+          }
+        }
+      }
       for (const link of $$('.channel-link')) {
         const channel = channels[link.dataset.id]
         if (channel) link.firstChild.replaceWith(avatar(channel, channel.name))
@@ -657,23 +673,25 @@ function displayChannel(response, append) {
         image.src = post.image
         article.append(image)
       }
-      if (post.video) article.append(resultRow(post.video))
+      if (post.video) article.append(resultRow(forCurrentView(post.video)))
       ui.list.append(article)
     }
   } else {
-    const videos = response.items.filter(item => item.kind !== 'playlist')
+    const items = response.items.map(forCurrentView)
+    const videos = items.filter(item => item.kind !== 'playlist')
     positions.remember(videos)
+    if (state.connected) loadAvatars(videos.filter(resumePosition))
     state.items.push(...videos)
     if (page.channelTab === 'home' && !append) {
       const groups = [
         ['Video', videos],
-        ['Playlist', response.items.filter(item => item.kind === 'playlist')]
+        ['Playlist', items.filter(item => item.kind === 'playlist')]
       ].filter(([, entries]) => entries.length)
       for (const [label, entries] of groups) {
         if (groups.length > 1) ui.list.append(node('h2', '', label))
         ui.list.append(...entries.map(feedTile))
       }
-    } else ui.list.append(...response.items.map(feedTile))
+    } else ui.list.append(...items.map(feedTile))
   }
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
@@ -694,10 +712,10 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     if (queued) {
       $('#queue-dialog').close()
       if (state.now) queue.remember(state.now.item)
-      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: true, keepPosition: resumePosition(item) })
+      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: true, resume: true })
     } else if (suggested) {
       queue.remember(state.now.item)
-      start(item, { expand: true, keepPosition: resumePosition(item) })
+      start(item, { expand: true, resume: true })
     } else {
       playItem(item)
     }
@@ -1426,7 +1444,8 @@ function randomTicket() {
 
 function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
-  state.now.item = { ...item, fromMusic: state.now.item.fromMusic }
+  const previous = state.now.item
+  state.now.item = { ...item, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
   if (state.now.mediaStarted) rememberPlayer()
   const nowButton = $('#queue-now')
   nowButton.replaceChildren(...itemContent(item, false), glyph('right'))
@@ -1491,7 +1510,8 @@ function rememberPlayer() {
   if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
 }
 
-function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false } = {}) {
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false } = {}) {
+  if (resume) keepPosition = resumePosition(item)
   savePosition()
   state.mode = mode
   scrubbing = false
@@ -1513,7 +1533,8 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   }
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
-    item, ticket, progressKey: positions.key, previousTime: keepPosition, initialPosition: keepPosition, queued, restored,
+    item: positions.classified(item), ticket, progressKey: positions.key,
+    previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
     visual, height: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
   unloadVisual()
@@ -1788,6 +1809,7 @@ window.addEventListener('online', () => {
     if (!now || media !== activeMedia()) return
     if (now.initialPosition && now.initialPosition < media.duration) media.currentTime = now.initialPosition
     now.initialPosition = 0
+    now.resume = false
     if (media.paused && !media.error && !now.visualFailed) {
       status(ui.playerStatus)
       if (now.visual && !ui.video.hasAttribute('src')) loadVisual(now)
@@ -1894,7 +1916,7 @@ async function sendHistory(now, flush = false) {
   const media = activeMedia()
   // Music still counts as a listen, without overwriting the video's bookmark.
   let position
-  if (now.item.fromMusic) {
+  if (positions.isMusic(now.item)) {
     if (now.historySent) return
     now.historySent = true
   } else {
@@ -2334,7 +2356,7 @@ function rememberProgress(items, container) {
 }
 
 function refreshProgress(item) {
-  for (const poster of $$('#library-view .poster[data-video]')) {
+  for (const poster of $$('#library-view .poster[data-video], #related .poster[data-video]')) {
     if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
   if (state.featured?.id === item.id) updateFeatureLabel()
@@ -2346,7 +2368,7 @@ function savePosition(flush = true) {
   if (!now || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
   if (!media.currentTime && !now.previousTime) return
   const time = media.ended ? Math.ceil(media.duration) : Math.floor(media.currentTime)
-  if (!now.item.fromMusic) {
+  if (!positions.isMusic(now.item)) {
     positions.save(now.item.id, time, media.duration)
     refreshProgress(now.item)
   }
@@ -2365,7 +2387,7 @@ function activePlaylist() {
 
 function playItem(item) {
   const mode = state.browseMode
-  const sameVideo = state.now?.item.id === item.id && !item.fromMusic && !state.now.item.fromMusic
+  const sameVideo = state.now?.item.id === item.id && !positions.isMusic(item) && !positions.isMusic(state.now.item)
   if (sameVideo && !state.now.restored && !activeMedia().error) {
     expandPlayer(true)
     switchMode(mode)
@@ -2382,15 +2404,15 @@ function playItem(item) {
   } else if (state.now && state.now.item.id !== item.id) {
     queue.remember(state.now.item)
   }
-  start(item, { mode, expand: true, keepPosition: resumePosition(item) })
+  start(item, { mode, expand: true, resume: true })
 }
 
 function playSelection(shuffle, tracks = state.items) {
   if (!tracks.length) return
-  queue.replace(tracks, shuffle)
+  queue.replace(tracks.map(item => positions.classified(item)), shuffle)
   queue.playlist = activePlaylist()
   const first = queue.items[0]
-  start(first, { queued: first, mode: state.browseMode, expand: true, keepPosition: state.browseMode === 'video' ? resumePosition(first) : 0 })
+  start(first, { queued: first, mode: state.browseMode, expand: true, resume: true })
 }
 $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
@@ -2540,6 +2562,7 @@ function drawQuickLinks() {
   const previous = new Map(renderedQuick.map((item, i) => [item, quickRow.children[i]]))
   renderedQuick = entries
   quickSection.hidden = !entries.length
+  if (state.connected) loadAvatars(entries.filter(item => item.kind === 'video' && resumePosition(item)))
   quickRow.replaceChildren(...entries.map(item => {
     const existing = previous.get(item)
     if (existing) return existing
@@ -2621,6 +2644,13 @@ function musicRow(title, entries) {
   ui.list.append(group)
 }
 
+// Keep Music context on queued items and on collections reopened via Rapidi.
+function forCurrentView(item) {
+  const collection = state.page.collection
+  return state.tab === 'music' || collection?.source === 'music' || collection?.fromMusic
+    ? { ...item, fromMusic: true } : item
+}
+
 function showFeed(data) {
   status(ui.status)
   const page = state.page
@@ -2633,7 +2663,7 @@ function showFeed(data) {
     return true
   }
   // Copy the playback origin onto queue entries, leaving cached feeds untouched.
-  const entriesForTab = items => items.filter(fresh).map(item => fromMusic ? { ...item, fromMusic: true } : item)
+  const entriesForTab = items => items.filter(fresh).map(forCurrentView)
   if (music && data.discovery) {
     if (!data.picks) {
       data.picks = discoveryPicks(data)
@@ -2679,7 +2709,7 @@ function displayPage(response, append) {
   } else {
     if (response.title || state.page.collection) ui.title.textContent = state.page.collection?.title || response.title
     if (!append && !response.items.length && !response.next) status(ui.status, 'Nessun risultato.')
-    const items = state.tab === 'music' ? response.items.map(item => ({ ...item, fromMusic: true })) : response.items
+    const items = response.items.map(forCurrentView)
     if (state.tab !== 'music') positions.remember(items)
     state.items.push(...items)
     $('#list-actions').hidden = state.items.length < 2
@@ -3060,7 +3090,8 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   if (queueDialog.open) queueDialog.close()
   if (button === quickToggle) {
     const add = !quickToggle.classList.contains('pinned')
-    if (!quick.edit({ action: add ? 'add' : 'remove', item })) return notify('Impossibile aggiornare i Rapidi.')
+    const entry = positions.classified(item)
+    if (!quick.edit({ action: add ? 'add' : 'remove', item: entry })) return notify('Impossibile aggiornare i Rapidi.')
     if (add) quickRow.scrollLeft = 0
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return

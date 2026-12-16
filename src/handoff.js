@@ -14,6 +14,7 @@ function track(item) {
   return {
     id: item.id, title: text(item.title, 180), author: text(item.author, 100),
     duration: seconds(item.duration) ? item.duration : null, fromMusic: !!item.fromMusic,
+    ...(item.isMusic === true && { isMusic: true }),
     ...(Number.isSafeInteger(item.order) && item.order >= 0 && { order: item.order })
   }
 }

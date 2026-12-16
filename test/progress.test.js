@@ -67,6 +67,25 @@ test('Music always starts at zero while the same video retains its Home position
   assert.equal(positions.lastPlayer().mode, 'audio')
 })
 
+test('YouTube music metadata supersedes local and remote bookmarks across views for this account', () => {
+  const positions = new WatchPositions()
+  positions.open('songs')
+  const item = { id: 'abcdefghijk', duration: 300, resumeSeconds: 54, watchedPercent: 18 }
+  positions.remember([item])
+  positions.save(item.id, 80, 300)
+  assert.equal(positions.get(item).time, 80)
+  positions.remember([{ id: item.id, isMusic: true }])
+  assert.deepEqual(positions.get(item), { time: 0, percent: 0 })
+  assert.equal(positions.classified(item).isMusic, true)
+  assert.equal(item.isMusic, undefined)
+  positions.rememberPlayer(item, 'video')
+  positions.open('songs')
+  assert.equal(positions.lastPlayer().keepPosition, 0)
+  positions.open('other-account')
+  assert.equal(positions.get(item).time, 54)
+  assert.equal(positions.get({ ...item, isMusic: true }).time, 0)
+})
+
 test('the last player is scoped to the account and ignores invalid or expired stream data', () => {
   const positions = new WatchPositions()
   positions.open('player')

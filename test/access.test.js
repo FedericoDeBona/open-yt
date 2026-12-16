@@ -66,6 +66,8 @@ test('only sessions bound to the Google owner can use private routes', async t =
   }
   const shortLink = await fetch(origin + '/api/search?q=https://youtube.com/shorts/dQw4w9WgXcQ', { headers: { Cookie: sessionCookie } })
   assert.deepEqual(await shortLink.json(), { items: [] })
+  const musicLink = await fetch(origin + '/api/search?q=https://music.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { Cookie: sessionCookie } })
+  assert.equal((await musicLink.json()).items[0].fromMusic, true)
   const history = await fetch(origin + '/api/library/history')
   assert.equal(history.status, 401)
   const malformed = await fetch(origin + '/api/media/play/' + 'a'.repeat(64) + '/video/example', { headers: { Cookie: sessionCookie } })
@@ -295,12 +297,13 @@ test('search filters unmarked brief vertical clips with Google metadata while pr
   t.mock.method(globalThis, 'fetch', async url => {
     requests.push(url.searchParams.get('id'))
     return Response.json({ items: ids.slice(0, 2).map((id, i) => ({
-      id, player: { embedWidth: '640', embedHeight: i ? '360' : '1138' }
+      id, snippet: { categoryId: '10' }, player: { embedWidth: '640', embedHeight: i ? '360' : '1138' }
     })) })
   })
   const results = await searchYouTube('clip', 'browser', null, 'video')
   assert.deepEqual(requests, [ids.slice(0, 2).join(',')])
   assert.deepEqual(results.items.map(item => item.id), ids.slice(1))
+  assert.equal(results.items[0].isMusic, true)
 })
 
 test('handoff waits for a successful take, persists a playlist and fences out stale devices', async t => {
@@ -438,7 +441,7 @@ test('Rapidi are private to the owner, merged once and ordered across sessions',
   })
   const a = { kind: 'video', id: 'abcdefghijk', title: 'Uno', author: '' }
   const b = { kind: 'playlist', id: 'PLtest', source: 'library', title: 'Due', author: '' }
-  const c = { ...a, id: 'lmnopqrstuv', title: 'Tre' }
+  const c = { ...a, id: 'lmnopqrstuv', title: 'Tre', fromMusic: true }
   assert.equal((await fetch(endpoint)).status, 401)
   assert.equal((await post({ action: 'add', item: a }, {})).status, 401)
   assert.equal((await post({ action: 'add', item: a }, { ...first, Origin: 'https://example.net' })).status, 403)

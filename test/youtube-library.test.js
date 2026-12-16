@@ -79,6 +79,18 @@ test('TV videos carry the actual resume time, progress overlay, views and age', 
   assert.equal(item.published, '51 minuti fa')
 })
 
+test('TV endpoints flag tracks and official music videos but leave generic uploads alone', () => {
+  const items = ['ATV', 'OMV', 'UGC'].map(type => {
+    const row = tile('VIDEO', videoId, 'Test')
+    row.tileRenderer.onSelectCommand = { watchEndpoint: {
+      watchEndpointMusicSupportedConfigs: { watchEndpointMusicConfig: { musicVideoType: 'MUSIC_VIDEO_TYPE_' + type } }
+    } }
+    return row
+  })
+  const page = parseTvLibrary({ continuationContents: { gridContinuation: { items } } })
+  assert.deepEqual(page.items.map(item => item.isMusic), [true, true, undefined])
+})
+
 test('TV history and Google playlists hide marked Shorts but keep brief ordinary videos', () => {
   const items = [tile('SHORTS', videoId, 'Clip'), tile('VIDEO', videoId, 'Clip #Shorts'), tile('VIDEO', videoId, 'Intro')]
   const page = parseTvLibrary({ continuationContents: { gridContinuation: { items } } })
