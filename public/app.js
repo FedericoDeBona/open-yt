@@ -2207,6 +2207,30 @@ function updateToolbar() {
   ui.app.classList.toggle('scrolled', window.scrollY > 8)
 }
 window.addEventListener('scroll', updateToolbar, { passive: true })
+
+function backToTop(container, ...views) {
+  const button = node('button', 'back-top glass icon-button')
+  button.type = 'button'
+  button.setAttribute('aria-label', 'Torna in cima')
+  button.append(glyph('first'))
+  const update = () => {
+    const hidden = views.every(view => (view === window ? window.scrollY : view.scrollTop) <= 240)
+    if (button.hidden !== hidden) button.hidden = hidden
+  }
+  button.onclick = () => {
+    for (const view of views) view.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    if (reducedMotion.matches) update()
+  }
+  for (const view of views) view.addEventListener('scroll', update, { passive: true })
+  update()
+  if (container === ui.player) $('#player-queue').before(button)
+  else container.append(button)
+}
+
+backToTop($('footer'), window)
+backToTop(ui.player, ui.player, $('#related'))
+for (const sheet of $$('.watch-sheet, #queue-dialog')) backToTop(sheet, sheet)
+
 ui.refresh.addEventListener('click', refreshView)
 
 async function refreshView() {

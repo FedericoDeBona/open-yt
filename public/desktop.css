@@ -75,7 +75,7 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #suggestions .result.selected { background: #ffffff10; }
 #app #back-library { position: absolute; top: 0; left: 0; width: 36px; min-height: 36px; background: #222329; box-shadow: none; }
 #app:has(#back-library:not([hidden])) #desktop-heading { padding-left: 52px; }
-#app:not(.has-mini) footer, .expanded #app #back-library { display: none; }
+#app:not(.has-mini) .dock, .expanded #app #back-library { display: none; }
 
 /* Navigation */
 .desktop-nav {
@@ -235,7 +235,9 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app #list-actions { margin-left: auto; }
 
 /* The mini-player owns its own seek bar and keeps the grid unobstructed. */
-.has-mini footer { display: block; padding: 0; background: none; z-index: 10; }
+footer { padding: 0; background: none; z-index: 10; }
+footer .back-top { bottom: calc(100% + 20px); }
+#player > .back-top { position: fixed; right: var(--outer); bottom: 20px; margin: 0; }
 .has-mini .dock {
   border-radius: 0; padding: 0; background: #18191feF; backdrop-filter: blur(28px);
   box-shadow: 0 -12px 30px #0002,inset 0 1px #ffffff14;

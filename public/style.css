@@ -388,6 +388,22 @@ footer {
   padding-top: 28px;
   pointer-events: none; background: linear-gradient(transparent, #07070892 54%, #070708f5);
 }
+.back-top {
+  position: sticky; bottom: var(--bottom); z-index: 2; display: flex;
+  margin: 10px 0 0 auto; color: white; background-color: #1b1a20e6;
+  box-shadow: inset 0 0 0 1px #ffffff26, inset 0 1px 0 #ffffff24, 0 4px 16px #0005;
+}
+.back-top .glyph { width: 20px; height: 20px; stroke-width: 2.2; }
+footer .back-top {
+  position: absolute; right: max(var(--edge), env(safe-area-inset-right));
+  bottom: calc(100% - 16px); pointer-events: auto;
+}
+#player > .back-top {
+  bottom: calc(var(--queue-height) + var(--bottom) + 12px);
+  margin: 0 max(var(--edge), env(safe-area-inset-right)) 12px auto;
+}
+.expanded footer .back-top, #player.theater > .back-top,
+body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top { display: none; }
 .dock {
   pointer-events: auto; overflow: hidden;
   border-radius: 30px 30px 0 0; background-color: #1b191dde;
@@ -839,6 +855,7 @@ noscript { display: block; padding: 22px; }
   #autoplay::after { transition: background-position .22s var(--spring), background-color .18s ease-out; }
   .thumb.loaded, .channel-avatar img, #preview-body .preview-text { animation: fade-in .25s ease-out; }
   #handoff:not([hidden]) { animation: rise .24s var(--settle); }
+  .back-top:not([hidden]) { animation: rise .2s var(--settle); }
   #suggestions:not([hidden]) { animation: fade-in .16s ease-out; }
   :is(#list,#related) > :is(.tile,.result,.playlist,.music-row):nth-child(-n+5) {
     animation: rise .28s var(--settle) backwards;
