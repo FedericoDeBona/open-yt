@@ -1,4 +1,5 @@
 import { AppError } from './state.js'
+import { generateGuide } from './luna.js'
 import { generate } from './nvidia.js'
 import { verify } from './verification.js'
 
@@ -32,120 +33,47 @@ export function sections(cues) {
   return groups
 }
 
-const summarize = [
-  'Write a concise Italian viewing guide, one entry per id. The user needs to decide where to jump.',
-  'Describe WHAT IS SAID in that specific block. Never add your own account of what happened or information from other blocks.',
-  'Use present-tense reporting verbs such as «Si discute di», «Viene chiesto», «Il relatore contesta», «Il relatore cita», «Secondo chi parla».',
-  'Report the dispute fairly, especially if >> marks a debate. Respect requests, corrections, reported speech and negative statements.',
-  'In an exchange marked by >>, describe the issue impersonally. Never identify a speaker using a name from another block.',
-  'Never infer outcomes, names, dates, motives or causes. Stick to the original nouns and actions in each block.',
-  'Preserve the specific amount or date when given. Never mix numbers or people across blocks. Distinguish a proposal from its adoption.',
-  'Where the speaker rebuts a claim, use «Il relatore contesta…» and state the claim being disputed. Where the speaker criticizes a person, use «Il relatore critica…». Keep the central point, skip incidental details.',
-  'Use a distinct neutral Italian title of 2-5 words and one Italian sentence of 18-32 words per summary.',
-  'Output {"chapters":[{"id":1,"title":"...","summary":"..."}]}.'
-].join(' ')
+const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
+const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
 
-// A caption can close one sentence and start the next. Prefer the cue that
-// contains the new sentence, especially on the way out of a quoted exchange.
-function boundary(lines, j) {
-  const [start, current] = lines[j]
-  const [previous, before] = lines[j - 1]
-  const inside = /[.?!…]\s+[A-ZÀ-Ü]/.test(current)
-  const sentence = !/\d+$/.test(before) && (/[.?!…]$/.test(before) || inside)
-  const pause = Math.min(7, start - previous)
-  const exchange = lines.slice(Math.max(0, j - 8), j).filter(([, t]) => t.includes('>>')).length
-  const narration = exchange >= 3 && !lines.slice(j, j + 6).some(([, t]) => t.includes('>>')) &&
-    /^[A-ZÀ-Ü]/.test(current)
-  const transition = /(?:^|[.?!…] )(?:Allora|Dopodiché|Invece|Infine|Fatto sta|Intanto|Per concludere|In conclusione|[A-ZÀ-Ü]\p{Ll}+ dice)\b/u.test(current)
-  const correction = /\b(?:sbagliat[oa]|correggo|rettifico|anzi|volevo dire)\b/i.test(current + ' ' + (lines[j + 1]?.[1] || ''))
-  return pause - (correction ? 10 : 0) + (transition ? 6 : 0) + (sentence ? (inside ? 10 : 15) : 0) + (narration ? 20 : 0) + (/^>>/.test(current) ? 4 : 0)
-}
+export async function makeSummary(video, summarize = generateGuide) {
+  const { title, author, published, language, duration, captionsUntil } = video
+  const lines = sections(video.cues).flat()
+  const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines })
+  const level = guide?.clickbait?.level
+  const reason = string(guide?.clickbait?.reason, 280)
+  if (!levels.includes(level) || !reason || !Array.isArray(guide.topics)) throw invalidGuide()
 
-// Prefer pauses and sentence boundaries near evenly spaced targets. Every cue
-// belongs to exactly one block, and timestamps never have to come from the model.
-function blocksFor(lines, interval) {
-  const first = lines[0][0]
-  const span = lines.at(-1)[0] - first
-  const count = Math.min(lines.length, Math.max(1, Math.round(span / interval)))
-  const width = span / count
-  const cuts = [0]
-  for (let i = 1; i < count; i++) {
-    const center = first + i * width
-    let best = -1
-    let cost = Infinity
-    for (let j = cuts.at(-1) + 1; j < lines.length; j++) {
-      const [start] = lines[j]
-      if (start < center - width * .45) continue
-      if (start > center + width * .45) break
-      const score = Math.abs(start - center) * .65 - boundary(lines, j)
-      if (score < cost) {
-        best = j
-        cost = score
-      }
+  // Presentation order is thematic. Playback and verification use the next
+  // timestamp across all topics, including returns to an earlier subject.
+  const starts = new Set(lines.map(([start]) => start))
+  const timeline = []
+  const topics = []
+  for (const topic of guide.topics) {
+    const title = string(topic?.title, 110)
+    const summary = string(topic?.summary, 700)
+    if (!title || !summary || !Array.isArray(topic.moments)) continue
+    const moments = []
+    for (const moment of topic.moments) {
+      const start = moment?.start
+      const label = string(moment?.label, 100)
+      if (!label || !at(start) || start >= duration || !starts.delete(start)) continue
+      moments.push({ start, label })
     }
-    if (best !== -1) cuts.push(best)
+    if (!moments.length) continue
+    moments.sort((a, b) => a.start - b.start)
+    timeline.push(...moments)
+    topics.push({ title, summary, moments })
   }
-  const blocks = []
-  for (const [i, cut] of cuts.entries()) {
-    const [start, firstLine] = lines[cut]
-    let text = lines.slice(cut, cuts[i + 1]).map(([, text]) => text).join(' ')
-    // Move the closing words of an interrupted sentence back to the
-    // preceding summary while keeping the jump on the real caption.
-    const tail = firstLine.match(/^.*?[.?!…]\s+(?=[A-ZÀ-Ü])/u)?.[0]
-    if (i && tail && !/[.?!…]$/.test(lines[cut - 1][1]) && /^[\p{Ll}\d]/u.test(firstLine)) {
-      blocks.at(-1).text += ' ' + tail.trim()
-      text = text.slice(tail.length)
-    }
-    blocks.push({ start, text })
+  if (!topics.length) throw invalidGuide()
+  timeline.sort((a, b) => a.start - b.start)
+  for (const [i, moment] of timeline.entries()) {
+    moment.end = timeline[i + 1]?.start ?? captionsUntil ?? duration
   }
-  return blocks
-}
-
-async function describe(blocks, complete, metadata, retry = true) {
-  const input = blocks.map(({ text }, i) => ({ id: i + 1, text }))
-  const task = retry ? summarize : summarize + ' Usa solo nomi e cifre scritti nel blocco. Ometti le identità incerte e riassumi la tesi principale.'
-  const { chapters } = await complete(task, { ...metadata, blocchi: input }, 3200)
-  const items = new Map()
-  for (const item of Array.isArray(chapters) ? chapters : []) {
-    const title = string(item?.title, 110)
-    const summary = string(item?.summary, 700)
-    const id = Number(item?.id)
-    const source = input[id - 1]?.text
-    if (!source || !title || !summary) continue
-    // Reject numbers copied from another chapter. A date or amount expressed
-    // in words may be normalized to digits, so check against the other blocks.
-    const numbers = (title + ' ' + summary).match(/\b\d+\b/g) || []
-    const misplaced = numbers.some(n => !source.includes(n) && input.some(b => b.text.includes(n)))
-    // A surname in automatic captions is not permission to guess a full
-    // name or an honorific. Check multi-word names for Italian speech.
-    const names = (title.replace(/^[^ ]+ /, '') + '. ' + summary).match(/\b\p{Lu}\p{Ll}{2,}(?: +\p{Lu}\p{Ll}{2,})+/gu) || []
-    const invented = metadata.lingua === 'it' && names.some(name =>
-      name.split(' ').some(word => !source.toLowerCase().includes(word.toLowerCase())))
-    if (!misplaced && !invented) items.set(id, { title, summary })
-  }
-  const missing = blocks.filter((_, i) => !items.has(i + 1))
-  if (missing.length && !retry) throw badOutput()
-  const repaired = missing.length ? await describe(missing, complete, metadata, false) : []
-  return blocks.map(({ start }, i) => ({ start, ...(items.get(i + 1) || repaired.shift()) }))
-}
-
-export async function makeSummary(video, complete) {
-  const chapters = []
-  const metadata = { lingua: video.language }
-  const dense = video.cues.length > video.duration / 8
-  const short = video.duration <= 360 && dense
-  const interval = short ? 39 : video.duration <= 1200 ? 75 : video.duration <= 3600 ? 105 : 150
-  for (const lines of sections(video.cues)) {
-    const blocks = blocksFor(lines, interval)
-    const size = short ? 2 : 8
-    for (let i = 0; i < blocks.length; i += size * 2) {
-      const pair = [blocks.slice(i, i + size), blocks.slice(i + size, i + size * 2)]
-      const summaries = await Promise.all(pair.filter(batch => batch.length).map(batch => describe(batch, complete, metadata)))
-      chapters.push(...summaries.flat())
-    }
-  }
-  chapters[0].start = 0
-  return { ...video, chapters: chapters.map((item, i) => ({ ...item, end: chapters[i + 1]?.start ?? video.duration })) }
+  let clickbait = { level, reason }
+  if (!title?.trim()) clickbait = { level: 'non valutabile', reason: 'Il video è privo di titolo.' }
+  else if (captionsUntil) clickbait = { level: 'non valutabile', reason: 'Manca la parte finale del video per valutare la promessa del titolo.' }
+  return { clickbait, topics }
 }
 
 const ask = 'Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. Rispondi in testo semplice conciso senza markdown. Per i riferimenti riporta solo valori numerici esatti dei secondi selezionati dai sottotitoli, nel campo starts, massimo 4. Formato {"answer":"...","starts":[12,34]}.'
@@ -203,7 +131,7 @@ export function verificationContext(video, start, end, lines) {
   }
 }
 
-export function createReader(complete = generate, check = verify) {
+export function createReader(complete = generate, check = verify, summarize = generateGuide) {
   const cache = new Map()
   let busy = 0
   return async (account, id, body) => {
@@ -226,7 +154,7 @@ export function createReader(complete = generate, check = verify) {
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
       })
       if (body.action === 'summary') {
-        entry.summary ??= makeSummary(video, complete).catch(error => {
+        entry.summary ??= makeSummary(video, summarize).catch(error => {
           delete entry.summary
           throw error
         })

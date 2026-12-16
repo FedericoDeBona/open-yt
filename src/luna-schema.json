@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["clickbait", "topics"],
+  "properties": {
+    "clickbait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "reason"],
+      "properties": {
+        "level": { "type": "string", "enum": ["assente", "basso", "moderato", "alto", "estremo"] },
+        "reason": { "type": "string" }
+      }
+    },
+    "topics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "summary", "moments"],
+        "properties": {
+          "title": { "type": "string" },
+          "summary": { "type": "string" },
+          "moments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start", "label"],
+              "properties": {
+                "start": { "type": "integer" },
+                "label": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

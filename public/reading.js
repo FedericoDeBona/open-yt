@@ -32,9 +32,8 @@ export function createReading(api, desktop, audio, seek) {
   const summary = $('#in-brief')
   const chat = $('#ask-video')
   const collapse = $('#close-reading')
-  const spoken = $('#spoken')
   const rail = $('#watch-rail')
-  let video, data, request, mode, currentCue, active, history = [], draft = ''
+  let video, data, request, mode, active, timeline = [], history = [], draft = ''
   const time = () => Math.floor(audio.currentTime || 0)
 
   function place() {
@@ -45,23 +44,13 @@ export function createReading(api, desktop, audio, seek) {
   place()
 
   function sync() {
-    if (!data || !mode) return
+    if (mode !== 'summary') return
     const t = time()
-    const chapter = data.chapters.findIndex(c => t >= c.start && t < c.end)
-    if (chapter !== active) {
-      content.querySelector('[aria-current]')?.removeAttribute('aria-current')
-      content.querySelectorAll('.reading-chapter')[chapter]?.setAttribute('aria-current', 'true')
-      active = chapter
-    }
-    const cue = data.cues.findLast(c => c.start <= t)
-    if (cue !== currentCue) {
-      currentCue = cue
-      if (cue) {
-        spoken.querySelector('span').textContent = timestamp(cue.start)
-        spoken.querySelector('p').textContent = '«' + cue.text + '»'
-      }
-    }
-    spoken.hidden = !cue || t >= cue.end
+    const current = timeline.find(({ moment }) => t >= moment.start && t < moment.end)
+    if (current?.link === active) return
+    active?.removeAttribute('aria-current')
+    active = current?.link
+    active?.setAttribute('aria-current', 'true')
   }
   audio.addEventListener('timeupdate', sync)
   audio.addEventListener('seeked', sync)
@@ -75,11 +64,11 @@ export function createReading(api, desktop, audio, seek) {
     request?.abort()
     request = null
     mode = next
-    active = -1
+    active = null
+    timeline = []
     summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'chapter'))
     chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
-    spoken.hidden = true
     content.replaceChildren()
     if (next) {
       $('.watch-sheet[open]')?.close()
@@ -97,7 +86,7 @@ export function createReading(api, desktop, audio, seek) {
     if (id === video) return
     close()
     video = id
-    data = currentCue = null
+    data = null
     history = []
     draft = ''
   }
@@ -132,42 +121,55 @@ export function createReading(api, desktop, audio, seek) {
     }
   }
 
-  function list() {
-    content.replaceChildren()
-    for (const chapter of data.chapters) {
-      const section = node('section', 'reading-chapter')
-      const row = node('div', 'reading-row')
-      const go = button('chapter-jump', chapter.title, () => seek(chapter.start))
-      const stamp = node('span', 'reading-time', timestamp(chapter.start))
-      stamp.prepend(glyph('speaking'))
-      go.prepend(stamp)
-      const check = button('chapter-check', 'Verifica', () => verify(chapter), 'verify')
-      check.setAttribute('aria-label', 'Verifica · ' + chapter.title)
-      row.append(go, check)
-      section.append(row, node('p', '', chapter.summary))
+  function list(reopen) {
+    const { level, reason } = data.clickbait
+    const rating = node('div', 'reading-rating')
+    rating.dataset.level = level
+    rating.append(node('strong', '', 'Clickbait – ' + level), node('p', '', reason))
+    content.replaceChildren(rating)
+
+    for (const topic of data.topics) {
+      const section = node('details', 'reading-topic')
+      const heading = node('summary', '', topic.title)
+      heading.append(glyph('down'))
+      const body = node('div', 'topic-body')
+      body.append(node('p', '', topic.summary))
+      for (const moment of topic.moments) {
+        const row = node('div', 'reading-row')
+        const link = button('moment-jump', moment.label, () => seek(moment.start))
+        const stamp = node('span', 'reading-time', timestamp(moment.start))
+        stamp.prepend(glyph('speaking'))
+        link.prepend(stamp)
+        const check = button('chapter-check', '', () => verify(topic, moment), 'verify')
+        check.title = 'Verifica questo passaggio'
+        check.setAttribute('aria-label', 'Verifica ' + moment.label + ' a ' + timestamp(moment.start))
+        row.append(link, check)
+        body.append(row)
+        timeline.push({ moment, link })
+      }
+      section.append(heading, body)
       content.append(section)
+      if (topic === reopen) section.open = true
     }
-    if (data.captionsUntil) content.append(node('div', 'reading-note', 'Sottotitoli fino a ' + timestamp(data.captionsUntil)))
-    active = -1
     sync()
   }
 
-  function brief() {
+  function brief(reopen) {
     show('summary')
-    if (data) list()
+    if (data) list(reopen)
     else load({ action: 'summary' }, content, result => {
       data = result
       list()
-    }, brief)
+    }, () => brief())
     reveal()
   }
 
-  function verify(chapter) {
-    const { start, end, title } = chapter
+  function verify(topic, moment) {
+    const { start, end, label } = moment
     show('chapter')
     const box = node('div', 'reading-check')
-    box.append(button('reading-back', 'Punti chiave', brief, 'back'),
-      node('h3', '', title),
+    box.append(button('reading-back', 'Punti chiave', () => brief(topic), 'back'),
+      node('h3', '', label),
       node('span', 'reading-range', timestamp(start) + ' – ' + timestamp(end)))
     content.append(box)
     load({ action: 'chapter', start, end }, box, result => {
@@ -190,7 +192,7 @@ export function createReading(api, desktop, audio, seek) {
       }
       box.append(button('text-button', 'Riascolta da ' + timestamp(result.start), () => seek(result.start), 'refresh'),
         node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
-    }, () => verify(chapter))
+    }, () => verify(topic, moment))
   }
 
   function conversation() {
