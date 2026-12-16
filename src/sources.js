@@ -17,7 +17,7 @@ const publishers = new Set((
   'www.governo.it www.elysee.fr documenti.camera.it temi.camera.it www.senato.it www.camera.it www.mef.gov.it www.quirinale.it www.gazzettaufficiale.it ' +
   'www.inps.it www.isprambiente.gov.it www.cnr.it www.ingv.it www.enea.it www.infn.it www.treccani.it ' +
   'www.un.org www.oecd.org www.imf.org www.worldbank.org www.wto.org www.ipcc.ch www.iea.org ' +
-  'ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
+  'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
   'www.ansa.it www.rainews.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
   'www.nist.gov www.w3.org developer.mozilla.org developer.nvidia.com research.google www.ibm.com ' +
@@ -191,6 +191,7 @@ async function headlines(words, section = 'topnews') {
 const documents = [
   ['Debito comune, lettera dei nove Paesi europei, marzo 2020', 'https://www.camera.it/leg18/410?idSeduta=0325&tipo=stenografico', 'lettera inviata dai nove'],
   ['Fondo per la ripresa, Macron e Merkel, 18 maggio 2020', 'https://www.elysee.fr/emmanuel-macron/2020/05/18/initiative-franco-allemande-pour-la-relance-europeenne-face-a-la-crise-du-coronavirus', '500 milliards'],
+  ['Next Generation EU, proposta della Commissione europea, maggio 2020', 'https://euraxess.ec.europa.eu/worldwide/south-korea/europes-moment-repair-and-prepare-next-generation', 'on 27 may|next generation eu of €750 billion|european commission president ursula von der leyen'],
   ['Next Generation EU, proposta della Commissione, 750 miliardi', 'https://www.camera.it/leg18/410?idSeduta=0358&tipo=stenografico', 'lo scorso 27 maggio'],
   ['Decisione UE sulle risorse proprie, dicembre 2020', 'https://documenti.camera.it/Leg18/Dossier/testi/D20183a_vol_II.htm', 'decisione (UE, Euratom) 2020/2053 del Consiglio del 14 dicembre'],
   ['Recovery Fund, Next Generation EU, accordo e quota italiana', 'https://documenti.camera.it/leg19/resoconti/assemblea/html/sed0110/allegato_b.htm', '209 miliardi'],
@@ -224,8 +225,11 @@ async function readPage(url, words, record) {
     const anchor = phrases.find(key => p.toLowerCase().includes(key))
     const position = anchor ? p.toLowerCase().indexOf(anchor) : 0
     const period = p.lastIndexOf('. ', position)
-    const offset = Math.max(position - 130, period < 0 ? 0 : period + 2)
-    return [p.slice(offset, offset + (anchor ? 510 : 900))]
+    const offset = Math.max(period < 0 ? 0 : period + 2, position < 130 ? 0 : p.lastIndexOf(' ', position - 130) + 1)
+    const limit = offset + (anchor ? 510 : 900)
+    const end = p.lastIndexOf('. ', limit)
+    const cut = end > position + (anchor?.length || 0) ? end + 1 : p.lastIndexOf(' ', limit)
+    return [p.slice(offset, p.length > limit && cut > position ? cut : limit)]
   })
   const label = record?.[0] || title
   return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url,

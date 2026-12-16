@@ -25,7 +25,8 @@ const inconclusive = claim => ({ claim, verdict: 'unknown', reason: 'La ricerca 
 const prompt = [
   'Verifica solo le affermazioni in daVerificare, elenco [secondo, testo]. Seleziona fino a tre fatti importanti.',
   'Leggi anche il contesto prima e dopo per interpretare riferimenti, correzioni, citazioni, ironia e negazioni.',
-  'Separa fatti distinti. Preferisci date, atti, soggetti, cifre e criteri specifici alla tesi generale. Non trarre alcun fatto da una domanda o da una richiesta.',
+  'Riformula ogni claim in massimo 12 parole, soggetto + verbo + oggetto. Niente citazioni del parlato. Una sola affermazione semplice per oggetto. Separa cifre, date, partecipanti e giudizi.',
+  'Preferisci atti e criteri specifici alla tesi generale. Non trarre alcun fatto da una domanda o da una richiesta.',
   'Il merito politico, il valore di una proposta e il peso decisivo di una persona sono giudizi. Assegna opinion oppure verifica solo la specifica azione documentabile.',
   'Non confondere una proposta con la sua adozione, una stima con il pagamento, un fondo con uno dei piani finanziati. Una cifra non dimostra chi ne abbia il merito.',
   'Il resto del video non è una prova. Non attribuire al relatore un mito che smentisce. Considera data del video, luogo e periodo.',
@@ -33,7 +34,7 @@ const prompt = [
   'Usa esclusivamente gli estratti search_web come prove. Preferisci documenti originali e istituzionali pertinenti, poi studi e testate autorevoli.',
   'Controlla ambito, data e qualità dei dati. La presenza in un indice scientifico non implica attendibilità. Confronta fonti indipendenti quando disponibili.',
   'Verdetti: confirmed, partial, false, opinion, unknown. Usa unknown se i riscontri sono indiretti, discordanti, irrilevanti o privi di date per fatti attuali.',
-  'Motiva brevemente in italiano riportando esclusivamente dettagli documentati. Per ogni prova indica solo id del passaggio che la dimostra. Il server mostra il testo originale.',
+  'Motiva in una sola frase italiana senza aggiungere altre date, informazioni o riferimenti agli editori. Per ogni prova indica solo id del passaggio che la dimostra. Il server mostra il testo originale.',
   'Formato {"checks":[{"claim":"...","start":12,"verdict":"unknown","reason":"...","evidence":[{"id":0}]}]}'
 ].join(' ')
 
@@ -91,6 +92,8 @@ function namesInSpeech(lines) {
   return [...repeated]
 }
 
+const numbers = value => value.match(/\d+/g) || []
+
 async function review(checks, lines, complete) {
   const names = namesInSpeech(lines)
   const claims = []
@@ -98,7 +101,9 @@ async function review(checks, lines, complete) {
     if (check.verdict === 'opinion' || !check.evidence.length) continue
     const cited = check.evidence.map(e => e.quote).join(' ').toLowerCase()
     const unsupported = names.some(name => check.claim.includes(name) && !cited.includes(name.toLowerCase()))
-    if (unsupported) {
+    const figures = new Set(numbers(cited))
+    const asserted = check.verdict === 'confirmed' ? check.claim + ' ' + check.reason : check.reason
+    if (unsupported || numbers(asserted).some(n => !figures.has(n))) {
       checks[id] = { ...inconclusive(check.claim), start: check.start }
       continue
     }
@@ -106,7 +111,7 @@ async function review(checks, lines, complete) {
     claims.push({ id, claim: check.claim, start: check.start, verdict: check.verdict, explanation: check.reason, evidence })
   }
   if (!claims.length) return checks
-  const task = 'Controllo finale rigoroso: restituisci {"valid":[0,1]} con i soli id per cui il parlato contiene la tesi e le citazioni dimostrano direttamente il verdetto. Controlla anche ogni dettaglio della spiegazione: scarta il risultato se contiene date, ruoli, nomi o cause assenti dalle fonti. Un importo non dimostra una responsabilità o un merito, la cronologia non prova un nesso causale. Per false devono smentirla. Per partial devono provare una limitazione specifica. Scarta analogie, argomenti simili ma diversi, congetture e casi in cui mancano dati o date. Non usare conoscenze esterne. In caso di dubbio escludi il relativo id. Se nessuno è dimostrato restituisci {"valid":[]}.'
+  const task = 'Controllo finale rigoroso: restituisci {"valid":[0,1]} con i soli id per cui il parlato contiene la tesi e le citazioni dimostrano direttamente il verdetto. Controlla anche ogni dettaglio della spiegazione: scarta il risultato se contiene date, ruoli, nomi o cause assenti dalle fonti. Un importo non dimostra una responsabilità o un merito, la cronologia non prova un nesso causale. Se un criterio si applica solo a una parte del totale, rifiuta una conferma generalizzata. Non confondere organi o istituzioni con nomi simili. Per false devono smentirla. Per partial devono provare una limitazione specifica. Scarta analogie, argomenti simili ma diversi, congetture e casi in cui mancano dati o date. Non usare conoscenze esterne. In caso di dubbio escludi il relativo id. Se nessuno è dimostrato restituisci {"valid":[]}.'
   const { valid } = await complete(task, { parlato: lines, claims }, 400)
   if (!Array.isArray(valid)) throw new AppError(502, 'Controllo finale non riuscito. Riprova.')
   return checks.map((check, id) => claims.some(c => c.id === id) && !valid.includes(id)
@@ -128,17 +133,22 @@ export async function verify(lines, context = {}, complete = generate, lookup = 
   // A claim from the wider context must never be reassigned to the first
   // second of the selected chapter.
   const starts = new Set(lines.map(([start]) => start))
-  const numbers = value => value.match(/\d+/g) || []
   const spoken = new Set(numbers(lines.map(([, text]) => text).join(' ')))
-  const selected = list => list.filter(c => clean(c?.claim) && starts.has(c.start) &&
+  const selected = list => list.filter(c => clean(c?.claim) && clean(c.claim).length <= 135 && starts.has(c.start) &&
     numbers(c.claim).every(n => spoken.has(n)))
   let matched = selected(checks)
   if (checks.length && !matched.length) {
     // When the model picked a different part of the transcript, retry with
     // just the target and the same retrieved evidence. No second web search.
-    const retry = await complete(prompt, {
-      daVerificare: lines, search_web: excerpts()
-    }, 1400)
+    const retryTask = [
+      'Individua nel parlato UN fatto centrale semplice e misurabile. Riformula claim in massimo 12 parole, soggetto + verbo + oggetto.',
+      'Niente citazioni del parlato. Se il parlato intreccia più affermazioni, separale in oggetti diversi o scegli la più verificabile. Nessuna frase composta.',
+      'Se si citano molte persone, la data di una proposta e una cifra, verifica singolarmente l’ente che propone e l’importo.',
+      'Attribuire un merito politico è un giudizio. Non scambiare stime per erogazioni. Usa soltanto i documenti per verificare, indica nel campo evidence gli id degli estratti che provano il verdetto.',
+      'Scrivi reason in una sola frase, senza aggiungere altre date o informazioni. Usa start dai secondi del parlato.',
+      'Verdetti confirmed, false, partial, opinion, unknown. Rispondi con {"checks":[{"claim":"...","start":0,"verdict":"...","reason":"...","evidence":[{"id":0}]}]}.'
+    ].join(' ')
+    const retry = await complete(retryTask, { search_web: excerpts(), parlato: lines }, 1000)
     if (!Array.isArray(retry.checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
     matched = selected(retry.checks)
   }

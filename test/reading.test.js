@@ -373,7 +373,7 @@ test('if the first check wandered off topic, retry on the passage without anothe
       return { checks: [{ start: 5, claim: 'Prima proposta' }] }
     }
     assert.equal(tool, undefined)
-    assert.deepEqual(data.daVerificare, lines)
+    assert.deepEqual(data.parlato, lines)
     assert.equal(data.contesto, undefined)
     assert.equal(data.search_web.length, 1)
     return { checks: [{ start: 120, claim: 'Il secondo progetto è migliore.', verdict: 'opinion' }] }
@@ -393,4 +393,18 @@ test('an allocation record alone cannot prove credit for an individual absent fr
   const result = await verify([[1, 'Secondo Rossi il piano è suo. Per me Rossi ha ottenuto i fondi.']], {}, complete,
     async () => [{ title: 'Rapporto', url: 'https://www.camera.it/', text: 'La città ha ottenuto i fondi per questo piano.' }])
   assert.equal(result[0].verdict, 'unknown')
+})
+
+test('a confirmation cannot add an unsupported date to the claim or the explanation', async () => {
+  const complete = async (_, data, tokens, tool) => {
+    await tool.run({ query: 'proposta' })
+    return { checks: ['Proposta del 27 e 28 maggio.', 'Proposta del 27 maggio.'].map((claim, i) => ({
+      start: 5, claim, verdict: 'confirmed', reason: i ? 'Presentata nel 2020.' : 'La proposta è documentata.',
+      evidence: [{ id: 0 }]
+    })) }
+  }
+  const checks = await verify([[5, 'Proposta del 27 e 28 maggio.']], {}, complete, async () => [
+    { title: 'Documento', url: 'https://www.camera.it/', text: 'Il 27 maggio è stata presentata la proposta.' }
+  ])
+  assert.deepEqual(checks.map(c => c.verdict), ['unknown', 'unknown'])
 })
