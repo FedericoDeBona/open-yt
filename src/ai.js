@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { parseEnv } from 'node:util'
 import { runCodex } from './codex.js'
-import { guideInput, guideSchema, guideSchemaPath, instructions } from './guide.js'
+import { guideInput, guideSchema, instructions } from './guide.js'
 import { nvidiaCompletion } from './nvidia.js'
 import { AppError } from './state.js'
 
@@ -38,28 +38,28 @@ export function createAI(env = settings()) {
   function complete(request, maxTokens, { tool, schema } = {}) {
     if (!cli) return nvidiaCompletion(config, request, maxTokens, { tool, schema })
     if (tool) return null // CLI requests search terms as JSON instead.
-    return runCodex(config, request.map(row => row.content).join('\n'), schema && guideSchemaPath)
+    return runCodex(config, request.map(row => row.content).join('\n'), schema)
   }
 
   function guide(data) {
     return complete(messages(instructions + '\n' + guideFormat, guideInput(data)), 5000, { schema: guideSchema })
   }
 
-  async function generate(task, data, maxTokens = 1300, search) {
+  async function generate(task, data, maxTokens = 1300, options = {}) {
     const system = policy + ' ' + task
     const input = JSON.stringify(data)
     const request = messages(system, input)
-    if (search) {
+    if (options.tool) {
       // Prefer a native tool call where available. CLI has no direct web or shell access.
       const plan = await complete(messages(planSearch + ' Call search_web once now.', input),
-        650, { tool: search.tool })
+        650, { tool: options.tool })
       if (plan) {
-        const results = await search.run(plan.args)
+        const results = await options.run(plan.args)
         request.push({ role: 'assistant', content: null, tool_calls: [plan.call] },
           { role: 'tool', tool_call_id: plan.call.id, content: JSON.stringify(results) })
       } else {
         const args = await generate(planSearch + ' Output {"query":"keywords in Italian","topic":"English topic","area":"other"}.', data, 300)
-        request[1].content = JSON.stringify({ ...data, search_web: await search.run(args) })
+        request[1].content = JSON.stringify({ ...data, search_web: await options.run(args) })
       }
       request.push({ role: 'user', content: JSON.stringify(data.intervalli ? {
         istruzione: 'Controlla tutti i passaggi in daVerificare. Scegli start solo tra i loro secondi originali. Il resto serve solo come contesto.',
@@ -69,7 +69,7 @@ export function createAI(env = settings()) {
         daVerificare: data.daVerificare
       }) })
     }
-    return complete(request, maxTokens)
+    return complete(request, maxTokens, { schema: options.schema })
   }
 
   return { id: cli ? selector + ':' + effort : selector, guide, generate }

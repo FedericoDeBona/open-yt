@@ -88,7 +88,7 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
     if (body.messages.some(row => row.role === 'tool')) {
       return Response.json({ choices: [{ message: { content: '{"checks":[]}' } }] })
     }
-    if (body.response_format.type === 'json_object') {
+    if (body.response_format.json_schema?.schema.properties.answer) {
       return Response.json({ choices: [{ message: { content: '{"answer":"Prima","starts":[5]}' } }] })
     }
     const guide = {
@@ -118,6 +118,9 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
   assert.deepEqual(requests.map(r => r.model), ['org/first', 'org/second', 'org/second', 'org/second', 'org/second'])
   const body = requests[1]
   assert.equal(body.response_format.type, 'json_schema')
+  const chat = requests[2].response_format.json_schema.schema
+  assert.deepEqual(chat.required, ['answer', 'starts'])
+  assert.equal(chat.properties.starts.maxItems, 4)
   assert.equal(body.chat_template_kwargs.enable_thinking, false)
   assert.deepEqual(body.messages[1].content.split('\n').slice(-2).map(line => JSON.parse(line)), [[5, 'Prima'], [10, 'Ultima']])
   assert.equal(second.topics[0].moments[0].end, 12)

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -16,12 +16,14 @@ export async function runCodex({ bin, model, effort }, prompt, schema) {
     const cwd = join(dir, 'empty')
     await mkdir(cwd)
     await symlink(auth, join(dir, 'auth.json'))
+    const schemaPath = join(dir, 'output-schema.json')
+    if (schema) await writeFile(schemaPath, JSON.stringify(schema))
     const run = execute(bin || join(home, '.local/bin/codex'), [
       'exec', '--ephemeral', '--ignore-user-config', '--skip-git-repo-check', '--sandbox', 'read-only',
       '--model', model, '-c', 'model_reasoning_effort=' + JSON.stringify(effort), '-c', 'approval_policy="never"',
       '-c', 'web_search="disabled"', '--disable', 'shell_tool', '--disable', 'unified_exec',
       '--disable', 'shell_snapshot', '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
-      '--disable', 'multi_agent', ...(schema ? ['--output-schema', schema] : []), '-'
+      '--disable', 'multi_agent', ...(schema ? ['--output-schema', schemaPath] : []), '-'
     ], {
       cwd, env: { HOME: dir, CODEX_HOME: dir, PATH: '/usr/local/bin:/usr/bin:/bin' },
       timeout: 120_000, killSignal: 'SIGKILL', maxBuffer: 2 * 1024 * 1024

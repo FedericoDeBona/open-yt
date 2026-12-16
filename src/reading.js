@@ -79,7 +79,15 @@ export async function makeSummary(video, summarize = createAI().guide) {
   return { clickbait, topics }
 }
 
-const ask = 'Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. Rispondi in testo semplice conciso senza markdown. Per i riferimenti riporta solo valori numerici esatti dei secondi selezionati dai sottotitoli, nel campo starts, massimo 4. Formato {"answer":"...","starts":[12,34]}.'
+const ask = 'Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. In answer scrivi solo la risposta concisa senza markdown né riferimenti temporali. In starts riporta fino a 4 secondi iniziali esatti delle righe pertinenti, o [] se assenti. Formato {"answer":"...","starts":[12,34]}.'
+const timestamps = maxItems => ({ type: 'array', maxItems, items: { type: 'integer' } })
+const selectionSchema = {
+  type: 'object', additionalProperties: false, required: ['starts'], properties: { starts: timestamps(8) }
+}
+const answerSchema = {
+  type: 'object', additionalProperties: false, required: ['answer', 'starts'],
+  properties: { answer: { type: 'string' }, starts: timestamps(4) }
+}
 
 async function chat(video, body, complete) {
   const groups = sections(video.cues)
@@ -92,12 +100,13 @@ async function chat(video, body, complete) {
   if (groups.length > 2) {
     lines = []
     for (const group of groups) {
-      const { starts } = await complete('Seleziona fino a 8 passaggi pertinenti alla domanda indicando i secondi iniziali esatti dei sottotitoli [secondi,testo]. Rispondi {"starts":[3,17]}.', { ...context, sottotitoli: group })
+      const { starts } = await complete('Seleziona fino a 8 passaggi pertinenti alla domanda indicando i secondi iniziali esatti dei sottotitoli [secondi,testo]. Rispondi {"starts":[3,17]}.',
+        { ...context, sottotitoli: group }, 300, { schema: selectionSchema })
       if (!Array.isArray(starts)) throw badOutput()
       lines.push(...group.filter(([start]) => starts.includes(start) || Math.abs(start - body.time) < 30))
     }
   }
-  const result = await complete(ask, { ...context, sottotitoli: lines })
+  const result = await complete(ask, { ...context, sottotitoli: lines }, 1300, { schema: answerSchema })
   const answer = string(result.answer, 4000)
   if (!answer) throw badOutput()
   const starts = Array.isArray(result.starts) ? result.starts : []

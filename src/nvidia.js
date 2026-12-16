@@ -9,7 +9,7 @@ export async function nvidiaCompletion({ key, model }, messages, maxTokens, { to
       body: JSON.stringify({ model, temperature: 0.15, max_tokens: maxTokens, messages, ...options })
     })
     const format = schema
-      ? { type: 'json_schema', json_schema: { name: 'guide', strict: true, schema } }
+      ? { type: 'json_schema', json_schema: { name: 'response', strict: true, schema } }
       : { type: 'json_object' }
     let response = await send({
       chat_template_kwargs: { enable_thinking: false },
