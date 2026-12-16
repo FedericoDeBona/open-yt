@@ -1,0 +1,47 @@
+// The model emits one JSON object. Only publish complete public fields, even
+// when a chunk ends in the middle of a string, a private claim or a UTF escape.
+function parse(text) {
+  try { return JSON.parse(text) } catch { return null }
+}
+
+const withoutFence = text => text.replace(/^\s*```(?:json)?\s*/i, '')
+
+export function guideUpdates(onRating, onTopic) {
+  let offset = 0, rated = false, count = 0
+  return text => {
+    const json = withoutFence(text)
+    // Try closing only the surrounding containers, never a partial field.
+    // The public part of a topic is ready as soon as its moments array closes.
+    for (let i = offset; i < json.length; i++) {
+      if (json[i] !== ']' && json[i] !== '}') continue
+      const prefix = json.slice(0, i + 1)
+      if (!rated && json[i] === '}') {
+        const rating = parse(prefix + '}')?.clickbait
+        if (rating) {
+          rated = true
+          onRating(rating)
+          continue
+        }
+      }
+      const topics = parse(prefix + (json[i] === ']' ? '}]}' : ']}'))?.topics
+      if (!Array.isArray(topics) || topics.length <= count) continue
+      const topic = topics.at(-1)
+      if (!topic?.title || !topic.summary || !Array.isArray(topic.moments)) continue
+      count = topics.length
+      onTopic(topic)
+    }
+    offset = json.length
+  }
+}
+
+export function answerUpdates(emit) {
+  let sent = ''
+  return text => {
+    const value = withoutFence(text).match(/^\s*\{\s*"answer"\s*:\s*"((?:[^"\\]|\\.)*)/s)?.[1]
+    if (!value) return
+    const answer = parse('"' + value + '"')?.trimStart().slice(0, 4000)
+    if (!answer || answer.length <= sent.length || !answer.startsWith(sent) || /[\uD800-\uDBFF]$/.test(answer)) return
+    emit({ type: 'answer', delta: answer.slice(sent.length) })
+    sent = answer
+  }
+}

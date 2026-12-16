@@ -84,11 +84,13 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 ## Punti chiave, chat e verifica
 
-Apri **In breve** nel lettore. In alto trovi il livello di clickbait e una frase sul rapporto tra titolo e contenuto. Ogni tema riunisce anche passaggi distanti nel video. Tocca il titolo per aprire il sunto e gli orari, poi scegli un passaggio per riprodurlo. Una linea verticale unisce gli orari consecutivi dello stesso tema. Quando la linea si interrompe, nel video si passa ad altri argomenti prima di tornare al tema. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
+Apri **In breve** nel lettore. Appena pronti, compaiono il livello di clickbait e la motivazione, poi i temi uno alla volta. Puoi già aprire un tema e saltare a un orario. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
+
+Alla fine dell’analisi si attiva **Verifica argomento** e una linea verticale unisce gli orari consecutivi dello stesso tema. Quando la linea si interrompe, nel video si passa ad altri argomenti prima di tornare al tema. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 
 Il server invia titolo, metadati e trascrizione al modello selezionato per generare la guida in un’unica fase. Accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
 
-**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Gli orari nelle risposte riportano al punto del video. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
+**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Il testo appare via via che viene generato. Alla fine puoi toccare gli orari per riascoltare i passaggi citati. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
 
 Durante la stessa lettura di **In breve**, il modello individua fino a tre affermazioni verificabili per tema e prepara le parole chiave per cercare le fonti. Le affermazioni, i loro istanti e le ricerche restano nella memoria del server insieme alla guida. La pagina riceve solo la guida. Se nel frattempo la guida scade o cambia il modello, puoi aggiornare i punti chiave per ripetere la verifica.
 
@@ -113,7 +115,7 @@ OPEN_YT_AI=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
 Per cambiare motore, sostituisci il valore con `nvidia:autore/modello` o `cli:modello`, ad esempio `OPEN_YT_AI=cli:gpt-6-luna`. La variabile di processo prevale sul file. Il server rilegge il file per ogni nuova richiesta, senza riavvio. Le operazioni già in corso mantengono il proprio modello. Se cambi modello o livello di ragionamento, il server rigenera la sintesi alla richiesta successiva. Ricarica la pagina per sostituire una guida già aperta. In caso di errore il server non passa automaticamente all’altro fornitore.
 
 - **NVIDIA Build** richiede `NVIDIA_API_KEY` e un modello Chat Completions che gestisca la lunghezza del testo e produca JSON. Il server richiede `enable_thinking=false`. Se il modello rifiuta il formato strutturato, riprova con il formato indicato nel prompt sullo stesso endpoint.
-- **Codex CLI** richiede l’accesso al modello per l’utente del servizio. Controlla con `codex login status`. Il programma gira sul server e invia i dati al servizio di Codex. Il percorso predefinito è `~/.local/bin/codex`, personalizzabile con `OPEN_YT_CODEX`. Il livello di ragionamento predefinito è `OPEN_YT_CODEX_EFFORT=low`. Ogni esecuzione usa una directory temporanea privata con un collegamento ad `auth.json` in `$CODEX_HOME` (di norma `~/.codex`). La directory viene rimossa al termine. Shell e ricerca web diretta della CLI sono disattivate. Per entrambi i fornitori la ricerca delle fonti è eseguita dal server.
+- **Codex CLI** richiede l’accesso al modello per l’utente del servizio. Controlla con `codex login status`. Per le risposte progressive serve una versione di Codex CLI con supporto per `codex app-server --stdio`. Il programma gira sul server e invia i dati al servizio di Codex. Il percorso predefinito è `~/.local/bin/codex`, personalizzabile con `OPEN_YT_CODEX`. Il livello di ragionamento predefinito è `OPEN_YT_CODEX_EFFORT=low`. Ogni esecuzione usa una directory temporanea privata con un collegamento ad `auth.json` in `$CODEX_HOME` (di norma `~/.codex`). La directory viene rimossa al termine. Shell e ricerca web diretta della CLI sono disattivate. Per entrambi i fornitori la ricerca delle fonti è eseguita dal server.
 
 ## Avvio
 

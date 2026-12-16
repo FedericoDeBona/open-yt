@@ -168,3 +168,42 @@ test('CLI handles chat, plans a server-side lookup and reviews only the retrieve
   assert.equal(result[0].verdict, 'confirmed')
   assert.equal(result[0].evidence[0].url, 'https://example.org/')
 })
+
+test('Codex App Server streams only assistant output from its ephemeral thread', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'ai-stream-test-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const bin = join(dir, 'codex')
+  await writeFile(bin, `#!${process.execPath}
+    const assert = require('node:assert/strict')
+    assert.equal(process.argv[2], 'app-server')
+    assert.ok(process.argv.includes('--stdio'))
+    assert.equal(process.env.NVIDIA_API_KEY, undefined)
+    const send = obj => console.log(JSON.stringify(obj))
+    const threadId = 'isolated'
+    require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+      const { method, params, id } = JSON.parse(line)
+      if (method === 'initialize') send({ id, result: {} })
+      if (method === 'thread/start') {
+        assert.equal(params.ephemeral, true)
+        assert.equal(params.sandbox, 'read-only')
+        assert.equal(params.approvalPolicy, 'never')
+        assert.equal(params.model, 'test-model')
+        send({ id, result: { thread: { id: threadId } } })
+      }
+      if (method !== 'turn/start') return
+      assert.equal(params.threadId, threadId)
+      assert.equal(params.effort, 'low')
+      assert.ok(params.outputSchema.properties.clickbait)
+      send({ method: 'item/reasoning/textDelta', params: { threadId, delta: 'private' } })
+      send({ method: 'item/agentMessage/delta', params: { threadId: 'other', delta: 'other' } })
+      for (const delta of ['{"ok":', 'true}']) send({ method: 'item/agentMessage/delta', params: { threadId, itemId: 'a', delta } })
+      send({ method: 'item/completed', params: { threadId, item: { type: 'agentMessage', text: '{"ok":true}' } } })
+      send({ method: 'turn/completed', params: { threadId, turn: { status: 'completed' } } })
+    })
+  `, { mode: 0o700 })
+  const updates = []
+  const ai = createAI({ OPEN_YT_AI: 'cli:test-model', OPEN_YT_CODEX: bin })
+  const result = await ai.guide({ lines: [[1, 'Prova']] }, text => updates.push(text))
+  assert.deepEqual(result, { ok: true })
+  assert.deepEqual(updates, ['{"ok":', '{"ok":true}'])
+})

@@ -15,6 +15,7 @@ import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
 import { createReading } from './reading.js'
+import { readUpdates } from './stream.js'
 import { createNavigation } from './navigation.js'
 import { phoneOrientation, browseScroll, uiPoint, uiRect } from './orientation.js'
 import { glyph } from './icons.js'
@@ -244,13 +245,21 @@ function restoreQueue() {
   }
 }
 
-async function api(path, options = {}) {
+async function api(path, { onUpdate, ...options } = {}) {
   const request = { ...options, headers: { ...options.headers } }
+  if (onUpdate) request.headers.Accept = 'text/event-stream'
   if (options.body !== undefined) {
     request.headers['Content-Type'] = 'application/json'
     request.body = JSON.stringify(options.body)
   }
   const response = await fetch('/api' + path, request)
+  if (onUpdate && response.ok && response.headers.get('content-type')?.includes('text/event-stream')) {
+    try { return await readUpdates(response, onUpdate) }
+    catch (error) {
+      if (error.code === 'login_required') location.replace('/')
+      throw error
+    }
+  }
   const data = response.status === 204 ? null : await response.json()
   if (response.status === 401 && data?.code === 'login_required') location.replace('/')
   if (!response.ok) throw Object.assign(new Error(data?.error || 'Il server non ha risposto.'), { code: data?.code, status: response.status })

@@ -522,3 +522,54 @@ test('Rapidi renew signed playlist covers without replacing metadata or undoing 
   const removed = await (await post({ action: 'remove', item })).json()
   assert.deepEqual(await (await post(update)).json(), removed)
 })
+
+test('reading over POST streams public fields, checks the session and still supports ordinary JSON', async t => {
+  const request = globalThis.fetch
+  const id = 'streamGuide'
+  const endpoint = origin + '/api/videos/' + id + '/reading'
+  const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
+  const old = { ...process.env }
+  process.env.OPEN_YT_AI = 'nvidia:test/model'
+  process.env.NVIDIA_API_KEY = 'test'
+  write(accountFile, { ...identity, version: 'stream', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => {
+    remove(accountFile)
+    for (const key of ['OPEN_YT_AI', 'NVIDIA_API_KEY']) {
+      if (old[key] == null) delete process.env[key]
+      else process.env[key] = old[key]
+    }
+  })
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    getBasicInfo: async () => ({
+      basic_info: { title: 'Prova', duration: 10 },
+      captions: { caption_tracks: [{ language_code: 'it', base_url: 'https://www.youtube.com/api/timedtext?v=' + id }] }
+    })
+  }))
+  const guide = {
+    clickbait: { level: 'basso', reason: 'Una ragione.' },
+    topics: [{ title: 'Tema', summary: 'Testo.', moments: [{ start: 0, label: 'Inizio' }], claims: [{ claim: 'Privato' }] }]
+  }
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url.pathname === '/api/timedtext') return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: 'Prova' }] }] })
+    calls++
+    assert.equal(JSON.parse(options.body).stream, true)
+    const content = JSON.stringify(guide)
+    return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } })
+  })
+  const post = () => request(endpoint, { headers, method: 'POST', body: JSON.stringify({ action: 'summary' }) })
+  assert.equal((await post()).status, 401)
+  headers.Cookie = 'oyt-session=' + createSession(identity.sub)
+  const response = await post()
+  assert.match(response.headers.get('content-type'), /text\/event-stream/)
+  assert.match(response.headers.get('cache-control'), /no-store/)
+  const text = await response.text()
+  assert.doesNotMatch(text, /Privato|claims/)
+  const events = text.trim().split('\n\n').map(line => JSON.parse(line.slice(6)))
+  assert.deepEqual(events.map(event => event.type), ['clickbait', 'topic', 'done'])
+  delete headers.Accept
+  assert.deepEqual(await (await post()).json(), events[2].result)
+  assert.equal(calls, 1)
+})

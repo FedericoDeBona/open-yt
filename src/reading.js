@@ -1,3 +1,4 @@
+import { guideUpdates, answerUpdates } from './reading-stream.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
 import { prepareClaims, verify } from './verification.js'
@@ -40,35 +41,57 @@ const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
 const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
 const expiredGuide = () => new AppError(409, 'I punti chiave sono scaduti.', 'guide_expired')
 
-export async function makeSummary(video, summarize = createAI().guide, plans = new Map()) {
+function visibleRating(video, rating) {
+  const level = rating?.level
+  const reason = string(rating?.reason, 280)
+  if (!levels.includes(level) || !reason) return
+  if (!video.title?.trim()) return { level: 'non valutabile', reason: 'Il video è privo di titolo.' }
+  if (video.captionsUntil) return { level: 'non valutabile', reason: 'Manca la parte finale del video per valutare la promessa del titolo.' }
+  return { level, reason }
+}
+
+function visibleTopic(topic, starts, duration) {
+  const title = string(topic?.title, 110)
+  const summary = string(topic?.summary, 700)
+  if (!title || !summary || !Array.isArray(topic.moments)) return
+  const moments = []
+  for (const moment of topic.moments) {
+    const start = moment?.start
+    const label = string(moment?.label, 100)
+    if (!label || !at(start) || start >= duration || !starts.delete(start)) continue
+    moments.push({ start, label })
+  }
+  if (!moments.length) return
+  moments.sort((a, b) => a.start - b.start)
+  return { title, summary, moments }
+}
+
+export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit) {
   const { title, author, published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
-  const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines })
-  const level = guide?.clickbait?.level
-  const reason = string(guide?.clickbait?.reason, 280)
-  if (!levels.includes(level) || !reason || !Array.isArray(guide.topics)) throw invalidGuide()
+  const starts = new Set(lines.map(([start]) => start))
+  const pending = new Set(starts)
+  const onText = emit && guideUpdates(rating => {
+    const clickbait = visibleRating(video, rating)
+    if (clickbait) emit({ type: 'clickbait', clickbait })
+  }, item => {
+    const topic = visibleTopic(item, pending, duration)
+    if (topic) emit({ type: 'topic', topic })
+  })
+  const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines }, onText)
+  const clickbait = visibleRating(video, guide?.clickbait)
+  if (!clickbait || !Array.isArray(guide.topics)) throw invalidGuide()
 
   // Presentation order is thematic. Playback and verification use the next
   // timestamp across all topics, including returns to an earlier subject.
-  const starts = new Set(lines.map(([start]) => start))
   const timeline = []
   const topics = []
   const candidates = []
   for (const topic of guide.topics) {
-    const title = string(topic?.title, 110)
-    const summary = string(topic?.summary, 700)
-    if (!title || !summary || !Array.isArray(topic.moments)) continue
-    const moments = []
-    for (const moment of topic.moments) {
-      const start = moment?.start
-      const label = string(moment?.label, 100)
-      if (!label || !at(start) || start >= duration || !starts.delete(start)) continue
-      moments.push({ start, label })
-    }
-    if (!moments.length) continue
-    moments.sort((a, b) => a.start - b.start)
-    timeline.push(...moments)
-    topics.push({ title, summary, moments })
+    const visible = visibleTopic(topic, starts, duration)
+    if (!visible) continue
+    timeline.push(...visible.moments)
+    topics.push(visible)
     candidates.push(topic.claims)
   }
   if (!topics.length) throw invalidGuide()
@@ -82,9 +105,6 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
     const ranges = topic.moments.map(m => [m.start, m.end])
     plans.set(JSON.stringify(ranges), prepareClaims(candidates[i], lines, ranges))
   }
-  let clickbait = { level, reason }
-  if (!title?.trim()) clickbait = { level: 'non valutabile', reason: 'Il video è privo di titolo.' }
-  else if (captionsUntil) clickbait = { level: 'non valutabile', reason: 'Manca la parte finale del video per valutare la promessa del titolo.' }
   return { clickbait, topics }
 }
 
@@ -98,7 +118,7 @@ const answerSchema = {
   properties: { answer: { type: 'string' }, starts: timestamps(4) }
 }
 
-async function chat(video, body, complete) {
+async function chat(video, body, complete, emit, signal) {
   const groups = sections(video.cues)
   const context = {
     question: body.question.trim(), time: body.time,
@@ -110,12 +130,12 @@ async function chat(video, body, complete) {
     lines = []
     for (const group of groups) {
       const { starts } = await complete('Seleziona fino a 8 passaggi pertinenti alla domanda indicando i secondi iniziali esatti dei sottotitoli [secondi,testo]. Rispondi {"starts":[3,17]}.',
-        { ...context, sottotitoli: group }, 300, { schema: selectionSchema })
+        { ...context, sottotitoli: group }, 300, { schema: selectionSchema, signal })
       if (!Array.isArray(starts)) throw badOutput()
       lines.push(...group.filter(([start]) => starts.includes(start) || Math.abs(start - body.time) < 30))
     }
   }
-  const result = await complete(ask, { ...context, sottotitoli: lines }, 1300, { schema: answerSchema })
+  const result = await complete(ask, { ...context, sottotitoli: lines }, 1300, { schema: answerSchema, onText: emit && answerUpdates(emit), signal })
   const answer = string(result.answer, 4000)
   if (!answer) throw badOutput()
   const starts = Array.isArray(result.starts) ? result.starts : []
@@ -174,7 +194,7 @@ async function checkTopic(video, ranges, check, candidates, generate) {
 export function createReader(complete, check = verify, summarize) {
   const cache = new Map()
   let busy = 0
-  return async (account, id, body) => {
+  return async (account, id, body, emit, signal) => {
     validate(body)
     if (!account) throw new AppError(401, 'Accedi di nuovo a YouTube.')
     if (busy >= 4) throw new AppError(429, 'Ci sono già più letture in corso. Riprova tra poco.')
@@ -198,15 +218,31 @@ export function createReader(complete, check = verify, summarize) {
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
           const plans = new Map()
-          const result = makeSummary(video, guide, plans).catch(error => {
+          const events = []
+          const listeners = new Set()
+          const publish = emit && (event => {
+            events.push(event)
+            for (const listener of listeners) listener(event)
+          })
+          const result = makeSummary(video, guide, plans, publish).catch(error => {
             if (entry.summary?.result === result) delete entry.summary
             throw error
+          }).finally(() => {
+            events.length = 0
+            listeners.clear()
           })
-          entry.summary = { id, result, plans }
+          entry.summary = { id, result, plans, events, listeners }
         }
-        return await entry.summary.result
+        // Reopening the panel during generation joins the existing request.
+        const { result, events, listeners } = entry.summary
+        if (emit && !signal?.aborted) {
+          events.forEach(emit)
+          listeners.add(emit)
+          signal?.addEventListener('abort', () => listeners.delete(emit), { once: true })
+        }
+        try { return await result } finally { listeners.delete(emit) }
       }
-      if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate)
+      if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate, emit, signal)
       if (body.action === 'topic') {
         const summary = entry.summary
         const engine = summarize ? { id: 'custom' } : createAI()

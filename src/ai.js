@@ -35,14 +35,14 @@ export function createAI(env = settings()) {
   if (!cli && !env.NVIDIA_API_KEY) throw new AppError(503, 'NVIDIA non è configurato sul server.', 'no_model')
   const config = cli ? { model, effort, bin: env.OPEN_YT_CODEX } : { model, key: env.NVIDIA_API_KEY }
 
-  function complete(request, maxTokens, { tool, schema } = {}) {
-    if (!cli) return nvidiaCompletion(config, request, maxTokens, { tool, schema })
-    if (tool) return null // CLI requests search terms as JSON instead.
-    return runCodex(config, request.map(row => row.content).join('\n'), schema)
+  function complete(request, maxTokens, options = {}) {
+    if (!cli) return nvidiaCompletion(config, request, maxTokens, options)
+    if (options.tool) return null // CLI requests search terms as JSON instead.
+    return runCodex(config, request.map(row => row.content).join('\n'), options.schema, options.onText, options.signal)
   }
 
-  function guide(data) {
-    return complete(messages(instructions + '\n' + guideFormat, guideInput(data)), 7500, { schema: guideSchema })
+  function guide(data, onText) {
+    return complete(messages(instructions + '\n' + guideFormat, guideInput(data)), 7500, { schema: guideSchema, onText })
   }
 
   async function generate(task, data, maxTokens = 1300, options = {}) {
@@ -69,7 +69,7 @@ export function createAI(env = settings()) {
         daVerificare: data.daVerificare
       }) })
     }
-    return complete(request, maxTokens, { schema: options.schema })
+    return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal: options.signal })
   }
 
   return { id: cli ? selector + ':' + effort : selector, guide, generate }

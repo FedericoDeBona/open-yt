@@ -167,11 +167,32 @@ const readVideo = createReader()
 app.post('/api/videos/:id/reading', async (req, res) => {
   allow('reading', req.sessionId, 15, 60_000)
   const account = activeMediaAccount()
-  const result = await readVideo(account, req.params.id, req.body)
-  if (!browserSession(req) || account.version !== currentAccount()?.version) {
-    throw new AppError(401, 'Accedi di nuovo per continuare.', 'login_required')
+  const authorized = () => browserSession(req) === req.sessionId && account?.version === currentAccount()?.version
+  const stream = req.get('accept') === 'text/event-stream' && ['summary', 'chat'].includes(req.body?.action)
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  function send(event) {
+    if (res.destroyed || res.writableEnded) return
+    if (!authorized()) {
+      res.end('data: ' + JSON.stringify({ type: 'error', status: 401, code: 'login_required', message: 'Accedi di nuovo.' }) + '\n\n')
+      return
+    }
+    if (!res.headersSent) res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' })
+    res.write('data: ' + JSON.stringify(event) + '\n\n')
   }
-  res.json(result)
+  try {
+    const result = await readVideo(account, req.params.id, req.body, stream ? send : undefined, controller.signal)
+    if (res.destroyed || res.writableEnded) return
+    if (!authorized()) throw new AppError(401, 'Accedi di nuovo per continuare.', 'login_required')
+    if (!stream) return res.json(result)
+    send({ type: 'done', result })
+  } catch (error) {
+    if (res.destroyed || res.writableEnded) return
+    if (!res.headersSent) throw error
+    const failure = error instanceof AppError ? error : new AppError(500, 'Errore imprevisto del server.')
+    send({ type: 'error', status: failure.status, code: failure.code, message: failure.message })
+  }
+  if (!res.writableEnded) res.end()
 })
 app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req.params.id)))
 app.post('/api/videos/:id/like', async (req, res) => {

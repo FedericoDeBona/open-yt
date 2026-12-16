@@ -97,7 +97,7 @@ export function createReading(api, desktop, audio, seek) {
     return el
   }
 
-  async function load(body, target, done, retry) {
+  async function load(body, target, done, retry, progress) {
     const controller = new AbortController()
     request = controller
     const message = body.action === 'summary' ? 'Riassumo…'
@@ -108,12 +108,18 @@ export function createReading(api, desktop, audio, seek) {
     target.append(status)
     reveal()
     try {
-      const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal })
+      const onUpdate = progress && (event => {
+        if (!controller.signal.aborted) progress(event, status)
+      })
+      const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal, onUpdate })
       if (controller.signal.aborted) return
-      status.remove()
       done(result)
+      status.remove()
     } catch (error) {
       if (controller.signal.aborted) return
+      status.hidden = false
+      status.className = 'reading-note'
+      status.removeAttribute('aria-label')
       status.replaceChildren(error.status ? error.message : 'Connessione interrotta.')
       if (error.code === 'guide_expired') {
         data = null
@@ -124,52 +130,114 @@ export function createReading(api, desktop, audio, seek) {
     }
   }
 
-  function list(reopen) {
-    const { level, reason } = data.clickbait
-    const rating = node('div', 'reading-rating')
-    rating.dataset.level = level
-    rating.append(node('strong', '', 'Clickbait – ' + level), node('p', '', reason))
-    content.replaceChildren(rating)
-
-    for (const topic of data.topics) {
-      const section = node('details', 'reading-topic')
-      const heading = node('summary', '', topic.title)
-      heading.append(glyph('down'))
-      const body = node('div', 'topic-body')
-      body.append(node('p', '', topic.summary))
-      const moments = node('div', 'moment-list')
-      for (const [i, moment] of topic.moments.entries()) {
-        const link = button('moment-jump', '', () => seek(moment.start))
-        if (i > 0) {
-          const continuous = topic.moments[i - 1].end === moment.start
-          if (continuous) link.classList.add('continues')
-          link.setAttribute('aria-description', continuous ? 'Segue subito il passaggio precedente' : 'Il tema riprende dopo altri argomenti')
-        }
-        const track = node('span', 'moment-track')
-        const stamp = node('span', 'reading-time', timestamp(moment.start))
-        stamp.prepend(glyph('speaking'))
-        track.append(stamp)
-        link.append(track, node('span', 'moment-label', moment.label))
-        moments.append(link)
-        timeline.push({ moment, link })
-      }
-      const check = button('topic-check', 'Verifica argomento', () => verify(topic), 'verify')
-      check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
-      body.append(moments, check)
-      section.append(heading, body)
-      content.append(section)
-      if (topic === reopen) section.open = true
+  function keepChapterVisible(section) {
+    if (!section.open || !section.isConnected) return
+    const scroller = desktop.matches ? rail : $('#player')
+    if (!scroller) return
+    const frame = scroller.getBoundingClientRect()
+    const stage = $('#stage')
+    const pinned = !desktop.matches && stage && getComputedStyle(stage).position === 'sticky'
+    const top = (pinned ? stage.getBoundingClientRect().bottom : frame.top) + 4
+    const bounds = section.getBoundingClientRect()
+    if (bounds.top < top || bounds.bottom > frame.bottom) {
+      scroller.scrollTop += Math.min(bounds.top - top, bounds.bottom - frame.bottom + 8)
     }
-    sync()
+  }
+
+  function chapter(topic) {
+    const section = node('details', 'reading-topic')
+    section.setAttribute('name', 'reading-topics')
+    const heading = node('summary', '', topic.title)
+    heading.append(glyph('down'))
+    const body = node('div', 'topic-body')
+    body.append(node('p', '', topic.summary))
+    const moments = node('div', 'moment-list')
+    for (const moment of topic.moments) {
+      const link = button('moment-jump', '', () => seek(moment.start))
+      const track = node('span', 'moment-track')
+      const stamp = node('span', 'reading-time', timestamp(moment.start))
+      stamp.prepend(glyph('speaking'))
+      track.append(stamp)
+      link.append(track, node('span', 'moment-label', moment.label))
+      moments.append(link)
+    }
+    const check = button('topic-check', 'Verifica argomento', null, 'verify')
+    check.disabled = true
+    check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
+    body.append(moments, check)
+    section.append(heading, body)
+    section.ontoggle = () => {
+      if (!section.open || !section.isConnected) return
+      // Older browsers do not support exclusive groups via details[name].
+      for (const other of content.querySelectorAll('details[open]')) {
+        if (other !== section) other.open = false
+      }
+      keepChapterVisible(section)
+    }
+    return section
   }
 
   function brief(reopen) {
     show('summary')
-    if (data) list(reopen)
-    else load({ action: 'summary' }, content, result => {
+    const rating = node('div', 'reading-rating')
+    rating.hidden = true
+    content.append(rating)
+    const sections = []
+    function showRating({ level, reason }) {
+      rating.hidden = false
+      rating.dataset.level = level
+      rating.replaceChildren(node('strong', '', 'Clickbait – ' + level), node('p', '', reason))
+    }
+    function progress(event, status) {
+      if (event.type === 'clickbait') showRating(event.clickbait)
+      if (event.type === 'topic') {
+        const section = chapter(event.topic)
+        sections.push({ section, preview: event.topic })
+        status.before(section)
+      }
+      if (!status.classList.contains('reading-progress')) {
+        status.classList.add('reading-progress')
+        status.setAttribute('aria-label', 'Analisi in corso')
+        status.replaceChildren(glyph('loading'))
+      }
+    }
+    function finish(result) {
       data = result
-      list()
-    }, () => brief())
+      showRating(data.clickbait)
+      // Preserve focus, open state and scroll while filling in the final ranges.
+      for (const [i, topic] of data.topics.entries()) {
+        const { section: existing, preview } = sections[i] || {}
+        let section = existing
+        if (!section) {
+          section = chapter(topic)
+          content.append(section)
+        } else if (preview.title !== topic.title || preview.summary !== topic.summary ||
+          preview.moments.length !== topic.moments.length ||
+          preview.moments.some((m, j) => m.start !== topic.moments[j].start || m.label !== topic.moments[j].label)) {
+          section = chapter(topic)
+          existing.replaceWith(section)
+          section.open = existing.open
+        }
+        const check = section.querySelector('.topic-check')
+        check.onclick = () => verify(topic)
+        check.disabled = false
+        const links = section.querySelectorAll('.moment-jump')
+        for (const [j, moment] of topic.moments.entries()) {
+          const link = links[j]
+          if (j > 0) {
+            const continuous = topic.moments[j - 1].end === moment.start
+            link.classList.toggle('continues', continuous)
+            link.setAttribute('aria-description', continuous ? 'Segue subito il passaggio precedente' : 'Il tema riprende dopo altri argomenti')
+          }
+          timeline.push({ moment, link })
+        }
+        if (topic === reopen) section.open = true
+      }
+      for (const extra of sections.slice(data.topics.length)) extra.section.remove()
+      sync()
+    }
+    if (data) finish(data)
+    else load({ action: 'summary' }, content, finish, () => brief(), progress)
     reveal()
   }
 
@@ -214,11 +282,16 @@ export function createReading(api, desktop, audio, seek) {
     const box = node('div', 'reading-chat')
     const messages = node('div', 'reading-messages')
     messages.setAttribute('aria-live', 'polite')
-    for (const entry of history) {
-      const response = node('div', 'reading-answer', entry.answer)
+    function answer(response, entry) {
+      response.classList.remove('streaming')
+      response.textContent = entry.answer
       const refs = node('div', 'reading-refs')
       refs.append(...entry.starts.map(jump))
       response.append(refs)
+    }
+    for (const entry of history) {
+      const response = node('div', 'reading-answer')
+      answer(response, entry)
       messages.append(node('p', 'reading-question', entry.question), response)
     }
     const form = node('form', 'reading-form')
@@ -239,13 +312,38 @@ export function createReading(api, desktop, audio, seek) {
       const body = { action: 'chat', question, time: time(), history: history.slice(-6).map(({ question, answer }) => ({ question, answer })) }
       const ask = () => {
         if (input.value.trim() !== question) return form.requestSubmit()
-        box.querySelector('.reading-note')?.remove()
+        messages.querySelectorAll('.pending, .reading-note').forEach(el => el.remove())
+        const prompt = node('p', 'reading-question pending', question)
+        const response = node('div', 'reading-answer pending')
+        messages.append(prompt, response)
         input.disabled = send.disabled = true
-        load(body, box, result => {
+        input.value = ''
+        const follow = () => messages.scrollHeight - messages.clientHeight - messages.scrollTop < 36
+        load(body, messages, result => {
+          const bottom = follow()
           history = [...history.slice(-11), { question, ...result }]
           draft = ''
-          conversation()
-        }, ask).finally(() => { input.disabled = send.disabled = false })
+          prompt.classList.remove('pending')
+          response.classList.remove('pending')
+          answer(response, result)
+          if (messages.querySelectorAll('.reading-question').length > 12) {
+            messages.firstChild.remove()
+            messages.firstChild.remove()
+          }
+          if (bottom) messages.scrollTop = messages.scrollHeight
+        }, ask, (event, status) => {
+          if (event.type !== 'answer') return
+          const bottom = follow()
+          status.hidden = true
+          response.classList.add('streaming')
+          response.textContent += event.delta
+          if (bottom) messages.scrollTop = messages.scrollHeight
+        }).finally(() => {
+          input.disabled = send.disabled = false
+          input.value = draft
+          if (response.classList.contains('pending')) response.remove()
+        })
+        messages.scrollTop = messages.scrollHeight
       }
       ask()
     }
