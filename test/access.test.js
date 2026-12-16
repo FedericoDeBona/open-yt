@@ -548,6 +548,7 @@ test('reading over POST streams public fields, checks the session and still supp
   }))
   const guide = {
     clickbait: { level: 'basso', reason: 'Una ragione.' },
+    overview: 'Un riassunto.',
     topics: [{ title: 'Tema', summary: 'Testo.', moments: [{ start: 0, label: 'Inizio' }], claims: [{ claim: 'Privato' }] }]
   }
   let calls = 0
@@ -568,8 +569,9 @@ test('reading over POST streams public fields, checks the session and still supp
   const text = await response.text()
   assert.doesNotMatch(text, /Privato|claims/)
   const events = text.trim().split('\n\n').map(line => JSON.parse(line.slice(6)))
-  assert.deepEqual(events.map(event => event.type), ['clickbait', 'topic', 'done'])
+  assert.deepEqual(events.map(event => event.type), ['clickbait', 'overview', 'topic', 'done'])
   delete headers.Accept
-  assert.deepEqual(await (await post()).json(), events[2].result)
+  assert.equal(events[1].overview, guide.overview)
+  assert.deepEqual(await (await post()).json(), events[3].result)
   assert.equal(calls, 1)
 })

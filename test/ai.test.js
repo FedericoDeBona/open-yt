@@ -35,7 +35,7 @@ test('Luna uses an isolated one-shot process with no shell, web search or app se
   const probe = async () => JSON.parse(await readFile(join(dir, 'probe'), 'utf8'))
   const { args, input, cwd, config, leaked } = await probe()
   assert.equal(leaked, false)
-  assert.deepEqual(input.split('\n').slice(-3).map(line => JSON.parse(line)), [{ title: data.title }, ...data.lines])
+  assert.deepEqual(input.split('\nFine dei dati.')[0].split('\n').slice(-3).map(line => JSON.parse(line)), [{ title: data.title }, ...data.lines])
   assert.equal(args.at(-1), '-')
   assert.ok(!args.join(' ').includes(data.title))
   for (const flag of ['--ephemeral', '--ignore-user-config', 'read-only', 'gpt-6-luna',
@@ -93,6 +93,7 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
     }
     const guide = {
       clickbait: { level: 'assente', reason: 'Una ragione.' },
+      overview: 'Un riassunto.',
       topics: [{ title: 'Un tema', summary: 'Testo.', moments: [{ start: 5, label: 'Inizio' }] }]
     }
     return Response.json({ choices: [{ message: { content: JSON.stringify(guide) } }] })
@@ -118,11 +119,13 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
   assert.deepEqual(requests.map(r => r.model), ['org/first', 'org/second', 'org/second', 'org/second', 'org/second'])
   const body = requests[1]
   assert.equal(body.response_format.type, 'json_schema')
+  assert.deepEqual(body.response_format.json_schema.schema.required, ['clickbait', 'overview', 'topics'])
   const chat = requests[2].response_format.json_schema.schema
   assert.deepEqual(chat.required, ['answer', 'starts'])
   assert.equal(chat.properties.starts.maxItems, 4)
   assert.equal(body.chat_template_kwargs.enable_thinking, false)
-  assert.deepEqual(body.messages[1].content.split('\n').slice(-2).map(line => JSON.parse(line)), [[5, 'Prima'], [10, 'Ultima']])
+  const [, ...rows] = body.messages[1].content.split('\nFine dei dati.')[0].split('\n')
+  assert.deepEqual(rows.map(line => JSON.parse(line)), [[5, 'Prima'], [10, 'Ultima']])
   assert.equal(second.topics[0].moments[0].end, 12)
 })
 
@@ -138,7 +141,7 @@ test('a Build model without JSON schema support receives the guide format on the
   assert.equal(requests.length, 2)
   assert.equal(requests[1].model, 'org/other')
   assert.equal(requests[1].response_format, undefined)
-  assert.match(requests[1].messages[0].content, /"moments"/)
+  assert.match(requests[1].messages[0].content, /"overview".*"moments"/)
 })
 
 test('CLI handles chat, plans a server-side lookup and reviews only the retrieved evidence', async t => {
@@ -194,6 +197,7 @@ test('Codex App Server streams only assistant output from its ephemeral thread',
       assert.equal(params.threadId, threadId)
       assert.equal(params.effort, 'low')
       assert.ok(params.outputSchema.properties.clickbait)
+      assert.ok(params.outputSchema.properties.overview)
       send({ method: 'item/reasoning/textDelta', params: { threadId, delta: 'private' } })
       send({ method: 'item/agentMessage/delta', params: { threadId: 'other', delta: 'other' } })
       for (const delta of ['{"ok":', 'true}']) send({ method: 'item/agentMessage/delta', params: { threadId, itemId: 'a', delta } })

@@ -40,6 +40,7 @@ export function sections(cues) {
 const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
 const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
 const expiredGuide = () => new AppError(409, 'I punti chiave sono scaduti.', 'guide_expired')
+const visibleOverview = value => string(value, 420).replace(/\s+/g, ' ')
 
 function visibleRating(video, rating) {
   const level = rating?.level
@@ -52,8 +53,10 @@ function visibleRating(video, rating) {
 
 function visibleTopic(topic, starts, duration) {
   const title = string(topic?.title, 110)
-  const summary = string(topic?.summary, 700)
-  if (!title || !summary || !Array.isArray(topic.moments)) return
+  const point = string(topic?.summary, 700)
+  if (!title || !point || !Array.isArray(topic.moments)) return
+  const detail = string(topic.detail, 400)
+  const summary = detail && detail !== point ? point + ' ' + detail : point
   const moments = []
   for (const moment of topic.moments) {
     const start = moment?.start
@@ -74,13 +77,17 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   const onText = emit && guideUpdates(rating => {
     const clickbait = visibleRating(video, rating)
     if (clickbait) emit({ type: 'clickbait', clickbait })
+  }, value => {
+    const overview = visibleOverview(value)
+    if (overview) emit({ type: 'overview', overview })
   }, item => {
     const topic = visibleTopic(item, pending, duration)
     if (topic) emit({ type: 'topic', topic })
   })
   const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines }, onText)
   const clickbait = visibleRating(video, guide?.clickbait)
-  if (!clickbait || !Array.isArray(guide.topics)) throw invalidGuide()
+  const overview = visibleOverview(guide?.overview)
+  if (!clickbait || !overview || !Array.isArray(guide.topics)) throw invalidGuide()
 
   // Presentation order is thematic. Playback and verification use the next
   // timestamp across all topics, including returns to an earlier subject.
@@ -107,7 +114,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
     topic.canVerify = prepared.length > 0
     plans.set(JSON.stringify(ranges), prepared)
   }
-  return { clickbait, topics }
+  return { clickbait, overview, topics }
 }
 
 const ask = 'Rispondi alla domanda usando esclusivamente i sottotitoli [secondo iniziale,testo] del video e il contesto della conversazione. Se manca la risposta dichiaralo. time indica dove si trova il lettore. In answer scrivi solo la risposta concisa senza markdown né riferimenti temporali. In starts riporta fino a 4 secondi iniziali esatti delle righe pertinenti, o [] se assenti. Formato {"answer":"...","starts":[12,34]}.'

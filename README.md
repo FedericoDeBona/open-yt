@@ -84,7 +84,7 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 ## Punti chiave, chat e verifica
 
-Apri **In breve** nel lettore. Appena pronti, compaiono il livello di clickbait e la motivazione, poi i temi uno alla volta. Puoi già aprire un tema e saltare a un orario. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
+Apri **In breve** nel lettore. Compare prima il livello di clickbait. Tocca la riga per leggere o nascondere il motivo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
 
 Alla fine dell’analisi **Verifica argomento** compare solo nei temi con almeno un’affermazione da controllare. Una linea verticale unisce gli orari consecutivi dello stesso tema. Quando la linea si interrompe, nel video si passa ad altri argomenti prima di tornare al tema. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 

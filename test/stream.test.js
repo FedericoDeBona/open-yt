@@ -9,10 +9,12 @@ const account = { version: 'v', transcript: async () => ({
   title: 'Un video', duration: 40, cues: [0, 10, 25].map(start => ({ start, text: 'Una frase' }))
 }) }
 const clickbait = { level: 'assente', reason: 'Una frase con } e "]".' }
-const first = { title: 'Uno', summary: 'Città e fiumi', moments: [{ start: 10, label: 'Partenza' }, { start: 5, label: 'Errore' }],
+const first = { title: 'Uno', summary: 'Il fiume divide la città.', detail: 'Un ponte collega le sponde.',
+  moments: [{ start: 10, label: 'Partenza' }, { start: 5, label: 'Errore' }],
   claims: [{ start: 10, claim: 'Privato', query: 'riservato', topic: 'hidden', area: 'other' }] }
 const last = { title: 'Due', summary: 'Altre città', moments: [{ start: 25, label: 'Arrivo' }], claims: [] }
-const guide = { clickbait, topics: [first, last] }
+const overview = 'La città, detta "la perla", si trova tra due fiumi.'
+const guide = { clickbait, overview, topics: [first, last] }
 const frame = content => 'data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\r\n\r\n'
 function bytes(text) {
   return new ReadableStream({
@@ -41,10 +43,12 @@ test('streamed topics are usable before private claims, replay to new listeners 
   const controller = new AbortController()
   const one = read(account, 'v', { action: 'summary' }, e => updates.push(e), controller.signal)
   await ready.promise
-  assert.deepEqual(updates.map(e => e.type), ['clickbait', 'topic'])
+  assert.deepEqual(updates.map(e => e.type), ['clickbait', 'overview', 'topic'])
   assert.deepEqual(updates[0].clickbait, clickbait)
-  assert.deepEqual(updates[1].topic.moments, [{ start: 10, label: 'Partenza' }])
-  assert.equal(updates[1].topic.canVerify, undefined)
+  assert.deepEqual(updates[1], { type: 'overview', overview })
+  assert.equal(updates[2].topic.summary, first.summary + ' ' + first.detail)
+  assert.deepEqual(updates[2].topic.moments, [{ start: 10, label: 'Partenza' }])
+  assert.equal(updates[2].topic.canVerify, undefined)
   controller.abort()
   const two = read(account, 'v', { action: 'summary' }, e => joined.push(e))
   await new Promise(resolve => setImmediate(resolve))
@@ -52,8 +56,10 @@ test('streamed topics are usable before private claims, replay to new listeners 
   wait.resolve()
   const results = await Promise.all([one, two])
   assert.equal(calls, 1)
-  assert.equal(updates.length, 2)
-  assert.equal(joined.length, 3)
+  assert.equal(updates.length, 3)
+  assert.equal(joined.length, 4)
+  assert.equal(results[1].overview, overview)
+  assert.equal(results[1].topics[0].summary, updates[2].topic.summary)
   assert.equal(results[1].topics[0].moments[0].end, 25)
   assert.deepEqual(results[1].topics.map(t => t.canVerify), [true, false])
   assert.doesNotMatch(JSON.stringify({ results, joined }), /claims|Privato|riservato|hidden/)

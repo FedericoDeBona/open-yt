@@ -166,7 +166,7 @@ export function createReading(api, desktop, audio, seek) {
     section.ontoggle = () => {
       if (!section.open || !section.isConnected) return
       // Older browsers do not support exclusive groups via details[name].
-      for (const other of content.querySelectorAll('details[open]')) {
+      for (const other of content.querySelectorAll('.reading-topic[open]')) {
         if (other !== section) other.open = false
       }
       keepChapterVisible(section)
@@ -176,17 +176,29 @@ export function createReading(api, desktop, audio, seek) {
 
   function brief(reopen) {
     show('summary')
-    const rating = node('div', 'reading-rating')
-    rating.hidden = true
-    content.append(rating)
+    const rating = node('details', 'reading-rating')
+    const toggle = node('summary', '')
+    const levelText = node('strong', '')
+    const explanation = node('p', '')
+    toggle.append(levelText, glyph('down'))
+    rating.append(toggle, explanation)
+    const overview = node('p', 'reading-overview')
+    rating.hidden = overview.hidden = true
+    content.append(rating, overview)
     const sections = []
     function showRating({ level, reason }) {
       rating.hidden = false
       rating.dataset.level = level
-      rating.replaceChildren(node('strong', '', 'Clickbait – ' + level), node('p', '', reason))
+      levelText.textContent = 'Clickbait – ' + level
+      explanation.textContent = reason
+    }
+    function showOverview(text) {
+      overview.textContent = text
+      overview.hidden = !text
     }
     function progress(event, status) {
       if (event.type === 'clickbait') showRating(event.clickbait)
+      if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
         const section = chapter(event.topic)
         sections.push({ section, preview: event.topic })
@@ -201,6 +213,7 @@ export function createReading(api, desktop, audio, seek) {
     function finish(result) {
       data = result
       showRating(data.clickbait)
+      showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.
       for (const [i, topic] of data.topics.entries()) {
         const { section: existing, preview } = sections[i] || {}

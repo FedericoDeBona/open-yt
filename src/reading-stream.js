@@ -6,13 +6,20 @@ function parse(text) {
 
 const withoutFence = text => text.replace(/^\s*```(?:json)?\s*/i, '')
 
-export function guideUpdates(onRating, onTopic) {
-  let offset = 0, rated = false, count = 0
+export function guideUpdates(onRating, onOverview, onTopic) {
+  let offset = 0, rated = false, summarized = false, count = 0
   return text => {
     const json = withoutFence(text)
     // Try closing only the surrounding containers, never a partial field.
     // The public part of a topic is ready as soon as its moments array closes.
     for (let i = offset; i < json.length; i++) {
+      if (!summarized && json[i] === ',') {
+        const overview = parse(json.slice(0, i) + '}')?.overview
+        if (typeof overview === 'string') {
+          summarized = true
+          onOverview(overview)
+        }
+      }
       if (json[i] !== ']' && json[i] !== '}') continue
       const prefix = json.slice(0, i + 1)
       if (!rated && json[i] === '}') {

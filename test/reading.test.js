@@ -15,6 +15,7 @@ const events = [
 ]
 const cues = [4, 30, 60, 75, 120, 150, 210].map(start => ({ start, end: start + 5, text: 'Riga ' + start }))
 const video = { title: 'Il confronto', cues, duration: 240, language: 'it' }
+const overview = 'Le coalizioni divergono sulle proposte fiscali.'
 const clickbait = { level: 'basso', reason: 'Il dibattito riguarda soprattutto il programma delle due coalizioni.' }
 const topic = (title, ...times) => ({
   title, summary: 'Si confrontano le posizioni.', moments: times.map(start => ({ start, label: 'Passaggio' })), claims: []
@@ -52,13 +53,14 @@ test('one guide per account groups distant cues and derives playback ranges acro
     calls++
     assert.equal(data.title, video.title)
     assert.deepEqual(data.lines, cues.map(({ start, text }) => [start, text]))
-    return { clickbait, topics: [topic('Fisco', 210, 75), topic('Esteri', 4, 150)] }
+    return { clickbait, overview, topics: [topic('Fisco', 210, 75), topic('Esteri', 4, 150)] }
   })
   const request = { action: 'summary', title: 'Titolo dal browser' }
   const [a, b] = await Promise.all([read(account, id, request), read(account, id, request)])
   assert.equal(a, b)
   assert.equal(calls, 1)
   assert.deepEqual(a.clickbait, clickbait)
+  assert.equal(a.overview, overview)
   assert.equal(a.cues, undefined)
   assert.deepEqual(a.topics.map(t => t.title), ['Fisco', 'Esteri'])
   assert.deepEqual(a.topics.map(t => t.moments.map(m => [m.start, m.end])), [[[75, 150], [210, 240]], [[4, 75], [150, 210]]])
@@ -72,7 +74,7 @@ test('long transcripts reach the last cue in a single request', async () => {
   const result = await makeSummary(long, async data => {
     calls++
     assert.deepEqual(data.lines, long.cues.map(({ start, text }) => [start, text]))
-    return { clickbait, topics: [topic('Tema', 4, 210)] }
+    return { clickbait, overview, topics: [topic('Tema', 4, 210)] }
   })
   assert.equal(calls, 1)
   assert.equal(result.topics[0].moments.at(-1).end, video.duration)
@@ -86,7 +88,7 @@ test('a failed guide can be retried manually and chat keeps its references', asy
     assert.equal(data.history.length, 1)
     assert.deepEqual(data.sottotitoli[0], [4, 'Riga 4'])
     return { answer: 'Risposta', starts: [60, 4000, -1, 4, 60] }
-  }, assert.fail, async () => ({ clickbait, topics: ++calls === 1 ? [] : [topic('Tema', 4)] }))
+  }, assert.fail, async () => ({ clickbait, overview, topics: ++calls === 1 ? [] : [topic('Tema', 4)] }))
   await assert.rejects(read(account, id, { action: 'summary' }), { status: 502 })
   assert.equal(calls, 1)
   await read(account, id, { action: 'summary' })
@@ -130,7 +132,7 @@ test('one topic check takes only original cues across gaps and keeps every other
       candidates: claims.map(({ start, claim, ...search }) => ({ start, claim, search }))
     })
     return [{ start: 210 }, { start: 4 }]
-  }, async () => ({ clickbait, topics: [{ ...topic('Tema', 4, 60, 75, 150), claims }, topic('Altro', 30, 120)] }))
+  }, async () => ({ clickbait, overview, topics: [{ ...topic('Tema', 4, 60, 75, 150), claims }, topic('Altro', 30, 120)] }))
   const guide = await read(account, id, { action: 'summary' })
   assert.equal(calls, 0)
   assert.deepEqual(guide.topics.map(t => t.canVerify), [true, false])
@@ -144,7 +146,7 @@ test('one topic check takes only original cues across gaps and keeps every other
 
 test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {
   const account = { version: 'a', transcript: async () => video }
-  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, topics: [topic('Tema', 4)] }))
+  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, overview, topics: [topic('Tema', 4)] }))
   await read(account, id, { action: 'summary' })
   for (const ranges of [undefined, [], [null], [[30, 60, 'text']], [[30, '60']], [[30, 30]], [[4, 75], [60, 120]],
     [[60, 75], [4, 30]]]) {
@@ -165,7 +167,7 @@ test('a topic check keeps the complete original context even for long videos', a
     assert.equal(contesto.length, 1000)
     assert.deepEqual([...lines, ...contesto].sort((a, b) => a[0] - b[0]), cues.map(c => [c.start, c.text]))
     return []
-  }, async () => ({ clickbait, topics: [
+  }, async () => ({ clickbait, overview, topics: [
     { ...topic('Tema', 0, 2000), claims: [candidate(0, 'Prima affermazione')] }, topic('Altro', 1000)
   ] }))
   await read(account, id, { action: 'summary' })
@@ -175,7 +177,7 @@ test('a topic check keeps the complete original context even for long videos', a
 
 test('empty plans stay empty, and stale or foreign guides never trigger extraction or search', async t => {
   const account = { version: 'a', transcript: async () => video }
-  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, topics: [
+  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, overview, topics: [
     { ...topic('Tema', 4, 60), claims: [candidate(30, 'Fuori tema'), candidate(4, 'Riga 60')] },
     topic('Altro', 30)
   ] }))
@@ -215,7 +217,7 @@ test('a topic click checks only the prepared IDs with live sources and keeps the
   }
   const read = createReader(assert.fail, (lines, context) => verify(lines, context, complete, lookup), async () => {
     guides++
-    return { clickbait, topics: [
+    return { clickbait, overview, topics: [
       { ...topic('Tema', 4), claims: [candidate(4, 'Primo fatto'), candidate(4, 'Primo fatto.'), candidate(60, 'Altro fatto')] },
       topic('Altro', 120)
     ] }
@@ -355,7 +357,7 @@ test('a model that answers instead of requesting the tool must still search befo
 
 test('only unique original timestamps with a label are usable for seeking', async () => {
   const result = await makeSummary(video, async () => ({
-    clickbait, topics: [null, topic('Tema', 60, 42, -1, 60, '30', 240, 1.5),
+    clickbait, overview, topics: [null, topic('Tema', 60, 42, -1, 60, '30', 240, 1.5),
       topic('Duplicato', 60), topic('Altro', 210), { ...topic('Senza etichetta'), moments: [{ start: 75 }] }]
   }))
   assert.deepEqual(result.topics.map(t => t.moments.map(m => m.start)), [[60], [210]])
@@ -438,7 +440,7 @@ test('source search reads an original page, deduplicates scholarly articles and 
 })
 
 test('missing title or partial captions cannot yield a misleading clickbait rating', async () => {
-  const generate = async () => ({ clickbait, topics: [topic('Tema', 4)] })
+  const generate = async () => ({ clickbait, overview, topics: [topic('Tema', 4)] })
   const partial = await makeSummary({ ...video, captionsUntil: 215, duration: 450 }, generate)
   assert.equal(partial.clickbait.level, 'non valutabile')
   assert.equal(partial.topics[0].moments[0].end, 215)
@@ -447,9 +449,11 @@ test('missing title or partial captions cannot yield a misleading clickbait rati
 })
 
 test('invalid guides never result in an empty topic list or arbitrary rating', async () => {
-  for (const result of [null, { clickbait, topics: [topic('Tema', 47)] },
-    { clickbait: { ...clickbait, level: 'strano' }, topics: [topic('Tema', 4)] },
-    { clickbait: { ...clickbait, reason: '  ' }, topics: [topic('Tema', 4)] }]) {
+  for (const result of [null, { clickbait, overview, topics: [topic('Tema', 47)] },
+    { clickbait, overview: '  ', topics: [topic('Tema', 4)] },
+    { clickbait, overview: { claim: 'Privato' }, topics: [topic('Tema', 4)] },
+    { clickbait: { ...clickbait, level: 'strano' }, overview, topics: [topic('Tema', 4)] },
+    { clickbait: { ...clickbait, reason: '  ' }, overview, topics: [topic('Tema', 4)] }]) {
     await assert.rejects(makeSummary(video, async () => result), { code: 'invalid_guide' })
   }
 })
