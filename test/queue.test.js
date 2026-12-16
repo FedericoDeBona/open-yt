@@ -51,6 +51,18 @@ test('a new selection clears the old playback history and respects capacity', ()
   assert.equal(queue.add(tracks[2]), false)
 })
 
+test('clearing the queue drops the playlist and playback history while preserving playback settings', () => {
+  const queue = new PlayQueue(tracks.slice(1), true, 'all')
+  queue.playlist = { id: 'list', title: 'Playlist' }
+  queue.remember(tracks[0])
+  queue.clear()
+  assert.deepEqual(queue.items, [])
+  assert.deepEqual(queue.history, [])
+  assert.equal(queue.playlist, null)
+  assert.equal(queue.shuffle, true)
+  assert.equal(queue.repeat, 'all')
+})
+
 test('play next promotes the selected occurrence without starting or losing any other tracks', () => {
   const queue = new PlayQueue([...tracks, tracks[1]])
   const [a, b, c, d, duplicate] = queue.items

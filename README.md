@@ -10,7 +10,7 @@ Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento. Con
 
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Porta con sé la modalità audio o video, la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
 
-L’account ha una sola riproduzione attiva. Quando il nuovo lettore parte, anche se scegli un altro video, il precedente si ferma. Se il primo dispositivo è offline o il sistema ha sospeso la webapp, riceverà il comando alla riconnessione. Puoi mettere in pausa per riprendere più tardi. La × del mini-player attivo chiude la sessione condivisa.
+L’account ha una sola riproduzione attiva. Quando il nuovo lettore parte, anche se scegli un altro video, il precedente si ferma. Se il primo dispositivo è offline o il sistema ha sospeso la webapp, riceverà il comando alla riconnessione. Puoi mettere in pausa per riprendere più tardi. La × del mini-player attivo chiude la sessione condivisa e svuota la coda.
 
 Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e alla pausa. Salva l’ultima sessione in `playback.json` nella directory dati. Ogni dispositivo apre il proprio stream usando la sua sessione di accesso.
 

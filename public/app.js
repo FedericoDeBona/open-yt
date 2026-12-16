@@ -125,10 +125,7 @@ const handoff = createHandoff({
   api, read: playbackSnapshot, display: showTransfer, receive: receivePlayback, notify,
   release(moved) {
     if (queueDialog.open) queueDialog.close()
-    if (moved) {
-      queue.replace([], queue.shuffle)
-      queue.playlist = null
-    }
+    if (moved) queue.clear()
     if (state.now) stopPlayer()
     localStorage.removeItem(positions.playerKey)
   }
@@ -942,10 +939,7 @@ $$('[data-repeat]').forEach(button => button.addEventListener('click', () => {
   if (!$('#queue-dialog').open) notify(repeatLabels[queue.repeat])
 }))
 ui.clear.addEventListener('click', () => {
-  changeQueue('Coda svuotata', () => {
-    queue.replace([], queue.shuffle)
-    queue.playlist = null
-  })
+  changeQueue('Coda svuotata', () => queue.clear())
 })
 
 async function showQueueNext(automatic = false) {
@@ -1297,9 +1291,14 @@ ui.player.addEventListener('touchend', event => {
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
 $('#stop').addEventListener('click', () => {
+  queue.clear()
+  closePlayer()
+  localStorage.removeItem(positions.playerKey)
+})
+function closePlayer() {
   handoff.clear()
   stopPlayer()
-})
+}
 function stopPlayer() {
   savePosition()
   clearPlaybackTimers(state.now)
@@ -3238,7 +3237,7 @@ async function submitSave(list) {
 async function refreshConnection(reset = false, connection = null) {
   connection ??= await api('/account')
   const key = connection.progressKey || (connection.connected ? 'connected' : 'guest')
-  if (state.now?.restored && state.progressKey !== key) $('#stop').click()
+  if (state.now?.restored && state.progressKey !== key) closePlayer()
   if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
     state.progressKey = key
     quick.connect('openyt-quick-' + key)

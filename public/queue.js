@@ -41,6 +41,11 @@ export class PlayQueue {
     this.setShuffle(shuffle)
   }
 
+  clear() {
+    this.replace([], this.shuffle)
+    this.playlist = null
+  }
+
   // A failed stream stays available for retry until playback actually begins.
   consume(item) {
     const index = this.items.indexOf(item)
