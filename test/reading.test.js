@@ -437,3 +437,12 @@ test('evidence of a proposal alone cannot establish that it caused an agreement'
   ])
   assert.equal(checks[0].verdict, 'unknown')
 })
+
+test('a surname in Italian captions does not authorize inventing a first name and title', async () => {
+  let calls = 0
+  const result = await makeSummary({ language: 'it', duration: 10, cues: [{ start: 0, text: 'Rossi contesta la tesi.' }] },
+    async () => ({ chapters: [{ id: 1, title: 'Il dibattito',
+      summary: ++calls === 1 ? 'Il premio Nobel Mario Rossi contesta la tesi.' : 'Rossi contesta la tesi.' }] }))
+  assert.equal(result.chapters[0].summary, 'Rossi contesta la tesi.')
+  assert.equal(calls, 2)
+})

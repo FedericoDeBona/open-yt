@@ -102,7 +102,8 @@ function blocksFor(lines, interval) {
 
 async function describe(blocks, complete, metadata, retry = true) {
   const input = blocks.map(({ text }, i) => ({ id: i + 1, text }))
-  const { chapters } = await complete(summarize, { ...metadata, blocchi: input }, 3200)
+  const task = retry ? summarize : summarize + ' Usa solo nomi e cifre scritti nel blocco. Ometti le identità incerte e riassumi la tesi principale.'
+  const { chapters } = await complete(task, { ...metadata, blocchi: input }, 3200)
   const items = new Map()
   for (const item of Array.isArray(chapters) ? chapters : []) {
     const title = string(item?.title, 110)
@@ -114,7 +115,12 @@ async function describe(blocks, complete, metadata, retry = true) {
     // in words may be normalized to digits, so check against the other blocks.
     const numbers = (title + ' ' + summary).match(/\b\d+\b/g) || []
     const misplaced = numbers.some(n => !source.includes(n) && input.some(b => b.text.includes(n)))
-    if (!misplaced) items.set(id, { title, summary })
+    // A surname in automatic captions is not permission to guess a full
+    // name or an honorific. Check multi-word names for Italian speech.
+    const names = (title.replace(/^[^ ]+ /, '') + '. ' + summary).match(/\b\p{Lu}\p{Ll}{2,}(?: +\p{Lu}\p{Ll}{2,})+/gu) || []
+    const invented = metadata.lingua === 'it' && names.some(name =>
+      name.split(' ').some(word => !source.toLowerCase().includes(word.toLowerCase())))
+    if (!misplaced && !invented) items.set(id, { title, summary })
   }
   const missing = blocks.filter((_, i) => !items.has(i + 1))
   if (missing.length && !retry) throw badOutput()
