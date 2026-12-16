@@ -70,13 +70,16 @@ export function watchBuffer({ audio, video, player, app }, state) {
     if (!reason) return
     if (indicator.textContent !== reason) indicator.textContent = reason
     if (!pending && indicator.hidden) {
+      // A seek within the existing buffer only needs to decode a frame.
+      const bufferedReturn = now.rejoining && picture && !audio.seeking && audio.readyState >= 3 &&
+        ahead(ranges, audio.currentTime) > 0
       pending = setTimeout(() => {
         pending = null
         if (state.now !== now || !loadingReason(now, audio, pictureFor(now))) return
         indicator.hidden = false
         app.classList.add('buffering')
         stage.setAttribute('aria-busy', 'true')
-      }, now.mediaStarted ? 240 : 100)
+      }, !now.mediaStarted ? 100 : bufferedReturn ? 600 : 240)
     }
   }
   function update() {

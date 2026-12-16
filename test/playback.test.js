@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath } from '../public/playback.js'
+import { AudioRecovery, PlaybackClock, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath } from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
 
 test('a pending play with no error times out, even with repeated metadata and seeks', () => {
@@ -56,6 +56,64 @@ test('a picture stuck before its first playing event times out independently of 
   assert.equal(pictureStalled(now, video, 13000), true)
   video.ended = true
   assert.equal(pictureStalled(now, video, 13100), false)
+})
+
+test('hiding the picture preserves the stream and cancels pending pause and stall checks', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pauseAudio = t.mock.fn()
+  const now = { visualStarted: 1, visualWaiting: 10, visualPause: setTimeout(pauseAudio, 350) }
+  const video = {
+    src: '/visual/index.m3u8', currentTime: 15, duration: 300, readyState: 4,
+    hasAttribute(name) { return name === 'src' && !!this.src },
+    pause() { this.paused = true }
+  }
+  suspendPicture(now, video)
+  t.mock.timers.tick(30_000)
+  assert.equal(pauseAudio.mock.callCount(), 0)
+  assert.equal(now.visualPause, null)
+  assert.equal(video.paused, true)
+  assert.equal(video.src, '/visual/index.m3u8')
+  assert.equal(pictureStalled(now, video, 30_000), false)
+  const audio = Object.freeze({ currentTime: 45, paused: false })
+  resumePicture(now, video, audio)
+  assert.equal(video.currentTime, 45)
+  assert.equal(now.visualSeek, 45)
+  assert.equal(now.rejoining, true)
+})
+
+test('the picture follows a paused seek from the mini-player without starting playback', () => {
+  const video = { readyState: 4, paused: true, currentTime: 30, duration: 90 }
+  const now = {}
+  resumePicture(now, video, Object.freeze({ currentTime: 0, paused: true }))
+  assert.equal(video.currentTime, 0)
+  assert.equal(now.visualSeek, 0)
+  assert.equal(video.paused, true)
+})
+
+test('a brief switch catches up without seeking and returns to the selected speed', () => {
+  const video = Object.freeze({ readyState: 4, currentTime: 20, duration: 90 })
+  const now = {}
+  resumePicture(now, video, { currentTime: 20.2, paused: false })
+  assert.equal(now.rejoining, true)
+  assert.equal(now.visualSeek, undefined)
+  const rate = 1.5
+  let lag = .45
+  for (let i = 0; i < 8; i++) lag -= (catchUpRate(lag, rate) - rate) * .25
+  assert.ok(lag >= 0 && lag <= .06)
+  assert.equal(catchUpRate(lag, rate), rate)
+  assert.equal(catchUpRate(-.5, rate), rate)
+  assert.equal(catchUpRate(3, rate), rate)
+})
+
+test('switching again while a frame is decoding preserves the pending seek', () => {
+  const now = { visualSeek: 8, rejoining: true }
+  const video = Object.freeze({
+    hasAttribute: () => true, pause() {}, seeking: true, readyState: 1, duration: 90, currentTime: 8
+  })
+  suspendPicture(now, video)
+  resumePicture(now, video, { currentTime: 8.01, paused: false })
+  assert.equal(now.rejoining, true)
+  assert.equal(now.visualSeek, 8)
 })
 
 function index(version) {

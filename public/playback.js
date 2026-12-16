@@ -43,6 +43,37 @@ export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', he
   return path
 }
 
+// Only the muted picture pauses off screen. Keep the source, decoded frame
+// and buffered ranges, and exclude this time from the stall watchdog.
+export function suspendPicture(now, video) {
+  clearTimeout(now.visualPause)
+  now.visualPause = null
+  now.visualWaiting = null
+  now.rejoining = false
+  if (video.hasAttribute('src')) video.pause()
+}
+
+export function resumePicture(now, video, audio) {
+  if (!video.readyState || video.error || now.visualFailed || now.mediaRetry || audio.error) return
+  const position = now.initialPosition || audio.currentTime
+  if (position >= video.duration) return
+  // A second visibility change can arrive while the first seek is decoding.
+  now.rejoining = true
+  const lag = position - video.currentTime
+  if (Math.abs(lag) < .08 || (!audio.paused && lag > 0 && lag < .25)) return
+  // Seek the picture, even when the user paused or scrubbed in the mini-player.
+  // This first seek must not pause healthy audio or feed an old time back to it.
+  now.visualSeek = position
+  video.currentTime = position
+}
+
+// A buffered frame can still take a few hundred milliseconds to decode.
+// Close that small gap on the muted track rather than seeking a second time.
+export function catchUpRate(lag, rate) {
+  if (lag <= .06 || lag > 1.2) return rate
+  return rate + Math.min(.5, lag * 1.5)
+}
+
 // The sound can be healthy while the picture never produces a frame.
 // Progress events (including repeated audio "playing") are not proof that
 // the picture has started. Allow more time for rebuffering after it has.

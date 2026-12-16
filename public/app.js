@@ -4,7 +4,7 @@ import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
-import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath, supportedCodecs } from './playback.js'
+import { AudioRecovery, PlaybackClock, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
 import { sameShortcut, shortcutId } from './quick.js'
@@ -216,10 +216,7 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.expanded) showDetails(state.now.item.id)
   if (!document.hidden) restoreAudio()
   if (state.now?.visual) {
-    clearTimeout(state.now.visualPause)
-    state.now.visualPause = null
-    // Keep only the audible element playing while the picture is off screen.
-    if (document.hidden) unloadVisual()
+    if (document.hidden) hideVisual()
     else showVisual()
   }
   if (document.hidden && state.now?.mediaStarted) registerTransport()
@@ -1047,6 +1044,12 @@ function clearVisualTimers(now) {
   clearTimeout(now?.visualRetry)
 }
 
+// A temporary change of view must not discard the current stream or ticket.
+function hideVisual() {
+  suspendPicture(state.now, ui.video)
+  releaseAudio(state.now)
+}
+
 function unloadVisual() {
   releaseAudio(state.now)
   ui.video.pause()
@@ -1059,6 +1062,7 @@ function loadVisual(now) {
   if (state.now !== now || !now.visual || !state.expanded || document.hidden) return
   now.visualFailed = false
   now.visualStarted = null
+  now.rejoining = false
   now.visualSeek = null
   now.visualWaiting = null
   ui.video.muted = true
@@ -1165,7 +1169,7 @@ function expandPlayer(expanded) {
     $(desktop.matches ? '#surface' : '#minimize').focus({ preventScroll: true })
     showVisual()
   } else if (state.now?.visual) {
-    unloadVisual()
+    hideVisual()
   }
 }
 
@@ -1359,7 +1363,8 @@ function jumpTo(seconds) {
   state.now.initialPosition = 0
   media.currentTime = time
   // Start loading the new video range immediately, even during buffering.
-  if (state.now.visual && state.expanded && ui.video.readyState) {
+  if (state.now.visual && state.expanded && !document.hidden && ui.video.readyState) {
+    state.now.rejoining = false
     state.now.visualSeek = time
     ui.video.currentTime = time
   }
@@ -1557,14 +1562,16 @@ ui.retry.addEventListener('click', () => {
 
 function showVisual() {
   const now = state.now
-  if (!now?.visual || now.restored || now.visualRetry || now.exhausted) return
-  if (!ui.video.hasAttribute('src')) loadVisual(now)
-  else syncVideo(true)
+  if (!state.expanded || document.hidden || !now?.visual || now.restored || now.visualRetry || now.exhausted) return
+  if (!ui.video.hasAttribute('src')) return loadVisual(now)
+  resumePicture(now, ui.video, ui.audio)
+  syncVideo(true)
 }
 
 // Decoding the first UHD keyframe can take longer than the sync tolerance.
 // Hold the clock briefly instead of continually seeking past that frame.
 function alignAudio(now) {
+  if (!state.expanded || document.hidden || now.rejoining) return
   if (!now.mediaStarted || now.alignTimer || ui.audio.paused || !now.wantsPlayback) return
   now.alignTimer = setTimeout(() => {
     if (state.now === now) recoverVisual(now)
@@ -1601,15 +1608,21 @@ function syncVideo(resume = false) {
   if (pictureStalled(now, video, performance.now())) return recoverVisual(now)
   if (now.visualAttempts && now.visualStarted && performance.now() - now.visualStarted > 10_000) now.visualAttempts = 0
   if (video.paused && !resume) return
+  let rate = audio.playbackRate
   if (video.readyState >= 3 && !video.seeking && !audio.seeking && !now.initialPosition) {
     const target = Math.min(audio.currentTime, video.duration || Infinity)
-    if (Math.abs(video.currentTime - target) > 0.4) {
+    const lag = target - video.currentTime
+    if (now.rejoining) {
+      rate = catchUpRate(lag, rate)
+      now.rejoining = rate !== audio.playbackRate
+    }
+    if (!now.rejoining && Math.abs(lag) > 0.4) {
       now.visualSeek = target
       video.currentTime = target
       alignAudio(now)
     }
   }
-  if (video.playbackRate !== audio.playbackRate) video.playbackRate = audio.playbackRate
+  if (video.playbackRate !== rate) video.playbackRate = rate
   if (video.paused && !video.ended) video.play().catch(() => {})
   if (video.seeking && video.readyState < 3) alignAudio(now)
 }
@@ -1622,6 +1635,7 @@ ui.video.addEventListener('loadedmetadata', () => {
     loadQualities(state.now, state.now.visualTicket)
     updateNow(state.now.item, state.now.ticket)
     if (ui.audio.paused && state.now.visualAttempts && !ui.audio.error) status(ui.playerStatus)
+    if (!state.expanded || document.hidden) return
     const position = state.now.initialPosition || ui.audio.currentTime
     if (position > 0.4 && position < ui.video.duration) {
       state.now.visualSeek = position
@@ -1648,15 +1662,15 @@ ui.video.addEventListener('play', () => {
 })
 ui.video.addEventListener('seeked', () => {
   const now = state.now
-  if (!now?.visual || !state.expanded || document.hidden) return
+  if (!now?.visual || ui.video.seeking) return
   const target = now.visualSeek
   now.visualSeek = null
-  if (target !== null || ui.audio.seeking || now.initialPosition || now.mediaRetry) return
+  if (!state.expanded || document.hidden || target !== null || ui.audio.seeking || now.initialPosition || now.mediaRetry) return
   if (Math.abs(ui.audio.currentTime - ui.video.currentTime) > 0.4) ui.audio.currentTime = ui.video.currentTime
 })
 ui.video.addEventListener('pause', () => {
   const now = state.now
-  if (!state.expanded || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || document.hidden || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
+  if (!ui.video.paused || !state.expanded || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || document.hidden || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
   now.visualPause = setTimeout(() => {
