@@ -1,6 +1,6 @@
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
-import { musicSources, discoveryTracks, replays } from './discovery.js'
+import { createMusicHistory, musicSources, discoveryTracks, replays, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,6 +16,8 @@ Log.setLevel(Log.Level.NONE)
 
 const libraryPages = new Map()
 const feeds = createFeedCache()
+const musicHistory = createMusicHistory()
+let musicRound
 const feedback = createFeedback()
 const commentPages = new Map()
 const extractors = Object.create(null)
@@ -420,30 +422,39 @@ async function tvFeedPage(client, source, remember, continuation) {
 }
 
 async function discovery(client, seed) {
-  if (seed.kind === 'playlist') return (await tvMix(client, seed.id, seed.seed)).items
-  if (seed.radio) return (await tvMix(client, seed.radio, seed.id)).items
+  if (seed.radio) return (await tvMix(client, seed.radio, seed.id, { requireMatch: true })).items
   const queue = await client.music.getUpNext(seed.id)
   return queue.contents.map(musicItem).filter(item => item?.kind === 'video')
 }
 
-async function firstMusicPage(client, remember) {
+async function musicListens(client, account) {
+  const history = await musicHistory(account.version, client, tvHistory)
+  const candidates = seedCandidates(history)
+  if (!candidates.length) return history
+  // TV history doesn't reliably include the Music flag. Do not use the
+  // duration alone to turn a non-music video into a recommendation seed.
+  const data = await youtubeData(account, 'videos', {
+    part: 'snippet', id: candidates.map(track => track.id).join(','),
+    fields: 'items(id,snippet(categoryId))'
+  }).catch(() => null)
+  const music = new Set(data?.items?.filter(row => row.snippet?.categoryId === '10').map(row => row.id))
+  return history.map(track => music.has(track.id) ? { ...track, isMusic: true } : track)
+}
+
+async function firstMusicPage(client, account, remember) {
+  const recent = musicListens(client, account)
   const page = await tvFeedPage(client, 'music', remember)
-  const sources = musicSources(page.shelves, true)
-  const recent = tvHistory(client).then(page => page.items).catch(() => [])
-  const stations = sources.map(seed => discovery(client, seed).catch(() => []))
-  // TV returns only a few shelves per page. Fetch the next rows while the
-  // personalized mixes load, including the suggested music videos.
   for (let i = 0; i < 2 && page.more; i++) {
     const extra = await page.more(client).catch(() => null)
     if (!extra) break
     page.shelves.push(...extra.shelves)
     page.more = extra.more
   }
-  if (!sources.length) {
-    sources.push(...musicSources(page.shelves, true))
-    stations.push(...sources.map(seed => discovery(client, seed).catch(() => [])))
-  }
-  const tracks = discoveryTracks(page.shelves, await recent, sources, await Promise.all(stations))
+  const history = await recent
+  if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0 }
+  const sources = musicSources(page.shelves, history, musicRound.index++)
+  const stations = await Promise.all(sources.map(seed => discovery(client, seed).catch(() => [])))
+  const tracks = discoveryTracks(page.shelves, history, sources, stations)
   if (tracks.length) page.discovery = { items: tracks }
   page.shelves.sort((a, b) => Number(replays(a)) - Number(replays(b)))
   return page
@@ -454,7 +465,7 @@ export function personalFeed(source, sessionId, cursor, refresh = false) {
   return libraryPage('feed:' + source, sessionId, cursor, (client, account) =>
     feeds.get(source, account.version, refresh, () => {
       const remember = feedback.remember.bind(null, account.version)
-      return source === 'music' ? firstMusicPage(client, remember) : tvFeedPage(client, source, remember)
+      return source === 'music' ? firstMusicPage(client, account, remember) : tvFeedPage(client, source, remember)
     }))
 }
 

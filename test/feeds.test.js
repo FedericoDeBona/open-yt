@@ -61,6 +61,20 @@ test('personalized music keeps radio and playlist metadata separate from playabl
   const radio = await tvMix(client, playlist.id, playlist.seed)
   assert.equal(radio.title, 'Mix')
   assert.deepEqual(radio.items.map(t => t.id), [id])
+  // An unrelated first rail can still be displayed by the playlist viewer,
+  // but must never become the source of a personalized recommendation.
+  await assert.rejects(tvMix(client, playlist.id, playlist.seed, { requireMatch: true }), { status: 502 })
+})
+
+test('Music discovery uses only the requested radio even when YouTube mixes rails', async () => {
+  const other = structuredClone(track)
+  other.tileRenderer.onSelectCommand.watchEndpoint = { videoId: 'aaaaaaaaaaa', playlistId: 'RDother' }
+  const rails = [[other], [track, other]].map(items => ({ shelfRenderer: { content: { horizontalListRenderer: { items } } } }))
+  const client = { actions: { execute: async () => ({
+    data: { contents: { singleColumnWatchNextResults: { pivot: { sectionListRenderer: { contents: rails } } } } }
+  }) } }
+  const radio = await tvMix(client, 'RD' + id, id, { requireMatch: true })
+  assert.deepEqual(radio.items.map(t => t.id), [id])
 })
 
 test('Music uses high-resolution Mix images, square cover art and only trusted sources', async () => {

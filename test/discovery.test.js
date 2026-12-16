@@ -1,37 +1,70 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { musicPicks } from '../public/music.js'
-import { discoveryTracks, musicSources } from '../src/discovery.js'
+import { createMusicHistory, discoveryTracks, musicSources, seedCandidates } from '../src/discovery.js'
 
 const song = (id, author, overrides = {}) => ({ kind: 'video', id, title: id, author, duration: 225, ...overrides })
 
-test('personal mixes and different song radios provide independent sources', () => {
-  const mixes = ['RDTM1', 'RDTM1', 'RDTM2'].map(id => ({ id, kind: 'playlist' }))
-  const songs = [song('a', 'A', { radio: 'RDa' }), song('b', 'A - Topic'), song('c', 'B'), song('d', 'C')]
-  const shelves = [{ items: mixes }, { items: songs }]
-  const sources = musicSources(shelves, true)
-  assert.deepEqual(new Set(sources.map(item => item.id)), new Set(['RDTM1', 'RDTM2', 'a']))
-  const web = musicSources(shelves, false)
-  assert.equal(web.length, 3)
-  assert.ok(web.every(item => item.kind === 'video'))
-  assert.ok(web.some(item => item.author === 'C'))
-  assert.ok(web.some(item => item.author === 'B'))
+const listened = (id, author) => song(id, author, { isMusic: true, watchedPercent: 80 })
+const positions = { local: new Map(), remote: new Map() }
+
+test('radios use actual listens, favor repeated artists and ignore generic mixes and early skips', () => {
+  const history = [listened('a', 'One'), listened('b', 'Two'), listened('c', 'Two - Topic'),
+    song('skip', 'Skipped', { watchedPercent: 3, isMusic: true }),
+    song('news', 'News', { watchedPercent: 100 })]
+  const shelves = [{ title: 'Consigliati', items: [{ id: 'RDTM1', kind: 'playlist' },
+    song('hit', 'Famous', { radio: 'RDhit' })] }]
+  const sources = musicSources(shelves, history)
+  assert.deepEqual(sources.map(t => t.radio), ['RDb', 'RDa'])
+  assert.deepEqual(musicSources(shelves, history, 1).map(t => t.radio), ['RDc', 'RDa'])
+  assert.equal(history[1].radio, undefined)
+  assert.deepEqual(musicSources(shelves, []), [])
+  assert.equal(seedCandidates(Array(55).fill(history[0])).length, 50)
+  assert.ok(!seedCandidates(history).some(t => t.id === 'skip'))
 })
 
-test('a replay radio beats an arbitrary seed and duplicate stations are skipped', () => {
+test('fallback only uses replay shelves with valid, distinct songs', () => {
   const shelves = [
     { title: 'Consigliati', items: [song('other', 'Other', { radio: 'RDother' })] },
     { title: 'Riascolta', items: [
-      song('podcast', 'Podcast', { radio: 'RDpod' }),
-      song('known', 'Known - Topic', { radio: 'RDknown' }),
-      song('duplicate', 'Duplicate', { radio: 'RDknown' }),
-      song('same', 'KnownVEVO', { radio: 'RDsame' })
+      song('podcast', 'Podcast'), song('known', 'Known - Topic'), song('same', 'KnownVEVO'),
+      song('skip', 'Skipped', { watchedPercent: 1 }), song('recent', 'Recent')
     ] }
   ]
-  assert.deepEqual(musicSources(shelves, true).map(item => item.id), ['known', 'other'])
+  assert.deepEqual(musicSources(shelves, []).map(item => item.id), ['known', 'recent'])
 })
 
-test('discoveries exclude exact replays, watched songs, seeds and albums while alternating sources', () => {
+test('history follows continuations, refreshes the head and isolates accounts', async () => {
+  const history = createMusicHistory()
+  const first = song('first', 'A')
+  const old = song('older', 'B')
+  const next = song('next', 'C')
+  let reads = 0
+  const load = async () => ({ items: [first], more: async client => {
+    assert.equal(client, 'client')
+    reads++
+    return { items: [first, old] }
+  } })
+  assert.deepEqual(await history('one', 'client', load), [first, old])
+  const refreshed = await history('one', 'client', async () => ({ items: [next, first], more: load }))
+  assert.deepEqual(refreshed, [next, first, old])
+  assert.equal(reads, 1)
+  assert.deepEqual(discoveryTracks([], refreshed, [], [[old, song('fresh', 'D')]]).map(t => t.id), ['fresh'])
+  const offline = async () => { throw Error('offline') }
+  assert.deepEqual(await history('one', 'client', offline), refreshed)
+  assert.deepEqual(await history('two', 'client', offline), [])
+  assert.deepEqual(await history('two', 'client', async () => ({ items: [next], more: offline })), [next])
+})
+
+test('history is bounded even when YouTube keeps sending continuations', async () => {
+  const history = createMusicHistory()
+  let reads = 0
+  const load = async () => ({ items: [song('id' + reads++, 'A')], more: load })
+  assert.equal((await history('one', null, load)).length, 20)
+  assert.equal(reads, 20)
+})
+
+test('discoveries exclude exact replays, watched songs, seeds, albums and unrelated radio tails', () => {
   const shelves = [{ title: 'Preferiti che non ascolti da un po’', items: [song('favorite', 'Distant Dream')] }]
   const history = [song('watched', 'Band')]
   const stations = [[
@@ -41,15 +74,17 @@ test('discoveries exclude exact replays, watched songs, seeds and albums while a
     song('A', 'One'), song('A2', 'One - Topic')
   ], [song('B', 'Two'), song('C', 'Three'), song('played', 'Played')]]
   const picks = discoveryTracks(shelves, history, [song('seed', 'Seed')], stations)
-  assert.deepEqual(picks.map(item => item.id), ['A', 'B', 'C'])
+  assert.deepEqual(picks.map(item => item.id), ['B', 'C'])
 })
 
 test('a different song by a familiar artist can lead, but the same recording cannot re-enter via a label', () => {
-  const history = [song('old', 'Band - Topic', { title: 'First Song' })]
+  const history = [song('old', 'Band - Topic', { title: 'First Song', isMusic: true, watchedPercent: 100 })]
   const station = [song('other', 'Other'), song('video', 'Label', { title: 'Band – First Song (Official Music Video)' }),
     song('new', 'BandVEVO', { title: 'Second Song' }), song('more', 'Label', { title: 'Band - Third Song' })]
   const picks = discoveryTracks([], history, [], [station])
-  assert.deepEqual(picks.map(item => item.id), ['new', 'other'])
+  assert.deepEqual(musicPicks(picks, new Set(), [], positions).map(item => item.id), ['new', 'other'])
+  assert.deepEqual(musicPicks(picks, new Set(['new']), [], positions).map(item => item.id), ['more', 'other'])
+  assert.deepEqual(musicPicks(picks, new Set(), ['new'], positions).map(item => item.id), ['more', 'other'])
 })
 
 test('multiple independent recommendations count more than duplicate entries within one radio', () => {
@@ -57,7 +92,7 @@ test('multiple independent recommendations count more than duplicate entries wit
   const b = song('b', 'Two')
   const c = song('c', 'Three')
   const stations = [[a, a, a, b], [c, b]]
-  assert.deepEqual(discoveryTracks([], [], [], stations), [b, c, a])
+  assert.deepEqual(discoveryTracks([], [], [], stations), [b, a, c])
   assert.deepEqual(stations[0], [a, a, a, b])
 })
 
@@ -68,9 +103,16 @@ test('refresh puts unseen picks first in server order and fills from the least r
   assert.deepEqual(picks.map(item => item.id), ['new1', 'new2', 'older', 'latest'])
 })
 
+test('a shorter fresh selection is preferable to padding it with recently shown tracks', () => {
+  const songs = Array.from({ length: 14 }, (_, i) => song('s' + i, 'artist' + i))
+  const recent = songs.slice(0, 7).map(item => item.id)
+  assert.deepEqual(musicPicks(songs, new Set(), recent, positions), songs.slice(7))
+  assert.equal(musicPicks(songs, new Set(), songs.map(item => item.id), positions).length, 5)
+})
+
 test('three visits to a cached selection show 39 distinct tracks before recycling', () => {
   const items = Array.from({ length: 48 }, (_, i) => song('song' + i, 'artist' + i))
-  const candidates = discoveryTracks([], [], [], [items])
+  const candidates = discoveryTracks([], [], [], [items, items])
   assert.equal(candidates.length, 40)
   const positions = { local: new Map(), remote: new Map() }
   let shown = []
@@ -84,9 +126,9 @@ test('three visits to a cached selection show 39 distinct tracks before recyclin
   assert.equal(musicPicks(candidates, new Set(), shown, positions)[0].id, 'song39')
 })
 
-test('recommendations still work if the mixes are unavailable', () => {
+test('a failed radio never lets a generic shelf fill Scopri', () => {
   const fresh = song('track', 'New')
   const rows = [{ title: 'Ascolta di nuovo', items: [song('earlier', 'Old')] },
     { title: 'Video musicali consigliati', items: [fresh, fresh] }]
-  assert.deepEqual(discoveryTracks(rows, [], [], [[], []]), [fresh])
+  assert.deepEqual(discoveryTracks(rows, [], [], [[], []]), [])
 })

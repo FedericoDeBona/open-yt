@@ -102,16 +102,17 @@ export function tvRelated(data, remember) {
   return items
 }
 
-export async function tvMix(client, playlistId, seed) {
+export async function tvMix(client, playlistId, seed, { requireMatch = false } = {}) {
   const { data } = await client.actions.execute('/next', { playlistId, videoId: seed })
   const results = data.contents?.singleColumnWatchNextResults
   const list = results?.pivot?.sectionListRenderer
   // Only the playlist rail belongs to the mix. Other pivot rails contain
   // general watch-page recommendations, even for a Music request.
   const rails = (list?.contents || []).map(row => row.shelfRenderer?.content?.horizontalListRenderer).filter(Boolean)
-  const rail = rails.find(row => row.items?.some(item =>
-    item.tileRenderer?.onSelectCommand?.watchEndpoint?.playlistId === playlistId)) || rails[0]
-  const items = (rail?.items || []).map(item => tvFeedItem(item, 'radio')).filter(Boolean)
+  const matches = item => item.tileRenderer?.onSelectCommand?.watchEndpoint?.playlistId === playlistId
+  const rail = rails.find(row => row.items?.some(matches)) || (!requireMatch && rails[0])
+  const items = (rail?.items || []).filter(item => !requireMatch || matches(item))
+    .map(item => tvFeedItem(item, 'radio')).filter(Boolean)
   if (!items.length) throw new AppError(502, 'Questo mix non è disponibile al momento.')
   return { title: tvText(results.playlist?.playlist?.title), items }
 }
