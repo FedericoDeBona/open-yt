@@ -74,11 +74,25 @@ export function catchUpRate(lag, rate) {
   return rate + Math.min(.5, lag * 1.5)
 }
 
+export function pictureReady(video) {
+  return !video.error && !video.seeking && video.readyState >= 3
+}
+
+// canplay may arrive before seeking clears, or not fire for a buffered seek.
+export function watchPictureReady(video, ready) {
+  const check = () => {
+    if (pictureReady(video)) ready()
+  }
+  for (const event of ['canplay', 'canplaythrough', 'seeked', 'playing', 'timeupdate']) {
+    video.addEventListener(event, check)
+  }
+}
+
 // The sound can be healthy while the picture never produces a frame.
 // Progress events (including repeated audio "playing") are not proof that
 // the picture has started. Allow more time for rebuffering after it has.
 export function pictureStalled(now, video, stamp) {
-  if (video.ended || (now.visualStarted && !video.paused && !video.seeking && video.readyState >= 3)) {
+  if (video.ended || (now.visualStarted && !video.paused && pictureReady(video))) {
     now.visualWaiting = null
     return false
   }

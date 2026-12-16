@@ -26,7 +26,15 @@ function setup(t) {
   globalThis.document = Object.assign(new EventTarget(), { createElementNS: element })
   const orientation = new EventTarget()
   const touch = { matches: true }
-  globalThis.matchMedia = query => query === '(orientation: landscape)' ? orientation : touch
+  const reduced = { matches: false }
+  globalThis.matchMedia = query => query === '(orientation: landscape)' ? orientation
+    : query === '(pointer: coarse)' ? touch : reduced
+  const transitions = []
+  get('#stage').animate = (frames, options) => {
+    const motion = { frames, options, cancel() { this.cancelled = true } }
+    transitions.push(motion)
+    return motion
+  }
   t.after(() => {
     delete globalThis.document
     delete globalThis.matchMedia
@@ -52,8 +60,28 @@ function setup(t) {
     surface.dispatchEvent(up)
     if (!up.defaultPrevented) tap(x, y + dy)
   }
-  return { get, controls, media, tap, finger, rotate, touch, hidden: () => get('#stage').classList.contains('quiet') }
+  return { get, controls, media, tap, finger, rotate, touch, reduced, transitions, hidden: () => get('#stage').classList.contains('quiet') }
 }
+
+test('fullscreen animates in both directions, replaces unfinished motion and respects reduced motion', t => {
+  const { get, rotate, reduced, transitions } = setup(t)
+  rotate(true)
+  assert.equal(transitions.length, 1)
+  assert.match(transitions[0].frames[0].transform, /rotate\(0deg\).*scale\(0\./)
+  rotate(false)
+  assert.equal(transitions.length, 2)
+  assert.ok(transitions[0].cancelled)
+  assert.equal(transitions[1].frames.at(-1).transform, 'none')
+  get('#fullscreen').click()
+  assert.match(transitions.at(-1).frames[0].transform, /rotate\(-90deg\)/)
+  get('#fullscreen').click()
+  assert.match(transitions.at(-1).frames[0].transform, /rotate\(90deg\)/)
+  reduced.matches = true
+  rotate(true)
+  assert.ok(get('#player').classList.contains('theater'))
+  assert.equal(transitions.length, 4)
+  assert.ok(transitions.at(-1).cancelled)
+})
 
 test('rotation expands only an open touch video and preserves manual fullscreen', t => {
   const { get, controls, rotate, touch } = setup(t)

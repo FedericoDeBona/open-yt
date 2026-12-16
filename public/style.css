@@ -412,6 +412,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   padding-right: max(env(safe-area-inset-right), (100% - 1080px) / 2);
 }
 .has-mini .dock { border-radius: 24px 24px 0 0; }
+#mini-panel { overflow: hidden; transform-origin: center bottom; }
 .tabs, #mini { display: flex; align-items: center; }
 .tabs {
   position: relative; isolation: isolate; height: 56px;

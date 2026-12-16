@@ -1,7 +1,24 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath } from '../public/playback.js'
+import { AudioRecovery, PlaybackClock, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath } from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
+
+test('a late seeked or playing event releases audio when canplay was early or missing', () => {
+  for (const event of ['seeked', 'playing', 'timeupdate', 'canplaythrough']) {
+    const video = Object.assign(new EventTarget(), { readyState: 3, seeking: true })
+    let ready = false
+    watchPictureReady(video, () => { ready = true })
+    video.dispatchEvent(new Event('canplay'))
+    assert.equal(ready, false)
+    video.seeking = false
+    video.readyState = 2
+    video.dispatchEvent(new Event('seeked'))
+    assert.equal(ready, false)
+    video.readyState = 4
+    video.dispatchEvent(new Event(event))
+    assert.equal(ready, true)
+  }
+})
 
 test('a pending play with no error times out, even with repeated metadata and seeks', () => {
   const clock = new PlaybackClock()

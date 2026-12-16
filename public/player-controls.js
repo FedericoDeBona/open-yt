@@ -166,7 +166,33 @@ export function playerControls(player, activeMedia, jump) {
   // fullscreen, the same layout fills the web app viewport.
   const landscape = matchMedia('(orientation: landscape)')
   const touch = matchMedia('(pointer: coarse)')
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   let autoFullscreen = false
+  let transition
+  function resizeStage(change, physicalRotation = false) {
+    transition?.cancel()
+    if (reducedMotion.matches || player.hidden || stage.classList.contains('audio')) return change()
+    const before = stage.getBoundingClientRect()
+    const wasRotated = player.classList.contains('rotated')
+    change()
+    const after = stage.getBoundingClientRect()
+    if (!before.width || !after.width) return
+    const rotated = player.classList.contains('rotated')
+    // The device handles physical rotation. Only turn the picture ourselves
+    // when the fullscreen button rotates the deck inside a portrait viewport.
+    const turn = physicalRotation || wasRotated === rotated ? 0 : rotated ? -90 : 90
+    const entering = player.classList.contains('theater')
+    const scale = turn ? (rotated ? before.width / after.height : before.height / after.width)
+      : entering ? Math.max(.45, Math.min(.86, before.width / after.width)) : 1.12
+    const dx = before.left + before.width / 2 - after.left - after.width / 2
+    const dy = before.top + before.height / 2 - after.top - after.height / 2
+    const shift = rotated ? [dy, -dx] : [dx, dy]
+    const [x, y] = turn ? shift : shift.map(value => Math.min(120, Math.max(-120, value)))
+    transition = stage.animate([
+      { transform: `translate(${x}px,${y}px) rotate(${turn}deg) scale(${scale})`, opacity: .78, clipPath: 'inset(0 round 18px)' },
+      { transform: 'none', opacity: 1, clipPath: 'inset(0 round 0px)' }
+    ], { id: 'cinema', duration: 390, easing: 'cubic-bezier(.2,.8,.25,1)' })
+  }
   function rotatePlayer() {
     // Rotate the whole deck when the phone stays upright, including in a
     // standalone web app where native orientation locking may be unavailable.
@@ -175,9 +201,11 @@ export function playerControls(player, activeMedia, jump) {
   }
   function theater(on, automatic = false) {
     autoFullscreen = on && automatic
-    player.classList.toggle('theater', on)
-    rotatePlayer()
-    player.scrollTop = 0
+    resizeStage(() => {
+      player.classList.toggle('theater', on)
+      rotatePlayer()
+      player.scrollTop = 0
+    })
     setButton(fullscreen, on ? 'shrink' : 'fullscreen', on ? 'Esci da schermo intero' : 'Schermo intero')
     reveal()
   }
@@ -200,7 +228,7 @@ export function playerControls(player, activeMedia, jump) {
   landscape.addEventListener('change', event => {
     if (player.classList.contains('theater')) {
       if (autoFullscreen && !event.matches) exitFullscreen()
-      else rotatePlayer()
+      else if (touch.matches) resizeStage(rotatePlayer, true)
       return
     }
     if (event.matches && touch.matches && !player.hidden && !stage.classList.contains('audio')) enterFullscreen(true)
@@ -230,6 +258,7 @@ export function playerControls(player, activeMedia, jump) {
     closeSettings()
     cancelTap()
     if (player.hidden) {
+      transition?.cancel()
       exitFullscreen()
       keyboard = false
     }

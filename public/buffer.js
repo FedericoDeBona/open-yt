@@ -86,7 +86,7 @@ export function watchBuffer({ audio, video, player, app }, state) {
     frame ??= requestAnimationFrame(paint)
   }
   for (const media of [audio, video]) {
-    for (const name of ['loadstart','loadedmetadata','durationchange','canplay','progress','waiting','seeking',
+    for (const name of ['loadstart','loadedmetadata','loadeddata','durationchange','canplay','canplaythrough','progress','waiting','seeking',
       'seeked','stalled','playing','play','pause','ended','error','emptied','timeupdate','resize']) {
       media.addEventListener(name, update)
     }

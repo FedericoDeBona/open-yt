@@ -4,7 +4,7 @@ import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
-import { AudioRecovery, PlaybackClock, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
+import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
@@ -810,7 +810,6 @@ function renderQueue() {
   $('#queue-playlist').hidden = !queue.playlist
   $('#queue-playlist').textContent = queue.playlist?.title || ''
   $('#queue-count').textContent = items.length || ''
-  $('#mini-count').textContent = items.length || ''
   $('#queue-tab span').textContent = items.length
   $('#queue-now').hidden = !state.now
   $('#queue-info').textContent = items.length ? 'A seguire · ' + items.length : 'Coda vuota'
@@ -891,11 +890,15 @@ function renderNext() {
   $('#queue-preview').textContent = upcoming
     ? (related ? 'Autoplay · ' : 'A seguire · ') + upcoming.title
     : 'Nessun elemento in attesa'
-  $('#mini-upcoming').textContent = upcoming
-    ? (related ? 'Autoplay · ' : '') + upcoming.title
-    : 'Coda vuota'
   ui.next.disabled = !queue.items.length && queue.repeat !== 'all' && !related
-  $('#mini-next').hidden = ui.next.disabled
+  // Keep the title and controls still as the panel slides out.
+  if (!miniExit) {
+    $('#mini-count').textContent = ui.queue.childElementCount || ''
+    $('#mini-upcoming').textContent = upcoming
+      ? (related ? 'Autoplay · ' : '') + upcoming.title
+      : 'Coda vuota'
+    $('#mini-next').hidden = ui.next.disabled
+  }
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
 }
@@ -1143,6 +1146,35 @@ function switchMode(mode) {
 
 $$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => switchMode(button.dataset.mode)))
 
+const miniPanel = $('#mini-panel')
+const miniPlayer = $('#mini')
+let miniExit
+
+function showMini(visible) {
+  const previous = miniExit
+  miniExit = null
+  previous?.cancel()
+  miniPanel.inert = false
+  miniPlayer.hidden = !visible
+  ui.app.classList.toggle('has-mini', visible)
+}
+
+function dismissMini() {
+  if (miniPlayer.hidden || reducedMotion.matches || document.hidden) return showMini(false)
+  // Stop playback and clear the queue immediately. Only the panel lingers.
+  miniPanel.inert = true
+  const motion = miniPanel.animate([
+    { height: miniPanel.offsetHeight + 'px', opacity: 1, transform: 'none' },
+    { height: '0px', opacity: 0, transform: 'translateY(12px) scale(.94)' }
+  ], { id: 'cinema', duration: 280, easing: 'cubic-bezier(.36,0,.18,1)', fill: 'forwards' })
+  miniExit = motion
+  motion.onfinish = motion.oncancel = () => {
+    if (miniExit !== motion) return
+    showMini(false)
+    renderNext()
+  }
+}
+
 let dismissal
 function expandPlayer(expanded) {
   // The next track can start between touchend and the end of the animation.
@@ -1171,8 +1203,8 @@ function expandPlayer(expanded) {
   desktopShell()
   if (expanded) ui.player.hidden = false
   controls.reset()
-  $('#mini').hidden = expanded || !state.now
-  ui.app.classList.toggle('has-mini', !$('#mini').hidden)
+  if (!state.now) dismissMini()
+  else showMini(!expanded)
   document.body.classList.toggle('expanded', expanded)
   if (expanded) {
     if (!document.hidden) showDetails(state.now.item.id)
@@ -1376,15 +1408,19 @@ let scrubbing = false
 
 function jumpTo(seconds) {
   const media = activeMedia()
-  if (!state.now || !Number.isFinite(seconds) || !Number.isFinite(media.duration) || !media.duration) return false
+  const now = state.now
+  if (!now || !Number.isFinite(seconds) || !Number.isFinite(media.duration) || !media.duration) return false
   const time = Math.max(0, Math.min(media.duration, seconds))
-  state.now.initialPosition = 0
+  now.initialPosition = 0
+  now.clock.reset(time, performance.now())
+  now.visualWaiting = null
   media.currentTime = time
   // Start loading the new video range immediately, even during buffering.
-  if (state.now.visual && state.expanded && !document.hidden && ui.video.readyState) {
-    state.now.rejoining = false
-    state.now.visualSeek = time
+  if (now.visual && state.expanded && !document.hidden && ui.video.readyState) {
+    now.rejoining = false
+    now.visualSeek = time
     ui.video.currentTime = time
+    if (now.alignTimer) waitForPicture(now)
   }
   controls.reveal()
   updateTimeline()
@@ -1593,19 +1629,27 @@ function showVisual() {
 // Decoding the first UHD keyframe can take longer than the sync tolerance.
 // Hold the clock briefly instead of continually seeking past that frame.
 function alignAudio(now) {
-  if (!state.expanded || document.hidden || now.rejoining) return
+  if (!state.expanded || document.hidden || now.rejoining || pictureReady(ui.video)) return
   if (!now.mediaStarted || now.alignTimer || ui.audio.paused || !now.wantsPlayback) return
-  now.alignTimer = setTimeout(() => {
-    if (state.now === now) recoverVisual(now)
-  }, now.visualStarted ? 7500 : 4000)
+  waitForPicture(now)
   ui.audio.pause()
   handoff.changed()
+}
+
+function waitForPicture(now) {
+  clearTimeout(now.alignTimer)
+  now.alignTimer = setTimeout(() => {
+    if (state.now !== now) return
+    if (pictureReady(ui.video)) releaseAudio(now)
+    else recoverVisual(now)
+  }, now.visualStarted ? 7500 : 4000)
 }
 
 function releaseAudio(now) {
   if (!now?.alignTimer) return
   clearTimeout(now.alignTimer)
   now.alignTimer = null
+  updateBuffer()
   if (!now.wantsPlayback || ui.audio.error || audioSession?.state === 'interrupted') return
   now.clock.reset(ui.audio.currentTime, performance.now())
   ui.audio.play().catch(() => {
@@ -1631,7 +1675,7 @@ function syncVideo(resume = false) {
   if (now.visualAttempts && now.visualStarted && performance.now() - now.visualStarted > 10_000) now.visualAttempts = 0
   if (video.paused && !resume) return
   let rate = audio.playbackRate
-  if (video.readyState >= 3 && !video.seeking && !audio.seeking && !now.initialPosition) {
+  if (pictureReady(video) && !audio.seeking && !now.initialPosition) {
     const target = Math.min(audio.currentTime, video.duration || Infinity)
     const lag = target - video.currentTime
     if (now.rejoining) {
@@ -1649,9 +1693,7 @@ function syncVideo(resume = false) {
   if (video.seeking && video.readyState < 3) alignAudio(now)
 }
 
-ui.video.addEventListener('canplay', () => {
-  if (!ui.video.seeking && ui.video.readyState >= 3) releaseAudio(state.now)
-})
+watchPictureReady(ui.video, () => releaseAudio(state.now))
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
     loadQualities(state.now, state.now.visualTicket)
@@ -1743,6 +1785,7 @@ function waitingForAudio(now, media) {
 
 function checkPlayback(now, media) {
   if (state.now !== now || !now.wantsPlayback || now.exhausted || now.mediaRetry || media.ended) return
+  if (now.alignTimer && pictureReady(ui.video)) releaseAudio(now)
   if (waitingForAudio(now, media)) return
   if (now.clock.stalled(media, performance.now())) return recoverMedia(now, media, true)
   // timeupdate may be throttled or absent during a stalled startup.
