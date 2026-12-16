@@ -456,7 +456,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage #surface:active { scale: 1; opacity: 1; }
 #stage:not(.audio)::after {
   content: ''; pointer-events: none; position: absolute; inset: 0;
-  background: linear-gradient(#000b, #0002 37%, #0002 55%, #000c);
+  background: linear-gradient(#000b, #0003 37%, #0003 55%, #000d);
 }
 .player-top, .transport, #timeline { position: relative; z-index: 1; pointer-events: none; }
 #stage :is(button,input) { pointer-events: auto; }
@@ -475,7 +475,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #player-mode button { position: relative; padding-inline: 12px; font-size: 13px; font-weight: 640; gap: 5px; }
 #player-mode button::before {
   content: ''; position: absolute; inset: 6px 0; border-radius: 22px; background: #09191d99;
-  box-shadow: inset 0 0 0 1px #ffffff35; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); z-index: -1;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); z-index: -1;
 }
 #player-mode .glyph { width: 17px; height: 17px; }
 #player-settings[aria-expanded=true] { color: var(--accent-text); }
@@ -499,17 +499,13 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #playback-settings option { background: var(--panel); }
 #playback-settings:not([hidden]) ~ :is(.transport,#timeline) { opacity: 0; }
 #playback-settings:not([hidden]) ~ :is(.transport,#timeline) :is(button,input) { pointer-events: none; }
-#stage .transport { justify-content: center; gap: clamp(8px,2.6vw,18px); }
+#stage .transport { justify-content: center; gap: clamp(12px,5vw,24px); }
 #stage:not(.audio) .transport { position: absolute; inset: 48% 0 auto; transform: translateY(-50%); }
-#stage:not(.audio) :is(#previous,#next) {
-  background: #08080b55; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
-}
 #stage:not(.audio) .transport :is([data-shuffle],[data-repeat]), #stage.audio :is(#pip,#fullscreen) { display: none; }
 .transport .glyph { width: 25px; height: 25px; }
-#stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 22px; height: 22px; }
+#stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 21px; height: 21px; filter: drop-shadow(0 1px 3px #000b); }
 .transport [data-toggle] {
-  width: 50px; min-height: 50px; background: #0c0c107a;
-  box-shadow: inset 0 0 0 1px #ffffff24, 0 3px 14px #0002;
+  width: 50px; min-height: 50px; background: #0610129c;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 .audio .transport [data-toggle] .glyph { width: 27px; height: 27px; }
@@ -567,84 +563,76 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 .audio .times { justify-content: space-between; margin: 15px 0 0; }
 .audio #duration { margin: 0; }
 .audio #duration::before { display: none; }
-/* The channel and the action dock share one line only when the deck has room. */
+/* Keep the expanded description next to its toggle, below the title. */
 #watch-body { display: contents; }
-.player-details { margin: 16px 0; container-type: inline-size; }
+.player-details { margin: 15px 0 4px; container-type: inline-size; }
 #now-title {
-  width: 100%; min-height: 0; font-size: clamp(18px,4.8vw,24px); line-height: 1.22;
-  letter-spacing: -.033em; font-weight: 720; text-align: left;
+  width: 100%; font-size: clamp(17px,4.55vw,23px); line-height: 1.28;
+  letter-spacing: -.028em; font-weight: 690; text-align: left; -webkit-line-clamp: 3; text-wrap: pretty;
 }
-.watch-row { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
-.watch-meta {
-  display: grid; grid-template-columns: 41px minmax(0,1fr); align-items: center;
-  column-gap: 10px; text-align: left; min-width: 0;
-}
-#watch-channel { grid-row: span 2; }
-#watch-channel .channel-link { align-items: center; padding: 0; }
-#watch-channel .channel-avatar { width: 40px; height: 40px; }
-#now-author, .watch-publication {
-  min-height: 22px; max-width: 100%; justify-self: start;
-  text-align: left; font-size: 14px; font-weight: 670;
-}
-#now-author { display: block; }
-.watch-publication { display: flex; align-items: center; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+.player-details:has(#more-details[aria-expanded=true]) #now-title { display: block; }
+.watch-publication { display: flex; align-items: center; margin: -4px 0 1px; }
+#watch-stats { color: var(--muted); font-size: 13px; font-weight: 480; overflow-wrap: anywhere; text-wrap: balance; }
 #watch-stats:empty::after { content: 'Descrizione'; }
-#more-details { flex: none; width: 30px; min-height: 30px; color: var(--rose); border-radius: 12px; }
-#more-details .glyph { width: 16px; height: 16px; }
-#more-details[aria-expanded=true] .glyph { transform: rotate(180deg); }
-#watch-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.watch-actions {
-  display: flex; padding: 5px; gap: 2px; border-radius: 30px; align-items: stretch;
-  width: 100%; max-width: 440px; flex: none;
+#more-details { flex: 0 0 44px; margin-left: -4px; color: var(--muted); border-radius: 50%; }
+#more-details .glyph { width: 18px; height: 18px; stroke-width: 2.4; }
+#more-details[aria-expanded=true] .glyph { transform: rotate(180deg); color: var(--accent-text); }
+.watch-row, .watch-meta { display: flex; align-items: center; gap: 9px; }
+.watch-meta { min-width: 0; margin-right: auto; }
+.player-details:has(#more-details[aria-expanded=true]) .watch-row { flex-wrap: wrap; }
+#watch-channel { flex: none; }
+#watch-channel .channel-link { align-items: center; padding: 0; }
+#watch-channel .channel-avatar { width: 37px; height: 37px; border-radius: 50%; }
+#now-author {
+  display: block; min-width: 0; text-align: left; font-size: 15px; font-weight: 660;
 }
+.player-details:has(#more-details[aria-expanded=true]) #now-author { white-space: normal; overflow-wrap: anywhere; }
+.watch-actions { display: flex; flex: none; gap: 4px; }
 .watch-actions > button {
-  position: relative; flex: 1 1 auto; min-height: 42px; gap: 7px; padding: 0 8px;
+  min-width: 44px; gap: 6px; border: 3px solid transparent; background: #dfedff12 padding-box;
   border-radius: 24px; font-size: 13px; font-weight: 610; white-space: nowrap;
 }
-.watch-actions > button + button::before {
-  content: ''; position: absolute; left: -1px; width: 1px; height: 16px; background: var(--line);
-}
 .watch-actions .glyph { width: 19px; height: 19px; }
-#video-like[aria-pressed=true] {
-  color: var(--accent-text); background: var(--selected); box-shadow: var(--rim); opacity: 1;
-}
+#video-like:has(#like-total:not(:empty)) { padding: 0 13px; }
+#like-total:empty { display: none; }
+#video-like[aria-pressed=true] { color: var(--accent-text); background-color: var(--tint); opacity: 1; }
 #video-like[aria-pressed=true] .glyph { color: var(--accent); fill: currentColor; }
-#video-like[aria-pressed=true] + button::before { display: none; }
 @container (min-width: 655px) {
-  .watch-row { flex-direction: row; justify-content: space-between; align-items: center; gap: 16px; }
-  .watch-actions { width: auto; }
-  .watch-actions > button { padding: 0 16px; min-height: 39px; }
+  #now-title { text-wrap: balance; }
+  .watch-actions { gap: 8px; }
 }
 @container (max-width: 335px) {
-  .watch-actions > button { flex: 1 0 0; flex-direction: column; gap: 2px; font-size: 11px; padding: 0; }
+  .watch-row, .watch-meta { gap: 6px; }
+  #watch-channel .channel-avatar { width: 32px; height: 32px; }
+  #now-author { font-size: 13.5px; }
+  .watch-actions { gap: 0; }
+  #video-like:has(#like-total:not(:empty)) { padding: 0 9px; font-size: 12px; }
 }
 @media (hover: hover) {
-  .watch-actions > button:enabled:hover { background-color: #ffffff10; color: var(--accent-text); }
-  #now-author:hover { color: var(--rose); }
-  #more-details:hover { color: var(--bright); }
+  .watch-actions > button:enabled:hover { background-color: #ffffff1a; }
+  #now-author:hover, #more-details:hover { color: var(--rose); }
 }
 #player:has(#video:not([hidden])) #glow { opacity: .14; }
-#description-panel, #comment-preview {
-  border-radius: 22px; padding: 14px 16px 16px; margin-bottom: 16px;
+#description-panel { padding: 2px 0 14px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+#description-title {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 15px; margin: 0 0 8px; scroll-margin-bottom: 90px;
 }
+#description-quality { color: var(--muted); font-size: 12px; font-weight: 550; }
 #comment-preview {
   width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; text-align: left;
+  border-radius: 16px; padding: 13px 15px; margin-bottom: 14px; background: #d3f8ff0e;
 }
-.preview-heading, #preview-body { display: flex; gap: 6px; align-items: center; }
-.preview-heading { font-size: 15px; font-weight: 680; }
+.preview-heading, #preview-body { display: flex; gap: 7px; align-items: center; }
+.preview-heading { font-size: 15px; font-weight: 660; }
 .preview-heading > :last-child { margin-left: auto; display: flex; }
 .preview-heading .glyph { width: 17px; height: 17px; color: var(--muted); }
-.preview-heading .comments, .related-title .glyph, .dialog-heading h2 .glyph {
-  width: 19px; height: 19px; color: var(--rose); margin-right: 2px;
-}
-.dialog-heading h2:has(.glyph), .related-title { display: flex; align-items: center; gap: 7px; }
-.related-title { margin: 23px 4px 15px; font-size: 17px; }
-#preview-count:not(:empty) {
-  color: var(--muted); font-size: 12px; padding: 2px 7px; font-weight: 570;
-  border-radius: 10px; background: #ffffff0e;
-}
-#preview-body { font-size: 13.5px; line-height: 1.36; font-weight: 445; gap: 10px; color: #eeeef2; }
-#preview-body .initial { width: 26px; height: 26px; font-size: 12px; }
+.dialog-heading h2 .glyph { width: 19px; height: 19px; color: var(--rose); margin-right: 2px; }
+.dialog-heading h2:has(.glyph) { display: flex; align-items: center; gap: 7px; }
+.related-title { margin: 21px 0 13px; font-size: 17px; }
+#preview-count { color: var(--muted); font-size: 13px; font-weight: 500; }
+#preview-body { font-size: 13.5px; line-height: 1.4; font-weight: 440; gap: 9px; color: #d7e1e2; }
+#preview-body .initial { width: 25px; height: 25px; font-size: 12px; }
 .preview-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 #related { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 #related > .tile { width: 100%; min-width: 0; }
@@ -653,7 +641,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #related .loading-cards { grid-template-columns: 1fr; }
 #related .placeholder-art { aspect-ratio: 16/9; }
 @media (max-width: 640px) {
-  #related .tile .poster { border-radius: 19px; }
+  #related .tile .poster { border-radius: 15px; }
   #related .channel-link { padding-left: 0; }
 }
 @media (min-width: 720px) {
@@ -717,7 +705,6 @@ dialog.watch-sheet {
   background: #142429f7; padding: 0 7px 0 18px; border-bottom: 1px solid var(--line);
 }
 .watch-sheet h2 { font-size: 18px; }
-#description-title { font-size: 17px; margin: 0 0 6px; overflow-wrap: anywhere; scroll-margin-bottom: 90px; }
 .initial img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 640px) and (orientation: portrait) and (min-height: 540px) {
   .watch-sheet.docked {
@@ -726,8 +713,6 @@ dialog.watch-sheet {
     border-radius: 0; border: 0;
   }
 }
-#video-stats { line-height: 1.6; font-size: 13px; margin-top: 5px; }
-#description { margin-top: 10px; }
 #description, .video-text {
   font-size: 15px; line-height: 1.5; font-weight: 430; color: #eeeef2;
   overflow-wrap: anywhere; white-space: pre-wrap; -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
@@ -1163,14 +1148,12 @@ noscript { display: block; padding: 22px; }
 }
 
 /* Buttons on top of artwork keep a dark base even on a white frame. */
-#player-settings, #minimize, #player-mode button::before, #mini #stop {
+#stage.audio :is(#player-settings,#minimize), #mini #stop {
   background: #0614188c; box-shadow: var(--rim);
   -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px);
 }
-#player-settings, #minimize { width: 36px; min-height: 36px; }
-#player-settings .glyph, #minimize .glyph { width: 20px; height: 20px; }
-#player-mode button::before { inset-block: 4px; }
-#stage:not(.audio) .transport [data-toggle] { background-color: #10272a96; box-shadow: var(--rim); }
+#stage.audio :is(#player-settings,#minimize) { width: 36px; min-height: 36px; }
+#player-settings .glyph, #minimize .glyph { width: 22px; height: 22px; }
 #stage #resolution { border-radius: 12px; background: #061418a6; padding: 4px 8px; }
 #stage #playback-settings { border-radius: 22px; border: 0; box-shadow: var(--rim), 0 10px 24px #0005; }
 #playback-settings .glyph { color: var(--rose); }

@@ -17,14 +17,6 @@ function loadingLines(target) {
   target.replaceChildren(lines)
 }
 
-function statistics({ views, likes, published }) {
-  return [
-    Number.isFinite(views) ? number.format(views) + (views === 1 ? ' visualizzazione' : ' visualizzazioni') : views,
-    Number.isFinite(likes) ? number.format(likes) + ' Mi piace' : '',
-    published?.replaceAll(' ', '\u00a0')
-  ].filter(Boolean).join(' · ')
-}
-
 // Keep YouTube text literal. Only timestamps become interactive.
 function richText(text, seek) {
   const paragraph = element('p', 'video-text')
@@ -97,10 +89,22 @@ export function createDetails(api, seek, notify) {
   const preview = $('#preview-body')
   const descriptionPanel = $('#description-panel')
   const toggle = $('#more-details')
+  let details
+  function renderStats() {
+    const { views, published, likes } = details || {}
+    const expanded = !descriptionPanel.hidden
+    const formatCount = value => expanded && Number.isFinite(value) ? number.format(value) : viewCount(value)
+    const total = formatCount(views)
+    const label = total && total + (total === '1' ? ' visualizzazione' : ' visualizzazioni')
+    $('#watch-stats').textContent = [label, publication(published)].filter(Boolean).join(' · ')
+    $('#like-total').textContent = formatCount(likes)
+  }
+
   function showDescription(expanded) {
     descriptionPanel.hidden = !expanded
     toggle.setAttribute('aria-expanded', String(expanded))
     toggle.setAttribute('aria-label', expanded ? 'Nascondi descrizione' : 'Mostra descrizione')
+    renderStats()
     if (expanded) $('#description-title').scrollIntoView({ block: 'nearest' })
   }
   toggle.onclick = () => showDescription(descriptionPanel.hidden)
@@ -127,7 +131,6 @@ export function createDetails(api, seek, notify) {
 
   const description = $('#description')
   const retry = $('#description-retry')
-  const stats = $('#video-stats')
   const list = $('#comment-list')
   const count = $('#comment-count')
   const status = $('#comment-status')
@@ -162,15 +165,12 @@ export function createDetails(api, seek, notify) {
     detailsRequest = new AbortController()
     const { signal } = detailsRequest
     retry.hidden = true
-    stats.textContent = ''
     loadingLines(description)
     try {
       const data = await api('/videos/' + current, { signal })
       if (signal.aborted) return
-      stats.textContent = statistics(data)
-      const views = viewCount(data.views)
-      $('#watch-stats').textContent = [views && views + (views === '1' ? ' visualizzazione' : ' visualizzazioni'), publication(data.published)].filter(Boolean).join(' · ')
-      $('#like-total').textContent = viewCount(data.likes) || 'Mi piace'
+      details = data
+      renderStats()
       description.replaceChildren(richText(data.description?.trim() || 'Nessuna descrizione.', seek))
     } catch {
       if (signal.aborted) return
@@ -227,11 +227,10 @@ export function createDetails(api, seek, notify) {
     list.replaceChildren()
     description.replaceChildren()
     ratingRequest = null
+    details = null
     showDescription(false)
     closeComments()
     count.textContent = $('#preview-count').textContent = ''
-    $('#watch-stats').textContent = ''
-    $('#like-total').textContent = 'Mi piace'
     like.setAttribute('aria-pressed', 'false')
     if (!id) return
     rating()

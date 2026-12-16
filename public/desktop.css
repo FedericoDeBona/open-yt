@@ -277,9 +277,8 @@ footer .back-top { bottom: calc(100% + 20px); }
 #app #related .result.tile > .icon-button:has(.add) { top: 5px; left: 5px; right: auto; width: 25px; min-height: 25px; }
 #app #related .result.tile .icon-button:has(.add) .glyph { width: 14px; }
 #related .result.tile .more-options { right: 0; height: 28px; min-height: 28px; width: 28px; }
-#player:not(.theater) .player-details { margin-top: 17px; }
-#now-title { -webkit-line-clamp: 3; }
-#description-panel, #comment-preview { padding: 17px 19px; }
+#player:not(.theater) .player-details { margin: 17px 0; }
+#comment-preview { padding: 17px 19px; }
 #preview-body { font-size: 15px; }
 #player #minimize { visibility: hidden; }
 #player.theater { z-index: 20; }

@@ -205,20 +205,24 @@
           <div id="watch-body">
             <div class="player-details">
               <h2 id="now-title"></h2>
+              <div class="watch-publication">
+                <span id="watch-stats"></span>
+                <button id="more-details" data-icon="down" aria-expanded="false" aria-controls="description-panel" aria-label="Mostra descrizione"></button>
+              </div>
+              <section id="description-panel" aria-label="Descrizione" hidden>
+                <h3 id="description-title">Descrizione <span id="description-quality"></span></h3>
+                <div id="description"></div>
+                <button id="description-retry" class="text-button" hidden>Riprova</button>
+              </section>
               <div class="watch-row">
                 <div class="watch-meta">
                   <div id="watch-channel"></div>
                   <button id="now-author"></button>
-                  <div class="watch-publication">
-                    <span id="watch-stats"></span>
-                    <button id="more-details" data-icon="down" aria-expanded="false" aria-controls="description-panel" aria-label="Mostra descrizione"></button>
-                  </div>
-                  <button id="verify-recent" class="glass" data-icon="verify" aria-controls="reading" disabled><span>Verifica ultimi 60 s</span></button>
                 </div>
-                <div class="watch-actions glass" role="group" aria-label="Azioni video">
-                  <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
-                  <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
-                  <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
+                <div class="watch-actions" role="group" aria-label="Azioni video">
+                  <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total"></span></button>
+                  <button id="share-video" data-icon="share" aria-label="Condividi" title="Condividi"></button>
+                  <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" title="Salva" aria-haspopup="dialog"></button>
                 </div>
               </div>
             </div>
@@ -233,18 +237,13 @@
               <div class="reading-tabs">
                 <button id="in-brief" data-icon="sparkle" aria-expanded="false" aria-controls="reading-content">In breve</button>
                 <button id="ask-video" data-icon="comments" aria-expanded="false" aria-controls="reading-content">Chiedi</button>
+                <button id="verify-recent" data-icon="verify" aria-expanded="false" aria-controls="reading-content" disabled>Verifica</button>
                 <button id="close-reading" data-icon="close" aria-label="Chiudi pannello" hidden></button>
               </div>
               <div id="reading-content" hidden></div>
             </section>
-            <section id="description-panel" class="glass" aria-label="Descrizione" hidden>
-              <h3 id="description-title"></h3>
-              <p id="video-stats" class="muted"></p>
-              <div id="description"></div>
-              <button id="description-retry" class="text-button" hidden>Riprova</button>
-            </section>
-            <button id="comment-preview" class="glass" aria-haspopup="dialog" aria-controls="comments-sheet">
-              <span class="preview-heading" data-icon="comments">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
+            <button id="comment-preview" aria-haspopup="dialog" aria-controls="comments-sheet">
+              <span class="preview-heading">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
               <span id="preview-body"></span>
             </button>
             <div id="watch-rail">
@@ -280,7 +279,7 @@
                   </div>
                 </div>
               </section>
-              <h2 class="related-title" data-icon="spark">Suggeriti</h2>
+              <h2 class="related-title">Suggeriti</h2>
               <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
             </div>
           </div>

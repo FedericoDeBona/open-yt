@@ -40,7 +40,7 @@ export function createReading(api, desktop, audio, seek) {
 
   function place() {
     if (desktop.matches) rail.prepend(panel)
-    else $('#description-panel').before(panel)
+    else $('#comment-preview').before(panel)
   }
   desktop.addEventListener('change', place)
   place()
@@ -49,7 +49,10 @@ export function createReading(api, desktop, audio, seek) {
     const t = time()
     recent.disabled = !video || !t
     const label = t > 0 && t < 60 ? 'Verifica fin qui' : 'Verifica ultimi 60 s'
-    if (recent.lastElementChild.textContent !== label) recent.lastElementChild.textContent = label
+    if (recent.title !== label) {
+      recent.title = label
+      recent.setAttribute('aria-label', label)
+    }
     if (!data || !mode) return
     const chapter = data.chapters.findIndex(c => t >= c.start && t < c.end)
     if (chapter !== active) {
@@ -80,7 +83,8 @@ export function createReading(api, desktop, audio, seek) {
     request = null
     mode = next
     active = -1
-    summary.setAttribute('aria-expanded', String(!!next && next !== 'chat'))
+    summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'chapter'))
+    recent.setAttribute('aria-expanded', String(next === 'recent'))
     chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
     spoken.hidden = true
@@ -93,7 +97,7 @@ export function createReading(api, desktop, audio, seek) {
 
   function close() {
     if (!mode) return
-    if (panel.contains(document.activeElement)) summary.focus({ preventScroll: true })
+    if (panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
     show(null)
   }
 
@@ -169,10 +173,10 @@ export function createReading(api, desktop, audio, seek) {
 
   function verify(chapter, position = time()) {
     const body = chapter ? { action: 'chapter', start: chapter.start, end: chapter.end } : { action: 'recent', time: position }
-    show('check')
+    show(body.action)
     const box = node('div', 'reading-check')
-    box.append(button('reading-back', 'Punti chiave', brief, 'back'),
-      node('h3', '', chapter?.title || 'Verifica del parlato'),
+    if (chapter) box.append(button('reading-back', 'Punti chiave', brief, 'back'))
+    box.append(node('h3', '', chapter?.title || 'Verifica del parlato'),
       node('span', 'reading-range', timestamp(chapter?.start ?? Math.max(0, position - 60)) + ' – ' + timestamp(chapter?.end ?? position)))
     content.append(box)
     load(body, box, result => {
@@ -247,6 +251,6 @@ export function createReading(api, desktop, audio, seek) {
   summary.onclick = () => mode === 'summary' ? close() : brief()
   chat.onclick = () => mode === 'chat' ? close() : conversation()
   collapse.onclick = close
-  recent.onclick = () => verify(null)
+  recent.onclick = () => mode === 'recent' ? close() : verify(null)
   return { setVideo, close }
 }

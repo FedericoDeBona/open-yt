@@ -1358,7 +1358,7 @@ let drag = null
 ui.player.addEventListener('touchstart', event => {
   if (drag) finishDrag(false)
   if (!state.expanded || dismissal || event.touches.length !== 1 || $('dialog:modal') ||
-      event.target.closest('#queue-panel, #reading, input, textarea, select, #playback-settings, [contenteditable=true]') ||
+      event.target.closest('#queue-panel, #reading, #description-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = event.touches[0]
   drag = { x: touch.clientX, y: touch.clientY, distance: 0, time: event.timeStamp, reduced: reducedMotion.matches }
@@ -1634,7 +1634,7 @@ function updateNow(item, ticket) {
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   const height = ui.video.videoHeight
-  $('#description-title').textContent = ui.nowTitle.textContent + (state.mode === 'video' && height ? ' · ' + height + 'p' : '')
+  $('#description-quality').textContent = state.mode === 'video' && height ? height + 'p' : ''
   ui.nowAuthor.textContent = item.author || 'YouTube'
   const channel = $('#watch-channel')
   if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
