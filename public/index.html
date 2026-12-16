@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#080809">
+  <meta name="theme-color" content="#091215">
   <meta name="apple-mobile-web-app-title" content="NanniTube">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="icon" href="/favicon.ico?v=chi2" sizes="16x16 32x32 48x48">
@@ -206,29 +206,31 @@
           </div>
           <div class="player-details">
             <h2><button id="now-title" aria-haspopup="dialog" aria-controls="description-sheet"></button></h2>
-            <div class="watch-meta">
-              <button id="now-author"></button>
-              <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet">
-                <span id="watch-stats"></span><strong>…altro</strong>
-              </button>
+            <div class="watch-row">
+              <div class="watch-meta">
+                <div id="watch-channel"></div>
+                <button id="now-author"></button>
+                <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet" aria-label="Mostra descrizione" aria-describedby="watch-stats">
+                  <span id="watch-stats"></span><span data-icon="down"></span>
+                </button>
+              </div>
+              <div class="watch-actions glass" role="group" aria-label="Azioni video">
+                <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
+                <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
+                <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
+              </div>
             </div>
-          </div>
-          <div class="watch-actions">
-            <div id="watch-channel"></div>
-            <button id="video-like" data-icon="like" aria-label="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
-            <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
-            <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
           </div>
           <p id="player-status" class="status" role="status"></p>
           <button id="player-retry" class="button subtle" hidden>Riprova</button>
           <p id="history-status" class="status" role="status"></p>
-          <button id="comment-preview" aria-haspopup="dialog" aria-controls="comments-sheet">
-            <span class="preview-heading">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
+          <button id="comment-preview" class="glass" aria-haspopup="dialog" aria-controls="comments-sheet">
+            <span class="preview-heading" data-icon="comments">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
             <span id="preview-body"></span>
           </button>
           <div id="watch-rail">
-            <section id="queue-panel" aria-label="Coda">
-              <button id="queue-heading" aria-expanded="false" aria-controls="queue-fold">
+            <section id="queue-panel" class="glass" aria-label="Coda">
+              <button id="queue-heading" data-icon="queue" aria-expanded="false" aria-controls="queue-fold">
                 <span class="item-copy">
                   <strong id="mini-title"></strong>
                   <span class="queue-label">Coda</span>
@@ -243,7 +245,7 @@
                     <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
                     <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
                     <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica"></button>
-                    <button id="queue-clear">Svuota</button>
+                    <button id="queue-clear" class="icon-button" data-icon="clear" aria-label="Svuota coda" title="Svuota coda"></button>
                   </div>
                   <div id="queue-scroll">
                     <p id="queue-playlist" class="muted" hidden></p>
@@ -256,6 +258,7 @@
                 </div>
               </div>
             </section>
+            <h2 class="related-title" data-icon="spark">Suggeriti</h2>
             <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
           </div>
         </div>
@@ -284,7 +287,7 @@
   </dialog>
   <dialog class="watch-sheet" id="description-sheet" aria-labelledby="description-heading">
     <div class="dialog-heading">
-      <h2 id="description-heading">Descrizione</h2>
+      <h2 id="description-heading" data-icon="info">Descrizione</h2>
       <button class="icon-button" data-close="description-sheet" data-icon="close" aria-label="Chiudi"></button>
     </div>
     <h3 id="description-title"></h3>
@@ -294,7 +297,7 @@
   </dialog>
   <dialog class="watch-sheet" id="comments-sheet" aria-labelledby="comments-heading">
     <div class="dialog-heading">
-      <h2 id="comments-heading">Commenti <span id="comment-count"></span></h2>
+      <h2 id="comments-heading" data-icon="comments">Commenti <span id="comment-count"></span></h2>
       <button class="icon-button" data-close="comments-sheet" data-icon="close" aria-label="Chiudi"></button>
     </div>
     <select id="comment-sort" aria-label="Ordina commenti">
@@ -321,7 +324,7 @@
   </dialog>
   <dialog id="queue-dialog" aria-labelledby="queue-title">
     <div class="dialog-heading">
-      <h2 id="queue-title">Coda</h2>
+      <h2 id="queue-title" data-icon="queue">Coda</h2>
       <button class="icon-button" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
     </div>
   </dialog>

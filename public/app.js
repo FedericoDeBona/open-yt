@@ -536,8 +536,8 @@ function addToQueue(item) {
     setQueueOpen(true)
     if (desktop.matches) $('#watch-rail').scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
   }
-  animate($('#queue-heading .glyph'), [
-    { transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-8deg)', color: 'var(--rose)' },
+  animate($('#queue-heading .down'), [
+    { transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-8deg)', color: 'var(--accent)' },
     { transform: 'scale(1)' }
   ], 380)
   notify('Aggiunto alla coda')
@@ -741,11 +741,18 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const play = node('button', 'item-title', title.textContent)
     play.addEventListener('click', () => main.click())
     enableItemActions(play, () => item)
-    const visit = node('button', 'item-subtitle', author.textContent)
-    visit.addEventListener('click', () => channel.click())
     title.replaceWith(play)
-    author.replaceWith(visit)
-    byline.append(channel, copy)
+    if (suggested) {
+      const visit = node('button', 'item-subtitle', author.textContent)
+      visit.addEventListener('click', () => channel.click())
+      author.replaceWith(visit)
+      byline.append(channel)
+    } else {
+      // Keep the channel and play targets separate, even when they share artwork.
+      channel.append(author)
+      row.append(channel)
+    }
+    byline.append(copy)
     row.append(byline)
   }
   if (queued) {
@@ -1562,7 +1569,10 @@ function updateNow(item, ticket) {
   state.now.item = { ...item, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
   if (state.now.mediaStarted) rememberPlayer()
   const nowButton = $('#queue-now')
-  nowButton.replaceChildren(glyph('play'), ...itemContent(state.now.item))
+  const bars = node('span', 'now-bars')
+  bars.setAttribute('aria-hidden', 'true')
+  bars.append(node('i'), node('i'), node('i'))
+  nowButton.replaceChildren(bars, ...itemContent(state.now.item))
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   const height = ui.video.videoHeight
