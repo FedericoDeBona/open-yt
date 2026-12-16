@@ -32,7 +32,33 @@ export function sections(cues) {
   return groups
 }
 
-const summarize = 'Ricevi blocchi cronologici consecutivi dei sottotitoli. Per OGNI blocco, anche l’ultimo, scrivi un punto chiave in italiano: titolo specifico di 2-6 parole e una sintesi concreta di 1-2 frasi. Rispetta il contesto, le negazioni e le opinioni. Non inventare contenuti. Mantieni ordine e id, senza unire né saltare blocchi. Restituisci {"chapters":[{"id":1,"title":"...","summary":"..."}]}.'
+const summarize = [
+  'Write a concise Italian viewing guide, one entry per id. The user needs to decide where to jump.',
+  'Describe WHAT IS SAID in that specific block. Never add your own account of what happened or information from other blocks.',
+  'Use present-tense reporting verbs such as «Si discute di», «Viene chiesto», «Il relatore contesta», «Il relatore cita», «Secondo chi parla».',
+  'Report the dispute fairly, especially if >> marks a debate. Respect requests, corrections, reported speech and negative statements.',
+  'Never infer outcomes, names, dates, motives or causes. Stick to the original nouns and actions in each block.',
+  'Preserve the specific amount or date when given. Never mix numbers or people across blocks. Distinguish a proposal from its adoption.',
+  'Where the speaker rebuts a claim, use «Il relatore contesta…» and state the claim being disputed. Where the speaker criticizes a person, use «Il relatore critica…». Keep the central point, skip incidental details.',
+  'Use a distinct neutral Italian title of 2-5 words and one Italian sentence of 18-32 words per summary.',
+  'Output {"chapters":[{"id":1,"title":"...","summary":"..."}]}.'
+].join(' ')
+
+// A caption can close one sentence and start the next. Prefer the cue that
+// contains the new sentence, especially on the way out of a quoted exchange.
+function boundary(lines, j) {
+  const [start, current] = lines[j]
+  const [previous, before] = lines[j - 1]
+  const inside = /[.?!…]\s+[A-ZÀ-Ü]/.test(current)
+  const sentence = !/\d+$/.test(before) && (/[.?!…]$/.test(before) || inside)
+  const pause = Math.min(7, start - previous)
+  const exchange = lines.slice(Math.max(0, j - 8), j).filter(([, t]) => t.includes('>>')).length
+  const narration = exchange >= 3 && !lines.slice(j, j + 6).some(([, t]) => t.includes('>>')) &&
+    /^[A-ZÀ-Ü]/.test(current)
+  const transition = /(?:^|[.?!…] )(?:Allora|Dopodiché|Invece|Infine|Fatto sta|Intanto|Per concludere|In conclusione|[A-ZÀ-Ü]\p{Ll}+ dice)\b/u.test(current)
+  const correction = /\b(?:sbagliat[oa]|correggo|rettifico|anzi|volevo dire)\b/i.test(current + ' ' + (lines[j + 1]?.[1] || ''))
+  return pause - (correction ? 10 : 0) + (transition ? 6 : 0) + (sentence ? (inside ? 10 : 15) : 0) + (narration ? 20 : 0) + (/^>>/.test(current) ? 4 : 0)
+}
 
 // Prefer pauses and sentence boundaries near evenly spaced targets. Every cue
 // belongs to exactly one block, and timestamps never have to come from the model.
@@ -48,10 +74,9 @@ function blocksFor(lines, interval) {
     let cost = Infinity
     for (let j = cuts.at(-1) + 1; j < lines.length; j++) {
       const [start] = lines[j]
-      if (start < center - width * .32) continue
-      if (start > center + width * .32) break
-      const [previous, text] = lines[j - 1]
-      const score = Math.abs(start - center) - (/[.?!…]$/.test(text) ? 10 : 0) - Math.min(10, start - previous)
+      if (start < center - width * .45) continue
+      if (start > center + width * .45) break
+      const score = Math.abs(start - center) * .65 - boundary(lines, j)
       if (score < cost) {
         best = j
         cost = score
@@ -59,33 +84,57 @@ function blocksFor(lines, interval) {
     }
     if (best !== -1) cuts.push(best)
   }
-  return cuts.map((cut, i) => ({
-    start: lines[cut][0], text: lines.slice(cut, cuts[i + 1]).map(([, text]) => text).join(' ')
-  }))
+  const blocks = []
+  for (const [i, cut] of cuts.entries()) {
+    const [start, firstLine] = lines[cut]
+    let text = lines.slice(cut, cuts[i + 1]).map(([, text]) => text).join(' ')
+    // Move the closing words of an interrupted sentence back to the
+    // preceding summary while keeping the jump on the real caption.
+    const tail = firstLine.match(/^.*?[.?!…]\s+(?=[A-ZÀ-Ü])/u)?.[0]
+    if (i && tail && !/[.?!…]$/.test(lines[cut - 1][1]) && /^[\p{Ll}\d]/u.test(firstLine)) {
+      blocks.at(-1).text += ' ' + tail.trim()
+      text = text.slice(tail.length)
+    }
+    blocks.push({ start, text })
+  }
+  return blocks
 }
 
-async function describe(blocks, complete, retry = true) {
+async function describe(blocks, complete, metadata, retry = true) {
   const input = blocks.map(({ text }, i) => ({ id: i + 1, text }))
-  const { chapters } = await complete(summarize, { blocchi: input }, 3200)
+  const { chapters } = await complete(summarize, { ...metadata, blocchi: input }, 3200)
   const items = new Map()
   for (const item of Array.isArray(chapters) ? chapters : []) {
     const title = string(item?.title, 110)
     const summary = string(item?.summary, 700)
-    if (title && summary) items.set(Number(item.id), { title, summary })
+    const id = Number(item?.id)
+    const source = input[id - 1]?.text
+    if (!source || !title || !summary) continue
+    // Reject numbers copied from another chapter. A date or amount expressed
+    // in words may be normalized to digits, so check against the other blocks.
+    const numbers = (title + ' ' + summary).match(/\b\d+\b/g) || []
+    const misplaced = numbers.some(n => !source.includes(n) && input.some(b => b.text.includes(n)))
+    if (!misplaced) items.set(id, { title, summary })
   }
   const missing = blocks.filter((_, i) => !items.has(i + 1))
   if (missing.length && !retry) throw badOutput()
-  const repaired = missing.length ? await describe(missing, complete, false) : []
+  const repaired = missing.length ? await describe(missing, complete, metadata, false) : []
   return blocks.map(({ start }, i) => ({ start, ...(items.get(i + 1) || repaired.shift()) }))
 }
 
 export async function makeSummary(video, complete) {
   const chapters = []
-  const interval = video.duration <= 1200 ? 75 : video.duration <= 3600 ? 105 : 150
+  const metadata = { lingua: video.language }
+  const dense = video.cues.length > video.duration / 8
+  const short = video.duration <= 360 && dense
+  const interval = short ? 39 : video.duration <= 1200 ? 75 : video.duration <= 3600 ? 105 : 150
   for (const lines of sections(video.cues)) {
     const blocks = blocksFor(lines, interval)
-    for (let i = 0; i < blocks.length; i += 12) {
-      chapters.push(...await describe(blocks.slice(i, i + 12), complete))
+    const size = short ? 2 : 8
+    for (let i = 0; i < blocks.length; i += size * 2) {
+      const pair = [blocks.slice(i, i + size), blocks.slice(i + size, i + size * 2)]
+      const summaries = await Promise.all(pair.filter(batch => batch.length).map(batch => describe(batch, complete, metadata)))
+      chapters.push(...summaries.flat())
     }
   }
   chapters[0].start = 0

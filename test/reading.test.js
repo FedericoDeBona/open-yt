@@ -144,10 +144,11 @@ test('Laguna calls the web tool before checking claims and only sees retrieved p
     if (steps === 3) {
       const { claims } = JSON.parse(body.messages[1].content)
       assert.equal(claims[0].evidence[0].context, source.text)
-      assert.equal(claims[0].reason, undefined)
+      assert.equal(claims[0].explanation, 'Test')
       return Response.json({ choices: [{ message: { content: '{"valid":[0]}' } }] })
     }
-    const result = body.messages.at(-1)
+    assert.deepEqual(JSON.parse(body.messages.at(-1).content).daVerificare, [[3, 'Una prova']])
+    const result = body.messages.at(-2)
     assert.equal(result.role, 'tool')
     assert.equal(result.tool_call_id, 'tool-id')
     assert.deepEqual(JSON.parse(result.content), [{ id: 0, title: source.title, text: source.text }])
@@ -191,7 +192,7 @@ test('a model that answers instead of requesting the tool must still search befo
     if (calls === 3) {
       assert.equal(searched, true)
       assert.deepEqual(JSON.parse(body.messages[1].content).search_web, [])
-      content = JSON.stringify({ checks: [{ claim: 'Prova', verdict: 'confirmed', reason: 'Esempio' }] })
+      content = JSON.stringify({ checks: [{ start: 5, claim: 'Prova', verdict: 'confirmed', reason: 'Esempio' }] })
     }
     return Response.json({ choices: [{ message: { content } }] })
   })
@@ -293,4 +294,103 @@ test('source search reads an original page, deduplicates scholarly articles and 
   assert.equal(result.filter(s => s.url.includes(doi)).length, 1)
   assert.ok(result.some(s => s.text === paragraph))
   assert.ok(result.every(s => !s.url.includes('wikipedia.org')))
+})
+
+test('short debates split at the transition to commentary and keep every cue in order', async () => {
+  const cues = Array.from({ length: 130 }, (_, i) => ({
+    start: 2 * i, text: (i >= 9 && i < 17 ? '>> ' : '') + (i === 17 ? 'Allora, ' : '') + 'testo' + i
+  }))
+  const result = await makeSummary({ cues, duration: 264 }, async (_, data) => {
+    assert.ok(data.blocchi.length <= 2)
+    return { chapters: data.blocchi.map(chapter) }
+  })
+  assert.equal(result.chapters.length, 7)
+  assert.equal(result.chapters[1].start, 34)
+  assert.equal(result.chapters.at(-1).end, 264)
+  assert.equal(result.chapters.map(c => c.summary).join(' '), cues.map(c => c.text).join(' '))
+})
+
+test('numbers that leak from another block trigger a targeted summary retry', async () => {
+  const cues = Array.from({ length: 40 }, (_, i) => ({ start: i * 2, text: i < 20 ? '500 euro' : '750 euro' }))
+  let calls = 0
+  const result = await makeSummary({ cues, duration: 80 }, async (_, data) => {
+    calls++
+    if (calls === 2) {
+      assert.equal(data.blocchi.length, 1)
+      assert.ok(!data.blocchi[0].text.includes('750'))
+    }
+    return { chapters: data.blocchi.map(b => ({ id: b.id, title: 'Importo', summary: calls === 1 ? '750 euro' : '500 euro' })) }
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(result.chapters.map(c => c.summary), ['500 euro', '750 euro'])
+})
+
+test('verification drops out-of-range claims and amounts found only in context', async () => {
+  const complete = async () => ({ checks: [
+    { start: 0, claim: 'Si parla del piano.' },
+    { start: 150, claim: 'Il fondo vale 210 miliardi.' },
+    { start: 150, claim: 'La proposta è discutibile.', verdict: 'opinion' }
+  ] })
+  const results = await verify([[150, 'La proposta è discutibile.']], { contesto: [[0, '210 miliardi']] }, complete)
+  assert.deepEqual(results.map(r => [r.start, r.verdict]), [[150, 'opinion']])
+})
+
+test('a passage ID quotes exactly the selected part of the original document', async () => {
+  const quote = 'La proposta riguarda un fondo di 500 miliardi.'
+  const complete = async (_, data, tokens, tool) => {
+    if (!tool) {
+      assert.equal(data.claims[0].evidence[0].context, quote)
+      return { valid: [0] }
+    }
+    const passages = await tool.run({ query: 'fondo' })
+    assert.equal(passages[1].text, quote)
+    return { checks: [{ start: 18, claim: 'Fondo da 500 miliardi', verdict: 'confirmed',
+      reason: 'La cifra corrisponde alla proposta.', evidence: [{ id: 1 }] }] }
+  }
+  const results = await verify([[18, '500 miliardi']], {}, complete, async () => [
+    { title: 'Documento', url: 'https://www.camera.it/', text: 'Una diversa proposta. […] ' + quote }
+  ])
+  assert.equal(results[0].evidence[0].quote, quote)
+})
+
+test('official documents are read from the publisher, including list items and legacy text encodings', async t => {
+  const phrase = 'Il fondo per la ripresa è stato oggetto di una proposta di 500 milliards.'
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (new URL(url).hostname !== 'www.elysee.fr') return new Response('', { status: 503 })
+    return new Response(Buffer.from('<meta charset="windows-1252"><article><ul><li>' + phrase + '</li></ul></article>', 'latin1'))
+  })
+  const results = await search({ query: 'fondo ripresa', topic: 'European recovery' }, [[4, 'Macron e Merkel']])
+  assert.equal(results.length, 1)
+  assert.equal(results[0].text, phrase)
+})
+
+test('if the first check wandered off topic, retry on the passage without another web request', async () => {
+  let calls = 0
+  const lines = [[120, 'Preferisco il secondo progetto.']]
+  const complete = async (_, data, tokens, tool) => {
+    if (++calls === 1) {
+      await tool.run({ query: 'tema' })
+      return { checks: [{ start: 5, claim: 'Prima proposta' }] }
+    }
+    assert.equal(tool, undefined)
+    assert.deepEqual(data.daVerificare, lines)
+    assert.equal(data.contesto, undefined)
+    assert.equal(data.search_web.length, 1)
+    return { checks: [{ start: 120, claim: 'Il secondo progetto è migliore.', verdict: 'opinion' }] }
+  }
+  const results = await verify(lines, { contesto: [[5, 'Prima proposta']] }, complete,
+    async () => [{ text: 'Una fonte di prova.' }])
+  assert.equal(results[0].verdict, 'opinion')
+  assert.equal(calls, 2)
+})
+
+test('an allocation record alone cannot prove credit for an individual absent from the source', async () => {
+  const complete = async (_, data, tokens, tool) => {
+    await tool.run({ query: 'progetto' })
+    return { checks: [{ start: 1, claim: 'Rossi ha ottenuto i fondi.', verdict: 'confirmed',
+      reason: 'Il piano è stato approvato.', evidence: [{ id: 0 }] }] }
+  }
+  const result = await verify([[1, 'Secondo Rossi il piano è suo. Per me Rossi ha ottenuto i fondi.']], {}, complete,
+    async () => [{ title: 'Rapporto', url: 'https://www.camera.it/', text: 'La città ha ottenuto i fondi per questo piano.' }])
+  assert.equal(result[0].verdict, 'unknown')
 })

@@ -65,6 +65,10 @@ export async function generate(task, data, maxTokens = 1300, search) {
       const results = await search.run(args)
       messages[1].content = JSON.stringify({ ...data, search_web: results })
     }
+    messages.push({ role: 'user', content: JSON.stringify({
+      istruzione: 'Controlla SOLO questo passaggio. Scegli start esclusivamente tra i secondi qui elencati. Il resto del video serve solo a capire i riferimenti.',
+      daVerificare: data.daVerificare
+    }) })
   }
   return completion(messages, maxTokens)
 }

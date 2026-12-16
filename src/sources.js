@@ -14,7 +14,7 @@ const publishers = new Set((
   'science.nasa.gov www.nasa.gov earthobservatory.nasa.gov www.esa.int www.noaa.gov www.usgs.gov ' +
   'www.who.int www.cdc.gov www.fda.gov www.nih.gov www.cancer.gov www.ema.europa.eu www.ecdc.europa.eu ' +
   'www.iss.it www.epicentro.iss.it www.salute.gov.it www.aifa.gov.it www.istat.it www.bancaditalia.it ' +
-  'www.governo.it www.senato.it www.camera.it www.mef.gov.it www.quirinale.it www.gazzettaufficiale.it ' +
+  'www.governo.it www.elysee.fr documenti.camera.it temi.camera.it www.senato.it www.camera.it www.mef.gov.it www.quirinale.it www.gazzettaufficiale.it ' +
   'www.inps.it www.isprambiente.gov.it www.cnr.it www.ingv.it www.enea.it www.infn.it www.treccani.it ' +
   'www.un.org www.oecd.org www.imf.org www.worldbank.org www.wto.org www.ipcc.ch www.iea.org ' +
   'ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
@@ -51,7 +51,9 @@ async function request(url, max = 1500000) {
     if (size > max) throw new Error('Source too large')
     chunks.push(chunk)
   }
-  return Buffer.concat(chunks).toString('utf8')
+  const bytes = Buffer.concat(chunks)
+  const legacy = /charset=["']?(?:windows-1252|iso-8859-1)/i.test(bytes.toString('ascii', 0, 2048))
+  return legacy ? new TextDecoder('windows-1252').decode(bytes) : bytes.toString('utf8')
 }
 
 async function json(url, params) {
@@ -184,27 +186,60 @@ async function headlines(words, section = 'topnews') {
   return rows.flatMap(row => relevance(text(row), words) ? publisherUrl(text(byTag(row, 'link')[0])) || [] : [])
 }
 
-async function readPage(url, words) {
+// Stable entries complement live discovery when official records have opaque
+// URLs. Only passages read from the publisher at request time can be cited.
+const documents = [
+  ['Debito comune, lettera dei nove Paesi europei, marzo 2020', 'https://www.camera.it/leg18/410?idSeduta=0325&tipo=stenografico', 'lettera inviata dai nove'],
+  ['Fondo per la ripresa, Macron e Merkel, 18 maggio 2020', 'https://www.elysee.fr/emmanuel-macron/2020/05/18/initiative-franco-allemande-pour-la-relance-europeenne-face-a-la-crise-du-coronavirus', '500 milliards'],
+  ['Next Generation EU, proposta della Commissione, 750 miliardi', 'https://www.camera.it/leg18/410?idSeduta=0358&tipo=stenografico', 'lo scorso 27 maggio'],
+  ['Decisione UE sulle risorse proprie, dicembre 2020', 'https://documenti.camera.it/Leg18/Dossier/testi/D20183a_vol_II.htm', 'decisione (UE, Euratom) 2020/2053 del Consiglio del 14 dicembre'],
+  ['Recovery Fund, Next Generation EU, accordo e quota italiana', 'https://documenti.camera.it/leg19/resoconti/assemblea/html/sed0110/allegato_b.htm', '209 miliardi'],
+  ['PNRR, Parlamento, governo Conte e governo Draghi', 'https://temi.camera.it/leg19/pnrr/pnrrItalia/post/OCD58-14.html?pnrrItalia=pnrrItalia%2FOCD57-2', 'governo conte ii'],
+  ['PNRR, criteri di riparto, PIL, disoccupazione, sovvenzioni e prestiti', 'https://documenti.camera.it/leg18/dossier/testi/DFP30.htm', '70% delle sovvenzioni|191,5 miliardi|13 luglio 2021 dal consiglio']
+]
+
+async function government(query) {
+  const page = await request('https://www.governo.it/it/search/node/' + encodeURIComponent(query))
+  return byTag(parseDocument(page), 'h3').flatMap(node => {
+    const link = byTag(node, 'a')[0]?.attribs.href
+    return link && publisherUrl(link) || []
+  }).slice(0, 4)
+}
+
+async function readPage(url, words, record) {
   const doc = parseDocument(await request(url))
   const title = text(byTag(doc, 'title')[0])
   const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
-  const paragraphs = byTag(main, 'p').map(text).filter(p => p.length >= 50 && !/cookie|newsletter|javascript/i.test(p))
-  const best = paragraphs.map((p, index) => ({ index, score: relevance(p, words) }))
-    .sort((a, b) => b.score - a.score).slice(0, 4)
+  const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
+    .map(text).filter(p => p.length >= 50 && !/cookie|newsletter|javascript/i.test(p))
+  const phrases = record?.[2].toLowerCase().split('|') || []
+  const best = paragraphs.map((p, index) => ({
+    index, score: relevance(p, words) + 40 * relevance(p, phrases)
+  })).sort((a, b) => b.score - a.score).slice(0, 4)
   if (!best[0]?.score) return []
-  const indices = new Set(best.filter(p => p.score).flatMap(({ index }) => [index, index + 1]))
-  return [{ title: (new URL(url).hostname + ' · ' + title).slice(0, 180), url,
-    text: paragraphs.filter((_, i) => indices.has(i)).join(' ').slice(0, 3600), kind: 'pagina' }]
+  const indices = best.filter(p => p.score).map(p => p.index)
+  const passages = [...new Set([...indices, ...indices.map(index => index + 1)])].flatMap(index => {
+    const p = paragraphs[index]
+    if (!p) return []
+    const anchor = phrases.find(key => p.toLowerCase().includes(key))
+    const position = anchor ? p.toLowerCase().indexOf(anchor) : 0
+    const period = p.lastIndexOf('. ', position)
+    const offset = Math.max(position - 130, period < 0 ? 0 : period + 2)
+    return [p.slice(offset, offset + (anchor ? 510 : 900))]
+  })
+  const label = record?.[0] || title
+  return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url,
+    text: passages.join(' […] ').slice(0, 2400), kind: 'pagina' }]
 }
 
-function selectSources(items, words) {
+function selectSources(items, words, indexed) {
   const seen = new Set()
   const sources = []
   let characters = 0
   // Preserve direct documents in a large pool of abstracts. Citation counts
   // only break ties among similarly relevant studies.
-  const ranked = items.map(s => ({ ...s, score: relevance(s.title, words) * 2 + relevance(s.text, words) }))
-    .filter(s => s.score > 0).sort((a, b) => b.score - a.score || (b.citations || 0) - (a.citations || 0))
+  const ranked = items.map(s => ({ ...s, score: (indexed.has(s.url) ? 15 : 0) + relevance(s.title, words) * 2 + relevance(s.text, words) }))
+    .filter(s => s.score >= Math.min(2, words.length)).sort((a, b) => b.score - a.score || (b.citations || 0) - (a.citations || 0))
   ranked.sort((a, b) => Number(a.url.startsWith('https://doi.org/')) - Number(b.url.startsWith('https://doi.org/')))
   const counts = new Map()
   for (const source of ranked) {
@@ -223,30 +258,48 @@ function selectSources(items, words) {
   return sources
 }
 
-export async function search(args) {
+export async function search(args, lines = []) {
   const query = terms(args?.query)
   const topic = terms(args?.topic)
   if (!query || !topic) throw new AppError(502, 'Ricerca non riuscita. Riprova.')
   const words = keywords(query + ' ' + topic)
+  const spoken = lines.map(([, t]) => t).join(' ')
+  const focus = keywords(spoken).filter(w => w.length >= 5 || /^\d+$/.test(w)).slice(0, 100)
+  const subjects = new Set([...words, ...focus])
+  const records = documents.map(record => {
+    const tags = keywords(record[0]).filter(w => !/^\d+$/.test(w))
+    const acronym = record[0].match(/\b[A-Z]{4,}\b/)?.[0].toLowerCase()
+    const score = tags.filter(w => subjects.has(w)).length + Number(subjects.has(acronym))
+    return { record, score }
+  }).filter(({ score }) => score >= 2)
+    .sort((a, b) => b.score - a.score).slice(0, 4)
   const jobs = [web(query), references('it', query), references('en', topic), headlines(words), openAlex(topic), crossref(topic)]
   if (args.area === 'health') jobs.push(pubmed(topic))
   if (args.area === 'economy' || args.area === 'policy') {
-    jobs.push(worldBank(topic), euData(topic), agency('www.istat.it', query),
+    jobs.push(government(query), worldBank(topic), euData(topic), agency('www.istat.it', query),
       headlines(words, args.area === 'economy' ? 'economia' : 'politica'))
   }
   if (args.area === 'space') jobs.push(agency('science.nasa.gov', topic))
   const results = await Promise.allSettled(jobs)
   const hits = results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
-  if (results.every(r => r.status === 'rejected')) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
-  const links = [...new Set(hits.filter(h => typeof h === 'string'))]
+  const indexed = new Map()
+  for (const { record } of records) {
+    const url = publisherUrl(record[1])
+    if (url) indexed.set(url, record)
+  }
+  const links = [...new Set(hits.filter(h => typeof h === 'string' && !indexed.has(h)))]
     .sort((a, b) => relevance(b, words) - relevance(a, words))
   const hosts = new Map()
   const pages = links.filter(link => {
     const host = new URL(link).hostname
     hosts.set(host, (hosts.get(host) || 0) + 1)
     return hosts.get(host) <= 2
-  }).slice(0, 6)
-  const passages = await Promise.allSettled(pages.map(link => readPage(link, words)))
+  }).slice(0, 7 - indexed.size)
+  const passages = await Promise.allSettled([...indexed.keys(), ...pages].map(link =>
+    readPage(link, [...words, ...focus], indexed.get(link))))
+  if ([...results, ...passages].every(r => r.status === 'rejected')) {
+    throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
+  }
   const items = hits.filter(h => typeof h === 'object')
-  return selectSources(items.concat(passages.flatMap(r => r.status === 'fulfilled' ? r.value : [])), words)
+  return selectSources(items.concat(passages.flatMap(r => r.status === 'fulfilled' ? r.value : [])), words, indexed)
 }
