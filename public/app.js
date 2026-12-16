@@ -7,6 +7,7 @@ import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
+import { musicPicks } from './music.js'
 import { floatingPlayer } from './floating.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
@@ -2849,12 +2850,7 @@ function rememberMusic(key, ids, limit) {
 // browser's selection fixed while navigating away and back to the same page.
 function discoveryPicks(data) {
   if (data.picks) return data.picks
-  const played = new Set(recentMusic('played'))
-  const previous = recentMusic('shown')
-  return (data.discovery?.items || []).filter(item =>
-    !played.has(item.id) && !positions.local.has(item.id) && !positions.remote.has(item.id))
-    .sort((a, b) => previous.indexOf(b.id) - previous.indexOf(a.id))
-    .slice(0, 13)
+  return musicPicks(data.discovery?.items || [], new Set(recentMusic('played')), recentMusic('shown'), positions)
 }
 
 function musicRow(title, entries) {
