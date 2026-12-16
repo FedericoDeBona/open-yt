@@ -59,6 +59,22 @@ test('portrait fallback follows both handset directions and preserves taps, drag
   assert.equal(page.body.dataset.upright, undefined)
 })
 
+test('returning to portrait does not briefly flip a landscape mini-player to the other side', t => {
+  const { rotate, page, locks } = device(t, true)
+  const setOrientation = phoneOrientation()
+  setOrientation('auto')
+  rotate(-90)
+  setOrientation('portrait')
+  assert.equal(page.body.dataset.upright, 'right')
+  window.orientation = 0
+  window.dispatchEvent(new Event('orientationchange'))
+  assert.equal(page.body.dataset.upright, 'right')
+  matchMedia('(orientation: landscape)').matches = false
+  window.dispatchEvent(new Event('resize'))
+  assert.equal(page.body.dataset.upright, undefined)
+  assert.deepEqual(locks, ['portrait', 'auto', 'portrait'])
+})
+
 test('desktop windows never change the screen orientation', t => {
   const { locks } = device(t, false)
   assert.equal(phoneOrientation(), undefined)

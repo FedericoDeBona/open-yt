@@ -39,6 +39,15 @@ export function floatingPlayer(player, animate) {
     for (const effect of deck.getAnimations()) if (effect.id === 'cinema') effect.cancel()
   }
 
+  // Width transitions belong to the queue toggle. A viewport resize should
+  // immediately place the mini-player at its final size in the same corner.
+  window.addEventListener('resize', () => {
+    if (mini.hidden) return
+    for (const effect of deck.getAnimations()) {
+      if (effect.transitionProperty === 'width') effect.finish()
+    }
+  })
+
   function snap(corner) {
     const from = uiRect(deck)
     cancelMotion()

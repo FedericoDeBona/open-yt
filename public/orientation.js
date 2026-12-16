@@ -32,8 +32,15 @@ export function phoneOrientation() {
   const landscape = matchMedia('(orientation: landscape)')
   let mode
   function layout() {
-    const angle = window.orientation ?? orientation?.angle
-    const next = mode !== 'portrait' || !landscape.matches ? 0 : angle === -90 || angle === 270 ? 1 : -1
+    let next = 0
+    if (mode === 'portrait' && landscape.matches) {
+      // Safari can report portrait before resizing its landscape viewport.
+      // Keep the current side until the viewport catches up.
+      const angle = window.orientation ?? orientation?.angle
+      if (angle === -90 || angle === 270) next = 1
+      else if (angle === 90) next = -1
+      else next = turn || -1
+    }
     if (next === turn) return
     const scroll = browseScroll().scrollTop
     turn = next
@@ -54,6 +61,7 @@ export function phoneOrientation() {
       if (mode !== 'auto') orientation?.lock?.(mode)?.catch(() => {})
     } catch { /* The browser owns orientation when locking is unavailable. */ }
   }
+  window.addEventListener('resize', layout)
   landscape.addEventListener('change', layout)
   orientation?.addEventListener?.('change', layout)
   window.addEventListener('orientationchange', layout)

@@ -51,6 +51,7 @@ function setupPlayer(t, animate = () => {}) {
     querySelector: key => parts[key]
   }
   const env = {
+    window: new EventTarget(),
     localStorage: { getItem: () => 'top-left' },
     document: { querySelector: () => ({ getBoundingClientRect: () => ({ top: 780 }) }) },
     requestAnimationFrame(fn) { frames.set(fn, fn); return fn },
@@ -63,8 +64,22 @@ function setupPlayer(t, animate = () => {}) {
   }
 
   const floating = floatingPlayer(player, animate)
-  return { floating, player, mini: parts['#mini'], frames, rect, panel, details, shade, get reads() { return reads } }
+  return { floating, player, mini: parts['#mini'], deck: parts['.deck'], frames, rect, panel, details, shade, get reads() { return reads } }
 }
+
+test('a viewport resize settles only the floating card width without moving its corner', t => {
+  const { player, mini, deck } = setupPlayer(t)
+  const finished = []
+  deck.getAnimations = () => ['width', 'transform'].map(transitionProperty => ({
+    transitionProperty, finish() { finished.push(transitionProperty) }
+  }))
+  window.dispatchEvent(new Event('resize'))
+  assert.deepEqual(finished, [])
+  mini.hidden = false
+  window.dispatchEvent(new Event('resize'))
+  assert.deepEqual(finished, ['width'])
+  assert.equal(player.dataset.corner, 'top-left')
+})
 
 test('closing the mini-player fades the whole card towards the current corner', t => {
   const { floating, player, mini } = setupPlayer(t, (element, frames) => ({ element, frames }))

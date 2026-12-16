@@ -29,7 +29,6 @@ function button(name, text, click, icon) {
 export function createReading(api, desktop, audio, seek) {
   const panel = $('#reading')
   const content = $('#reading-content')
-  const recent = $('#verify-recent')
   const summary = $('#in-brief')
   const chat = $('#ask-video')
   const collapse = $('#close-reading')
@@ -46,14 +45,8 @@ export function createReading(api, desktop, audio, seek) {
   place()
 
   function sync() {
-    const t = time()
-    recent.disabled = !video || !t
-    const label = t > 0 && t < 60 ? 'Verifica fin qui' : 'Verifica ultimi 60 s'
-    if (recent.title !== label) {
-      recent.title = label
-      recent.setAttribute('aria-label', label)
-    }
     if (!data || !mode) return
+    const t = time()
     const chapter = data.chapters.findIndex(c => t >= c.start && t < c.end)
     if (chapter !== active) {
       content.querySelector('[aria-current]')?.removeAttribute('aria-current')
@@ -84,7 +77,6 @@ export function createReading(api, desktop, audio, seek) {
     mode = next
     active = -1
     summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'chapter'))
-    recent.setAttribute('aria-expanded', String(next === 'recent'))
     chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
     spoken.hidden = true
@@ -108,7 +100,6 @@ export function createReading(api, desktop, audio, seek) {
     data = currentCue = null
     history = []
     draft = ''
-    sync()
   }
 
   function jump(seconds) {
@@ -171,15 +162,15 @@ export function createReading(api, desktop, audio, seek) {
     reveal()
   }
 
-  function verify(chapter, position = time()) {
-    const body = chapter ? { action: 'chapter', start: chapter.start, end: chapter.end } : { action: 'recent', time: position }
-    show(body.action)
+  function verify(chapter) {
+    const { start, end, title } = chapter
+    show('chapter')
     const box = node('div', 'reading-check')
-    if (chapter) box.append(button('reading-back', 'Punti chiave', brief, 'back'))
-    box.append(node('h3', '', chapter?.title || 'Verifica del parlato'),
-      node('span', 'reading-range', timestamp(chapter?.start ?? Math.max(0, position - 60)) + ' – ' + timestamp(chapter?.end ?? position)))
+    box.append(button('reading-back', 'Punti chiave', brief, 'back'),
+      node('h3', '', title),
+      node('span', 'reading-range', timestamp(start) + ' – ' + timestamp(end)))
     content.append(box)
-    load(body, box, result => {
+    load({ action: 'chapter', start, end }, box, result => {
       if (!result.checks.length) box.append(node('p', '', 'Nessuna affermazione verificabile in questo passaggio.'))
       for (const item of result.checks) {
         const part = node('div', 'checked-claim')
@@ -199,7 +190,7 @@ export function createReading(api, desktop, audio, seek) {
       }
       box.append(button('text-button', 'Riascolta da ' + timestamp(result.start), () => seek(result.start), 'refresh'),
         node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
-    }, () => verify(chapter, position))
+    }, () => verify(chapter))
   }
 
   function conversation() {
@@ -251,6 +242,5 @@ export function createReading(api, desktop, audio, seek) {
   summary.onclick = () => mode === 'summary' ? close() : brief()
   chat.onclick = () => mode === 'chat' ? close() : conversation()
   collapse.onclick = close
-  recent.onclick = () => mode === 'recent' ? close() : verify(null)
   return { setVideo, close }
 }
