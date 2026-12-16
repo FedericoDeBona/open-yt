@@ -632,7 +632,7 @@ function channelLink(item, copy) {
 const cancelBackSwipe = swipeBrowse(ui.browse, () => {
   if (stacks[state.tab].length < 2 || state.expanded || $('dialog[open]')) return null
   return state.page
-}, () => navigation.back(true))
+}, () => navigation.back(true), { nativeEdgeSwipe: isIOS })
 
 function channelHeader(page) {
   const info = page.channel

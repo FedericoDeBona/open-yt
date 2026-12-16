@@ -96,6 +96,39 @@ test('channel swipes distinguish tab changes, edge back, scroll and cancellation
   assert.equal(steps.length, 3)
 })
 
+test('native edge navigation never starts a second preview or history traversal, while channel tabs still swipe', t => {
+  const handlers = {}
+  const steps = []
+  globalThis.window = { innerWidth: 390 }
+  globalThis.matchMedia = () => ({ matches: false })
+  t.after(() => { delete globalThis.window; delete globalThis.matchMedia })
+  const page = { section: 'channel', reveal() { assert.fail('duplicate history preview') } }
+  const tab = {
+    nextElementSibling: { click: () => steps.push('next') },
+    previousElementSibling: { click: () => steps.push('previous') }
+  }
+  const view = {
+    addEventListener(type, handler) { handlers[type] = handler },
+    querySelector(selector) { return selector === '#list' ? null : tab },
+    getAnimations: () => [],
+    animate() { assert.fail('duplicate navigation animation') }
+  }
+  swipeBrowse(view, () => page, () => steps.push('back'), { nativeEdgeSwipe: true })
+  function drag(from, to, end = 'touchend') {
+    for (const [type, clientX] of [['touchstart', from], ['touchmove', to], [end, to]]) {
+      const touches = [{ clientX, clientY: 210 }]
+      handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() { steps.push('prevented') } })
+    }
+  }
+  drag(8, 160, 'touchcancel')
+  drag(23, 280)
+  drag(365, 150)
+  assert.deepEqual(steps, [])
+  drag(180, 90)
+  drag(180, 290)
+  assert.deepEqual(steps.filter(step => step !== 'prevented'), ['next', 'previous'])
+})
+
 test('playlist back requires a rightward swipe from the left edge, ignoring scrolls and page changes', () => {
   const handlers = {}
   let count = 0

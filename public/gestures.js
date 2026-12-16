@@ -78,10 +78,12 @@ export function tapFeedback(button) {
   })
 }
 
+const backEdge = 42
+
 // Pick a single destination when the drag becomes horizontal. Reversing the
 // gesture can cancel it, but cannot turn a tab change into a page dismissal.
 function destination(tab, x, direction) {
-  if (x <= 42 && direction > 0) return 'back'
+  if (x <= backEdge && direction > 0) return 'back'
   if (!tab || x >= window.innerWidth - 18) return null
   return direction < 0 ? tab.nextElementSibling : tab.previousElementSibling
 }
@@ -92,7 +94,7 @@ function previewTab(tab, next, progress) {
   tab.style.setProperty('--indicator', 'translateX(' + shift + 'px) scaleX(' + scale + ')')
 }
 
-export function swipeBrowse(view, activePage, back) {
+export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } = {}) {
   let swipe
   let settling
   function cancel() {
@@ -145,7 +147,11 @@ export function swipeBrowse(view, activePage, back) {
     cancel()
     const page = activePage()
     if (!page || event.touches.length !== 1 || event.target?.closest('input, textarea, select, .rail, .channel-tabs, #search-filters')) return
-    const { clientX: x, clientY: y } = uiPoint(event.touches[0])
+    const touch = event.touches[0]
+    // iOS slides the whole web view over its own history preview. Leave both
+    // physical edges to it, even when the page is kept upright in landscape.
+    if (nativeEdgeSwipe && (touch.clientX <= backEdge || touch.clientX >= window.innerWidth - backEdge)) return
+    const { clientX: x, clientY: y } = uiPoint(touch)
     const tab = page.section === 'channel' ? view.querySelector('.channel-tabs [aria-current]') : null
     swipe = { page, tab, x, y }
   }, { passive: true })
