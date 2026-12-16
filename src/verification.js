@@ -118,6 +118,32 @@ async function review(checks, lines, complete) {
     ? { ...inconclusive(check.claim), start: check.start } : check)
 }
 
+// Keep a closely related passage available for manual inspection when
+// the whole claim cannot be established. Never promote it to a verdict.
+function relatedPassage(check, sources) {
+  if (check.verdict !== 'unknown' || check.evidence.length) return check
+  const figures = numbers(check.claim)
+  if (!figures.length) return check
+  const terms = value => new Set(value.toLowerCase().match(/\p{L}{4,}/gu) || [])
+  const words = [...terms(check.claim)].filter(w => !['della', 'delle', 'degli', 'sono', 'stato', 'stata', 'hanno', 'come', 'questo', 'quello'].includes(w))
+  let best
+  let score = 2
+  for (const source of sources) {
+    if (source.kind !== 'pagina') continue
+    const values = numbers(source.text)
+    if (!figures.some(n => values.includes(n))) continue
+    const tokens = terms(source.text)
+    const overlap = words.filter(word => tokens.has(word)).length
+    if (overlap > score) {
+      best = source
+      score = overlap
+    }
+  }
+  if (!best) return check
+  return { ...check, reason: 'Ho trovato un passaggio sul tema. Non basta per verificare l’intera affermazione.',
+    evidence: [{ title: best.title, url: best.url, quote: best.text }] }
+}
+
 export async function verify(lines, context = {}, complete = generate, lookup = search) {
   let sources = []
   const excerpts = () => sources.map(({ title, text, kind }, id) => ({ id, title, kind, text }))
@@ -134,7 +160,8 @@ export async function verify(lines, context = {}, complete = generate, lookup = 
   // second of the selected chapter.
   const starts = new Set(lines.map(([start]) => start))
   const spoken = new Set(numbers(lines.map(([, text]) => text).join(' ')))
-  const selected = list => list.filter(c => clean(c?.claim) && clean(c.claim).length <= 135 && starts.has(c.start) &&
+  const selected = list => list.filter(c => clean(c?.claim) && clean(c.claim).length <= 135 &&
+    clean(c.claim).split(' ').length <= 18 && starts.has(c.start) &&
     numbers(c.claim).every(n => spoken.has(n)))
   let matched = selected(checks)
   if (checks.length && !matched.length) {
@@ -155,5 +182,6 @@ export async function verify(lines, context = {}, complete = generate, lookup = 
   const results = matched.slice(0, 3).map(item => ({
     ...groundedCheck(item, sources), start: item.start
   }))
-  return review(results, lines, complete)
+  const reviewed = await review(results, lines, complete)
+  return reviewed.map(check => relatedPassage(check, sources))
 }

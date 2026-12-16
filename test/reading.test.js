@@ -408,3 +408,20 @@ test('a confirmation cannot add an unsupported date to the claim or the explanat
   ])
   assert.deepEqual(checks.map(c => c.verdict), ['unknown', 'unknown'])
 })
+
+test('inconclusive claims can show a relevant passage for inspection without confirming the whole claim', async () => {
+  const quote = 'La Commissione ha proposto il fondo di ripresa da 750 miliardi.'
+  const complete = async (_, data, tokens, tool) => {
+    await tool.run({ query: 'ripresa' })
+    return { checks: ['Rossi ha proposto il fondo di ripresa da 750 miliardi.',
+      'Rossi ha proposto il fondo di ripresa da 800 miliardi.', 'Rossi ha ricevuto 750 voti.']
+      .map(claim => ({ start: 5, claim, verdict: 'unknown' })) }
+  }
+  const checks = await verify([[5, '750 e 800 miliardi']], {}, complete, async () => [
+    { title: 'Documento', url: 'https://www.camera.it/', kind: 'pagina', text: quote }
+  ])
+  assert.equal(checks[0].verdict, 'unknown')
+  assert.equal(checks[0].evidence[0].quote, quote)
+  assert.equal(checks[1].evidence.length, 0)
+  assert.equal(checks[2].evidence.length, 0)
+})
