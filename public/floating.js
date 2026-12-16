@@ -7,17 +7,17 @@ export function nearestCorner(rect, bounds) {
   return vertical + '-' + horizontal
 }
 
-// Keep the picture under the finger while the watch page recedes. A long
-// pull continues to move the card after it reaches its compact size.
-export function pullFrame(distance, rect, height, left) {
-  const progress = Math.min(1, distance / 190)
-  const fold = 1 - (1 - progress) ** 2
-  const scale = 1 - fold * (1 - Math.min(.64, 260 / rect.width))
+// Keep the centre under the gesture, independent of the last pinned corner.
+// Once compact, the video can travel to (but never below) its resting place.
+export function pullFrame(distance, rect, bottom, dx = 0) {
+  const remaining = Math.max(0, 1 - distance / 210)
+  const compact = Math.min(.64, 260 / rect.width)
+  const scale = compact + (1 - compact) * remaining ** 2
   const inset = (1 - scale) * rect.width
-  const x = inset * (.5 + (left ? -.42 : .42) * fold)
+  const x = Math.max(0, Math.min(inset, inset / 2 + dx))
   const y = Math.min(distance + (1 - scale) * rect.height / 2,
-    Math.max(0, height - rect.top - rect.height * scale - 12))
-  return { x, y, scale, fold }
+    Math.max(0, bottom - rect.top - rect.height * scale))
+  return { x, y, scale }
 }
 
 export function floatingPlayer(player, animate) {
@@ -26,7 +26,8 @@ export function floatingPlayer(player, animate) {
   const stage = player.querySelector('#stage')
   const key = 'nt-mini-corner'
   const saved = localStorage.getItem(key)
-  player.dataset.corner = /^(top|bottom)-(left|right)$/.test(saved) ? saved : 'bottom-right'
+  let preferred = /^(top|bottom)-(left|right)$/.test(saved) ? saved : 'bottom-right'
+  player.dataset.corner = preferred
   let drag, ignoreClick = false
 
   function cancelMotion() {
@@ -43,6 +44,7 @@ export function floatingPlayer(player, animate) {
       { transform: 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px)' },
       { transform: 'none' }
     ], 340, 'cubic-bezier(.2,.82,.22,1.05)')
+    preferred = corner
     try { localStorage.setItem(key, corner) } catch {}
   }
 
@@ -101,29 +103,50 @@ export function floatingPlayer(player, animate) {
     }
   })
 
-  let origin
-  function pull(distance) {
-    if (!origin) {
-      origin = stage.getBoundingClientRect()
+  // Read geometry once, then coalesce touch events into a single transform
+  // per frame. Never resize the video or recalculate the queue during a pull.
+  let pullState
+  function pull(distance, dx) {
+    if (!pullState) {
+      const dock = document.querySelector('footer .dock').getBoundingClientRect()
+      pullState = {
+        origin: stage.getBoundingClientRect(),
+        bottom: dock.top - 68, // summary and gap above the navigation dock
+        frame: null
+      }
       player.classList.add('pulling')
     }
-    const { x, y, scale, fold } = pullFrame(distance, origin, window.innerHeight, player.dataset.corner.endsWith('left'))
-    stage.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')'
-    stage.style.setProperty('--compact', scale)
-    stage.style.borderRadius = 23 * fold / scale + 'px'
-    player.style.setProperty('--fold', fold)
-    player.style.setProperty('--drop', distance + 'px')
+    const state = pullState
+    state.position = pullFrame(distance, state.origin, state.bottom, dx)
+    if (state.frame !== null) return
+    state.frame = requestAnimationFrame(() => {
+      state.frame = null
+      const { x, y, scale } = state.position
+      stage.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')'
+    })
   }
 
   function resetPull() {
-    if (!origin) return
-    origin = null
-    player.classList.remove('pulling')
+    if (!pullState) return
+    cancelAnimationFrame(pullState.frame)
+    pullState = null
+    player.classList.remove('pulling', 'returning')
     stage.style.removeProperty('transform')
-    stage.style.removeProperty('border-radius')
-    stage.style.removeProperty('--compact')
-    player.style.removeProperty('--fold')
-    player.style.removeProperty('--drop')
+  }
+
+  function returnPull() {
+    cancelAnimationFrame(pullState.frame)
+    player.classList.add('returning')
+    return stage.animate([{ transform: stage.style.transform || 'none' }, { transform: 'none' }],
+      { duration: 190, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'forwards' })
+  }
+
+  function pullTarget() {
+    // Reduced motion skips the animated preview but uses the same corner.
+    const target = { corner: 'bottom-right' }
+    if (!pullState) return target
+    const { origin, position: { x, y, scale } } = pullState
+    return { ...target, left: origin.left + x, top: origin.top + y, width: origin.width * scale }
   }
 
   function land(from) {
@@ -133,7 +156,7 @@ export function floatingPlayer(player, animate) {
     const to = stage.getBoundingClientRect()
     const card = deck.getBoundingClientRect()
     player.classList.remove('landing')
-    if (!to.width || !from.width) return
+    if (!to.width) return
     const scale = from.width / to.width
     const x = from.left - card.left - (to.left - card.left) * scale
     const y = from.top - card.top - (to.top - card.top) * scale
@@ -142,7 +165,8 @@ export function floatingPlayer(player, animate) {
       { transformOrigin: '0 0', transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')',
         clipPath: 'inset(' + crop.join('px ') + 'px round ' + 23 / scale + 'px)' },
       { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0px round 23px)' }
-    ], 340, 'cubic-bezier(.2,.78,.22,1)')
+    ], 295, 'cubic-bezier(.2,.78,.22,1)')
+    animate(mini, [{ opacity: 0 }, { opacity: 1 }], 230)
   }
 
   function show(visible, from) {
@@ -150,12 +174,15 @@ export function floatingPlayer(player, animate) {
     drag = null
     deck.classList.remove('moving')
     deck.style.removeProperty('translate')
+    // A downward dismissal is temporary. The chevron still restores the
+    // corner explicitly chosen by dragging the mini-player.
+    player.dataset.corner = from?.corner || preferred
     player.classList.toggle('floating', visible)
     mini.hidden = !visible
     player.scrollTop = 0
-    if (from) land(from)
+    if (from?.width) land(from)
     else if (visible) animate(deck, [{ opacity: 0, transform: 'scale(.91)' }, { opacity: 1, transform: 'none' }], 240)
     else cancelMotion()
   }
-  return { show, pull, resetPull }
+  return { show, pull, resetPull, returnPull, pullTarget }
 }

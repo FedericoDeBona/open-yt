@@ -1305,6 +1305,7 @@ $('#minimize').addEventListener('click', () => {
   if (dismissal) return
   if (reducedMotion.matches || ui.player.classList.contains('theater')) return expandPlayer(false)
   finishPlayerEntry()
+  if (canFoldVideo()) return expandPlayer(false, $('#stage').getBoundingClientRect())
   settlePlayer(0, true)
 })
 document.addEventListener('keydown', event => {
@@ -1333,7 +1334,7 @@ ui.player.addEventListener('touchstart', event => {
       event.target.closest('#queue-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = event.touches[0]
-  drag = { x: touch.clientX, y: touch.clientY, distance: 0 }
+  drag = { x: touch.clientX, y: touch.clientY, distance: 0, reduced: reducedMotion.matches }
 }, { passive: true, capture: true })
 
 function finishPlayerEntry() {
@@ -1362,47 +1363,27 @@ function playerFrame(distance) {
 
 function finishDrag(dismiss) {
   if (!drag) return
-  const distance = drag.distance
+  const { distance, folding, reduced } = drag
   drag = null
   const close = dismiss && distance >= 52
-  if (close && reducedMotion.matches) return expandPlayer(false)
-  if (!distance || reducedMotion.matches) {
-    resetPlayerDrag()
-    return
+  if (close && folding) {
+    // Always land as a compact card so an open list cannot push the picture
+    // back up. Keep the queue itself and the watch page's fold state intact.
+    miniOpen = false
+    return expandPlayer(false, floating.pullTarget())
   }
-  settlePlayer(distance, close)
+  if (reduced || reducedMotion.matches) return close ? expandPlayer(false) : resetPlayerDrag()
+  if (!distance) return resetPlayerDrag()
+  settlePlayer(distance, close, folding)
 }
 
 function canFoldVideo() {
   return !desktop.matches && !ui.player.classList.contains('theater') && state.now?.visual
 }
 
-// With a short swipe (or the chevron), finish fading out the watch details
-// before handing the exact picture rectangle to the floating layout.
-function settleFold(distance, close) {
-  const end = close ? Math.max(distance, 130) : 0
-  const duration = close ? end - distance : 210
-  const start = performance.now()
-  let frame
-  dismissal = { cancel: () => cancelAnimationFrame(frame) }
-  function tick(now) {
-    const t = duration ? Math.min(1, Math.max(0, now - start) / duration) : 1
-    const easing = close ? t : 1 - (1 - t) ** 3
-    floating.pull(distance + (end - distance) * easing)
-    if (t < 1) frame = requestAnimationFrame(tick)
-    else if (close) expandPlayer(false, $('#stage').getBoundingClientRect())
-    else {
-      resetPlayerDrag()
-      dismissal = null
-    }
-  }
-  tick(start)
-}
-
-function settlePlayer(distance, close) {
-  if (canFoldVideo()) return settleFold(distance, close)
+function settlePlayer(distance, close, folding = false) {
   // Finish from the exact drag offset. Reset the video layer only once hidden.
-  const motion = ui.player.animate([
+  const motion = folding ? floating.returnPull() : ui.player.animate([
     playerFrame(distance),
     close ? { transform: playerTranslation('100%') + ' scale(.88)', borderRadius: '28px' } : playerFrame(0)
   ], { duration: close ? 210 : 260, easing: close ? 'cubic-bezier(.36,0,.8,.55)' : 'cubic-bezier(.2,.82,.32,1.08)', fill: 'forwards' })
@@ -1425,13 +1406,16 @@ ui.player.addEventListener('touchmove', event => {
   const dy = rotated ? drag.x - touch.clientX : touch.clientY - drag.y
   const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
   if (event.touches.length !== 1 || !event.cancelable || $('dialog:modal') || dy < -6 ||
-      Math.abs(dx) > Math.max(12, dy)) return finishDrag(false)
+      (!drag.folding && Math.abs(dx) > Math.max(12, dy))) return finishDrag(false)
   if (dy < 14 && !drag.distance) return
   event.preventDefault()
-  if (!drag.distance) finishPlayerEntry()
+  if (!drag.distance) {
+    finishPlayerEntry()
+    drag.folding = canFoldVideo()
+  }
   drag.distance = Math.max(0, dy)
-  if (reducedMotion.matches) return
-  if (canFoldVideo()) floating.pull(drag.distance)
+  if (drag.reduced || reducedMotion.matches) return
+  if (drag.folding) floating.pull(drag.distance, dx)
   else Object.assign(ui.player.style, playerFrame(drag.distance))
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchend', event => {

@@ -208,30 +208,25 @@
   .mini-controls { gap: 5px; }
 }
 
-/* Peel the video away from the watch page without moving the media node. */
+/* Only the video moves. Fade the stationary page once, independent of the
+   touch rate. Keep the expensive glass controls hidden during the drag. */
 #player.pulling { background: transparent; }
 #player.pulling::after {
   content: ''; position: fixed; inset: 0; z-index: -1; background: var(--canvas);
-  opacity: clamp(0, 2.55 - var(--fold) * 2.9, 1);
+  animation: clear-watch .13s ease-out .07s forwards;
 }
-#player.pulling::before, #player.pulling > .back-top, #player.pulling .deck > :not(#stage) {
-  opacity: clamp(0, 1 - var(--fold) * 1.72, 1); transition: none;
-}
-#player.pulling #glow { opacity: calc(.14 * (1 - var(--fold))); }
-#player.pulling .deck > :not(#stage,#glow) { translate: 0 calc(var(--drop) * .68); }
 #player.pulling #stage {
-  z-index: 4; transform-origin: 0 0; overflow: hidden;
-  box-shadow: 0 12px 42px #0008, 0 1px 6px #0006;
+  z-index: 4; transform-origin: 0 0; overflow: hidden; border-radius: 24px;
+  will-change: transform; box-shadow: 0 10px 24px #0006;
 }
-#player.pulling #stage:not(.quiet) :is(.player-top,.transport,#timeline,#playback-settings,#skip-feedback),
-#player.pulling #stage:not(.quiet)::after {
-  opacity: clamp(0, 1 - var(--fold) * 1.85, 1); transition: none;
+#player.pulling:not(.returning)::before, #player.pulling:not(.returning) > .back-top,
+#player.pulling:not(.returning) .deck > :not(#stage),
+#player.pulling:not(.returning) #stage :is(.player-top,.transport,#timeline,#playback-settings,#skip-feedback),
+#player.pulling:not(.returning) #stage::after {
+  opacity: 0; transition: opacity .09s ease-out;
 }
-#player.pulling #stage #mini[hidden] {
-  display: flex !important; opacity: clamp(0, var(--fold) * 2.5 - 1.25, 1);
-  pointer-events: none; z-index: 2;
-  width: calc(100% * var(--compact)); height: calc(100% * var(--compact));
-  transform-origin: 0 0; transform: scale(calc(1 / var(--compact)));
-}
-#player.pulling #stage #mini :is(button,input) { pointer-events: none; }
+#player.returning::after { animation: none; }
+#player.returning .deck > :not(#stage) { transition: opacity .16s ease-out; }
+#player.returning #stage { border-radius: 0; transition: border-radius .18s; }
+@keyframes clear-watch { to { opacity: 0; } }
 #app #player.landing :is(.deck,#queue-fold,#queue-heading [data-icon]) { transition: none; }
