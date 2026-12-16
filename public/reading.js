@@ -66,7 +66,7 @@ export function createReading(api, desktop, audio, seek) {
     mode = next
     active = null
     timeline = []
-    summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'chapter'))
+    summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'topic'))
     chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
     content.replaceChildren()
@@ -135,18 +135,16 @@ export function createReading(api, desktop, audio, seek) {
       const body = node('div', 'topic-body')
       body.append(node('p', '', topic.summary))
       for (const moment of topic.moments) {
-        const row = node('div', 'reading-row')
         const link = button('moment-jump', moment.label, () => seek(moment.start))
         const stamp = node('span', 'reading-time', timestamp(moment.start))
         stamp.prepend(glyph('speaking'))
         link.prepend(stamp)
-        const check = button('chapter-check', '', () => verify(topic, moment), 'verify')
-        check.title = 'Verifica questo passaggio'
-        check.setAttribute('aria-label', 'Verifica ' + moment.label + ' a ' + timestamp(moment.start))
-        row.append(link, check)
-        body.append(row)
+        body.append(link)
         timeline.push({ moment, link })
       }
+      const check = button('topic-check', 'Verifica argomento', () => verify(topic), 'verify')
+      check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
+      body.append(check)
       section.append(heading, body)
       content.append(section)
       if (topic === reopen) section.open = true
@@ -164,16 +162,22 @@ export function createReading(api, desktop, audio, seek) {
     reveal()
   }
 
-  function verify(topic, moment) {
-    const { start, end, label } = moment
-    show('chapter')
+  function verify(topic) {
+    show('topic')
     const box = node('div', 'reading-check')
+    const refs = node('div', 'reading-refs')
+    const ranges = topic.moments.map(({ start, end }) => [start, end])
+    for (const { start, label } of topic.moments) {
+      const link = jump(start)
+      link.title = label
+      link.setAttribute('aria-label', 'Vai a ' + timestamp(start) + ' · ' + label)
+      refs.append(link)
+    }
     box.append(button('reading-back', 'Punti chiave', () => brief(topic), 'back'),
-      node('h3', '', label),
-      node('span', 'reading-range', timestamp(start) + ' – ' + timestamp(end)))
+      node('h3', '', topic.title), refs)
     content.append(box)
-    load({ action: 'chapter', start, end }, box, result => {
-      if (!result.checks.length) box.append(node('p', '', 'Nessuna affermazione verificabile in questo passaggio.'))
+    load({ action: 'topic', ranges }, box, result => {
+      if (!result.checks.length) box.append(node('p', '', 'Nessuna affermazione verificabile per questo argomento.'))
       for (const item of result.checks) {
         const part = node('div', 'checked-claim')
         const claim = node('p', 'claim', item.claim)
@@ -190,9 +194,8 @@ export function createReading(api, desktop, audio, seek) {
         }
         box.append(part)
       }
-      box.append(button('text-button', 'Riascolta da ' + timestamp(result.start), () => seek(result.start), 'refresh'),
-        node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
-    }, () => verify(topic, moment))
+      box.append(node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
+    }, () => verify(topic))
   }
 
   function conversation() {

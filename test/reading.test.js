@@ -112,6 +112,56 @@ test('recent and chapter checks use only the requested caption range and never c
   }
 })
 
+test('one topic check takes only original cues across gaps and keeps every other line as context', async () => {
+  const account = { version: 'a', transcript: async () => ({ ...video, published: '2026-12-15' }) }
+  const ranges = [[4, 30], [60, 75], [75, 120], [150, 240]]
+  let calls = 0
+  const read = createReader(assert.fail, async (lines, context) => {
+    calls++
+    assert.deepEqual(lines, [[4, 'Riga 4'], [60, 'Riga 60'], [75, 'Riga 75'], [150, 'Riga 150'], [210, 'Riga 210']])
+    assert.deepEqual(context, {
+      intervalli: ranges, contesto: [[30, 'Riga 30'], [120, 'Riga 120']], video: { published: '2026-12-15' }
+    })
+    return [{ start: 210 }, { start: 4 }]
+  }, assert.fail)
+  const result = await read(account, id, { action: 'topic', ranges, summary: 'Inventato', text: 'Da ignorare' })
+  assert.deepEqual(result.checks, [{ start: 4 }, { start: 210 }])
+  assert.equal(calls, 1)
+})
+
+test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {
+  const account = { version: 'a', transcript: async () => video }
+  const read = createReader(assert.fail, assert.fail, assert.fail)
+  for (const ranges of [undefined, [], [null], [[30, 60, 'text']], [[30, '60']], [[30, 30]], [[4, 75], [60, 120]],
+    [[60, 75], [4, 30]], [[24, 60]], [[4, 61]], [[4, 241]]]) {
+    await assert.rejects(read(account, id, { action: 'topic', ranges }), { status: 400 })
+  }
+})
+
+test('a topic check keeps the complete original context even for long videos', async () => {
+  const cues = Array.from({ length: 3000 }, (_, start) => ({ start, text: 'a'.repeat(60) }))
+  const account = { version: 'a', transcript: async () => ({ cues, duration: 3000 }) }
+  const read = createReader(assert.fail, async (lines, { contesto }) => {
+    assert.equal(lines.length, 2000)
+    assert.equal(contesto.length, 1000)
+    assert.deepEqual([...lines, ...contesto].sort((a, b) => a[0] - b[0]), cues.map(c => [c.start, c.text]))
+    return []
+  })
+  await read(account, id, { action: 'topic', ranges: [[0, 1000], [2000, 3000]] })
+})
+
+test('topic checks reject statements in the gap and numbers transplanted from another moment', async () => {
+  const context = { intervalli: [[4, 30], [60, 120]], contesto: [[30, 'Intermezzo']] }
+  const result = await verify([[4, 'Prima voce'], [60, 'Seconda voce'], [75, '50 euro']], context, async () => ({
+    checks: [
+      { start: 30, claim: 'Intermezzo' },
+      { start: 4, claim: 'Prima voce 50 euro' },
+      { start: 60, claim: 'Seconda voce 50 euro' }
+    ]
+  }))
+  assert.deepEqual(result.map(c => c.start), [60])
+})
+
 test('web results provide HTTPS links and plain text, never arbitrary URLs supplied by a model', () => {
   const row = href => '<a class="result__a" href="' + href + '">Test</a><a class="result__snippet">Esempio <b>di testo</b> &amp; prova</a>'
   const html = row('javascript:alert(1)') + row('//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fproof') + row('https://user@example.com/')

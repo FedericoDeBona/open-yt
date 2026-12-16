@@ -24,6 +24,8 @@ const inconclusive = claim => ({ claim, verdict: 'unknown', reason: 'La ricerca 
 
 const prompt = [
   'Verifica solo le affermazioni in daVerificare, elenco [secondo, testo]. Seleziona fino a tre fatti importanti.',
+  'Se ci sono più intervalli [inizio incluso, fine esclusa], considera insieme tutti i passaggi dello stesso argomento, anche distanti. Non unire frasi separate da un salto temporale.',
+  'Distingui voci, citazioni e repliche. Evita doppioni, considera le rettifiche e indica per ogni fatto il secondo preciso in cui viene espresso.',
   'Leggi anche il contesto prima e dopo per interpretare riferimenti, correzioni, citazioni, ironia e negazioni.',
   'Riformula ogni claim in massimo 12 parole, soggetto + verbo + oggetto. Niente citazioni del parlato. Una sola affermazione semplice per oggetto. Separa cifre, date, partecipanti e giudizi.',
   'Se il passaggio cita un importo, crea un primo claim con solo il nome del progetto e la cifra. Verifica date e persone in claim separati. In claim usa solo numeri presenti in daVerificare, senza aggiungere anni ricavati dal contesto.',
@@ -98,7 +100,7 @@ const numbers = value => value.match(/\d+/g) || []
 // A chronological sequence is not sufficient evidence for causation.
 const causation = /\b(?:sblocc\w*|caus(?:a|ano|ato|ata|ed|es)?|provoc\w*|determina\w*|grazie a|per colpa|ha portato a|led to|triggered|paved the way|resulted in|enabled|unlocked)\b/i
 
-async function review(checks, lines, complete) {
+async function review(checks, lines, complete, context) {
   const names = namesInSpeech(lines)
   const claims = []
   for (const [id, check] of checks.entries()) {
@@ -117,7 +119,8 @@ async function review(checks, lines, complete) {
   }
   if (!claims.length) return checks
   const task = 'Controllo finale rigoroso: restituisci {"valid":[0,1]} con i soli id per cui il parlato contiene la tesi e le citazioni dimostrano direttamente il verdetto. Controlla anche ogni dettaglio della spiegazione: scarta il risultato se contiene date, ruoli, nomi o cause assenti dalle fonti. Un importo non dimostra una responsabilità o un merito, la cronologia non prova un nesso causale. Se un criterio si applica solo a una parte del totale, rifiuta una conferma generalizzata. Non confondere organi o istituzioni con nomi simili. Per false devono smentirla. Per partial devono provare una limitazione specifica. Scarta analogie, argomenti simili ma diversi, congetture e casi in cui mancano dati o date. Non usare conoscenze esterne. In caso di dubbio escludi il relativo id. Se nessuno è dimostrato restituisci {"valid":[]}.'
-  const { valid } = await complete(task, { parlato: lines, claims }, 400)
+  const { valid } = await complete(task + ' Usa il contesto solo per interpretare il parlato e le eventuali rettifiche, mai come prova.',
+    { ...context, parlato: lines, claims }, 400)
   if (!Array.isArray(valid)) throw new AppError(502, 'Controllo finale non riuscito. Riprova.')
   return checks.map((check, id) => claims.some(c => c.id === id) && !valid.includes(id)
     ? { ...inconclusive(check.claim), start: check.start } : check)
@@ -161,13 +164,23 @@ export async function verify(lines, context = {}, complete = generate, lookup = 
     }
   })
   if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
-  // A claim from the wider context must never be reassigned to the first
-  // second of the selected chapter.
-  const starts = new Set(lines.map(([start]) => start))
-  const spoken = new Set(numbers(lines.map(([, text]) => text).join(' ')))
-  const selected = list => list.filter(c => clean(c?.claim) && clean(c.claim).length <= 135 &&
-    clean(c.claim).split(' ').length <= 18 && starts.has(c.start) &&
-    numbers(c.claim).every(n => spoken.has(n)))
+  // Never borrow a number from an unrelated part of the track or transfer it
+  // between different passages of the same topic.
+  const spoken = new Map()
+  for (const [start, end] of context.intervalli ?? [[0, Infinity]]) {
+    const figures = new Set()
+    for (const [second, text] of lines) {
+      if (second < start || second >= end) continue
+      for (const number of numbers(text)) figures.add(number)
+      spoken.set(second, figures)
+    }
+  }
+  const selected = list => list.filter(c => {
+    const claim = clean(c?.claim)
+    const figures = spoken.get(c?.start)
+    return figures && claim && claim.length <= 135 && claim.split(' ').length <= 18 &&
+      numbers(claim).every(n => figures.has(n))
+  })
   let matched = selected(checks)
   if (checks.length && !matched.length) {
     // When the model picked a different part of the transcript, retry with
@@ -180,13 +193,13 @@ export async function verify(lines, context = {}, complete = generate, lookup = 
       'Scrivi reason in una sola frase, senza aggiungere altre date o informazioni. Usa start dai secondi del parlato.',
       'Verdetti confirmed, false, partial, opinion, unknown. Rispondi con {"checks":[{"claim":"...","start":0,"verdict":"...","reason":"...","evidence":[{"id":0}]}]}.'
     ].join(' ')
-    const retry = await complete(retryTask, { search_web: excerpts(), parlato: lines }, 1000)
+    const retry = await complete(retryTask, { intervalli: context.intervalli, search_web: excerpts(), parlato: lines }, 1000)
     if (!Array.isArray(retry.checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
     matched = selected(retry.checks)
   }
   const results = matched.slice(0, 3).map(item => ({
     ...groundedCheck(item, sources), start: item.start
   }))
-  const reviewed = await review(results, lines, complete)
+  const reviewed = await review(results, lines, complete, context.intervalli ? context : undefined)
   return reviewed.map(check => relatedPassage(check, sources))
 }

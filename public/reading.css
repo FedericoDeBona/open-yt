@@ -4,7 +4,7 @@
 }
 #reading:has(#reading-content:not([hidden])) { background: var(--panel); border-radius: 16px; overflow: hidden; }
 #player.floating #reading { display: none; }
-.reading-tabs, .reading-row, .moment-jump, .verdict, .reading-form, .reading-refs {
+.reading-tabs, .moment-jump, .verdict, .reading-form, .reading-refs {
   display: flex; align-items: center;
 }
 .reading-tabs button {
@@ -41,8 +41,7 @@
 .reading-topic:has([aria-current]) > summary { background: var(--tint); box-shadow: inset 3px 0 var(--rose); }
 .topic-body { padding: 3px var(--pad) 9px; }
 .topic-body p { padding-block: 4px 8px; }
-.reading-row { gap: 4px; justify-content: space-between; }
-.moment-jump { flex: 1; gap: 9px; font-size: 13.5px; font-weight: 560; text-align: left; line-height: 1.3; justify-content: start; padding-block: 5px; }
+.moment-jump { width: 100%; gap: 9px; font-size: 13.5px; font-weight: 560; text-align: left; line-height: 1.3; justify-content: start; padding-block: 5px; }
 .reading-time {
   display: inline-flex; align-items: center; gap: 4px; padding: 5px 7px;
   font-variant-numeric: tabular-nums; white-space: nowrap; min-height: 25px; border-radius: 7px;
@@ -51,7 +50,10 @@
 #reading .reading-time .glyph { display: none; width: 12px; height: 12px; }
 #reading [aria-current] .reading-time .glyph { display: block; }
 #reading .moment-jump[aria-current] .reading-time { color: white; background: #d01731; }
-.chapter-check { flex: 0 0 44px; margin-right: -10px; color: var(--muted); }
+.topic-check {
+  width: 100%; margin-top: 6px; border-radius: 12px; background: #88e1cf10; color: #a1e4d7;
+  font-size: 13px; font-weight: 640;
+}
 #reading p, #reading blockquote, .reading-answer {
   color: #c3d0d2; font-size: 14px; line-height: 1.5; font-weight: 440;
   white-space: pre-line; user-select: text; -webkit-user-select: text;
@@ -70,7 +72,8 @@
 .reading-check { padding: 5px var(--pad) 12px; }
 .reading-chat { padding: 12px var(--pad); }
 #reading h3 { margin: 3px 0 4px; font-size: 18px; line-height: 1.25; letter-spacing: -.03em; }
-.reading-range { display: block; font-size: 13px; color: var(--accent-text); margin-bottom: 14px; }
+.reading-check .reading-refs { margin-bottom: 14px; }
+.reading-check .reading-refs button { min-height: 34px; }
 .checked-claim { padding-block: 0 12px; }
 .checked-claim + .checked-claim { padding-top: 16px; }
 #reading .claim { padding: 12px; background: #ffffff09; border-radius: 0 10px 10px 0; color: var(--bright); border-left: 2px solid #89999c; }
@@ -100,6 +103,6 @@
 }
 @media (hover:hover) {
   .reading-tabs button:hover, .reading-topic > summary:hover, .moment-jump:hover, .reading-back:hover { color: var(--accent-text); }
-  .chapter-check:hover { color: #88e1cf; }
+  .topic-check:hover { background: #88e1cf20; }
   .reading-source:hover { text-decoration: underline; }
 }

@@ -12,6 +12,10 @@ function validate(body) {
   if (body?.action === 'summary') return
   if (body?.action === 'recent' && at(body.time) && body.time > 0) return
   if (body?.action === 'chapter' && at(body.start) && at(body.end) && body.end > body.start) return
+  if (body?.action === 'topic' && Array.isArray(body.ranges) && body.ranges.length > 0 &&
+      body.ranges.length <= 48 && body.ranges.every((range, i, all) =>
+        Array.isArray(range) && range.length === 2 && range.every(at) &&
+        range[0] < range[1] && (!i || all[i - 1][1] <= range[0]))) return
   if (body?.action === 'chat' && at(body.time) && string(body.question, 1) && body.question.length <= 1500 &&
       Array.isArray(body.history) && body.history.length <= 6 &&
       body.history.every(row => string(row?.question, 1) && string(row?.answer, 1))) return
@@ -131,6 +135,29 @@ export function verificationContext(video, start, end, lines) {
   }
 }
 
+// A topic can resume after an unrelated discussion. Partition the original
+// track once, keeping the breaks explicit even when the ranges are adjacent.
+async function checkTopic(video, ranges, check) {
+  const rows = sections(video.cues).flat()
+  const starts = new Set(rows.map(([start]) => start))
+  const limit = video.captionsUntil ?? video.duration
+  for (const [start, end] of ranges) {
+    if (!starts.has(start) || end > limit || (end !== limit && !starts.has(end))) throw invalid()
+  }
+  const target = []
+  const context = []
+  let i = 0
+  for (const row of rows) {
+    while (i < ranges.length && row[0] >= ranges[i][1]) i++
+    if (i < ranges.length && row[0] >= ranges[i][0]) target.push(row)
+    else context.push(row)
+  }
+  const checks = await check(target, {
+    intervalli: ranges, contesto: context, video: { published: video.published }
+  })
+  return { checks: checks.sort((a, b) => a.start - b.start) }
+}
+
 export function createReader(complete = generate, check = verify, summarize = generateGuide) {
   const cache = new Map()
   let busy = 0
@@ -161,6 +188,7 @@ export function createReader(complete = generate, check = verify, summarize = ge
         return await entry.summary
       }
       if (body.action === 'chat') return await chat(video, body, complete)
+      if (body.action === 'topic') return await checkTopic(video, body.ranges, check)
       const recent = body.action === 'recent'
       const end = recent ? body.time : body.end
       const start = recent ? Math.max(0, end - 60) : body.start
