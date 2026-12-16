@@ -90,6 +90,7 @@ export function parseTvLibrary(data) {
   const title = tvText(surface?.header?.tvSurfaceHeaderRenderer?.title || columns?.leftColumn?.entityMetadataRenderer?.title)
   return {
     title,
+    thumbnails: columns?.leftColumn?.entityMetadataRenderer?.thumbnail?.thumbnails,
     editable: playlist?.isEditable,
     items: (list.items || list.contents || []).map(tvTile).filter(Boolean),
     cursor: list.continuations?.find(entry => entry.nextContinuationData?.continuation)?.nextContinuationData?.continuation || null

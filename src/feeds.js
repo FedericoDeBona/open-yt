@@ -3,7 +3,7 @@ import { videoId, youtubeThumb } from './media.js'
 import { tvText, tvTile, validPlaylistId } from './youtube-library.js'
 import { AppError } from './state.js'
 
-function cover(thumbnails, music = false) {
+export function cover(thumbnails, music = false) {
   const sources = (Array.isArray(thumbnails) ? thumbnails : []).filter(t => /^https:\/\/(?:i\.ytimg\.com|yt3\.googleusercontent\.com|lh3\.googleusercontent\.com|music\.youtube\.com\/image)\//.test(t?.url))
   if (music) {
     // Keep album art when the same item also has a video still. A 3x display

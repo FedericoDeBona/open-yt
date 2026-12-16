@@ -10,7 +10,7 @@ import { beginLogin, completeLogin, currentAccount, loginLifetime } from './goog
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
   activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, notInterested,
-  feedCollection, history, personalFeed, playlist, playlists, reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
+  feedCollection, history, personalFeed, playlist, playlistCover, playlists, reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
 export const app = express()
@@ -198,6 +198,10 @@ app.get(['/api/home/collections/:id', '/api/music/collections/:id', '/api/search
   allow('collections', req.sessionId, 45, 60_000)
   const source = req.path.split('/')[2]
   res.json(await feedCollection(source, req.params.id, req.query.seed, req.sessionId, req.query.cursor))
+})
+app.get('/api/playlists/:id/cover', async (req, res) => {
+  allow('playlist-covers', req.sessionId, 45, 60_000)
+  res.json(await playlistCover(req.params.id))
 })
 app.get('/api/video-channels', async (req, res) => {
   allow('avatars', req.sessionId, 35, 60_000)

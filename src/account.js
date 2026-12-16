@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { AppError, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
-import { createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
+import { cover, createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions } from './transcript.js'
 import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
@@ -496,6 +496,19 @@ export function feedCollection(source, id, seed, sessionId, cursor) {
 async function tvPage(client, browseId, cursor) {
   const response = await client.actions.execute('/browse', cursor ? { continuation: cursor } : { browseId })
   return parseTvLibrary(response.data)
+}
+
+// Fetch just the playlist metadata and a fallback, without allocating a
+// continuation or spending a Data API request on the videos' statistics.
+export function playlistCover(id) {
+  if (!validPlaylistId(id)) throw new AppError(400, 'Playlist non valida.')
+  return withAccount(async client => {
+    const page = await tvPage(client, 'VL' + id)
+    return {
+      thumbnail: cover(page.thumbnails),
+      fallback: page.items.find(item => item.kind === 'video')?.thumbnail
+    }
+  })
 }
 
 async function tvHistory(client, cursor) {

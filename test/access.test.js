@@ -472,3 +472,53 @@ test('Rapidi are private to the owner, merged once and ordered across sessions',
   assert.deepEqual(get(identity.sub), [a, c, b])
   assert.deepEqual(get('someone-else'), [])
 })
+
+test('Rapidi renew signed playlist covers without replacing metadata or undoing edits', async t => {
+  const sub = 'playlist-covers'
+  write('owner.json', { sub })
+  write(accountFile, { ...identity, sub, version: 'covers', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => {
+    remove(accountFile)
+    write('owner.json', { sub: identity.sub })
+  })
+  const headers = { Cookie: 'oyt-session=' + createSession(sub), 'Content-Type': 'application/json' }
+  const quick = origin + '/api/quick'
+  const post = body => fetch(quick, { method: 'POST', headers, body: JSON.stringify(body) })
+  const path = origin + '/api/playlists/PLtest/cover'
+  const url = 'https://i.ytimg.com/pl_c/PLtest/square_thumbnail.jpg'
+  const item = { kind: 'playlist', source: 'home', title: 'Raccolta', author: '', id: 'PLtest', thumbnail: url + '?old' }
+  const thumbnail = url + '?new'
+  const video = { kind: 'video', id: 'abcdefghijk', title: 'Test', author: '' }
+  const columns = {
+    leftColumn: { entityMetadataRenderer: { thumbnail: { thumbnails: [
+      { width: 720, url: 'https://example.net/bad.jpg' }, { width: 480, url: thumbnail }
+    ] } } },
+    rightColumn: { playlistVideoListRenderer: { contents: [
+      { tileRenderer: { contentType: 'TILE_CONTENT_TYPE_VIDEO', contentId: video.id } }
+    ] } }
+  }
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    actions: { execute: async (route, body) => {
+      assert.equal(route, '/browse')
+      assert.equal(body.browseId, 'VLPLtest')
+      const surface = { content: { twoColumnRenderer: columns } }
+      return { data: { contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: surface } } } } }
+    } }
+  }))
+  assert.equal((await fetch(path)).status, 401)
+  assert.equal((await fetch(origin + '/api/playlists/bad!/cover', { headers })).status, 400)
+  const fallback = 'https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg'
+  assert.deepEqual(await (await fetch(path, { headers })).json(), { thumbnail, fallback })
+  delete columns.leftColumn
+  assert.deepEqual(await (await fetch(path, { headers })).json(), { fallback })
+  await post({ action: 'add', item })
+  await post({ action: 'add', item: video })
+  const update = { action: 'cover', previous: item.thumbnail, item: { ...item, title: 'Stale', thumbnail } }
+  const renewed = await (await post(update)).json()
+  assert.deepEqual(renewed.entries, [video, { ...item, thumbnail }])
+  assert.deepEqual(await (await post({ ...update, item: { ...item, thumbnail: url + '?late' } })).json(), renewed)
+  assert.equal((await post({ ...update, item: { ...item, thumbnail: '/api/session' } })).status, 400)
+  const removed = await (await post({ action: 'remove', item })).json()
+  assert.deepEqual(await (await post(update)).json(), removed)
+})

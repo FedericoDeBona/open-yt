@@ -53,13 +53,23 @@ export function createShortcuts() {
       }
     } else {
       const item = shortcut(body?.item)
-      if (!item || !['add', 'remove', 'move'].includes(action)) throw invalid()
+      if (!item || !['add', 'remove', 'move', 'cover'].includes(action)) throw invalid()
       const id = shortcutId(item)
       if (action === 'move' && before !== null &&
           (typeof before !== 'string' || before === id || !/^(?:video|playlist):[\w-]{2,100}$/.test(before))) throw invalid()
       if (action === 'remove' && entries.some(entry => shortcutId(entry) === id)) removed.add(id)
       if (action === 'add') removed.delete(id)
-      entries = applyQuickChange(entries, { action, item, before })
+      if (action === 'cover') {
+        if (item.kind !== 'playlist' || !item.thumbnail) throw invalid()
+        // The playlist may have moved, disappeared or already been refreshed.
+        const entry = entries.find(entry => shortcutId(entry) === id)
+        if (!entry || entry.thumbnail !== body.previous || entry.thumbnail === item.thumbnail) {
+          return { revision: state.revision, entries }
+        }
+        entry.thumbnail = item.thumbnail
+      } else {
+        entries = applyQuickChange(entries, { action, item, before })
+      }
     }
     const data = { revision: state.revision + 1, entries }
     write(filename(sub), { ...data, removed: [...removed] })

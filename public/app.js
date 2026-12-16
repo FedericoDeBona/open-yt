@@ -2695,9 +2695,49 @@ function feature(item) {
   updateFeatureLabel()
 }
 
-function collectionPoster(item, showIcon = true) {
+// Signed playlist images can expire while a shortcut is still pinned.
+function quickPlaylistPoster(item) {
+  const poster = node('span', 'poster')
+  const image = node('img', 'thumb')
+  image.alt = ''
+  image.loading = 'lazy'
+
+  async function recover() {
+    image.onerror = null
+    image.remove()
+    image.loading = 'eager'
+    const path = '/playlists/' + encodeURIComponent(item.id) + '/cover'
+    const { thumbnail, fallback } = await preview(path).catch(() => ({}))
+    const seed = item.seed && 'https://i.ytimg.com/vi/' + item.seed + '/hqdefault.jpg'
+    const sources = new Set([thumbnail, seed, fallback].filter(Boolean))
+    sources.delete(item.thumbnail)
+    for (const url of sources) {
+      if (!poster.isConnected) return
+      image.src = url
+      try { await image.decode() } catch { continue }
+      if (!poster.isConnected) return
+      poster.append(image)
+      // Only share a working original. Let the usual long poll pick it up
+      // without re-rendering optimistically or rolling back on a failed save.
+      if (url === thumbnail && quick.entries().includes(item)) {
+        const body = { action: 'cover', item: { ...item, thumbnail }, previous: item.thumbnail }
+        api('/quick', { method: 'POST', body }).catch(() => {})
+      }
+      return
+    }
+  }
+
+  if (item.thumbnail) {
+    image.onerror = recover
+    image.src = item.thumbnail
+    poster.append(image)
+  } else recover()
+  return poster
+}
+
+function collectionPoster(item) {
   const cover = node('span', 'poster')
-  if (showIcon) cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
+  cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
   if (state.tab === 'music' && state.section !== 'search' && (item.thumbnail || item.seed)) {
     cover.append(thumbFor(item, 'music'))
   } else if (item.thumbnail) {
@@ -2804,7 +2844,7 @@ function drawQuickLinks() {
     const playlist = item.kind === 'playlist'
     const card = node('div', 'quick-card')
     const open = node('button', 'quick-open')
-    const poster = playlist ? collectionPoster(item, false) : videoPoster(item, 'mqdefault', true)
+    const poster = playlist ? quickPlaylistPoster(item) : videoPoster(item, 'mqdefault', true)
     const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
     open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
     open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
