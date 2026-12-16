@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 export const dataDir = process.env.OPEN_YT_DATA_DIR || new URL('../.data/', import.meta.url).pathname
@@ -48,59 +48,22 @@ export function remove(name) {
   removeFile(join(dataDir, name))
 }
 
-function pendingName(token) {
-  return 'pair-' + sha(token) + '.json'
-}
+export const sessionLifetime = 90 * 86_400_000
 
-function pendingPairs() {
-  const now = Date.now()
-  return readdirSync(dataDir).filter(name => /^pair-[a-f0-9]{64}\.json$/.test(name)).flatMap(name => {
-    const row = read(name)
-    if (!row) return []
-    if (row.expires <= now) {
-      remove(name)
-      return []
-    }
-    return [{ name, ...row }]
-  })
-}
-
-export function requestPair() {
-  const active = pendingPairs()
-  if (active.length >= 30) throw new AppError(429, 'Ci sono troppe richieste di accesso. Riprova tra qualche minuto.')
+export function createSession(sub) {
+  if (!sub) throw new Error('Identificativo Google mancante.')
   const token = secret()
-  let code
-  do {
-    code = randomBytes(3).toString('hex').toUpperCase()
-  } while (active.some(row => row.code === code))
-  write(pendingName(token), { code, expires: Date.now() + 10 * 60_000 })
-  return { token, code }
+  write('session-' + sha(token) + '.json', { sub, expires: Date.now() + sessionLifetime })
+  return token
 }
 
-export function approvePair(code) {
-  const row = pendingPairs().find(pair => pair.code === code.toUpperCase())
-  if (!row) throw new Error('Richiesta di accesso inesistente o scaduta.')
-  write(row.name, { code: row.code, expires: row.expires, approved: true })
-}
-
-export function pairStatus(token) {
-  if (!validToken.test(token || '')) return null
-  const name = pendingName(token)
-  const pair = read(name)
-  if (!pair || pair.expires <= Date.now()) return null
-  if (!pair.approved) return { code: pair.code }
-  remove(name)
-  const session = secret()
-  write('session-' + sha(session) + '.json', { expires: Date.now() + 90 * 86_400_000 })
-  return { session }
-}
-
-export function getSession(token) {
-  if (!validToken.test(token || '')) return null
-  const name = 'session-' + sha(token) + '.json'
+export function getSession(token, sub) {
+  if (!sub || !validToken.test(token || '')) return null
+  const id = sha(token)
+  const name = 'session-' + id + '.json'
   const session = read(name)
   if (!session) return null
-  if (session.expires > Date.now()) return sha(token)
+  if (session.sub === sub && session.expires > Date.now()) return id
   remove(name)
   return null
 }

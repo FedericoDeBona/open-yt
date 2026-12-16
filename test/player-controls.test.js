@@ -1,0 +1,201 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { playerControls } from '../public/player-controls.js'
+
+function setup(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const elements = new Map()
+  function element() {
+    const classes = new Set()
+    return Object.assign(new EventTarget(), {
+      classList: {
+        add: name => classes.add(name), remove: name => classes.delete(name),
+        toggle: (name, on) => on ? classes.add(name) : classes.delete(name),
+        contains: name => classes.has(name)
+      },
+      setAttribute(name, value) { this[name] = value },
+      append() {}, replaceChildren() {}, querySelectorAll: () => [], querySelector: get,
+      click() { this.dispatchEvent(new Event('click')) },
+      getBoundingClientRect: () => ({ left: 10, width: 400, top: 20, height: 800 })
+    })
+  }
+  function get(name) {
+    if (!elements.has(name)) elements.set(name, element())
+    return elements.get(name)
+  }
+  globalThis.document = Object.assign(new EventTarget(), { createElementNS: element })
+  const orientation = new EventTarget()
+  const touch = { matches: true }
+  globalThis.matchMedia = query => query === '(orientation: landscape)' ? orientation : touch
+  t.after(() => {
+    delete globalThis.document
+    delete globalThis.matchMedia
+  })
+  const rotate = matches => {
+    orientation.matches = matches
+    orientation.dispatchEvent(Object.assign(new Event('change'), { matches }))
+  }
+  const media = { currentTime: 30, readyState: 4, paused: false }
+  const jump = time => { media.currentTime = time; return true }
+  const controls = playerControls(get('#player'), () => media, jump)
+  controls.setMode('video')
+  function tap(x, y) {
+    get('#surface').dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: y, detail: 1 }))
+  }
+  return { get, controls, media, tap, rotate, touch, hidden: () => get('#stage').classList.contains('quiet') }
+}
+
+test('rotation expands only an open touch video and preserves manual fullscreen', t => {
+  const { get, controls, rotate, touch } = setup(t)
+  const player = get('#player')
+  const full = () => player.classList.contains('theater')
+  const rotated = () => player.classList.contains('rotated')
+  rotate(true)
+  assert.ok(full())
+  assert.ok(!rotated())
+  rotate(false)
+  assert.ok(!full())
+  get('#fullscreen').click()
+  assert.ok(rotated())
+  rotate(true)
+  assert.ok(full() && !rotated())
+  rotate(false)
+  assert.ok(full() && rotated())
+  controls.setMode('audio')
+  assert.ok(!rotated())
+  rotate(true)
+  assert.ok(!full())
+  rotate(false)
+  player.hidden = true
+  controls.setMode('video')
+  rotate(true)
+  assert.ok(!full())
+  rotate(false)
+  player.hidden = false
+  touch.matches = false
+  rotate(true)
+  assert.ok(!full())
+  rotate(false)
+  get('#fullscreen').click()
+  assert.ok(full() && !rotated())
+})
+
+test('the overlay fades only during playback and stays visible on pause and in audio mode', t => {
+  const { hidden, controls, media, tap } = setup(t)
+  t.mock.timers.tick(3000)
+  assert.ok(hidden())
+  tap(210)
+  assert.ok(!hidden())
+  media.paused = true
+  controls.reveal()
+  t.mock.timers.tick(4000)
+  assert.ok(!hidden())
+  media.paused = false
+  controls.setMode('audio')
+  t.mock.timers.tick(4000)
+  assert.ok(!hidden())
+})
+
+test('double taps seek five seconds and consecutive taps accumulate until timeout or a side change', t => {
+  const { get, tap, media } = setup(t)
+  const feedback = get('#skip-feedback')
+  tap(380)
+  tap(385)
+  assert.equal(media.currentTime, 35)
+  assert.equal(feedback.textContent, '+5 s')
+  t.mock.timers.tick(370)
+  tap(380)
+  assert.equal(media.currentTime, 40)
+  assert.equal(feedback.textContent, '+10 s')
+  t.mock.timers.tick(370)
+  tap(380)
+  assert.equal(media.currentTime, 45)
+  assert.equal(feedback.textContent, '+15 s')
+  tap(55)
+  assert.equal(media.currentTime, 45)
+  tap(56)
+  assert.equal(feedback.textContent, '−5 s')
+  tap(55)
+  assert.equal(media.currentTime, 35)
+  assert.equal(feedback.textContent, '−10 s')
+  t.mock.timers.tick(700)
+  assert.ok(feedback.hidden)
+  tap(55)
+  assert.equal(media.currentTime, 35)
+})
+
+test('left and right follow the rotated video and reset between tracks', t => {
+  const { get, tap, media, controls, hidden } = setup(t)
+  get('#fullscreen').click()
+  tap(210, 740)
+  tap(210, 740)
+  assert.equal(media.currentTime, 35)
+  tap(210, 90)
+  tap(210, 90)
+  assert.equal(media.currentTime, 30)
+  controls.reset()
+  tap(210, 90)
+  assert.equal(media.currentTime, 30)
+  get('#fullscreen').click()
+  tap(50)
+  controls.reset()
+  t.mock.timers.tick(350)
+  assert.ok(!hidden())
+})
+
+test('viewport fullscreen exits on minimize or audio switch', t => {
+  const { get, controls } = setup(t)
+  const player = get('#player')
+  get('#fullscreen').click()
+  assert.ok(player.classList.contains('theater'))
+  controls.setMode('audio')
+  assert.ok(!player.classList.contains('theater'))
+  controls.setMode('video')
+  get('#fullscreen').click()
+  player.hidden = true
+  controls.reset()
+  assert.ok(!player.classList.contains('theater'))
+})
+
+test('surface taps only toggle the controls for video, mouse and audio, even when paused', t => {
+  const { get, controls, media, tap, hidden } = setup(t)
+  let toggles = 0
+  get('[data-toggle]').addEventListener('click', () => toggles++)
+  tap(75)
+  assert.ok(hidden())
+  t.mock.timers.tick(300)
+  tap(210)
+  assert.ok(!hidden())
+  const mouse = { pointerType: 'mouse', clientX: 230, clientY: 100 }
+  get('#surface').dispatchEvent(Object.assign(new Event('click'), mouse))
+  get('#stage').dispatchEvent(Object.assign(new Event('pointermove'), mouse))
+  assert.ok(hidden())
+  get('#surface').dispatchEvent(Object.assign(new Event('click'), mouse))
+  assert.ok(!hidden())
+  controls.setMode('audio')
+  tap(80)
+  assert.ok(hidden())
+  tap(210)
+  media.paused = true
+  tap(210)
+  assert.ok(hidden())
+  assert.equal(toggles, 0)
+})
+
+test('settings stay open during playback and dismiss on outside tap, change or reset', t => {
+  const { get, controls, tap, hidden } = setup(t)
+  const gear = get('#player-settings')
+  const panel = get('#playback-settings')
+  gear.click()
+  t.mock.timers.tick(3500)
+  assert.ok(!hidden() && !panel.hidden)
+  tap(210)
+  assert.ok(!hidden() && panel.hidden)
+  gear.click()
+  panel.dispatchEvent(new Event('change'))
+  assert.ok(panel.hidden)
+  gear.click()
+  controls.reset()
+  assert.equal(gear['aria-expanded'], 'false')
+  assert.ok(panel.hidden)
+})

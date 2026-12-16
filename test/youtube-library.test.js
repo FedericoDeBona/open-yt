@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { googleVideoItem, parseTvLibrary } from '../src/youtube-library.js'
+import { googleVideoItem, parseTvLibrary, saveWatchLater } from '../src/youtube-library.js'
 
 const videoId = 'dQw4w9WgXcQ'
+test('Watch Later targets the signed-in WL list and requires confirmation', async () => {
+  const client = data => ({ actions: { execute: async (path, body) => {
+    assert.equal(path, '/browse/edit_playlist')
+    assert.deepEqual(body, { playlistId: 'WL', actions: [{ action: 'ACTION_ADD_VIDEO', addedVideoId: videoId }] })
+    return { data }
+  } } })
+  assert.deepEqual(await saveWatchLater(client({ status: 'STATUS_SUCCEEDED' }), videoId), { saved: true })
+  const playlistEditResults = [{ playlistEditVideoAddedResultData: { videoId } }]
+  assert.deepEqual(await saveWatchLater(client({ playlistEditResults }), videoId), { saved: true })
+  await assert.rejects(saveWatchLater(client({}), videoId), { status: 502 })
+  await assert.rejects(saveWatchLater(client({ status: 'STATUS_FAILED', playlistEditResults }), videoId), { status: 502 })
+})
+
 const tile = (type, contentId, title) => ({
   tileRenderer: {
     contentType: 'TILE_CONTENT_TYPE_' + type,
@@ -46,4 +59,29 @@ test('keeps the YouTube playlist entry ID separate from its video ID', () => {
   const entry = googleVideoItem({ id: 'entry_83', contentDetails: { videoId }, snippet: { title: 'Voce', videoOwnerChannelTitle: 'Canale' } })
   assert.equal(entry.id, videoId)
   assert.equal(entry.entryId, 'entry_83')
+})
+
+test('TV videos carry the actual resume time, progress overlay, views and age', () => {
+  const row = tile('VIDEO', videoId, 'Test')
+  row.tileRenderer.onSelectCommand = { watchEndpoint: { videoId, startTimeSeconds: '158' } }
+  row.tileRenderer.header = { tileHeaderRenderer: { thumbnailOverlays: [
+    { thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 10 } },
+    { thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '49:35' } } }
+  ] } }
+  row.tileRenderer.metadata.tileMetadataRenderer.lines.push({ lineRenderer: { items:
+    ['3,5K visualizzazioni', '•', '51 minuti fa'].map(simpleText => ({ lineItemRenderer: { text: { simpleText } } }))
+  } })
+  const [item] = parseTvLibrary({ continuationContents: { gridContinuation: { items: [row] } } }).items
+  assert.equal(item.resumeSeconds, 158)
+  assert.equal(item.watchedPercent, 10)
+  assert.equal(item.duration, 2975)
+  assert.equal(item.views, '3,5K visualizzazioni')
+  assert.equal(item.published, '51 minuti fa')
+})
+
+test('TV history and Google playlists hide marked Shorts but keep brief ordinary videos', () => {
+  const items = [tile('SHORTS', videoId, 'Clip'), tile('VIDEO', videoId, 'Clip #Shorts'), tile('VIDEO', videoId, 'Intro')]
+  const page = parseTvLibrary({ continuationContents: { gridContinuation: { items } } })
+  assert.deepEqual(page.items.map(item => item.title), ['Intro'])
+  assert.equal(googleVideoItem({ contentDetails: { videoId }, snippet: { title: 'Trailer #ytshorts' } }), null)
 })

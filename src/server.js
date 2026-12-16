@@ -1,11 +1,14 @@
 import express from 'express'
+import { createHandoff } from './handoff.js'
+import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
-import { AppError, getSession, pairStatus, requestPair, signOut } from './state.js'
+import { AppError, createSession, getSession, sessionLifetime, signOut } from './state.js'
+import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
-  activeMediaAccount, beginDevice, cancelDevice, configureDevice, connectCookies, connectionState, editPlaylist,
-  forgetAccount, history, playlist, playlists, pollDevice, reportHistory, searchYouTube
+  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, notInterested,
+  feedCollection, history, personalFeed, playlist, playlists, reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
 export const app = express()
@@ -20,16 +23,17 @@ app.disable('x-powered-by')
 app.set('trust proxy', 'loopback')
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' https://i.ytimg.com; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.googleusercontent.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://music.youtube.com/image/; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff'
   })
-  if (req.path.startsWith('/api/')) res.set('Cache-Control', 'no-store')
+  if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) res.set('Cache-Control', 'no-store')
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('origin') && req.get('origin') !== domain.origin) {
     return next(new AppError(403, 'Origine della richiesta non valida.'))
   }
   next()
 })
+app.use('/api/handoff', express.json({ limit: '384kb' }))
 app.use(express.json({ limit: '112kb' }))
 
 function browserCookie(req, name) {
@@ -38,7 +42,7 @@ function browserCookie(req, name) {
 }
 
 function writeCookie(res, name, value, maxAge) {
-  res.cookie(cookieName(name), value, { httpOnly: true, secure, sameSite: 'strict', path: '/', maxAge })
+  res.cookie(cookieName(name), value, { httpOnly: true, secure, sameSite: name === 'login' ? 'lax' : 'strict', path: '/', maxAge })
 }
 
 function allow(kind, key, limit, windowMs) {
@@ -57,67 +61,125 @@ function allow(kind, key, limit, windowMs) {
 }
 
 app.get('/healthz', (req, res) => res.json({ ok: true }))
-app.get('/api/session', (req, res) => {
-  const existing = getSession(browserCookie(req, 'session'))
-  if (existing) return res.json({ authenticated: true })
-  const pending = pairStatus(browserCookie(req, 'pair'))
-  if (pending?.session) {
-    writeCookie(res, 'session', pending.session, 90 * 86_400_000)
-    writeCookie(res, 'pair', '', 0)
-    return res.json({ authenticated: true })
+app.get('/auth/google', (req, res) => {
+  allow('login', req.ip, 15, 10 * 60_000)
+  try {
+    const { browser, url } = beginLogin(domain.origin + '/auth/google/callback', req.query.renew === '1')
+    writeCookie(res, 'login', browser, loginLifetime)
+    res.redirect(303, url)
+  } catch (error) {
+    if (error.status === 429) throw error
+    res.redirect(303, '/?login=configuration')
   }
-  res.json({ authenticated: false, code: pending?.code || null })
 })
-app.post('/api/pair', (req, res) => {
-  allow('pair', req.ip, 8, 10 * 60_000)
-  const pending = requestPair()
-  writeCookie(res, 'pair', pending.token, 10 * 60_000)
-  res.status(201).json({ code: pending.code })
+
+app.get('/auth/google/callback', async (req, res) => {
+  writeCookie(res, 'login', '', 0)
+  try {
+    const account = await completeLogin(browserCookie(req, 'login'), req.query)
+    writeCookie(res, 'session', createSession(account.sub), sessionLifetime)
+    res.redirect(303, '/')
+  } catch (error) {
+    const reason = error instanceof AppError && ['expired', 'configuration', 'denied', 'consent'].includes(error.code)
+      ? error.code : 'failed'
+    res.redirect(303, '/?login=' + reason)
+  }
+})
+
+function browserSession(req) {
+  const token = browserCookie(req, 'session')
+  return token && getSession(token, currentAccount()?.sub)
+}
+
+app.get('/api/session', (req, res) => {
+  if (!browserSession(req)) return res.json({ authenticated: false })
+  res.json({ authenticated: true, account: req.query.account === '1' ? connectionState() : undefined })
 })
 
 app.use('/api', (req, res, next) => {
-  req.sessionId = getSession(browserCookie(req, 'session'))
-  if (!req.sessionId) return next(new AppError(401, 'Apri l’accesso privato da questo browser.'))
+  req.sessionId = browserSession(req)
+  if (!req.sessionId) return next(new AppError(401, 'Accedi con Google per usare NanniTube.', 'login_required'))
   next()
 })
 
+const handoff = createHandoff()
+app.get('/api/handoff', (req, res) => {
+  allow('handoff-read', req.sessionId, 120, 60_000)
+  handoff.watch(currentAccount().sub, req.query, res, () => browserSession(req) === req.sessionId, req.sessionId)
+})
+app.post('/api/handoff', (req, res) => {
+  allow('handoff-write', req.sessionId, 180, 60_000)
+  res.json(handoff.publish(currentAccount().sub, req.sessionId, req.body))
+})
+
 app.post('/api/session/end', (req, res) => {
-  cancelDevice(req.sessionId)
   signOut(req.sessionId)
   writeCookie(res, 'session', '', 0)
   res.status(204).end()
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
-app.post('/api/account/cookies', async (req, res) => {
-  allow('account', req.sessionId, 8, 60_000)
-  res.json(await connectCookies(req.body?.cookies, req.sessionId))
-})
-app.post('/api/account/device/configure', (req, res) => {
-  configureDevice(req.body?.id, req.body?.secret, req.sessionId)
-  res.json(connectionState())
-})
-app.post('/api/account/device/start', async (req, res) => {
-  allow('device', req.sessionId, 8, 60_000)
-  res.json(await beginDevice(req.sessionId))
-})
-app.post('/api/account/device/poll', async (req, res) => res.json(await pollDevice(req.sessionId)))
-app.delete('/api/account', (req, res) => {
-  forgetAccount(req.sessionId)
-  mediaTickets.clear()
-  res.status(204).end()
+
+app.get('/api/search/suggestions', async (req, res) => {
+  const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''
+  if (!query || query.length > 200 || /https?:\/\//i.test(query)) return res.json({ suggestions: [] })
+  allow('suggestions', req.sessionId, 120, 60_000)
+  res.json({ suggestions: await searchSuggestions(query).catch(() => []) })
 })
 
 app.get('/api/search', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''
   if (!query || query.length > 200) throw new AppError(400, 'Scrivi un titolo o incolla un link YouTube.')
+  if (/\/shorts\//i.test(query)) return res.json({ items: [] })
   const id = videoId(query)
   if (id) return res.json({ items: [{ id, title: 'Link YouTube', thumbnail: youtubeThumb(id) }], direct: true })
   allow('search', req.sessionId, 35, 60_000)
   try {
-    res.json({ items: await searchYouTube(query) })
-  } catch {
+    res.json(await searchYouTube(query, req.sessionId, req.query.cursor, req.query.type))
+  } catch (error) {
+    if (error instanceof AppError || req.query.cursor || req.query.type === 'playlist') throw error
     res.json({ items: await searchMedia(query) })
   }
+})
+
+app.use('/api/videos/:id', (req, res, next) => {
+  if (videoId(req.params.id) !== req.params.id) throw new AppError(400, 'Video non valido.')
+  allow('video-details', req.sessionId, 90, 60_000)
+  next()
+})
+app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
+app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req.params.id)))
+app.post('/api/videos/:id/like', async (req, res) => {
+  allow('like-write', req.sessionId, 20, 60_000)
+  res.json(await videoLike(req.params.id, true))
+})
+app.post('/api/videos/:id/not-interested', async (req, res) => {
+  allow('feedback', req.sessionId, 20, 60_000)
+  res.json(await notInterested(req.params.id))
+})
+app.get('/api/videos/:id/related', async (req, res) => {
+  res.json({ items: await relatedVideos(req.params.id, req.query.source === 'music') })
+})
+app.get('/api/videos/:id/comments', async (req, res) => {
+  const sort = req.query.sort === 'new' ? 'NEWEST_FIRST' : 'TOP_COMMENTS'
+  res.json(await videoComments(req.params.id, req.sessionId, req.query.cursor, sort))
+})
+
+app.get('/api/feeds/:source', async (req, res) => {
+  allow('feeds', req.sessionId, 45, 60_000)
+  res.json(await personalFeed(req.params.source, req.sessionId, req.query.cursor, req.query.refresh === '1'))
+})
+app.get(['/api/home/collections/:id', '/api/music/collections/:id', '/api/search/collections/:id'], async (req, res) => {
+  allow('collections', req.sessionId, 45, 60_000)
+  const source = req.path.split('/')[2]
+  res.json(await feedCollection(source, req.params.id, req.query.seed, req.sessionId, req.query.cursor))
+})
+app.get('/api/video-channels', async (req, res) => {
+  allow('avatars', req.sessionId, 35, 60_000)
+  res.json(await videoChannels(typeof req.query.ids === 'string' ? req.query.ids.split(',') : []))
+})
+app.get('/api/channels/:id/:tab', async (req, res) => {
+  allow('channels', req.sessionId, 45, 60_000)
+  res.json(await channelPage(req.params.id, req.params.tab, req.sessionId, req.query.cursor))
 })
 app.get('/api/library/history', async (req, res) => res.json(await history(req.sessionId, req.query.cursor)))
 app.get('/api/library/playlists', async (req, res) => res.json(await playlists(req.sessionId, req.query.cursor)))
@@ -139,21 +201,40 @@ function findTicket(req, token) {
   }
   return ticket
 }
+// Only fixed categories and numeric media states. Never log the body, video,
+// request URL, user identity or stream credentials.
+app.post('/api/media/issue', (req, res) => {
+  allow('media-issue', req.sessionId, 24, 60_000)
+  const { mode, event, format, ready, error } = req.body || {}
+  if (!['audio', 'visual', 'video'].includes(mode) || !['hls', 'mp4', 'direct'].includes(format) ||
+      !['error', 'stall', 'denied', 'recovered'].includes(event) ||
+      ![ready, error].every(value => Number.isInteger(value) && value >= 0 && value <= 4)) return res.sendStatus(400)
+  console.info('Player:', mode, format, event, 'ready', ready, 'error', error)
+  res.status(204).end()
+})
 app.post('/api/media/prepare', async (req, res) => {
   const { id, mode } = req.body || {}
   if (!id || videoId(id) !== id || !['audio', 'video'].includes(mode)) {
     throw new AppError(400, 'Richiesta di riproduzione non valida.')
   }
   allow('media-prefetch', req.sessionId, 20, 60_000)
-  await resolveStream(id, mode, activeMediaAccount())
+  await resolveStream(id, mode, activeMediaAccount(), false, codecProfile(mode, req.body.codecs))
   res.status(204).end()
 })
-app.get('/api/media/play/:token/:mode/:id', (req, res) => {
+const playPath = '/api/media/play/:token/:mode/:id'
+app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, res) => {
   const { token, mode, id } = req.params
   if (videoId(id) !== id || !/^[a-f0-9]{64}$/.test(token) || !['audio', 'video', 'visual'].includes(mode)) {
     throw new AppError(400, 'Richiesta di riproduzione non valida.')
   }
   const account = activeMediaAccount()
+  const playlist = req.path.endsWith('/index.m3u8')
+  const profile = playlist || req.params.segment ? '' : codecProfile(mode, req.query.codecs)
+  const quality = req.query.quality
+  if (quality !== undefined && (mode === 'audio' || typeof quality !== 'string' || !/^[1-9]\d{1,3}$/.test(quality))) {
+    throw new AppError(400, 'Risoluzione non valida.')
+  }
+  const height = Number(quality || 0)
   if (!mediaTickets.get(token) || mediaTickets.get(token).expires <= Date.now()) {
     allow('media-prepare', req.sessionId, 40, 60_000)
     if (mediaTickets.size >= 256) {
@@ -162,20 +243,24 @@ app.get('/api/media/play/:token/:mode/:id', (req, res) => {
       }
       if (mediaTickets.size >= 256) mediaTickets.delete(mediaTickets.keys().next().value)
     }
-    mediaTickets.set(token, { session: req.sessionId, id, mode, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
+    mediaTickets.set(token, { session: req.sessionId, id, mode, profile, height, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
   }
   const ticket = findTicket(req, token)
-  if (ticket.id !== id || ticket.mode !== mode) throw new AppError(404, 'Riproduzione non trovata.')
+  if (ticket.id !== id || ticket.mode !== mode || ticket.profile !== profile || ticket.height !== height) throw new AppError(404, 'Riproduzione non trovata.')
   if (req.method !== 'HEAD') ticket.started ??= Date.now()
-  return relayMedia(req, res, id, mode, account)
+  return relayMedia(req, res, id, mode, account, playlist, profile, height)
 })
 app.get('/api/media/metadata/:token', async (req, res) => {
   const ticket = findTicket(req, req.params.token)
-  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount())
+  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(), false, ticket.profile, ticket.height)
   res.json({ item: stream.item })
 })
 app.post('/api/media/watched', async (req, res) => {
   const ticket = findTicket(req, req.body?.ticket)
+  const { position } = req.body
+  if (position !== undefined && (!Number.isSafeInteger(position) || position < 0 || position > 604800)) {
+    throw new AppError(400, 'Posizione di riproduzione non valida.')
+  }
   const account = activeMediaAccount()
   if (!account || ticket.accountVersion !== account.version) {
     throw new AppError(412, 'Riapri il contenuto per usare la cronologia dell’account appena collegato.')
@@ -184,7 +269,8 @@ app.post('/api/media/watched', async (req, res) => {
     throw new AppError(409, 'La riproduzione è appena iniziata.')
   }
   allow('history-write', req.sessionId, 30, 60_000)
-  ticket.reporting ??= reportHistory(ticket.id, ticket.mode).then(result => {
+  ticket.reporting ??= reportHistory(ticket.id, ticket.mode).then(({ tracking, ...result }) => {
+    ticket.tracking = tracking
     console.info('Cronologia YouTube:', result.verified ? 'confermata' : 'inviata')
     return result
   }).catch(error => {
@@ -192,7 +278,20 @@ app.post('/api/media/watched', async (req, res) => {
     ticket.reporting = undefined
     throw error
   })
-  res.json(await ticket.reporting)
+  const history = await ticket.reporting
+  if (position === undefined) return res.json(history)
+  if (!ticket.tracking) return res.json({ ...history, positionSent: false })
+  // A pause or pagehide can arrive while a periodic update is still in flight.
+  // Serialize writes so the last position wins, including backwards seeks.
+  ticket.saving = (ticket.saving || Promise.resolve()).then(async () => {
+    if (ticket.lastPosition === position) return true
+    const sent = await reportPosition(ticket.tracking, position, ticket.accountVersion)
+    if (sent) ticket.lastPosition = position
+    return sent
+  }).catch(() => false)
+  const positionSent = await ticket.saving
+  if (!positionSent) console.warn('Posizione YouTube: invio non riuscito')
+  res.json({ ...history, positionSent })
 })
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Funzione non disponibile.' }))
@@ -211,5 +310,5 @@ app.use((error, req, res, next) => {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.env.PORT || 8186)
-  app.listen(port, '127.0.0.1', () => console.log('Open YT è in ascolto sulla porta ' + port))
+  app.listen(port, '127.0.0.1', () => console.log('NanniTube è in ascolto sulla porta ' + port))
 }

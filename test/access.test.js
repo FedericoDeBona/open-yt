@@ -4,11 +4,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { once } from 'node:events'
 import { after, test } from 'node:test'
+import { Innertube } from 'youtubei.js'
 
 const dir = await mkdtemp(join(tmpdir(), 'openyt-test-'))
 process.env.OPEN_YT_DATA_DIR = dir
-const { approvePair } = await import('../src/state.js')
-const { parseYouTubeCookies } = await import('../src/account.js')
+process.env.OPEN_YT_OWNER_EMAIL = 'owner@gmail.com'
+process.env.OPEN_YT_ORIGIN = 'http://127.0.0.1:8186'
+const { createSession, write, remove } = await import('../src/state.js')
+const { accountFile } = await import('../src/google.js')
+const identity = { sub: '123', email: 'owner@gmail.com', clientId: 'test.apps.googleusercontent.com' }
+write('google-web.json', { web: { client_id: identity.clientId, client_secret: 'test' } })
+write('owner.json', { sub: identity.sub })
 const { videoId } = await import('../src/media.js')
 const { app } = await import('../src/server.js')
 const server = app.listen(0, '127.0.0.1')
@@ -24,43 +30,399 @@ test('links resolve only to YouTube video identifiers', () => {
   assert.equal(videoId('https://music.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ')
   assert.equal(videoId('https://www.youtube.com.evil.example/watch?v=dQw4w9WgXcQ'), null)
   assert.equal(videoId('file:///etc/passwd'), null)
+  assert.equal(videoId('https://youtube.com/shorts/dQw4w9WgXcQ'), null)
 })
 
-test('an imported session only includes YouTube cookies', () => {
-  const parsed = parseYouTubeCookies('# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tsample_session\n.evil.example\tTRUE\t/\tTRUE\t0\tsecret\tdifferent_site\n')
-  assert.equal(parsed.header, 'SAPISID=sample_session')
-  assert.ok(!parsed.jar.includes('different_site'))
-  assert.throws(() => parseYouTubeCookies('.google.com\tTRUE\t/\tTRUE\t0\tSAPISID\tnot_youtube'))
-})
-
-test('private app approval binds to the request browser and mutating routes check origin', async () => {
+test('only sessions bound to the Google owner can use private routes', async t => {
+  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => remove(accountFile))
   assert.equal((await fetch(origin + '/api/account')).status, 401)
-  assert.equal((await fetch(origin + '/api/pair', { method: 'POST', headers: { Origin: 'https://example.net' } })).status, 403)
-  const pending = await fetch(origin + '/api/pair', { method: 'POST' })
-  assert.equal(pending.status, 201)
-  const pairingCookie = pending.headers.get('set-cookie').split(';')[0]
-  const { code } = await pending.json()
-  approvePair(code)
-
-  const stranger = await fetch(origin + '/api/session')
-  assert.deepEqual(await stranger.json(), { authenticated: false, code: null })
-  const paired = await fetch(origin + '/api/session', { headers: { Cookie: pairingCookie } })
-  assert.deepEqual(await paired.json(), { authenticated: true })
-  const sessionCookie = paired.headers.getSetCookie().find(item => item.startsWith('oyt-session=')).split(';')[0]
-  const consumed = await fetch(origin + '/api/session', { headers: { Cookie: pairingCookie } })
-  assert.deepEqual(await consumed.json(), { authenticated: false, code: null })
+  const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: 'oyt-session=' + createSession('other') } })
+  assert.deepEqual(await stranger.json(), { authenticated: false })
+  const sessionCookie = 'oyt-session=' + createSession(identity.sub)
+  const startup = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookie } })
+  const foreign = { method: 'POST', headers: { Origin: 'https://example.net', Cookie: sessionCookie } }
+  assert.equal((await fetch(origin + '/api/session/end', foreign)).status, 403)
+  for (const route of ['/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
+    assert.equal((await fetch(origin + '/api' + route, { method: 'POST', headers: { Cookie: sessionCookie } })).status, 404)
+  }
   const account = await fetch(origin + '/api/account', { headers: { Cookie: sessionCookie } })
   assert.equal(account.status, 200)
-  assert.equal((await account.json()).connected, false)
-  const history = await fetch(origin + '/api/library/history', { headers: { Cookie: sessionCookie } })
+  const connection = await account.json()
+  assert.deepEqual(connection, { connected: true, name: identity.email })
+  assert.deepEqual(await startup.json(), { authenticated: true, account: connection })
+  for (const suffix of ['', '/comments', '/like']) {
+    assert.equal((await fetch(origin + '/api/videos/dQw4w9WgXcQ' + suffix)).status, 401)
+    const invalid = await fetch(origin + '/api/videos/invalid' + suffix, { headers: { Cookie: sessionCookie } })
+    assert.equal(invalid.status, 400)
+  }
+  const expired = await fetch(origin + '/api/videos/dQw4w9WgXcQ/comments?cursor=unknown', { headers: { Cookie: sessionCookie } })
+  assert.equal(expired.status, 410)
+  for (const route of ['/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest']) {
+    assert.equal((await fetch(origin + '/api' + route)).status, 401)
+  }
+  for (const route of ['/feeds/unknown', '/home/collections/RDtest?seed=invalid', '/music/collections/RDtest?seed=invalid']) {
+    assert.equal((await fetch(origin + '/api' + route, { headers: { Cookie: sessionCookie } })).status, 400)
+  }
+  const shortLink = await fetch(origin + '/api/search?q=https://youtube.com/shorts/dQw4w9WgXcQ', { headers: { Cookie: sessionCookie } })
+  assert.deepEqual(await shortLink.json(), { items: [] })
+  const history = await fetch(origin + '/api/library/history')
   assert.equal(history.status, 401)
   const malformed = await fetch(origin + '/api/media/play/' + 'a'.repeat(64) + '/video/example', { headers: { Cookie: sessionCookie } })
   assert.equal(malformed.status, 400)
   const forged = await fetch(origin + '/api/media/metadata/' + 'b'.repeat(64), { headers: { Cookie: sessionCookie } })
   assert.equal(forged.status, 404)
+  const issue = { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
+    body: JSON.stringify({ mode: 'audio', format: 'hls', ready: 0, error: 0, event: 'stall' }) }
+  assert.equal((await fetch(origin + '/api/media/issue', { method: 'POST' })).status, 401)
+  assert.equal((await fetch(origin + '/api/media/issue', issue)).status, 204)
+  assert.equal((await fetch(origin + '/api/media/issue', { ...issue, body: issue.body.replace('stall', 'private') })).status, 400)
   const warm = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'foreign-stream', mode: 'audio' }) }
   assert.equal((await fetch(origin + '/api/media/prepare', warm)).status, 401)
   assert.equal((await fetch(origin + '/api/media/prepare', { ...warm, headers: { ...warm.headers, Cookie: sessionCookie } })).status, 400)
   await fetch(origin + '/api/session/end', { method: 'POST', headers: { Cookie: sessionCookie } })
   assert.equal((await fetch(origin + '/api/account', { headers: { Cookie: sessionCookie } })).status, 401)
+})
+
+test('video likes read the signed-in rating and only submit an explicit positive vote', async t => {
+  const id = 'dQw4w9WgXcQ'
+  const endpoint = origin + '/api/videos/' + id + '/like'
+  const request = globalThis.fetch
+  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01', access_token: 'test-token' } })
+  t.after(() => remove(accountFile))
+  t.mock.method(Innertube, 'create', async () => ({ session: { signIn: async () => {} } }))
+  let liked = false
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.headers.Authorization, 'Bearer test-token')
+    assert.equal(url.searchParams.get('id'), id)
+    if (options.method === 'GET') {
+      assert.equal(url.pathname, '/youtube/v3/videos/getRating')
+      return Response.json({ items: [{ videoId: id, rating: liked ? 'like' : 'none' }] })
+    }
+    assert.equal(url.pathname, '/youtube/v3/videos/rate')
+    assert.equal(options.method, 'POST')
+    assert.equal(options.body, undefined)
+    assert.equal(url.searchParams.get('rating'), 'like')
+    if (liked) return new Response(null, { status: 403 })
+    liked = true
+    return new Response(null, { status: 204 })
+  })
+  assert.equal((await request(endpoint, { method: 'POST' })).status, 401)
+  assert.equal((await request(endpoint, { headers, method: 'DELETE' })).status, 404)
+  assert.deepEqual(await (await request(endpoint, { headers })).json(), { liked: false })
+  assert.deepEqual(await (await request(endpoint, { headers, method: 'POST' })).json(), { liked: true })
+  assert.deepEqual(await (await request(endpoint, { headers })).json(), { liked: true })
+  assert.equal((await request(endpoint, { headers, method: 'POST' })).status, 403)
+})
+
+test('video details and comment pages use the public client and keep sort and video separate', async t => {
+  const id = 'dQw4w9WgXcQ'
+  t.mock.method(Innertube.prototype, 'getInfo', async video => {
+    assert.equal(video, id)
+    return {
+      basic_info: { short_description: '0:01 Inizio', view_count: 123, like_count: 0 },
+      primary_info: { published: '15 dic 2026' }
+    }
+  })
+  t.mock.method(Innertube.prototype, 'getComments', async (video, sort) => {
+    assert.equal(video, id)
+    return {
+      header: { comments_count: '2' },
+      contents: [{ comment: { content: sort, author: { name: '@test', thumbnails: [{ url: 'https://yt3.ggpht.com/avatar', width: 64 }] }, published_time: 'oggi', like_count: '3' } }],
+      has_continuation: true,
+      getContinuation: async () => ({ contents: [{ comment: { content: 'Altro' } }] })
+    }
+  })
+  const { videoDetails, videoComments } = await import('../src/account.js')
+  assert.deepEqual(await videoDetails(id), { description: '0:01 Inizio', views: 123, likes: 0, published: '15 dic 2026' })
+  const first = await videoComments(id, 'browser', null, 'TOP_COMMENTS')
+  assert.equal(first.count, '2')
+  assert.deepEqual(first.items, [{ text: 'TOP_COMMENTS', author: '@test', avatar: 'https://yt3.ggpht.com/avatar', published: 'oggi', likes: '3' }])
+  assert.ok(first.next)
+  const next = () => videoComments(id, 'browser', first.next, 'TOP_COMMENTS')
+  await assert.rejects(videoComments(id, 'other', first.next, 'TOP_COMMENTS'), { status: 410 })
+  await assert.rejects(videoComments('aaaaaaaaaaa', 'browser', first.next, 'TOP_COMMENTS'), { status: 410 })
+  await assert.rejects(videoComments(id, 'browser', first.next, 'NEWEST_FIRST'), { status: 410 })
+  const second = await next()
+  assert.equal(second.items[0].text, 'Altro')
+  assert.equal(second.next, undefined)
+  await assert.rejects(next(), { status: 410 })
+})
+
+test('position updates reuse one history entry, respect rewinds and stay bound to the playing account', async t => {
+  const id = 'example1234'
+  const ticket = 'e'.repeat(64)
+  const account = { ...identity, version: 'test-account', tokens: { expiry_date: '2099-01-01' } }
+  write(accountFile, account)
+  t.after(() => remove(accountFile))
+  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub), 'Content-Type': 'application/json' }
+  const get = globalThis.fetch
+  const post = position => get(origin + '/api/media/watched', { method: 'POST', headers, body: JSON.stringify({ ticket, position }) })
+  const actions = []
+  const track = 'https://s.youtube.com/api/stats/'
+  const format = { has_audio: true, has_video: false, mime_type: 'audio/mp4; codecs="mp4a"', decipher: () => 'https://test.googlevideo.com/item' }
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {}, client_name: 'TV', client_version: '1' },
+    getBasicInfo: async () => ({
+      basic_info: { duration: 330 }, cpn: 'private-nonce',
+      streaming_data: { adaptive_formats: [format] },
+      page: [{ playback_tracking: { videostats_playback_url: track + 'playback', videostats_watchtime_url: track + 'watchtime' } }]
+    }),
+    actions: {
+      execute: async () => ({ data: { continuationContents: { gridContinuation: { items: [{ tileRenderer: { contentId: id } }] } } } }),
+      stats: async (url, client, params) => {
+        actions.push([url, params])
+        return { ok: true }
+      }
+    }
+  }))
+  t.mock.method(globalThis, 'fetch', async () => new Response('ab', { headers: { 'content-length': '2' } }))
+  const play = await get(origin + '/api/media/play/' + ticket + '/audio/' + id, { headers })
+  assert.equal(await play.text(), 'ab')
+  assert.equal((await post(-1)).status, 400)
+  assert.equal((await post(12)).status, 409)
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now + 5000)
+  for (const position of [90, 90, 27, 331]) {
+    const response = await post(position)
+    assert.deepEqual(await response.json(), { submitted: true, verified: false, positionSent: true })
+  }
+  assert.equal(actions[0][0], 'https://www.youtube.com/api/stats/playback')
+  assert.deepEqual(actions.slice(1).map(([url, params]) => {
+    assert.equal(url, 'https://www.youtube.com/api/stats/watchtime')
+    assert.equal(params.cpn, 'private-nonce')
+    return params.cmt
+  }), ['90.000', '27.000', '330.000'])
+  write(accountFile, { ...account, version: 'other' })
+  assert.equal((await post(50)).status, 412)
+  assert.equal(actions.length, 4)
+})
+
+test('channel pages use only available tabs and keep pagination scoped to the tab and browser', async t => {
+  const { channelPage, videoChannels } = await import('../src/account.js')
+  const id = 'UC1234567890123456789012'
+  const videoId = 'dQw4w9WgXcQ'
+  const avatar = 'https://yt3.googleusercontent.com/channel'
+  const short = {
+    type: 'ShortsLockupView', on_tap_endpoint: { payload: { videoId } },
+    overlay_metadata: { primary_text: 'Clip' }, thumbnail_view_model: { image: [{ url: 'https://i.ytimg.com/clip' }] }
+  }
+  const page = {
+    metadata: { title: 'Test', avatar: [{ url: avatar, width: 240 }], vanity_channel_url: 'https://www.youtube.com/@test' },
+    has_videos: true, has_shorts: true, has_community: true, videos: [short], playlists: [],
+    getCommunity: async () => ({ posts: [{ content: 'Ciao', published: 'ieri' }] }),
+    getVideos: async () => ({
+      playlists: [], videos: [{
+        id: videoId, metadata: { title: 'Video', metadata: { metadata_rows: [
+          { metadata_parts: [{ text: '8,1K visualizzazioni' }, { text: 'ieri' }] }
+        ] } }, content_image: { overlays: [{ badges: [{ text: '1:02' }] }] }
+      }],
+      has_continuation: true, getContinuation: async () => ({ videos: [], playlists: [] })
+    })
+  }
+  t.mock.method(Innertube.prototype, 'getInfo', async () => ({ basic_info: { channel_id: id } }))
+  t.mock.method(Innertube.prototype, 'getChannel', async channelId => {
+    assert.equal(channelId, id)
+    return page
+  })
+  const home = await channelPage(videoId, 'home', 'browser')
+  assert.deepEqual(home.channel.tabs.map(tab => tab.key), ['home', 'videos', 'community'])
+  assert.equal(home.channel.avatar, avatar)
+  assert.equal(home.channel.handle, '@test')
+  assert.deepEqual(home.items, [])
+  assert.throws(() => channelPage(id, 'shorts', 'browser'), { status: 400 })
+  const first = await channelPage(id, 'videos', 'browser')
+  assert.equal(first.items[0].author, 'Test')
+  assert.equal(first.items[0].views, '8,1K visualizzazioni')
+  assert.equal(first.items[0].duration, 62)
+  assert.ok(first.next)
+  await assert.rejects(channelPage(id, 'home', 'browser', first.next), { status: 410 })
+  await assert.rejects(channelPage(id, 'videos', 'other', first.next), { status: 410 })
+  assert.deepEqual((await channelPage(id, 'videos', 'browser', first.next)).items, [])
+  assert.equal((await channelPage(id, 'community', 'browser')).posts[0].text, 'Ciao')
+  await assert.rejects(channelPage(id, 'podcasts', 'browser'), { status: 404 })
+  assert.throws(() => channelPage(id, 'constructor', 'browser'), { status: 400 })
+  await assert.rejects(videoChannels([videoId, 'bad-id']), { status: 400 })
+  await assert.rejects(videoChannels(Array(51).fill(videoId)), { status: 400 })
+  for (const route of ['/video-channels?ids=' + videoId, '/channels/' + id + '/videos']) {
+    assert.equal((await fetch(origin + '/api' + route)).status, 401)
+  }
+})
+
+test('search combines playable results and playlists, scopes continuations and limits suggestions', async t => {
+  const { searchSuggestions, searchYouTube } = await import('../src/account.js')
+  t.mock.method(Innertube.prototype, 'getSearchSuggestions', async () => ['Uno', 'Uno', null, '', 'Due', 'test shorts', 'x'.repeat(201)])
+  assert.deepEqual(await searchSuggestions('u'), ['Uno', 'Due'])
+  t.mock.method(Innertube.prototype, 'search', async (query, { type }) => {
+    assert.equal(query, 'test')
+    const playlist = { title: 'Raccolta', content_id: 'PLtest', endpoint: { payload: { videoId: 'aaaaaaaaaaa' } } }
+    if (type === 'playlist') return { playlists: [playlist] }
+    return {
+      videos: [
+        { id: 'aaaaaaaaaaa', title: 'Titolo' },
+        { id: 'sssssssssss', title: 'Clip', endpoint: { metadata: { url: '/shorts/sssssssssss' } } },
+        { id: 'ttttttttttt', content_type: 'SHORT' },
+        { id: 'uuuuuuuuuuu', thumbnail_overlays: [{ style: 'SHORTS' }] }
+      ],
+      has_continuation: true, getContinuation: async () => ({ videos: [{ id: 'bbbbbbbbbbb' }] })
+    }
+  })
+  const first = await searchYouTube('test', 'browser')
+  assert.deepEqual(first.items.map(item => item.id), ['aaaaaaaaaaa', 'PLtest'])
+  assert.equal(first.items[1].seed, undefined)
+  assert.ok(first.next)
+  await assert.rejects(searchYouTube('test', 'other', first.next), { status: 410 })
+  await assert.rejects(searchYouTube('test', 'browser', first.next, 'video'), { status: 410 })
+  const more = await searchYouTube('test', 'browser', first.next)
+  assert.deepEqual(more.items.map(item => item.id), ['bbbbbbbbbbb'])
+  assert.deepEqual((await searchYouTube('test', 'browser', null, 'playlist')).items.map(item => item.id), ['PLtest'])
+  for (const route of ['/search/suggestions?q=test', '/videos/aaaaaaaaaaa/related']) {
+    assert.equal((await fetch(origin + '/api' + route)).status, 401)
+  }
+})
+
+test('search filters unmarked brief vertical clips with Google metadata while preserving short horizontal videos', async t => {
+  const { searchYouTube } = await import('../src/account.js')
+  write(accountFile, { ...identity, version: 'test-vertical', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => remove(accountFile))
+  t.mock.method(Innertube, 'create', async () => ({ session: { signIn: async () => {} } }))
+  const ids = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']
+  t.mock.method(Innertube.prototype, 'search', async () => ({
+    videos: ids.map((id, i) => ({ id, title: 'Video', duration: { seconds: i === 2 ? 600 : 55 } }))
+  }))
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url.searchParams.get('id'))
+    return Response.json({ items: ids.slice(0, 2).map((id, i) => ({
+      id, player: { embedWidth: '640', embedHeight: i ? '360' : '1138' }
+    })) })
+  })
+  const results = await searchYouTube('clip', 'browser', null, 'video')
+  assert.deepEqual(requests, [ids.slice(0, 2).join(',')])
+  assert.deepEqual(results.items.map(item => item.id), ids.slice(1))
+})
+
+test('handoff waits for a successful take, persists a playlist and fences out stale devices', async t => {
+  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => { remove(accountFile); remove('playback.json') })
+  const { createHandoff } = await import('../src/handoff.js')
+  const url = origin + '/api/handoff'
+  const headers = () => ({ Cookie: 'oyt-session=' + createSession(identity.sub), 'Content-Type': 'application/json' })
+  const phone = headers(), mac = headers()
+  const send = (headers, body) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
+  const from = crypto.randomUUID(), to = crypto.randomUUID()
+  const item = { id: 'dQw4w9WgXcQ', title: 'Brano', duration: 300, fromMusic: true }
+  const data = {
+    item: { ...item, ticket: 'not transferable', url: 'https://example.org' }, mode: 'audio',
+    playlist: { id: 'PLtest', title: 'Album' }, shuffle: true, repeat: 'all', autoplay: false,
+    queue: [{ id: 'abcdefghijk', title: 'Secondo', order: 2 }, { id: '12345678901', title: 'Terzo', order: 1 }],
+    history: [{ id: '98765432101', title: 'Primo' }]
+  }
+  const start = { action: 'start', owner: from, device: 'iPhone', seq: 1, position: 72, playing: true, data }
+  assert.equal((await fetch(url)).status, 401)
+  assert.equal((await send({}, start)).status, 401)
+  assert.equal((await send(phone, { ...start, position: -1 })).status, 400)
+  assert.equal((await send(phone, { ...start, data: { ...data, queue: Array(101).fill(item) } })).status, 400)
+  assert.equal((await send(phone, { ...start, data: { ...data, item: { id: '../' } } })).status, 400)
+  const waiting = fetch(url + '?after=empty', { headers: mac, signal: AbortSignal.timeout(3000) })
+  assert.equal((await send(phone, start)).status, 200)
+  const first = await (await waiting).json()
+  assert.equal(first.data.item.ticket, undefined)
+  assert.equal(first.data.item.url, undefined)
+  assert.equal(first.session, undefined)
+  assert.equal(first.owner, from)
+  // A second tab shares the login cookie, even if it has no playback history.
+  const local = await (await fetch(url, { headers: phone })).json()
+  assert.deepEqual(local, { owner: from, revision: first.revision })
+  const otherPhone = await (await fetch(url, { headers: headers() })).json()
+  assert.equal(otherPhone.data.item.id, item.id)
+  const tick = { action: 'tick', id: item.id, seq: 3, owner: from, position: 77.25, playing: false }
+  assert.equal((await send(mac, tick)).status, 409)
+  await send(phone, tick)
+  await send(phone, { ...tick, seq: 2, position: 12 })
+  const current = await (await fetch(url + '?list=' + first.list, { headers: mac })).json()
+  assert.equal(current.position, 77.25)
+  assert.equal(current.data, undefined)
+  const take = { action: 'take', from, owner: to, device: 'Mac', seq: 1, id: item.id, mode: 'audio' }
+  assert.equal((await send(phone, take)).status, 409)
+  assert.equal((await send(mac, { ...take, id: 'abcdefghijk' })).status, 409)
+  assert.equal((await send(mac, { ...take, mode: 'video' })).status, 409)
+  const moved = fetch(url + '?owner=' + from, { headers: phone, signal: AbortSignal.timeout(3000) })
+  const otherTab = fetch(url + '?after=' + current.revision + '&list=' + first.list, { headers: mac, signal: AbortSignal.timeout(3000) })
+  const result = await (await send(mac, take)).json()
+  assert.equal((await (await moved).json()).owner, to)
+  assert.deepEqual(await (await otherTab).json(), { owner: to, revision: result.revision })
+  assert.equal(result.position, 77.25)
+  assert.deepEqual(result.data.queue.map(row => row.order), [2, 1])
+  assert.equal(result.data.history[0].title, 'Primo')
+  assert.deepEqual(result.data.playlist, data.playlist)
+  assert.ok(result.data.shuffle && result.data.item.fromMusic && !result.data.autoplay)
+  assert.equal(result.data.repeat, 'all')
+  assert.equal((await send(phone, { ...tick, seq: 4 })).status, 409)
+  assert.equal((await send(phone, { action: 'clear', owner: from, seq: 5 })).status, 409)
+  assert.equal((await send(phone, { ...start, expected: first.revision, seq: 6 })).status, 409)
+  assert.equal((await send(headers(), { ...take, owner: crypto.randomUUID() })).status, 409)
+  const restored = createHandoff()
+  assert.throws(() => restored.publish('other', 'test', { ...take, from: to, owner: from }), { status: 409 })
+  const { getSession } = await import('../src/state.js')
+  const sid = getSession(mac.Cookie.split('=')[1], identity.sub)
+  const playback = restored.publish(identity.sub, sid, { ...tick, owner: to })
+  assert.equal(playback.owner, to)
+  assert.equal((await send(mac, { action: 'clear', owner: to, seq: 10 })).status, 200)
+  assert.deepEqual(await (await fetch(url, { headers: phone })).json(), { revision: 'empty' })
+  assert.equal((await send(phone, { ...start, expected: 'empty' })).status, 200)
+  const attempts = await Promise.all([mac, headers()].map(client =>
+    send(client, { ...take, owner: crypto.randomUUID() })))
+  assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409])
+})
+
+test('quality stays bound to HLS segments and metadata without changing the default stream', async t => {
+  write(accountFile, { ...identity, version: 'quality-test', tokens: { expiry_date: '2099-01-01' } })
+  t.after(() => remove(accountFile))
+  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  const get = globalThis.fetch
+  const token = 'b'.repeat(64)
+  const base = origin + '/api/media/play/' + token + '/visual/example1234'
+  const formats = [720, 1080].map(height => ({
+    height, has_video: true, mime_type: 'video/mp4; codecs="avc1"',
+    decipher: () => 'https://test.googlevideo.com/' + height
+  }))
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    getBasicInfo: async () => ({ basic_info: {}, streaming_data: { adaptive_formats: formats } })
+  }))
+  // Minimal moov and sidx followed by one two-byte fragment.
+  const bytes = Buffer.alloc(54)
+  bytes.writeUInt32BE(8)
+  bytes.write('moov', 4)
+  bytes.writeUInt32BE(44, 8)
+  bytes.write('sidx', 12)
+  bytes.writeUInt32BE(1000, 24)
+  bytes.writeUInt16BE(1, 38)
+  bytes.writeUInt32BE(2, 40)
+  bytes.writeUInt32BE(4000, 44)
+  const upstream = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    upstream.push(url.pathname)
+    if (options.headers.range === 'bytes=52-53') {
+      return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 52-53/54' } })
+    }
+    return new Response(bytes, { headers: { 'content-length': '54' } })
+  })
+  const read = url => get(url, { headers })
+  assert.equal((await read(base + '?quality=bogus')).status, 400)
+  assert.equal((await read(base.replace('/visual/', '/audio/') + '?quality=720')).status, 400)
+  const manifest = await read(base + '/index.m3u8?quality=720')
+  const playlist = await manifest.text()
+  assert.match(playlist, /URI="0-7\.m4s\?quality=720"/)
+  const segment = playlist.split('\n').find(line => line.startsWith('52-53.m4s'))
+  assert.equal(segment, '52-53.m4s?quality=720')
+  const { item } = await (await read(origin + '/api/media/metadata/' + token)).json()
+  assert.equal(item.height, 720)
+  assert.deepEqual(item.qualities, [1080, 720])
+  assert.equal((await read(base + '?quality=1080')).status, 404)
+  assert.equal((await read(base.replace(token, 'c'.repeat(64)))).status, 200)
+  assert.equal(await (await read(base + '/' + segment)).text(), 'ab')
+  assert.deepEqual(upstream, ['/720', '/1080', '/720'])
 })

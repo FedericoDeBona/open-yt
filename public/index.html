@@ -3,143 +3,315 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#131412">
-  <meta name="apple-mobile-web-app-title" content="Open YT">
+  <meta name="theme-color" content="#080809">
+  <meta name="apple-mobile-web-app-title" content="NanniTube">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <link rel="icon" href="/icon.png">
-  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="icon" href="/favicon.ico?v=chi2" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=chi2" sizes="any">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=chi2">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
-  <title>Open YT</title>
+  <link rel="stylesheet" href="/desktop.css" media="(min-width: 1000px), (min-width: 800px) and (pointer: fine)">
+  <link rel="modulepreload" href="/buffer.js">
+  <link rel="modulepreload" href="/desktop.js">
+  <link rel="modulepreload" href="/queue.js">
+  <link rel="modulepreload" href="/progress.js">
+  <link rel="modulepreload" href="/icons.js">
+  <link rel="modulepreload" href="/gestures.js">
+  <link rel="modulepreload" href="/player-controls.js">
+  <link rel="modulepreload" href="/details.js">
+  <title>NanniTube</title>
   <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap header-inner">
-      <a class="brand" href="/" aria-label="Open YT"><span class="brand-icon" aria-hidden="true"></span>Open<span>YT</span></a>
-      <button id="account-open" class="button subtle" type="button" hidden>Account YouTube</button>
-    </div>
-  </header>
-
-  <div id="pull-refresh" role="status" hidden><span aria-hidden="true">↓</span><span id="pull-label"></span></div>
-
-  <main class="wrap">
+  <div id="pull-refresh" role="status" hidden><svg viewBox="0 0 40 40" aria-hidden="true">
+    <circle cx="20" cy="20" r="17" pathLength="100"/>
+    <path d="M20 11v17m-7-7 7 7 7-7"/>
+  </svg><span id="pull-label"></span></div>
+  <main>
     <section class="gate" id="gate" aria-labelledby="gate-title" hidden>
-      <span class="brand-icon gate-icon" aria-hidden="true"></span>
+      <div class="brand"><img class="brand-icon" src="/favicon.svg?v=chi2" width="34" height="34" alt="">NanniTube</div>
       <h1 id="gate-title">Accesso privato</h1>
-      <p id="gate-text">Richiedi l’accesso per usare Open YT da questo browser.</p>
-      <output id="pair-code" hidden></output>
-      <button type="button" id="pair" class="button accent">Richiedi accesso</button>
+      <p>Usa il tuo account Google autorizzato per accedere a NanniTube e alla tua libreria YouTube.</p>
+      <a id="google-login" class="button" href="/auth/google">Accedi con Google</a>
       <p id="gate-status" class="status" role="status"></p>
     </section>
-
     <div id="app" hidden>
-      <nav class="tabs" aria-label="Libreria">
-        <button type="button" data-tab="search" aria-current="page">Cerca</button>
-        <button type="button" data-tab="history">Cronologia</button>
-        <button type="button" data-tab="library">Playlist</button>
-      </nav>
-
-      <section id="search-panel" aria-label="Cerca su YouTube">
-        <form id="search">
-          <label for="query">Cosa vuoi guardare o ascoltare?</label>
-          <div class="search-field">
-            <input id="query" name="query" type="search" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off">
-            <button type="submit" class="button accent">Cerca</button>
-          </div>
-        </form>
-      </section>
-      <section id="player" class="player" aria-label="Riproduzione" hidden>
-        <div class="player-media">
-          <video id="video" controls playsinline disablepictureinpicture preload="none" hidden></video>
-          <div id="audio-panel" hidden>
-            <img id="cover" alt="">
-            <audio id="audio" controls preload="none"></audio>
-          </div>
-        </div>
-        <div class="player-details">
-          <div>
-            <h2 id="now-title"></h2>
-            <p class="muted" id="now-author"></p>
-          </div>
-          <div class="actions">
-            <button class="button subtle" type="button" id="save-playlist">Salva in playlist</button>
-            <button class="button subtle" type="button" id="next">Successivo</button>
-          </div>
-        </div>
-        <p id="player-status" class="status" role="status"></p>
-        <button id="player-retry" class="button subtle player-retry" type="button" hidden>Riprova</button>
-        <p id="history-status" class="status" role="status"></p>
-      </section>
-
-      <section class="mode-strip" aria-label="Modalità di riproduzione">
-        <span>Riproduci come</span>
-        <div class="segmented">
-          <button type="button" data-mode="video" aria-pressed="true">Video</button>
-          <button type="button" data-mode="audio" aria-pressed="false">Solo audio</button>
-        </div>
-      </section>
-
-      <div class="layout">
-        <section id="library-view" aria-labelledby="section-title">
-          <div class="section-heading">
-            <div>
-              <button type="button" class="text-button" id="back-library" hidden>← Tutte le playlist</button>
-              <h2 id="section-title">Risultati</h2>
+      <aside class="desktop-nav" aria-label="Navigazione" id="desktop-nav">
+        <nav>
+          <button data-route="home" data-icon="home">Home</button>
+          <button data-route="subscriptions" data-icon="subscriptions">Iscrizioni</button>
+          <button data-route="music" data-icon="music">Music</button>
+          <div class="nav-divider"></div>
+          <h2>Raccolta</h2>
+          <button data-route="history" data-icon="history">Cronologia</button>
+          <button data-route="library" data-icon="queue">Playlist</button>
+          <button data-route="WL" data-icon="clock">Guarda più tardi</button>
+          <button data-route="LL" data-icon="like">Video piaciuti</button>
+          <div class="nav-divider"></div>
+          <button data-route="account" data-icon="user">Account</button>
+        </nav>
+        <button id="desktop-settings" data-icon="settings">Impostazioni</button>
+      </aside>
+      <div id="browse-page">
+        <div class="toolbar">
+          <header class="top">
+            <div class="desktop-only identity">
+              <button id="nav-toggle" class="icon-button" data-icon="menu" aria-label="Menu laterale" aria-controls="desktop-nav"></button>
+              <button class="brand" data-route="home"><img class="brand-icon" src="/favicon.svg?v=chi2" width="34" height="34" alt="">NanniTube</button>
             </div>
-            <button class="button subtle" type="button" id="refresh" hidden>Aggiorna</button>
+            <button class="desktop-only" id="desk-return" data-icon="minimize" title="Riduci (Esc)">Riduci</button>
+            <button id="back-library" class="glass icon-button" data-icon="back" aria-label="Indietro" hidden></button>
+            <h1 id="page-title"></h1>
+            <div id="home-switch" role="group" aria-label="Video in Home" class="segmented glass" hidden>
+              <button data-feed="home" data-icon="spark" aria-pressed="true">Per te</button>
+              <button data-feed="subscriptions" data-icon="subscriptions" aria-pressed="false">Iscrizioni</button>
+            </div>
+            <button id="refresh" class="glass icon-button" data-icon="refresh" aria-label="Aggiorna" hidden></button>
+            <button class="glass icon-button" data-queue data-icon="queue" aria-label="Coda"><span class="desktop-only">Coda</span></button>
+            <button id="search-open" class="glass icon-button" data-icon="search" aria-label="Cerca"></button>
+            <button id="desktop-profile" data-route="account" aria-label="Account"></button>
+            <button id="account-open" class="glass icon-button" data-icon="settings" aria-label="Account YouTube" hidden></button>
+          </header>
+          <section id="search-panel" hidden>
+            <form id="search">
+              <input id="query" type="search" aria-controls="suggestions" aria-autocomplete="list" aria-label="Cerca su YouTube" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off">
+              <button type="submit" class="button accent" data-icon="search" aria-label="Cerca"><span>Cerca</span></button>
+            </form>
+          </section>
+        </div>
+        <section id="suggestions" aria-label="Suggerimenti di ricerca" hidden></section>
+        <button id="handoff" hidden>
+          <span class="handoff-art"><img alt=""><span></span></span>
+          <span class="handoff-copy">
+            <span class="handoff-device" data-icon="devices"></span>
+            <strong></strong><span class="handoff-info"></span>
+          </span>
+          <span class="handoff-action">Passa qui<span data-icon="right"></span></span>
+        </button>
+        <section id="feature" hidden>
+          <button id="art" aria-label="Riproduci in primo piano"></button>
+          <div class="caption">
+            <h2 id="feature-title"></h2>
+            <p id="feature-author"></p>
+            <div class="actions">
+              <button id="feature-play" class="button accent" data-icon="play">Riproduci</button>
+              <button id="feature-add" class="icon-button glass" data-icon="add" aria-label="Aggiungi alla coda"></button>
+            </div>
           </div>
-          <p id="view-status" class="status" role="status">Cerca un titolo o incolla un link di YouTube.</p>
+        </section>
+        <section id="library-view" aria-labelledby="section-title">
+          <div id="desktop-heading">
+            <h1></h1>
+            <button id="desktop-refresh" class="icon-button" data-icon="refresh" aria-label="Aggiorna" title="Aggiorna"></button>
+            <div id="feed-types" role="group" aria-label="Filtra i suggerimenti">
+              <button data-kind="all" aria-pressed="true">Tutti</button>
+              <button data-kind="video">Video</button>
+              <button data-kind="mix">Mix e playlist</button>
+              <button data-kind="resume">Da riprendere</button>
+            </div>
+            <div id="layouts" role="group" aria-label="Vista">
+              <button data-layout="grid" data-icon="grid" aria-label="Griglia" title="Griglia"></button>
+              <button data-layout="list" data-icon="list" aria-label="Elenco" title="Elenco"></button>
+            </div>
+          </div>
+          <div class="section-heading">
+            <h2 id="section-title"></h2>
+            <div id="list-actions" hidden>
+              <button class="icon-button glass" id="play-all" data-icon="play" aria-label="Riproduci in ordine"></button>
+              <button class="icon-button glass" id="mix-all" data-icon="shuffle" aria-label="Riproduci in ordine casuale"></button>
+            </div>
+          </div>
+          <div id="search-filters" role="group" aria-label="Tipo di risultato" hidden>
+            <button data-filter="all">Tutti</button>
+            <button data-filter="video">Video</button>
+            <button data-filter="playlist">Playlist</button>
+          </div>
+          <section id="channel-header" hidden></section>
+          <p id="view-status" class="status" role="status"></p>
           <div id="list"></div>
+          <p id="no-matches" class="desktop-only muted">Nessun risultato tra i contenuti caricati.</p>
+          <div id="more-status" role="status" hidden></div>
           <button class="text-button" type="button" id="load-more" hidden>Carica altro</button>
         </section>
-        <aside class="queue" aria-labelledby="queue-title">
-          <div class="section-heading"><h2 id="queue-title">Coda</h2><button class="text-button" type="button" id="queue-clear" hidden>Svuota</button></div>
-          <p id="queue-empty" class="muted">Aggiungi alla coda i video o i brani da riprodurre dopo.</p>
-          <ol id="queue-list"></ol>
-        </aside>
       </div>
+      <section id="player" aria-label="Riproduzione" hidden>
+        <div class="deck">
+          <img id="glow" alt="">
+          <div id="stage" role="group" aria-label="Lettore">
+            <video id="video" playsinline disablepictureinpicture preload="none" hidden></video>
+            <div id="audio-panel" hidden><img id="cover" alt=""><audio id="audio" preload="none"></audio></div>
+            <button id="surface" aria-label="Mostra o nascondi i comandi"></button>
+            <div id="buffering" role="status" hidden><i></i><span></span></div>
+            <div class="player-top">
+              <button class="icon-button" id="minimize" aria-label="Riduci lettore" data-icon="down"></button>
+              <div id="player-mode">
+                <button data-mode="audio" data-icon="audio" aria-label="Passa a solo audio">Audio</button>
+                <button data-mode="video" data-icon="video" aria-label="Passa al video" hidden>Video</button>
+              </div>
+              <button id="player-settings" class="icon-button" data-icon="settings" aria-label="Impostazioni di riproduzione" title="Impostazioni" aria-expanded="false" aria-controls="playback-settings"></button>
+            </div>
+            <div id="playback-settings" role="group" aria-label="Impostazioni di riproduzione" hidden>
+              <label id="quality-row" data-icon="video">Qualità
+                <select id="quality" aria-label="Qualità video" autocomplete="off" disabled>
+                  <option value="0">Massima</option>
+                </select>
+              </label>
+              <label data-icon="speed">Velocità
+                <select id="speed" autocomplete="off" aria-label="Velocità di riproduzione" title="Velocità di riproduzione">
+                  <option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1" selected>1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="1.75">1,75×</option><option value="2">2×</option>
+                </select>
+              </label>
+            </div>
+            <div class="transport">
+              <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
+              <button class="icon-button" id="previous" data-icon="previous" aria-label="Precedente"></button>
+              <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
+              <button class="icon-button" id="next" data-icon="next" aria-label="Successivo"></button>
+              <button class="icon-button" data-repeat aria-label="Ripetizione" data-icon="all"></button>
+            </div>
+            <div id="timeline">
+              <div class="times">
+                <span id="elapsed">0:00</span><span id="duration"></span>
+                <span id="resolution" title="Risoluzione del video"></span>
+                <button class="icon-button" id="fullscreen" data-icon="fullscreen" aria-label="Schermo intero"></button>
+              </div>
+              <div id="seek-wrap"><output id="seek-hint" hidden></output>
+              <input id="seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione"></div>
+            </div>
+            <span id="skip-feedback" hidden></span>
+          </div>
+          <div class="player-details">
+            <h2><button id="now-title" aria-haspopup="dialog" aria-controls="description-sheet"></button></h2>
+            <div class="watch-meta">
+              <button id="now-author"></button>
+              <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet">
+                <span id="watch-stats"></span><strong>…altro</strong>
+              </button>
+            </div>
+          </div>
+          <div class="watch-actions">
+            <div id="watch-channel"></div>
+            <button id="video-like" data-icon="like" aria-label="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
+            <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
+            <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
+          </div>
+          <p id="player-status" class="status" role="status"></p>
+          <button id="player-retry" class="button subtle" hidden>Riprova</button>
+          <p id="history-status" class="status" role="status"></p>
+          <button id="comment-preview" aria-haspopup="dialog" aria-controls="comments-sheet">
+            <span class="preview-heading">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
+            <span id="preview-body"></span>
+          </button>
+          <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
+        </div>
+        <div id="watch-tabs" class="desktop-only">
+          <button id="suggested-tab" aria-pressed="true" data-icon="spark">Suggeriti</button>
+          <button id="queue-tab" data-queue aria-controls="queue-dialog" aria-pressed="false" data-icon="queue">Coda <span></span></button>
+        </div>
+        <button id="player-queue" class="glass" data-queue aria-controls="queue-dialog" aria-haspopup="dialog">
+          <span id="queue-cover" hidden></span>
+          <span class="queue-copy">
+            <span class="queue-label" data-icon="queue">Coda <span id="queue-count"></span></span>
+            <span id="queue-preview"></span>
+          </span>
+          <span class="queue-chevron" data-icon="down"></span>
+        </button>
+      </section>
+      <footer>
+        <div class="dock glass">
+          <div id="mini" hidden>
+            <button id="expand" class="item-main" aria-label="Apri lettore"></button>
+            <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
+            <button class="icon-button" id="mini-next" data-icon="next" aria-label="Successivo" hidden></button>
+            <button class="icon-button" id="stop" aria-label="Chiudi lettore" data-icon="close"></button>
+            <button id="mini-prev" class="desktop-only icon-button" data-icon="previous" aria-label="Precedente"></button>
+            <button id="mini-mix" class="desktop-only icon-button" data-icon="shuffle" data-shuffle aria-label="Riproduzione casuale"></button>
+            <button id="mini-repeat" class="desktop-only icon-button" data-icon="all" data-repeat aria-label="Ripetizione"></button>
+            <div id="mini-time" class="desktop-only"><span></span><input id="mini-seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione nel mini-player"><span></span></div>
+            <div class="desktop-only mini-tools">
+              <button class="icon-button" data-queue data-icon="queue" aria-label="Coda" title="Coda"></button>
+              <button id="mini-open" class="icon-button" data-icon="maximize" aria-label="Apri lettore" title="Apri lettore"></button>
+            </div>
+            <div id="mini-progress"></div>
+          </div>
+          <button id="mini-queue" data-queue aria-controls="queue-dialog" aria-haspopup="dialog" data-icon="queue">
+            Coda <span id="mini-count"></span>
+            <span id="mini-upcoming"></span>
+            <span data-icon="right"></span>
+          </button>
+          <nav class="tabs" aria-label="Sezioni">
+            <button data-tab="home" data-icon="home" aria-current="page">Home</button>
+            <button data-tab="music" data-icon="music">Music</button>
+            <button data-tab="account" data-icon="user">Account</button>
+          </nav>
+        </div>
+      </footer>
+      <p id="toast" role="status" hidden></p>
     </div>
   </main>
-
+  <dialog class="watch-sheet" id="description-sheet" aria-labelledby="description-heading">
+    <div class="dialog-heading">
+      <h2 id="description-heading">Descrizione</h2>
+      <button class="icon-button" data-close="description-sheet" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <h3 id="description-title"></h3>
+    <p id="video-stats" class="muted"></p>
+    <div id="description"></div>
+    <button id="description-retry" class="text-button" hidden>Riprova</button>
+  </dialog>
+  <dialog class="watch-sheet" id="comments-sheet" aria-labelledby="comments-heading">
+    <div class="dialog-heading">
+      <h2 id="comments-heading">Commenti <span id="comment-count"></span></h2>
+      <button class="icon-button" data-close="comments-sheet" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <select id="comment-sort" aria-label="Ordina commenti">
+      <option value="top">Più popolari</option>
+      <option value="new">Più recenti</option>
+    </select>
+    <div id="comment-list"></div>
+    <p id="comment-status" class="status" role="status"></p>
+    <button id="comment-more" class="text-button" hidden>Altri commenti</button>
+  </dialog>
+  <dialog id="item-actions" aria-label="Opzioni di riproduzione">
+    <div class="dialog-heading">
+      <div id="action-preview" class="item-main"></div>
+      <button class="icon-button glass" data-close="item-actions" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <div class="action-list">
+      <button id="watch-later" data-icon="clock">Salva in Guarda più tardi</button>
+      <button id="choose-playlist" data-icon="save">Aggiungi a una playlist</button>
+      <button id="enqueue-item" data-icon="add">Aggiungi alla coda</button>
+      <button id="not-interested" data-icon="dismiss" hidden>Non mi interessa</button>
+      <button id="copy-link" data-icon="link">Copia link</button>
+    </div>
+  </dialog>
+  <dialog id="queue-dialog" aria-labelledby="queue-title">
+    <div class="dialog-heading">
+      <h2 id="queue-title">Coda</h2>
+      <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
+      <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
+      <button class="icon-button glass" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <button class="item-main" id="queue-now" hidden></button>
+    <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica">
+      <span class="item-copy"><span class="item-title">Riproduzione automatica</span>
+      <span class="item-subtitle">Contenuti simili a fine coda</span></span>
+    </button>
+    <p id="queue-playlist" class="muted" hidden></p>
+    <div class="queue-info"><strong id="queue-info"></strong><button class="text-button" id="queue-clear">Svuota coda</button></div>
+    <p id="queue-empty" class="muted">Usa il pulsante + sulle copertine per aggiungere video e brani.</p>
+    <ol id="queue-list"></ol>
+    <div id="queue-feedback" hidden><span role="status"></span><button class="text-button" id="undo-queue">Annulla</button></div>
+  </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="dialog-heading">
       <h2 id="account-title">Account YouTube</h2>
       <button type="button" class="icon-button" data-close="account-dialog" aria-label="Chiudi">×</button>
     </div>
     <p id="account-status" class="status" role="status"></p>
-    <div id="account-connected" hidden>
-      <p id="account-name"></p>
-      <button type="button" class="button subtle" id="disconnect">Scollega YouTube</button>
-    </div>
-    <div id="account-offline">
-      <button type="button" class="button accent" id="google-connect" hidden>Accedi con Google</button>
-      <div id="google-code" hidden>
-        <p>Apri Google e inserisci questo codice.</p>
-        <output id="device-code"></output>
-        <a id="device-link" target="_blank" rel="noopener noreferrer" class="button accent">Apri Google</a>
-      </div>
-      <details>
-        <summary>Configura il login Google</summary>
-        <p>Crea un client OAuth di tipo TV e dispositivi con input limitato nella <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Google Cloud Console</a>.</p>
-        <form id="device-config">
-          <label for="client-id">ID client Google</label>
-          <input id="client-id" maxlength="210" required autocomplete="off">
-          <label for="client-secret">Segreto client Google</label>
-          <input id="client-secret" type="password" maxlength="180" required autocomplete="new-password">
-          <button class="button subtle" type="submit">Salva configurazione</button>
-        </form>
-      </details>
-      <details>
-        <summary>Collega una sessione YouTube esistente</summary>
-        <p>Carica il file Netscape dei cookie di YouTube. Il file viene inviato solo al tuo server.</p>
-        <form id="cookie-upload">
-          <label for="cookie-file">File cookie YouTube</label>
-          <input id="cookie-file" type="file" accept=".txt,text/plain" required>
-          <button class="button subtle" type="submit">Collega sessione</button>
-        </form>
-      </details>
-    </div>
+    <p id="account-name"></p>
+    <a class="button subtle" href="/auth/google?renew=1">Rinnova accesso a YouTube</a>
     <button class="text-button exit" type="button" id="browser-logout">Esci da questo browser</button>
   </dialog>
 
@@ -148,6 +320,7 @@
       <h2 id="save-title">Salva in playlist</h2>
       <button type="button" class="icon-button" data-close="save-dialog" aria-label="Chiudi">×</button>
     </div>
+    <button id="save-later" class="button subtle" data-icon="clock">Guarda più tardi</button>
     <form id="save-form">
       <label for="playlist-choice">Playlist YouTube</label>
       <select id="playlist-choice" required></select>
@@ -156,6 +329,6 @@
     </form>
     <p id="save-status" class="status" role="status"></p>
   </dialog>
-  <noscript>Attiva JavaScript per aprire Open YT.</noscript>
+  <noscript>Attiva JavaScript per aprire NanniTube.</noscript>
 </body>
 </html>

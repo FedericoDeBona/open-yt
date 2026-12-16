@@ -1,0 +1,234 @@
+import { viewCount, publication } from './progress.js'
+
+const $ = selector => document.querySelector(selector)
+const number = new Intl.NumberFormat('it-IT')
+
+function element(tag, className, text) {
+  const el = document.createElement(tag)
+  el.className = className
+  if (text) el.textContent = text
+  return el
+}
+
+function statistics({ views, likes, published }) {
+  return [
+    Number.isFinite(views) ? number.format(views) + (views === 1 ? ' visualizzazione' : ' visualizzazioni') : views,
+    Number.isFinite(likes) ? number.format(likes) + ' Mi piace' : '',
+    published?.replaceAll(' ', '\u00a0')
+  ].filter(Boolean).join(' · ')
+}
+
+// Keep YouTube text literal. Only timestamps become interactive.
+function richText(text, seek) {
+  const paragraph = element('p', 'video-text')
+  let offset = 0
+  for (const match of text.matchAll(/\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b/g)) {
+    const time = match[0]
+    const seconds = time.split(':').reduce((value, part) => value * 60 + Number(part), 0)
+    const button = element('button', 'timestamp', time)
+    button.setAttribute('aria-label', 'Vai a ' + time)
+    button.addEventListener('click', () => seek(seconds))
+    paragraph.append(text.slice(offset, match.index), button)
+    offset = match.index + time.length
+  }
+  paragraph.append(text.slice(offset))
+  return paragraph
+}
+
+function expandableText(text, seek) {
+  const block = element('div', 'copy-block')
+  const excerpt = text.split('\n', 3).join('\n').slice(0, 155).trimEnd()
+  if (excerpt === text) {
+    block.append(richText(text, seek))
+    return block
+  }
+  const toggle = element('button', 'text-button')
+  const render = expanded => {
+    toggle.textContent = expanded ? 'Mostra meno' : 'Mostra altro'
+    toggle.setAttribute('aria-expanded', String(expanded))
+    block.replaceChildren(richText(expanded ? text : excerpt + '…', seek), toggle)
+  }
+  toggle.addEventListener('click', () => {
+    const collapse = toggle.getAttribute('aria-expanded') === 'true'
+    render(!collapse)
+    if (collapse && block.getBoundingClientRect().top < 80) block.scrollIntoView({ block: 'start' })
+    toggle.focus({ preventScroll: true })
+  })
+  render(false)
+  return block
+}
+
+function commentAvatar(comment) {
+  const initial = Array.from(comment.author.replace(/^@/, ''))[0] || '•'
+  const avatar = element('span', 'initial', initial.toLocaleUpperCase())
+  avatar.setAttribute('aria-hidden', 'true')
+  if (comment.avatar) {
+    const image = document.createElement('img')
+    image.alt = ''
+    image.loading = 'lazy'
+    image.onerror = () => image.remove()
+    image.src = comment.avatar
+    avatar.append(image)
+  }
+  return avatar
+}
+
+function commentRow(comment, seek) {
+  const row = element('article', 'comment')
+  const body = element('div', 'comment-body')
+  const byline = element('div', 'byline')
+  byline.append(element('strong', '', comment.author), element('span', '', comment.published))
+  body.append(byline, expandableText(comment.text.trim(), seek))
+  if (comment.likes && comment.likes !== '0') body.append(element('span', 'like-count', comment.likes + ' Mi piace'))
+  row.append(commentAvatar(comment), body)
+  return row
+}
+
+export function createDetails(api, seek, notify) {
+  const like = $('#video-like')
+  const preview = $('#preview-body')
+  const descriptionSheet = $('#description-sheet')
+  const commentsSheet = $('#comments-sheet')
+  // On phones leave the pinned video and its transport controls interactive.
+  const docked = matchMedia('(max-width: 640px) and (orientation: portrait) and (min-height: 540px)')
+  const closeSheets = () => {
+    descriptionSheet.close()
+    commentsSheet.close()
+  }
+  docked.addEventListener('change', closeSheets)
+  $('#fullscreen').addEventListener('click', closeSheets)
+  function openSheet(sheet) {
+    const wide = matchMedia('(min-width: 1000px), (min-width: 800px) and (pointer: fine)').matches
+    if (wide) {
+      document.querySelector('#queue-dialog.docked[open]')?.close()
+      closeSheets()
+    }
+    const pin = wide || (docked.matches && !$('#video').hidden)
+    sheet.classList.toggle('docked', pin)
+    if (pin) sheet.show()
+    else sheet.showModal()
+    sheet.scrollTop = 0
+  }
+  $('#now-title').onclick = $('#more-details').onclick = () => openSheet(descriptionSheet)
+  $('#comment-preview').onclick = () => {
+    openSheet(commentsSheet)
+    if (!list.childElementCount && !more.hidden) loadComments()
+  }
+  function jump(seconds) {
+    closeSheets()
+    seek(seconds)
+  }
+
+  const description = $('#description')
+  const retry = $('#description-retry')
+  const stats = $('#video-stats')
+  const list = $('#comment-list')
+  const count = $('#comment-count')
+  const status = $('#comment-status')
+  const sort = $('#comment-sort')
+  const more = $('#comment-more')
+  let current = null
+  let detailsRequest, commentsRequest, cursor
+  let ratingRequest
+
+  // A tap supersedes any pending read. A write belongs to the video that
+  // received the tap even when the queue advances before YouTube replies.
+  async function rating(add = false) {
+    const request = api('/videos/' + current + '/like', { method: add ? 'POST' : 'GET' })
+    ratingRequest = request
+    like.disabled = add
+    try {
+      const { liked } = await request
+      if (request !== ratingRequest) return
+      like.setAttribute('aria-pressed', String(liked))
+      like.disabled = liked
+      if (add && liked) notify('Mi piace salvato su YouTube')
+    } catch (error) {
+      if (request !== ratingRequest) return
+      like.disabled = false
+      if (add) notify(error.status ? error.message : 'Impossibile salvare il Mi piace.')
+    }
+  }
+  like.addEventListener('click', () => rating(true))
+
+  async function loadDescription() {
+    detailsRequest?.abort()
+    detailsRequest = new AbortController()
+    const { signal } = detailsRequest
+    retry.hidden = true
+    stats.textContent = ''
+    description.textContent = 'Caricamento…'
+    try {
+      const data = await api('/videos/' + current, { signal })
+      if (signal.aborted) return
+      stats.textContent = statistics(data)
+      const views = viewCount(data.views)
+      $('#watch-stats').textContent = [views && views + (views === '1' ? ' visualizzazione' : ' visualizzazioni'), publication(data.published)].filter(Boolean).join(' · ')
+      $('#like-total').textContent = viewCount(data.likes) || 'Mi piace'
+      description.replaceChildren(richText(data.description?.trim() || 'Nessuna descrizione.', jump))
+    } catch {
+      if (signal.aborted) return
+      description.textContent = 'Descrizione non disponibile.'
+      retry.hidden = false
+    }
+  }
+
+  async function loadComments(next) {
+    commentsRequest?.abort()
+    commentsRequest = new AbortController()
+    const { signal } = commentsRequest
+    const params = new URLSearchParams({ sort: sort.value })
+    if (next) params.set('cursor', next)
+    else {
+      list.replaceChildren()
+      preview.textContent = 'Caricamento commenti…'
+    }
+    more.hidden = true
+    status.textContent = 'Caricamento commenti…'
+    try {
+      const data = await api('/videos/' + current + '/comments?' + params, { signal })
+      if (signal.aborted) return
+      if (data.count) count.textContent = $('#preview-count').textContent = data.count
+      if (!next) {
+        const first = data.items[0]
+        if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text))
+        else preview.textContent = 'Nessun commento disponibile.'
+      }
+      list.append(...data.items.map(item => commentRow(item, jump)))
+      status.textContent = list.childElementCount ? '' : 'Nessun commento disponibile.'
+      cursor = data.next
+      more.hidden = !cursor
+      more.textContent = 'Altri commenti'
+    } catch (error) {
+      if (signal.aborted) return
+      if (!next) preview.textContent = 'Commenti non disponibili. Tocca per riprovare.'
+      const expired = error.status === 410
+      cursor = expired ? null : next
+      status.textContent = expired ? 'Elenco scaduto.' : 'Commenti non disponibili.'
+      more.textContent = expired ? 'Ricarica commenti' : 'Riprova'
+      more.hidden = false
+    }
+  }
+
+  retry.addEventListener('click', loadDescription)
+  sort.addEventListener('change', () => loadComments())
+  more.addEventListener('click', () => loadComments(cursor))
+  return id => {
+    if (current === id) return
+    current = id
+    detailsRequest?.abort()
+    commentsRequest?.abort()
+    list.replaceChildren()
+    description.replaceChildren()
+    ratingRequest = null
+    closeSheets()
+    count.textContent = $('#preview-count').textContent = ''
+    $('#watch-stats').textContent = ''
+    $('#like-total').textContent = 'Mi piace'
+    like.setAttribute('aria-pressed', 'false')
+    if (!id) return
+    rating()
+    loadDescription()
+    loadComments()
+  }
+}

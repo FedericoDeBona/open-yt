@@ -1,3 +1,4 @@
+import { isShort } from './shorts.js'
 import { AppError } from './state.js'
 import { videoId, youtubeThumb } from './media.js'
 
@@ -6,22 +7,51 @@ const playlistPattern = /^[A-Za-z0-9_-]{2,100}$/
 export const validPlaylistId = id => typeof id === 'string' && playlistPattern.test(id)
 export const specialPlaylist = id => ['WL', 'LL'].includes(id)
 
-function tvText(node) {
+// Watch Later belongs to the signed-in YouTube client, not the list of
+// user-created playlists returned by the Data API.
+export async function saveWatchLater(client, id) {
+  const { data } = await client.actions.execute('/browse/edit_playlist', {
+    playlistId: 'WL', actions: [{ action: 'ACTION_ADD_VIDEO', addedVideoId: id }]
+  })
+  if (data?.status !== 'STATUS_SUCCEEDED' &&
+      (data?.status || !data?.playlistEditResults?.some(result => result.playlistEditVideoAddedResultData?.videoId === id))) {
+    throw new AppError(502, 'YouTube non ha confermato il salvataggio in Guarda più tardi.')
+  }
+  return { saved: true }
+}
+
+export function tvText(node) {
   if (typeof node === 'string') return node
   if (typeof node?.simpleText === 'string') return node.simpleText
   return node?.runs?.map(run => run.text || '').join('') || ''
 }
 
-function tvSeconds(value) {
+export function durationSeconds(value) {
   if (!/^\d{1,3}(?::\d{2}){1,2}$/.test(value)) return null
   return value.split(':').reduce((seconds, field) => seconds * 60 + Number(field), 0)
 }
 
-function tvTile(node) {
+// TV and web use different layouts for the same labels, with optional badges
+// and separators. Do not treat the second field as a view count by default.
+export function videoLabels(parts, start, percent) {
+  const views = parts.find(text => /\b(?:visualizzazion[ei]|views?)\b/i.test(text))
+  const published = parts.find(text => /\b(?:fa|ago|oggi|ieri|today|yesterday)$/i.test(text))
+  const resumeSeconds = Number(start)
+  const watchedPercent = Number(percent)
+  return {
+    ...(views && { views }),
+    ...(published && { published }),
+    ...(Number.isFinite(resumeSeconds) && resumeSeconds > 0 && { resumeSeconds }),
+    ...(watchedPercent > 0 && watchedPercent <= 100 && { watchedPercent })
+  }
+}
+
+export function tvTile(node) {
   const tile = node?.tileRenderer
   if (!tile) return null
   const metadata = tile.metadata?.tileMetadataRenderer
   const title = tvText(metadata?.title)
+  if (isShort(tile, title)) return null
   if (tile.contentType === 'TILE_CONTENT_TYPE_PLAYLIST') {
     const id = (tile.onSelectCommand?.browseEndpoint?.browseId || tile.contentId || '').replace(/^VL/, '')
     if (!validPlaylistId(id)) return null
@@ -30,12 +60,15 @@ function tvTile(node) {
   const watched = tile.onSelectCommand?.watchEndpoint
   const id = videoId(watched?.videoId || tile.contentId)
   if (!id) return null
-  const firstLine = metadata?.lines?.[0]?.lineRenderer?.items?.[0]?.lineItemRenderer
+  const [author = '', ...parts] = (metadata?.lines || []).flatMap(line =>
+    (line.lineRenderer?.items || []).map(item => tvText(item.lineItemRenderer?.text).trim()))
   const overlays = tile.header?.tileHeaderRenderer?.thumbnailOverlays
   const duration = overlays?.find(item => item.thumbnailOverlayTimeStatusRenderer)?.thumbnailOverlayTimeStatusRenderer?.text
+  const progress = overlays?.find(item => item.thumbnailOverlayResumePlaybackRenderer)?.thumbnailOverlayResumePlaybackRenderer
   return {
-    kind: 'video', id, title: title || 'Video YouTube', author: tvText(firstLine?.text),
-    duration: tvSeconds(tvText(duration)), thumbnail: youtubeThumb(id)
+    kind: 'video', id, title: title || 'Video YouTube', author,
+    ...videoLabels(parts, watched?.startTimeSeconds, progress?.percentDurationWatched),
+    duration: durationSeconds(tvText(duration)), thumbnail: youtubeThumb(id)
   }
 }
 
@@ -59,10 +92,11 @@ export function parseTvLibrary(data) {
 
 export function googleVideoItem(item) {
   const id = videoId(item.contentDetails?.videoId || item.snippet?.resourceId?.videoId)
-  if (!id) return null
+  if (!id || isShort(item, item.snippet?.title)) return null
   return {
     id, title: item.snippet?.title || 'Video YouTube',
     author: item.snippet?.videoOwnerChannelTitle || '',
+    published: item.contentDetails?.videoPublishedAt,
     thumbnail: youtubeThumb(id), entryId: item.id
   }
 }
@@ -78,6 +112,10 @@ export async function youtubeData(account, resource, parameters, { method = 'GET
   })
   if (!response.ok) {
     if (response.status === 401) throw new AppError(401, 'YouTube richiede di collegare di nuovo l’account Google.', 'youtube_login')
+    if (resource === 'videos/rate' || resource === 'videos/getRating') {
+      throw new AppError([403, 404, 429].includes(response.status) ? response.status : 502,
+        'YouTube non ha confermato il Mi piace. Riprova più tardi.')
+    }
     if (response.status === 403) throw new AppError(403, 'YouTube non consente questa operazione sulla playlist.')
     if (response.status === 404) throw new AppError(404, 'YouTube non trova questa playlist o il suo contenuto.')
     throw new AppError(502, 'L’API YouTube non ha completato la richiesta.')

@@ -1,0 +1,170 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath } from '../public/playback.js'
+import { hlsPlaylist } from '../src/hls.js'
+
+test('a pending play with no error times out, even with repeated metadata and seeks', () => {
+  const clock = new PlaybackClock()
+  clock.reset(0, 0)
+  const media = { currentTime: 0, readyState: 0, error: null }
+  assert.equal(clock.stalled(media, 1000), false)
+  media.readyState = 1
+  media.currentTime = 500
+  media.seeking = true
+  assert.equal(clock.stalled(media, 8000), true)
+  media.seeking = false
+  assert.equal(clock.stalled(media, 8100), false)
+  media.currentTime += 1
+  assert.equal(clock.stalled(media, 9200), false)
+  assert.equal(clock.stalled(media, 17200), true)
+  media.ended = true
+  assert.equal(clock.stalled(media, 20000), false)
+})
+
+test('native HLS has a direct MP4 fallback and progressive MP4 stays direct', () => {
+  for (const mode of ['audio', 'visual', 'video']) {
+    const direct = '/api/media/play/ticket/' + mode + '/id'
+    assert.equal(sourcePath('ticket', 'id', mode, false, 0), direct)
+    assert.equal(sourcePath('ticket', 'id', mode, true, 0), mode === 'video' ? direct : direct + '/index.m3u8')
+    assert.equal(sourcePath('ticket', 'id', mode, true, 1), direct)
+  }
+})
+
+test('iOS starts with indexed streams even when the browser advertises every extra codec', () => {
+  const visual = attempt => sourcePath('t', 'id', 'visual', true, attempt, 'av1,vp9,vp9mp4,hevc')
+  assert.equal(visual(0), '/api/media/play/t/visual/id/index.m3u8')
+  assert.equal(visual(1), '/api/media/play/t/visual/id?codecs=av1,vp9,vp9mp4,hevc')
+  assert.equal(visual(2), '/api/media/play/t/visual/id')
+  assert.equal(sourcePath('t', 'id', 'audio', true, 0, 'opus'), '/api/media/play/t/audio/id/index.m3u8')
+  assert.equal(sourcePath('t', 'id', 'audio', true, 1, 'opus'), '/api/media/play/t/audio/id?codecs=opus')
+  assert.equal(sourcePath('t', 'id', 'video', true, 3), '/api/media/play/t/video/id')
+})
+
+test('a picture stuck before its first playing event times out independently of the audio', () => {
+  const now = { mediaStarted: 10 }
+  const video = { readyState: 0, paused: false }
+  assert.equal(pictureStalled(now, video, 100), false)
+  now.mediaStarted = 3200
+  assert.equal(pictureStalled(now, video, 3400), false)
+  video.readyState = 4
+  assert.equal(pictureStalled(now, video, 4100), true)
+  now.visualStarted = 4200
+  assert.equal(pictureStalled(now, video, 4200), false)
+  video.readyState = 2
+  assert.equal(pictureStalled(now, video, 5000), false)
+  assert.equal(pictureStalled(now, video, 9100), false)
+  assert.equal(pictureStalled(now, video, 13000), true)
+  video.ended = true
+  assert.equal(pictureStalled(now, video, 13100), false)
+})
+
+function index(version) {
+  const init = Buffer.from('0000000866747970000000086d6f6f76', 'hex')
+  const header = version ? 40 : 32
+  const sidx = Buffer.alloc(header + 24)
+  sidx.writeUInt32BE(sidx.length)
+  sidx.write('sidx', 4)
+  sidx[8] = version
+  sidx.writeUInt32BE(1000, 16)
+  sidx.writeUInt32BE(3, header - 8)
+  sidx.writeUInt16BE(2, header - 2)
+  sidx.writeUInt32BE(1200, header)
+  sidx.writeUInt32BE(5500, header + 4)
+  sidx.writeUInt32BE(300, header + 12)
+  sidx.writeUInt32BE(2500, header + 16)
+  return Buffer.concat([init, sidx])
+}
+
+test('HLS indexes preserve initialization, first offset, durations and every segment byte', () => {
+  for (const version of [0, 1]) {
+    const bytes = index(version)
+    const start = bytes.length + 3
+    const playlist = hlsPlaylist(bytes, start + 1500)
+    assert.ok(playlist.includes('#EXT-X-MAP:URI="0-15.m4s"'))
+    assert.ok(playlist.includes('#EXT-X-TARGETDURATION:6'))
+    assert.ok(playlist.includes('#EXTINF:5.500000,\n' + start + '-' + (start + 1199) + '.m4s'))
+    assert.ok(playlist.endsWith('#EXTINF:2.500000,\n' + (start + 1200) + '-' + (start + 1499) + '.m4s\n#EXT-X-ENDLIST\n'))
+    assert.throws(() => hlsPlaylist(bytes, start + 1499), { code: 'media_index' })
+    assert.throws(() => hlsPlaylist(bytes.subarray(0, -1), 2000), { code: 'media_index' })
+    bytes[bytes.length - 24] = 128
+    assert.throws(() => hlsPlaylist(bytes, 2000), { code: 'media_index' })
+  }
+})
+
+function interruption(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const media = { paused: true, ownerDocument: { hidden: true }, play: t.mock.fn(async () => {}) }
+  const session = { state: 'active' }
+  const blocked = t.mock.fn()
+  const recovery = new AudioRecovery(media, session, blocked)
+  const change = state => {
+    session.state = state
+    recovery.sessionChanged()
+  }
+  return { recovery, media, change, blocked, plays: () => media.play.mock.callCount() }
+}
+
+test('a late background pause can recover whichever interruption event comes first', t => {
+  const { recovery, change, plays } = interruption(t)
+  t.mock.timers.tick(60000)
+  recovery.pause(true)
+  change('interrupted')
+  t.mock.timers.tick(20000)
+  assert.equal(plays(), 0)
+  change('active')
+  recovery.resume()
+  assert.equal(plays(), 1)
+  recovery.cancel()
+  change('interrupted')
+  recovery.pause(true)
+  change('inactive')
+  assert.equal(plays(), 2)
+})
+
+test('explicit pauses and switching tracks cancel pending automatic playback', t => {
+  const { recovery, change, plays, media } = interruption(t)
+  assert.equal(recovery.pause(false), false)
+  recovery.pause(true)
+  recovery.cancel()
+  t.mock.timers.tick(500)
+  change('interrupted')
+  recovery.pause(true)
+  recovery.cancel()
+  change('active')
+  assert.equal(plays(), 0)
+  media.ended = true
+  assert.equal(recovery.pause(true), false)
+  media.ended = false
+  media.error = { code: 2 }
+  assert.equal(recovery.pause(true), false)
+})
+
+test('a blocked background play retries on return, and cancellation beats a late rejection', async t => {
+  const { recovery, plays, blocked, media } = interruption(t)
+  media.play.mock.mockImplementation(async () => { throw new Error('denied') })
+  recovery.pause(true)
+  t.mock.timers.tick(300)
+  await Promise.resolve()
+  assert.equal(plays(), 1)
+  assert.equal(blocked.mock.callCount(), 0)
+  media.ownerDocument.hidden = false
+  recovery.resume()
+  recovery.cancel()
+  await Promise.resolve()
+  assert.equal(plays(), 2)
+  assert.equal(blocked.mock.callCount(), 0)
+})
+
+test('repeated unsolicited pauses cannot cause a background restart loop', t => {
+  const { recovery, plays, blocked } = interruption(t)
+  for (let i = 0; i < 3; i++) {
+    recovery.pause(true)
+    t.mock.timers.tick(300)
+  }
+  assert.equal(plays(), 2)
+  assert.equal(blocked.mock.callCount(), 1)
+  recovery.reset()
+  recovery.pause(true)
+  t.mock.timers.tick(300)
+  assert.equal(plays(), 3)
+})

@@ -1,5 +1,5 @@
 [Unit]
-Description=Open YT
+Description=NanniTube
 After=network-online.target
 Wants=network-online.target
 

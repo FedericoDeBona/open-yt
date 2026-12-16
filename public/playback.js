@@ -1,0 +1,124 @@
+// Some browsers keep fetching data forever without firing a media error.
+// A seek, play event or loaded metadata alone doesn't mean the clock is moving.
+export class PlaybackClock {
+  reset(time, stamp) {
+    this.time = time
+    this.since = stamp
+  }
+
+  stalled(media, stamp) {
+    const time = media.currentTime
+    if (this.since == null || media.ended ||
+        (!media.seeking && Math.abs(time - this.time) >= .08)) {
+      this.reset(time, stamp)
+    }
+    return stamp - this.since >= 8000
+  }
+}
+
+export function supportedCodecs(video, audio) {
+  const picture = {
+    av1: 'video/mp4; codecs="av01.0.12M.08"',
+    vp9: 'video/webm; codecs="vp9"',
+    vp9mp4: 'video/mp4; codecs="vp09.00.51.08"',
+    hevc: 'video/mp4; codecs="hvc1.1.6.L153.B0"'
+  }
+  return {
+    visual: Object.keys(picture).filter(key => video.canPlayType(picture[key])).join(','),
+    audio: audio.canPlayType('audio/webm; codecs="opus"') ? 'opus' : ''
+  }
+}
+
+export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', height = 0) {
+  // A direct URL can serve WebM too. HLS must always use the MP4 profile.
+  let path = '/api/media/play/' + ticket + '/' + mode + '/' + id
+  // iOS may read a fragmented direct file from byte zero all the way to
+  // a resume point. Give both tracks an indexed native playlist first.
+  if (nativeHls && mode !== 'video' && (attempt === 0 || (mode === 'audio' && attempt === 3))) {
+    path += '/index.m3u8'
+  } else if (attempt === (nativeHls ? 1 : 0) && codecs && mode !== 'video') {
+    path += '?codecs=' + codecs
+  }
+  if (height && mode !== 'audio') path += (path.includes('?') ? '&' : '?') + 'quality=' + height
+  return path
+}
+
+// The sound can be healthy while the picture never produces a frame.
+// Progress events (including repeated audio "playing") are not proof that
+// the picture has started. Allow more time for rebuffering after it has.
+export function pictureStalled(now, video, stamp) {
+  if (video.ended || (now.visualStarted && !video.paused && !video.seeking && video.readyState >= 3)) {
+    now.visualWaiting = null
+    return false
+  }
+  now.visualWaiting ??= stamp
+  return stamp - now.visualWaiting >= (now.visualStarted ? 8000 : 4000)
+}
+
+// One recovery per track. A platform interruption can arrive before or after
+// the element's pause event, and WebKit may suspend timers in the background.
+export class AudioRecovery {
+  constructor(media, session, onBlocked) {
+    this.media = media
+    this.session = session
+    this.onBlocked = onBlocked
+    this.reset()
+  }
+
+  reset() {
+    this.attempts = []
+    this.cancel()
+  }
+
+  cancel() {
+    clearTimeout(this.timer)
+    this.pending = null
+  }
+
+  pause(hidden) {
+    if (this.media.error || this.media.ended) return false
+    if (!hidden && !this.pending && this.session?.state !== 'interrupted') return false
+    this.pending = { interrupted: this.pending?.interrupted || this.session?.state === 'interrupted' }
+    // Give an explicit pause action or a late session notification precedence.
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.resume(), 250)
+    return true
+  }
+
+  sessionChanged() {
+    if (this.session?.state === 'interrupted') {
+      clearTimeout(this.timer)
+      this.pending = { interrupted: true }
+    } else if (this.pending?.interrupted || this.session?.state === 'active') {
+      this.resume()
+    }
+  }
+
+  resume() {
+    const pending = this.pending
+    const media = this.media
+    if (!pending || this.session?.state === 'interrupted' || pending.playing) return
+    clearTimeout(this.timer)
+    if (!media.paused || media.ended || media.error) return this.cancel()
+    // Never loop if the OS immediately pauses each attempted restart.
+    const stamp = Date.now()
+    this.attempts = this.attempts.filter(time => stamp - time < 10000)
+    if (this.attempts.length >= 2) {
+      this.cancel()
+      this.onBlocked()
+      return
+    }
+    this.attempts.push(stamp)
+    pending.interrupted = false
+    pending.playing = true
+    media.play().catch(() => {
+      if (this.pending !== pending) return
+      pending.playing = false
+      if (this.session?.state === 'interrupted') return
+      // An inactive page may be denied play until iOS restores focus.
+      if (media.ownerDocument.hidden && this.attempts.length < 2) return
+      this.cancel()
+      this.onBlocked()
+    })
+  }
+}

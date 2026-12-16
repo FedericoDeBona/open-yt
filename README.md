@@ -1,6 +1,62 @@
-# Open YT
+# NanniTube
 
-Webapp privata per iPhone con riproduzione video, modalità Solo audio, coda e libreria YouTube. Il browser usa i controlli multimediali nativi. Il server apre gli stream YouTube con l'account Google collegato quando disponibile, usa yt-dlp come alternativa e inoltra gli intervalli HTTP richiesti dal player.
+Webapp privata per telefono e desktop con riproduzione video, modalità Solo audio, coda e libreria YouTube. Il server apre gli stream YouTube con l'account Google collegato quando disponibile, usa yt-dlp come alternativa e inoltra gli intervalli HTTP richiesti dal player.
+
+## Desktop e passaggio tra dispositivi
+
+La vista desktop si attiva da 1000 pixel di larghezza, oppure da 800 con un puntatore preciso come il mouse. Puoi comprimere il menu laterale e scegliere la griglia o l’elenco. Il browser ricorda entrambe le preferenze. I filtri della Home agiscono sui contenuti già caricati. Durante la riproduzione puoi consultare suggerimenti, coda, descrizione e commenti a destra del video. Il mini-player in basso consente anche di cambiare posizione.
+
+Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento. Con `K` metti in pausa o riprendi, con `J` e `L` salti indietro e avanti di 10 secondi. Premi `I` per passare al mini-player e tornare al lettore. Con il video aperto, `F` attiva o disattiva lo schermo intero.
+
+Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Porta con sé la modalità audio o video, la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
+
+L’account ha una sola riproduzione attiva. Quando il nuovo lettore parte, anche se scegli un altro video, il precedente si ferma. Se il primo dispositivo è offline o il sistema ha sospeso la webapp, riceverà il comando alla riconnessione. Puoi mettere in pausa per riprendere più tardi. La × del mini-player attivo chiude la sessione condivisa.
+
+Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e alla pausa. Salva l’ultima sessione in `playback.json` nella directory dati. Ogni dispositivo apre il proprio stream usando la sua sessione di accesso.
+
+## Usare il lettore
+
+- **Home** avvia i contenuti in video. **Music** parte in solo audio. Nel lettore aperto, il pulsante in alto a destra indica la modalità a cui puoi passare, **Audio** o **Video**.
+- Durante la riproduzione, se il video è visibile nella pagina o a schermo intero, NanniTube chiede al dispositivo di mantenere acceso lo schermo. In pausa, in background, nel mini-player e in modalità audio tornano a valere le impostazioni del dispositivo.
+- La barra rossa indica la posizione corrente. Il grigio chiaro mostra i tratti già caricati dal browser e il grigio scuro quelli ancora da caricare. Quando il video è visibile, contano solo gli intervalli in cui audio e immagini sono entrambi disponibili. Durante le attese il lettore distingue caricamento, sincronizzazione e riconnessione.
+- Tocca il video o la copertina per mostrare o nascondere i comandi. Usa il tasto Play/Pausa per mettere in pausa o riprendere. Durante la riproduzione video i comandi scompaiono dopo tre secondi.
+- Tocca due volte a destra del video per avanzare di 5 secondi o a sinistra per tornare indietro di 5 secondi. Finché vedi il totale sul video, ogni altro tocco sullo stesso lato aggiunge 5 secondi al salto.
+- Dall’ingranaggio puoi scegliere la velocità e, in modalità video, la risoluzione. Ogni nuovo contenuto parte a 1× con la qualità massima compatibile. Le impostazioni restano attive durante la pausa e passando da video ad audio e viceversa.
+- Trascina il cursore rosso per scegliere un punto e rilascialo per confermare.
+- Tocca **Schermo intero** in basso a destra per vedere il video e i comandi in orizzontale anche con il telefono in verticale. Tocca di nuovo il pulsante per uscire. Se il browser non consente lo schermo intero, il lettore occupa tutto lo spazio della webapp.
+- Puoi anche ruotare il telefono in orizzontale con il video aperto per passare a schermo intero. In questo caso, riportalo in verticale per tornare alla vista normale. La rotazione lascia invariati il mini-player e la modalità audio.
+- **Video** sceglie la risoluzione più alta disponibile tra i formati compatibili con il browser. A parità di risoluzione dà priorità alla frequenza dei fotogrammi e poi al bitrate. Apri la descrizione per vedere la risoluzione effettiva. Se il formato non parte, il lettore riprova con formati più compatibili che possono avere una risoluzione inferiore.
+- **Audio** scarica solo la traccia sonora, anche durante i tentativi automatici. Il passaggio da Video ad Audio, la riduzione al mini-player e il passaggio in background interrompono il trasferimento delle immagini. Quando riapri il video, l’immagine si riallinea all’audio.
+- Su iPhone il lettore prova prima HLS per entrambe le tracce. Sceglie la risoluzione più alta disponibile in H.264, che può essere inferiore a quella dei formati diretti. Se l’audio parte e dopo circa quattro secondi manca ancora l’immagine, prova automaticamente un flusso diretto. Per un blocco a riproduzione avviata attende circa otto secondi. Se manca solo l'immagine, l'audio continua e il video si riallinea appena torna disponibile. Dopo tre tentativi compare **Riprova**. Se torna la connessione, il lettore riprova anche da solo.
+- All’avvio della riproduzione e quando l’app passa in background, il lettore richiede **Precedente** e **Successivo** sulla schermata di blocco. Puoi cambiare posizione con la barra temporale. I controlli effettivamente visibili dipendono dal sistema.
+- In background su iPhone rimane attivo solo l’audio. Se iOS segnala un’interruzione, il lettore aspetta che finisca e prova a riprendere dallo stesso punto. Se iOS blocca il tentativo in background, il lettore riprova al ritorno nell’app. Un comando di pausa dal lettore o dalla schermata di blocco annulla la ripresa automatica.
+- Tocca il titolo o **…altro** per leggere la descrizione completa e le statistiche. Tocca il nome o l’immagine del canale per aprirlo nel catalogo.
+- **Mi piace** registra il video nella raccolta **Video piaciuti** di YouTube. Il pulsante si illumina dopo la conferma. Il conteggio pubblico è quello restituito da YouTube. **Condividi** apre il menu del telefono o copia il link. **Salva** permette di scegliere una playlist o **Guarda più tardi**.
+- Tocca l’anteprima **Commenti** per leggere gli altri commenti, ordinarli per popolarità o data e caricarne altri. Tocca un riferimento come **1:23** per saltare a quel punto. I suggerimenti sotto l’anteprima rimangono disponibili anche con la riproduzione automatica disattivata.
+- **Account** mostra cronologia e playlist. Apri l'ingranaggio per rinnovare il consenso a YouTube o uscire da questo browser. La lente cerca titoli e accetta link YouTube.
+- Dentro una playlist, scorri verso sinistra per tornare alla pagina precedente. Puoi anche trascinare dal bordo sinistro verso destra. Durante il gesto la playlist e la sua intestazione si spostano insieme e lasciano vedere la pagina precedente dove l’avevi lasciata. Nei canali trascina per passare alla scheda accanto. Se rilasci prima della soglia, la pagina torna al suo posto.
+- Tieni premuto un video consigliato per scegliere **Non mi interessa**, se disponibile. La scheda viene rimossa solo quando YouTube conferma la richiesta. NanniTube non conserva una lista locale di esclusioni.
+- Per passare da Home a Music o Account, tocca una scheda oppure trascina il dito lungo la barra inferiore e rilascialo sulla scheda che vuoi aprire. Per annullare, torna alla scheda di partenza o sposta il dito sopra la barra prima di rilasciarlo.
+- Ogni scheda conserva la pagina aperta, i risultati caricati e la posizione di scorrimento. Tocca di nuovo la scheda attiva per tornare alla schermata principale o risalire in cima. La ricerca mostra le ultime sei ricerche finché la pagina rimane aperta. Tocca la × accanto a una voce per eliminarla.
+- Riduci il lettore con la freccia in alto oppure trascina verso il basso dal video, dalla copertina, dal titolo o dai comandi. Nei commenti, su telefono in verticale, puoi continuare a controllare il video in alto. La barra di avanzamento resta dedicata alla ricerca nel brano. Dal mini-player puoi passare al contenuto successivo o toccare il titolo per riaprire il lettore.
+- Il pulsante con le frecce incrociate accanto a una raccolta la avvia in ordine casuale. I due comandi di avvio in serie sostituiscono la coda con i primi 100 elementi caricati al massimo. Scorri verso il fondo per caricare altri risultati prima di avviare. Con **+** aggiungi un contenuto senza interrompere quello in corso. Se il lettore è fermo, in pausa o a fine riproduzione, il contenuto scelto parte subito nel mini-player e gli altri rimangono in coda.
+- In **Coda**, **Riproduzione automatica** è attiva per impostazione predefinita. Al termine dell’ultimo elemento, il lettore prova ad avviare un contenuto simile suggerito da YouTube. Gli elementi aggiunti manualmente e la ripetizione hanno la precedenza. La scelta resta salvata sul dispositivo.
+- Nel lettore audio e nella coda le frecce incrociate mescolano i contenuti in attesa. Disattivandole si ripristina l'ordine originale. Il tasto di ripetizione passa da spento a ripeti coda, ripeti singolo e di nuovo spento.
+- Sul telefono la barra **Coda** sotto il mini-player mostra il prossimo titolo e il numero di elementi in attesa. Sul desktop apri la scheda **Coda** accanto a **Suggeriti** per vedere e modificare l’elenco. I comandi della coda si nascondono a schermo intero.
+- Nella coda, tocca la freccia verso l'alto per scegliere cosa riprodurre subito dopo. Per rimuovere un brano, scorri sulla riga verso destra o sinistra e rilascia quando **Rimuovi** diventa rosso. **Annulla** ripristina l'ordine dopo uno spostamento, una rimozione o lo svuotamento della coda. Resta disponibile fino alla modifica successiva, al cambio di brano o alla chiusura della coda.
+- Le miniature mostrano una barra rossa per la parte già vista. Accanto al canale trovi le visualizzazioni e la data di pubblicazione, quando disponibili. Tocca un video per riprendere da dove ti eri fermato. I video finiti ricominciano da zero.
+- NanniTube conserva nel browser fino a 200 posizioni per account collegato. Se YouTube fornisce solo la percentuale vista, l'app stima il punto di ripresa dalla durata.
+- Con YouTube collegato, l'app invia la posizione durante la riproduzione, alla pausa e al cambio di video dopo almeno quattro secondi di visione. Il lettore mostra un avviso se YouTube non conferma l’invio. L'aggiornamento nell'app ufficiale dipende da YouTube.
+
+All'apertura, l'app carica in parallelo i suggerimenti di Home, Music e Iscrizioni, poi le anteprime di Account. Prepara anche le prime copertine senza avviare gli stream. Il server riutilizza le prime pagine dello stesso account per due minuti e il browser le mostra subito anche dopo la scadenza. Dopo quattro minuti per i feed e 90 secondi per le anteprime di Account, il ritorno alla scheda avvia un aggiornamento in sottofondo. I nuovi suggerimenti compaiono alla visita successiva se sei in cima e non hai caricato altre pagine. Trascina verso il basso per richiedere nuovi suggerimenti subito.
+
+In **Home** scegli **Per te** per i video, i mix e le playlist consigliati da YouTube oppure **Iscrizioni** per i video dei canali che segui. Le due viste ricordano separatamente lo scorrimento. Tocca la copertina per avviare il video. L’icona e il testo sotto la copertina aprono il canale. Scorri a destra o sinistra sul canale per passare tra Home, Video, Live, Podcast, Uscite, Playlist e Post quando disponibili. L’app nasconde gli Short riconosciuti dai dati di YouTube. Se manca l’etichetta, nelle playlist, nella cronologia e nella ricerca con account Google filtra anche i video verticali fino a tre minuti quando sono disponibili le dimensioni. Per riprodurre un mix o una playlist in ordine o in modalità casuale, apri prima la raccolta. Con il collegamento tramite Google, NanniTube segue la riga **Consigliati** di YouTube TV e le sue pagine successive, mantenendo video e mix nell’ordine restituito. Le raccomandazioni possono differire da YouTube sul telefono.
+
+In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. Tocca una proposta per cercarla oppure la freccia per completare il testo. Con **Tutti** vedi sia video sia playlist. Usa **Video** o **Playlist** per limitare la ricerca. Quando ti avvicini al fondo di un elenco, le pagine successive si caricano automaticamente.
+
+**Music** mostra brani, mix, album e playlist scelti da YouTube per l'account collegato. Il brano in evidenza e **Scopri** combinano mix personali, radio e suggerimenti musicali. L’app esclude i riascolti identificati nella cronologia recente, evita di ripetere lo stesso artista e tiene gli album interi nelle raccolte. Il dispositivo ricorda per account gli ultimi 100 brani riprodotti in Music e le ultime 39 proposte per dare precedenza a contenuti diversi quando aggiorni o riapri l’app. Il pulsante di riproduzione e quello casuale accanto a ciascuna sezione avviano i suoi brani. Apri una raccolta per vederne il contenuto e riprodurla in solo audio.
+
+I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e possono variare tra app e dispositivi. L'app usa le sezioni della versione TV di YouTube per i consigli e la cronologia. Il browser conserva la coda, le opzioni casuale e ripetizione e le posizioni di riproduzione.
 
 ## Avvio
 
@@ -12,36 +68,24 @@ npm test
 npm start
 ```
 
-Per impostazione predefinita l'app è su `http://127.0.0.1:8186` e i dati sono in `.data/`. Imposta `OPEN_YT_ORIGIN` all'indirizzo HTTPS pubblico del reverse proxy e `OPEN_YT_DATA_DIR` a una directory privata del servizio. Su questo host il servizio `open-yt.service` usa `/var/lib/open-yt` e Caddy espone [Open YT](https://yt.84.8.251.138.nip.io). I file della configurazione sono in `deploy/`.
+Per impostazione predefinita l'app è su `http://127.0.0.1:8186` e i dati sono in `.data/`. Imposta `OPEN_YT_ORIGIN` all'indirizzo HTTPS pubblico del reverse proxy e `OPEN_YT_DATA_DIR` a una directory privata del servizio. Su questo host il servizio `open-yt.service` usa `/var/lib/open-yt` e Caddy espone [NanniTube](https://yt.84.8.251.138.nip.io). I file della configurazione sono in `deploy/`.
 
-## Abbinare Safari
+## Accesso privato con Google
 
-1. Apri Open YT in Safari e seleziona **Richiedi accesso**.
-2. Autorizza nel terminale del server il codice mostrato. È un codice di abbinamento di Open YT.
-3. Lascia aperta la pagina. Si sblocca dopo che il server ha ricevuto l'approvazione.
+NanniTube consente l'accesso a un solo account Google. L'accesso e il consenso a YouTube avvengono sul sito di Google. Tutti i dispositivi autorizzati usano lo stesso account YouTube.
 
-```sh
-sudo -u opc env OPEN_YT_DATA_DIR=/var/lib/open-yt /usr/local/libexec/open-yt/node /open-yt/src/admin.js approve CODICE
-```
+1. Abilita YouTube Data API v3 nel progetto Google Cloud e configura il consenso. Se il progetto è esterno e in modalità di test, aggiungi il proprietario agli utenti di test.
+2. Crea un client OAuth **Applicazione web**. Nella sezione **URI di reindirizzamento autorizzati** registra l'origine esatta di NanniTube seguita da `/auth/google/callback`. Per questa installazione l'URI è `https://yt.84.8.251.138.nip.io/auth/google/callback`. Per lo sviluppo locale usa `http://127.0.0.1:8186/auth/google/callback`. Lascia vuote le origini JavaScript.
+3. Salva il JSON del client come `google-web.json` nella directory privata dei dati, con permessi `600` e proprietario l'utente del servizio. Il file deve avere le proprietà `web.client_id` e `web.client_secret`.
+4. Configura `OPEN_YT_OWNER_EMAIL` con il solo indirizzo Gmail autorizzato e `OPEN_YT_ORIGIN` con l'origine registrata. Su questo server sono in `/etc/open-yt.env`. Riavvia il servizio dopo aver modificato le variabili.
+5. Apri **Accedi con Google**, seleziona l'account autorizzato e consenti l'accesso a YouTube. Al primo accesso il server verifica l'email e salva l'identificativo Google `sub` in `owner.json`. In seguito devono coincidere entrambi. L'app rifiuta l'accesso se manca la configurazione.
 
-Per una prova locale usa `node src/admin.js approve CODICE`. L'autorizzazione vale per quel browser. Se aggiungi il sito alla schermata Home, Safari può usare un contenitore separato e richiedere un altro abbinamento.
+Il server conserva i token in `google-account.json` e rinnova l'accesso a YouTube quando necessario. Se Google richiede di autorizzare nuovamente l'app, apri **Account → ingranaggio → Rinnova accesso a YouTube**. La sessione del browser dura fino a 90 giorni. **Esci da questo browser** termina solo quella sessione. L'identificativo del proprietario rimane memorizzato. Se Safari e l'app installata sulla schermata Home usano spazi separati, accedi con lo stesso account in entrambi.
 
-## Collegare YouTube
+Le vecchie sessioni del browser, i codici di abbinamento e le credenziali TV non consentono di entrare. Il servizio non importa cookie YouTube. La cronologia usa il client TV di YouTube con il token OAuth web. Le modifiche alle playlist di proprietà dell'account usano YouTube Data API v3.
 
-Il progetto è per uso personale. I browser abbinati condividono l'account YouTube collegato al server. Cronologia e playlist arrivano da YouTube. Salvataggi e rimozioni sono operazioni esplicite sull'account.
-
-### Accesso con codice Google
-
-1. In Google Cloud abilita YouTube Data API v3, configura il consenso per il tuo account e crea un client OAuth **TV e dispositivi con input limitato**. Se il progetto è esterno e in modalità di test, aggiungi il tuo account agli utenti di test.
-2. Da un browser abbinato apri **Account YouTube → Configura il login Google**. Inserisci ID e segreto del tuo client in questo pannello privato. In alternativa sono disponibili `GOOGLE_DEVICE_CLIENT_ID` e `GOOGLE_DEVICE_CLIENT_SECRET` nella configurazione protetta del servizio.
-3. Seleziona **Accedi con Google** e autorizza il permesso YouTube sul sito Google con il codice mostrato.
-
-Google gestisce scadenza e revoca delle sessioni. Open YT legge la cronologia tramite la versione TV di YouTube e usa YouTube Data API v3 per modificare le playlist di proprietà dell'account. Le altre playlist della libreria, tra cui Guarda più tardi, sono consultabili. [Flusso Google con codice](https://developers.google.com/identity/protocols/oauth2/limited-input-device) · [YouTube Data API per le playlist](https://developers.google.com/youtube/data/guides/implementation/playlists)
-
-### Sessione YouTube esistente
-
-Da un browser abbinato puoi caricare un file Netscape della tua sessione in **Account YouTube → Collega una sessione YouTube esistente**. Open YT conserva solo cookie validi per YouTube sul server privato. Ti chiede di ricollegarti se YouTube invalida la sessione. [Documentazione yt-dlp](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies)
+[OAuth Google per applicazioni web](https://developers.google.com/identity/protocols/oauth2/web-server) · [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) · [YouTube Data API per le playlist](https://developers.google.com/youtube/data/guides/implementation/playlists)
 
 ## Verifica su iPhone
 
-Apri un video a schermo intero, poi prova **Solo audio** con due elementi in coda e lascia l'iPhone bloccato durante il passaggio al successivo. Dopo aver collegato YouTube, riproduci un video nuovo e verifica la cronologia nell'app ufficiale. Aggiungi un video a una playlist modificabile da Open YT, controlla il risultato nell'app YouTube e poi prova una modifica da YouTube seguita da **Aggiorna** in Open YT.
+Apri un video a schermo intero, poi prova **Solo audio** con due elementi in coda e lascia l'iPhone bloccato durante il passaggio al successivo. Dopo aver collegato YouTube, riproduci un video nuovo e verifica la cronologia nell'app ufficiale. Aggiungi un video a una playlist modificabile da NanniTube, controlla il risultato nell'app YouTube e poi prova una modifica da YouTube seguita da **Aggiorna** in NanniTube.

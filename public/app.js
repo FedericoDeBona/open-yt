@@ -1,52 +1,227 @@
+import { watchVideoScreen } from './screen.js'
+import { watchBuffer } from './buffer.js'
+import { setupDesktop, addRailControls, desktop } from './desktop.js'
+import { createHandoff, isLive, playhead, track } from './handoff.js'
+import { playerControls } from './player-controls.js'
+import { swipeChannel, swipePlaylist, swipeToRemove, tapFeedback } from './gestures.js'
+import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath, supportedCodecs } from './playback.js'
+import { WatchPositions, publication, viewCount } from './progress.js'
+import { PlayQueue, limit, similarItem } from './queue.js'
+import { createDetails } from './details.js'
+import { glyph } from './icons.js'
+
 const $ = selector => document.querySelector(selector)
 const $$ = selector => [...document.querySelectorAll(selector)]
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+
+// Visual feedback never blocks a user gesture or the start of playback.
+function animate(element, frames, duration = 260, easing = 'cubic-bezier(.2,.8,.25,1)') {
+  if (reducedMotion.matches || document.hidden || !element.animate) return
+  for (const effect of element.getAnimations()) {
+    if (effect.id === 'cinema') effect.cancel()
+  }
+  element.animate(frames, { duration, easing, id: 'cinema' })
+}
+
+reducedMotion.addEventListener('change', () => {
+  if (!reducedMotion.matches) return
+  for (const effect of document.getAnimations()) {
+    if (effect.id === 'cinema') effect.cancel()
+  }
+})
 
 const audioSession = navigator.audioSession
 if (audioSession) audioSession.type = 'playback'
-const separateVideoOnDevice = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
 
 const ui = {
-  gate: $('#gate'), gateText: $('#gate-text'), pairCode: $('#pair-code'), gateStatus: $('#gate-status'), pair: $('#pair'),
-  app: $('#app'), accountOpen: $('#account-open'), search: $('#search'), query: $('#query'), searchPanel: $('#search-panel'),
+  gate: $('#gate'), gateStatus: $('#gate-status'), googleLogin: $('#google-login'),
+  app: $('#app'), browse: $('#browse-page'), accountOpen: $('#account-open'), search: $('#search'), query: $('#query'), searchPanel: $('#search-panel'),
   player: $('#player'), video: $('#video'), audio: $('#audio'), audioPanel: $('#audio-panel'), cover: $('#cover'),
   nowTitle: $('#now-title'), nowAuthor: $('#now-author'), playerStatus: $('#player-status'), historyStatus: $('#history-status'), retry: $('#player-retry'),
   next: $('#next'), savePlaylist: $('#save-playlist'), title: $('#section-title'), status: $('#view-status'),
   list: $('#list'), back: $('#back-library'), refresh: $('#refresh'), loadMore: $('#load-more'), queue: $('#queue-list'), queueEmpty: $('#queue-empty'),
   pullRefresh: $('#pull-refresh'), pullLabel: $('#pull-label'),
   clear: $('#queue-clear'), accountDialog: $('#account-dialog'), accountStatus: $('#account-status'),
-  accountConnected: $('#account-connected'), accountOffline: $('#account-offline'), accountName: $('#account-name'),
-  googleConnect: $('#google-connect'), googleCode: $('#google-code'), deviceCode: $('#device-code'),
-  deviceLink: $('#device-link'), deviceConfig: $('#device-config'), cookieUpload: $('#cookie-upload'),
-  disconnect: $('#disconnect'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog'),
+  accountName: $('#account-name'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog'),
   saveForm: $('#save-form'), saveChoice: $('#playlist-choice'), saveStatus: $('#save-status'), saveSubmit: $('#save-submit'), saveMore: $('#save-more')
 }
 
+$$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
+const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
+const sections = ['home', 'music', 'account']
+const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
+const homePages = {
+  home: stacks.home[0],
+  subscriptions: { section: 'home', source: 'subscriptions' }
+}
 const state = {
-  section: 'search', searchResults: [], searchQuery: '', currentList: null, connected: false,
-  mode: localStorage.getItem('openyt-mode') === 'audio' ? 'audio' : 'video',
-  queue: restoreQueue(), now: null, viewRequest: 0, pairTimer: 0, deviceTimer: 0,
-  reportedVideo: null, reportPending: new Set(), playableSeconds: 0, libraryNext: null, saveNext: null,
-  prepared: null
+  tab: 'home', connected: false,
+  get page() { return stacks[this.tab].at(-1) },
+  get section() { return this.page.section },
+  get currentList() { return this.page.listId },
+  get browseMode() { return this.tab === 'music' ? 'audio' : 'video' },
+  mode: 'video', now: null, viewRequest: 0,
+  playableSeconds: 0, libraryNext: null, saveNext: null,
+  prepared: null, items: [], featured: null, expanded: false
 }
 
-let backgroundPlayback = null
+const updateBuffer = watchBuffer(ui, state)
+const updateScreen = watchVideoScreen(ui, state)
+const transferButton = $('#handoff')
+function showTransfer(remote) {
+  transferButton.hidden = !remote
+  if (!remote) return
+  const { item, playlist, queue } = remote.data
+  const cover = $('.handoff-art img')
+  if (cover.dataset.video !== item.id) artwork(cover, item.id)
+  const time = playhead(remote)
+  $('.handoff-art span').style.transform = 'scaleX(' + Math.min(1, time / (item.duration || Infinity)) + ')'
+  const active = isLive(remote)
+  $('.handoff-device').replaceChildren(glyph('devices'), (active ? 'In corso su ' : 'Riprendi da ') + remote.device)
+  $('.handoff-copy strong').textContent = item.title
+  $('.handoff-info').textContent = [durationText(time) + (item.duration ? ' / ' + durationText(item.duration) : ''),
+    playlist?.title || item.author, queue.length ? queue.length + ' in coda' : ''].filter(Boolean).join(' · ')
+}
 
-document.addEventListener('visibilitychange', () => {
+function playbackSnapshot(full) {
+  const now = state.now
   const media = activeMedia()
-  backgroundPlayback = document.hidden && state.now && !media.paused && !media.ended
-    ? { ticket: state.now.ticket, started: performance.now() }
-    : null
-  if (state.now?.visual) {
-    clearTimeout(state.now.visualPause)
-    state.now.visualPause = null
+  if (!now?.mediaStarted || now.restored || now.progressKey !== positions.key) return
+  const position = now.initialPosition || media.currentTime || 0
+  const frame = { id: now.item.id, position, playing: !media.paused && !media.ended && media.readyState >= 2 }
+  if (full) frame.data = {
+    item: track({ ...now.item, duration: Number.isFinite(media.duration) ? media.duration : now.item.duration }),
+    mode: state.mode, queue: queue.items.filter(item => item !== now.queued).map(track),
+    history: queue.history.map(track), shuffle: queue.shuffle, repeat: queue.repeat, autoplay, playlist: queue.playlist
+  }
+  return frame
+}
+
+function receivePlayback(data, position) {
+  const restored = new PlayQueue(data.queue, data.shuffle, data.repeat)
+  Object.assign(queue, restored, { history: data.history, playlist: data.playlist })
+  ui.queue.replaceChildren()
+  autoplay = data.autoplay
+  autoplayButton.setAttribute('aria-checked', String(autoplay))
+  localStorage.setItem('openyt-autoplay', String(autoplay))
+  if (Math.abs(activeMedia().currentTime - position) > 1) jumpTo(position)
+  renderQueue()
+  rememberPlayer()
+}
+
+const handoff = createHandoff({
+  api, read: playbackSnapshot, display: showTransfer, receive: receivePlayback, notify,
+  release(moved) {
+    if (queueDialog.open) queueDialog.close()
+    if (moved) {
+      queue.replace([], queue.shuffle)
+      queue.playlist = null
+    }
+    if (state.now) stopPlayer()
+    localStorage.removeItem(positions.playerKey)
+  }
+})
+transferButton.addEventListener('click', () => {
+  const source = handoff.take()
+  if (!source) return
+  const { item, mode } = source.data
+  start(item, { mode, expand: true, keepPosition: playhead(source) })
+})
+
+const loadDetails = createDetails(api, seconds => {
+  const media = activeMedia()
+  if (!Number.isFinite(media.duration) || seconds >= media.duration) return notify('Posizione non disponibile.')
+  jumpTo(seconds)
+  ui.player.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+}, notify)
+
+function showDetails(id) {
+  loadDetails(id)
+  const related = $('#related')
+  if (!id) {
+    related.replaceChildren()
+    return
+  }
+  const now = state.now
+  if (now.showingRelated) return
+  now.showingRelated = true
+  showLoading(related)
+  suggestNext(now).then(() => {
+    if (state.now !== now) return
+    const videos = now.suggestions || []
+    if (!videos.length) {
+      const retry = node('button', 'text-button', 'Ricarica suggerimenti')
+      retry.onclick = () => {
+        now.showingRelated = false
+        now.relatedRequest = null
+        now.relatedFailed = false
+        showDetails(id)
+      }
+      related.replaceChildren(retry)
+      return
+    }
+    if (!now.item.fromMusic) positions.remember(videos)
+    related.replaceChildren(...videos.map(item => resultRow(item, { tile: true, suggested: true })))
+    loadAvatars(videos)
+  })
+}
+
+function restoreAudio() {
+  const now = state.now
+  if (!now?.wantsPlayback || now.exhausted || now.mediaRetry) return
+  const media = activeMedia()
+  // WebKit can defer the pause event until after the page becomes visible.
+  if (now.playingWhenHidden && media.paused && !now.recovery?.pending) now.recovery?.pause(true)
+  now.playingWhenHidden = false
+  now.recovery?.resume()
+  if (!media.paused && !media.ended && now.mediaStarted && audioSession?.state !== 'interrupted') {
+    publishPlayback(now, media)
+  }
+}
+
+audioSession?.addEventListener?.('statechange', () => {
+  const now = state.now
+  if (!now?.recovery || !now.wantsPlayback || now.exhausted || ui.audio.error) return
+  if (audioSession.state === 'interrupted') {
+    clearTimeout(now.visualPause)
+    now.visualPause = null
+    savePosition()
+  }
+  now.recovery.sessionChanged()
+  now.clock.reset(ui.audio.currentTime, performance.now())
+  if (audioSession.state === 'active' && !ui.audio.paused && now.mediaStarted) {
+    publishPlayback(now, ui.audio)
     syncVideo(true)
   }
 })
+window.addEventListener('pageshow', restoreAudio)
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    savePosition()
+    if (state.now?.recovery) state.now.playingWhenHidden = state.now.wantsPlayback && !ui.audio.paused
+  }
+  if (!document.hidden && state.expanded) showDetails(state.now.item.id)
+  if (!document.hidden) restoreAudio()
+  if (state.now?.visual) {
+    clearTimeout(state.now.visualPause)
+    state.now.visualPause = null
+    // Keep only the audible element playing while the picture is off screen.
+    if (document.hidden) unloadVisual()
+    else showVisual()
+  }
+  if (document.hidden && state.now?.mediaStarted) registerTransport()
+})
+
+function visibleItem(item) {
+  return item && !item.short && !/#(?:yt|youtube)?shorts?\b|\bshorts\b|\/shorts\//i.test(item.title || '')
+}
 
 function restoreQueue() {
   try {
-    return JSON.parse(localStorage.getItem('openyt-queue') || '[]').filter(item => /^[A-Za-z0-9_-]{11}$/.test(item.id)).slice(0, 100)
+    return JSON.parse(localStorage.getItem('openyt-queue') || '[]').filter(item => visibleItem(item) && /^[A-Za-z0-9_-]{11}$/.test(item.id)).slice(0, limit)
   } catch {
     return []
   }
@@ -60,55 +235,146 @@ async function api(path, options = {}) {
   }
   const response = await fetch('/api' + path, request)
   const data = response.status === 204 ? null : await response.json()
+  if (response.status === 401 && data?.code === 'login_required') location.replace('/')
   if (!response.ok) throw Object.assign(new Error(data?.error || 'Il server non ha risposto.'), { code: data?.code, status: response.status })
   return data
 }
 
+// Share the first request with the visible tab, even if the user switches mid-load.
+const previews = new Map()
+const feedLifetime = 240_000
+
+function preview(path, refresh = false) {
+  const feed = path.startsWith('/feeds/')
+  const saved = previews.get(path)
+  if (saved?.loading && refresh) return saved.request
+  if (!refresh && saved && (saved.loading || saved.expires > Date.now())) {
+    return saved.data ? Promise.resolve(saved.data) : saved.request
+  }
+  const entry = { loading: true, data: saved?.data, loadedAt: saved?.loadedAt }
+  entry.request = api(path + (refresh && feed ? '?refresh=1' : '')).then(data => {
+    entry.data = data
+    entry.loading = false
+    entry.loadedAt = Date.now()
+    entry.expires = entry.loadedAt + (feed ? feedLifetime : 90_000)
+    return data
+  }).catch(error => {
+    if (previews.get(path) === entry) {
+      if (saved?.data) previews.set(path, { ...saved, loading: false, expires: Date.now() + 15_000 })
+      else previews.delete(path)
+    }
+    throw error
+  })
+  previews.set(path, entry)
+  if (!refresh && entry.data) {
+    entry.request.catch(() => {})
+    return Promise.resolve(entry.data)
+  }
+  return entry.request
+}
+
+function invalidatePreview(path) {
+  const entry = previews.get(path)
+  if (entry) entry.expires = 0
+}
+
+function showLoading(target, compact = false) {
+  target.classList.remove('error')
+  const loader = node('span', 'loading-cards' + (compact ? ' compact' : ''))
+  loader.setAttribute('role', 'status')
+  loader.setAttribute('aria-label', 'Caricamento')
+  for (let i = 0; i < (compact ? 2 : 4); i++) {
+    const card = node('span', 'placeholder-card')
+    card.append(node('span', 'placeholder-art'), node('span', 'placeholder-lines'))
+    loader.append(card)
+  }
+  target.replaceChildren(loader)
+}
+
+function warmCovers(data, path) {
+  const items = data.shelves?.flatMap(row => row.items) || data.items || []
+  const picks = path === '/feeds/music' ? discoveryPicks(data) : []
+  const hero = picks[0]
+  const visible = picks.length > 1 ? picks.slice(1) : items.filter(item => item !== hero)
+  for (const item of [hero, ...visible.slice(0, 4)].filter(Boolean)) {
+    const image = new Image()
+    image.fetchPriority = 'low'
+    if (path === '/feeds/music') musicArtwork(image, item)
+    else if (item.kind === 'playlist') {
+      if (item.thumbnail) image.src = item.thumbnail
+    } else if (path === '/feeds/subscriptions') artwork(image, item.id, 'hqdefault')
+    else artwork(image, item.id)
+  }
+}
+
+function preloadTabs() {
+  const warm = path => {
+    const request = preview(path)
+    request.then(data => {
+      if (previews.get(path)?.request !== request) return
+      if (path === '/library/history') {
+        positions.remember(data.items)
+        const byId = new Map(data.items.map(item => [item.id, item]))
+        for (const poster of $$('#list .poster[data-video]')) {
+          const item = byId.get(poster.dataset.video)
+          if (item) updateProgress(poster, item)
+        }
+      }
+      if (!navigator.connection?.saveData) warmCovers(data, path)
+    }).catch(() => {}) // A failed preview is retried when its tab opens.
+  }
+  const home = preview('/feeds/home')
+  warm('/feeds/music')
+  warm('/feeds/subscriptions')
+  // Give the landing page priority over the two library requests.
+  home.catch(() => {}).then(() => {
+    if (previews.get('/feeds/home')?.request !== home) return
+    warm('/library/history')
+    warm('/library/playlists')
+  })
+}
+
 function status(element, message = '', error = false) {
+  if (element === ui.playerStatus) {
+    updateBuffer()
+    if (!error && /^(Apertura dello stream|Riconnessione)/.test(message)) message = ''
+  }
   element.textContent = message
   element.classList.toggle('error', error)
 }
 
-function renderPair(code) {
-  ui.pairCode.hidden = !code
-  ui.pairCode.textContent = code || ''
-  ui.gateText.textContent = code
-    ? 'Invia questo codice di abbinamento a chi gestisce il server e lascia aperta la pagina.'
-    : 'Richiedi l’accesso per usare Open YT da questo browser.'
-  ui.pair.textContent = code ? 'Nuova richiesta' : 'Richiedi accesso'
-  clearTimeout(state.pairTimer)
-  if (code) state.pairTimer = setTimeout(checkSession, 2500)
-}
-
 async function checkSession() {
+  const reason = new URLSearchParams(location.search).get('login')
+  if (reason) window.history.replaceState(null, '', '/')
+  const messages = {
+    configuration: 'Accesso Google non configurato sul server.',
+    expired: 'La richiesta è scaduta. Riprova da questo browser.',
+    denied: 'Accesso non autorizzato. Seleziona l’account abilitato.',
+    consent: 'Consenti l’accesso a YouTube per continuare.',
+    failed: 'Accesso con Google non riuscito. Riprova.'
+  }
   try {
-    const { authenticated, code } = await api('/session')
+    const { authenticated, account } = await api('/session?account=1')
     ui.gate.hidden = authenticated
     ui.app.hidden = !authenticated
-    ui.accountOpen.hidden = !authenticated
-    if (!authenticated) return renderPair(code)
-    clearTimeout(state.pairTimer)
+    if (reason && Object.hasOwn(messages, reason)) {
+      if (authenticated) notify(messages[reason])
+      else status(ui.gateStatus, messages[reason], true)
+      if (reason === 'consent') ui.googleLogin.href = '/auth/google?renew=1'
+    }
+    if (!authenticated) return
     renderQueue()
     renderMode()
-    await refreshConnection()
+    try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
+    handoff.connect()
+    const last = positions.lastPlayer()
+    if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
+    showPage()
   } catch (error) {
     ui.gate.hidden = false
     status(ui.gateStatus, error.message, true)
-    if (!ui.pairCode.hidden) state.pairTimer = setTimeout(checkSession, 4000)
   }
 }
-
-ui.pair.addEventListener('click', async () => {
-  ui.pair.disabled = true
-  status(ui.gateStatus)
-  try {
-    renderPair((await api('/pair', { method: 'POST' })).code)
-  } catch (error) {
-    status(ui.gateStatus, error.message, true)
-  } finally {
-    ui.pair.disabled = false
-  }
-})
 
 function node(tag, className = '', value = '') {
   const el = document.createElement(tag)
@@ -117,109 +383,1011 @@ function node(tag, className = '', value = '') {
   return el
 }
 
-function thumbFor(item) {
+let toastTimer
+function notify(message) {
+  const toast = $('#toast')
+  clearTimeout(toastTimer)
+  toast.textContent = message
+  toast.hidden = false
+  animate(toast, [
+    { opacity: 0, translate: '0 10px', scale: .94 },
+    { opacity: 1, translate: '0 0', scale: 1, offset: .12 },
+    { opacity: 1, offset: .9 },
+    { opacity: 0, translate: '0 -4px' }
+  ], 2400, 'linear')
+  toastTimer = setTimeout(() => { toast.hidden = true }, 2400)
+}
+
+function artwork(image, id, size = 'mqdefault') {
+  if (image.dataset.video === id && image.naturalWidth) return
+  image.dataset.video = id
+  image.classList.remove('loaded')
+  image.onload = () => image.classList.add('loaded')
+  image.src = 'https://i.ytimg.com/vi/' + id + '/' + size + '.jpg'
+}
+
+function musicArtwork(image, item, compact = false) {
+  if (image.dataset.video === item.id && image.classList.contains('loaded')) return
+  image.dataset.video = item.id
+  image.classList.remove('loaded')
+  image.classList.add('music-cover')
+  image.parentElement?.querySelector('.ambient')?.remove()
+
+  // A Mix thumbnail may belong to a different video than its playback seed.
+  // Keep custom artwork intact, including signed YouTube Music image URLs.
+  const original = item.thumbnail
+  const still = original?.match(/^https:\/\/i\.ytimg\.com\/vi\/([\w-]{11})\/(?:mq|hq|sd|maxres)default\.jpg(?:\?|$)/)
+  const video = still?.[1] || (item.kind === 'playlist' ? item.seed : item.id)
+  const sizes = compact || navigator.connection?.saveData
+    ? ['mqdefault', 'hqdefault']
+    : ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault']
+  const alternatives = video ? sizes.map(size => 'https://i.ytimg.com/vi/' + video + '/' + size + '.jpg') : []
+  const sources = [...new Set([!still && original, ...alternatives, original].filter(Boolean))]
+
+  function next() {
+    if (sources.length) image.src = sources.shift()
+    else {
+      image.onerror = null
+      image.removeAttribute('src')
+    }
+  }
+  image.onerror = next
+  image.onload = () => {
+    // Some unavailable resolutions return a tiny placeholder with HTTP 200.
+    if (image.naturalWidth <= 120 && sources.length) return next()
+    if (image.parentElement && image.naturalWidth !== image.naturalHeight) {
+      const background = node('span', 'ambient')
+      background.style.backgroundImage = 'url(' + JSON.stringify(image.currentSrc) + ')'
+      image.before(background)
+    }
+    image.classList.add('loaded')
+    if (image.parentElement?.id === 'art') {
+      $('#feature').style.setProperty('--hero-image', 'url(' + JSON.stringify(image.currentSrc) + ')')
+    }
+  }
+  next()
+}
+
+function thumbFor(item, size, eager = false) {
   const image = node('img', 'thumb')
   image.alt = ''
-  image.loading = 'lazy'
-  image.src = 'https://i.ytimg.com/vi/' + item.id + '/mqdefault.jpg'
+  if (!eager) image.loading = 'lazy'
+  if (size === 'music' || size === 'music-small') musicArtwork(image, item, size === 'music-small')
+  else artwork(image, item.id, size)
   return image
 }
 
 function durationText(seconds) {
   if (!Number.isFinite(seconds)) return ''
   const mins = Math.floor(seconds / 60)
-  return mins + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
+  const hours = Math.floor(mins / 60)
+  return (hours ? hours + ':' + String(mins % 60).padStart(2, '0') : mins) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 }
 
-function icon(text, title, action) {
-  const result = node('button', 'icon-button', text)
+function icon(name, title, action) {
+  const result = node('button', 'icon-button')
   result.type = 'button'
+  result.append(glyph(name))
   result.title = title
   result.setAttribute('aria-label', title)
   result.addEventListener('click', action)
   return result
 }
 
-function resultRow(item, { queueIndex, removable = false } = {}) {
-  const row = node(queueIndex === undefined ? 'article' : 'li', 'result')
-  const main = node('button', 'item-main')
-  main.type = 'button'
-  main.append(thumbFor(item))
-  const copy = node('div', 'item-copy')
-  copy.append(node('span', 'item-title', item.title || 'Video YouTube'))
-  copy.append(node('span', 'item-subtitle', [item.author, durationText(item.duration)].filter(Boolean).join(' · ')))
-  main.append(copy)
-  main.addEventListener('click', () => start(item, { queued: queueIndex !== undefined ? item : null }))
-  row.append(main)
-  if (queueIndex !== undefined) {
-    row.append(icon('×', 'Rimuovi dalla coda', () => {
-      state.queue.splice(queueIndex, 1)
-      renderQueue()
-    }))
+function itemContent(item, duration = true, size) {
+  const poster = node('span', 'poster')
+  poster.append(thumbFor(item, size))
+  if (duration && !item.fromMusic) {
+    poster.dataset.video = item.id
+    updateProgress(poster, item)
+  }
+  if (duration && item.duration) poster.append(node('span', 'duration', durationText(item.duration)))
+  const copy = node('span', 'item-copy')
+  const subtitle = node('span', 'item-subtitle', item.author)
+  copy.append(node('span', 'item-title', item.title || 'Video YouTube'), subtitle)
+  if (duration && (state.tab !== 'music' || state.section === 'search')) {
+    const views = viewCount(item.views)
+    const published = publication(item.published)
+    if (views || published) {
+      const stats = node('span', 'item-stats')
+      if (views) {
+        const count = node('span', 'view-count', views)
+        count.prepend(glyph('views'))
+        count.setAttribute('aria-label', views + ' visualizzazioni')
+        stats.append(count)
+      }
+      if (published) stats.append(node('span', '', published))
+      const meta = node('span', 'item-meta')
+      subtitle.replaceWith(meta)
+      meta.append(subtitle, stats)
+    }
+  }
+  return [poster, copy]
+}
+
+function addToQueue(item) {
+  const media = activeMedia()
+  const idle = !state.now || media.paused || media.ended || media.error
+  if (!queue.add(item, idle)) return notify('La coda contiene già 100 contenuti.')
+  if (idle) {
+    if (state.now && state.now.item.id !== item.id) queue.remember(state.now.item)
+    const queued = queue.items[0]
+    start(queued, { queued, mode: state.browseMode, expand: false, keepPosition: resumePosition(item) })
+    return
+  }
+  renderQueue()
+  const queueButton = state.expanded ? (desktop.matches ? '#queue-tab' : '#player-queue')
+    : !desktop.matches && state.now ? '#mini-queue' : '.top [data-queue]'
+  animate($(queueButton + ' .glyph'), [
+    { transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-8deg)', color: 'var(--rose)' },
+    { transform: 'scale(1)' }
+  ], 380)
+  notify('Aggiunto alla coda')
+}
+
+const channelByVideo = new Map()
+const pendingAvatars = new Set()
+
+function avatar(channel, name) {
+  const badge = node('span', 'channel-avatar', (name || 'YT').slice(0, 1).toUpperCase())
+  badge.setAttribute('aria-hidden', 'true')
+  if (channel?.avatar) {
+    const image = node('img')
+    image.alt = ''
+    image.loading = 'lazy'
+    image.onerror = () => image.remove()
+    image.src = channel.avatar
+    badge.append(image)
+  }
+  return badge
+}
+
+async function loadAvatars(videos) {
+  const key = state.progressKey
+  const ids = videos.map(v => v.id).filter(id => !channelByVideo.has(id) && !pendingAvatars.has(id))
+  for (const id of ids) pendingAvatars.add(id)
+  while (ids.length) {
+    const batch = ids.splice(0, 50)
+    try {
+      const channels = await api('/video-channels?ids=' + batch.join(','))
+      if (state.progressKey !== key) return
+      for (const [id, channel] of Object.entries(channels)) channelByVideo.set(id, channel)
+      for (const link of $$('.channel-link')) {
+        const channel = channels[link.dataset.id]
+        if (channel) link.firstChild.replaceWith(avatar(channel, channel.name))
+      }
+    } catch { /* The channel can also be opened directly from a video ID. */ }
+    finally { for (const id of batch) pendingAvatars.delete(id) }
+  }
+}
+
+function channelLink(item, copy) {
+  if (item.channel) channelByVideo.set(item.id, item.channel)
+  const button = node('button', 'channel-link')
+  button.dataset.id = item.id
+  button.setAttribute('aria-label', 'Apri canale ' + (item.author || 'YouTube'))
+  button.append(avatar(channelByVideo.get(item.id), item.author))
+  if (copy) button.append(copy)
+  enableItemActions(button, () => item)
+  tapFeedback(button)
+  button.addEventListener('click', () => {
+    const channel = channelByVideo.get(item.id)
+    if (state.expanded) expandPlayer(false)
+    rememberPage()
+    stacks[state.tab].push({
+      section: 'channel', channel: channel || { id: item.id, name: item.author },
+      channelTab: 'home', pages: new Map()
+    })
+    showPage(1)
+  })
+  return button
+}
+
+swipeChannel($('#library-view'), () => {
+  if (state.section !== 'channel' || state.expanded || $('dialog[open]')) return null
+  return $('.channel-tabs [aria-current]')
+})
+
+const cancelBackSwipe = swipePlaylist(ui.browse, () => {
+  if (state.section !== 'library' || desktop.matches || state.expanded || $('dialog[open]')) return null
+  return state.page
+}, () => goBack(0))
+
+function channelHeader(page) {
+  const info = page.channel
+  const header = $('#channel-header')
+  header.hidden = false
+  const profile = node('div', 'channel-profile')
+  const text = node('div', 'item-copy')
+  text.append(node('h2', '', info.name || 'Canale'))
+  if (info.handle) text.append(node('span', 'item-subtitle', info.handle))
+  profile.append(avatar(info, info.name), text)
+  const tabs = node('nav', 'channel-tabs')
+  tabs.setAttribute('aria-label', 'Contenuti del canale')
+  for (const { key, title } of info.tabs || []) {
+    const button = node('button', '', title)
+    if (key === page.channelTab) button.setAttribute('aria-current', 'page')
+    button.addEventListener('click', () => {
+      if (page.channelTab === key) return
+      if (page.responses) page.pages.set(page.channelTab, page.responses)
+      const direction = info.tabs.findIndex(tab => tab.key === key) > info.tabs.findIndex(tab => tab.key === page.channelTab) ? 1 : -1
+      page.channelTab = key
+      page.responses = page.pages.get(key)
+      page.scroll = 0
+      window.scrollTo(0, 0)
+      drawView(null, true)
+      slideIn(ui.list, direction)
+      if (!page.responses) slideIn(ui.status, direction)
+    })
+    tabs.append(button)
+  }
+  header.replaceChildren(profile, tabs)
+  const active = tabs.querySelector('[aria-current]')
+  if (active) tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.clientWidth) / 2
+}
+
+function displayChannel(response, append) {
+  const page = state.page
+  if (!append) {
+    page.channel = response.channel
+    channelHeader(page)
+  }
+  if (response.posts) {
+    for (const post of response.posts) {
+      const article = node('article', 'channel-post')
+      article.append(node('span', 'item-subtitle', post.published), node('p', '', post.text))
+      if (post.image) {
+        const image = node('img')
+        image.loading = 'lazy'
+        image.alt = ''
+        image.src = post.image
+        article.append(image)
+      }
+      if (post.video) article.append(resultRow(post.video))
+      ui.list.append(article)
+    }
   } else {
-    row.append(icon('+', 'Aggiungi alla coda', () => {
-      if (state.queue.length >= 100) return status(ui.status, 'La coda contiene già 100 contenuti.')
-      state.queue.push({ ...item })
-      renderQueue()
-      status(ui.status, 'Aggiunto alla coda.')
-    }))
-    if (removable && item.entryId) row.append(icon('×', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
+    const videos = response.items.filter(item => item.kind !== 'playlist')
+    positions.remember(videos)
+    state.items.push(...videos)
+    if (page.channelTab === 'home' && !append) {
+      const groups = [
+        ['Video', videos],
+        ['Playlist', response.items.filter(item => item.kind === 'playlist')]
+      ].filter(([, entries]) => entries.length)
+      for (const [label, entries] of groups) {
+        if (groups.length > 1) ui.list.append(node('h2', '', label))
+        ui.list.append(...entries.map(feedTile))
+      }
+    } else ui.list.append(...response.items.map(feedTile))
+  }
+  if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
+}
+
+function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
+  const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
+  const main = node('button', 'item-main')
+  const home = suggested || (tile && (state.section === 'home' || state.section === 'search'))
+  let size = home ? 'hqdefault' : 'mqdefault'
+  if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
+  const [poster, copy] = itemContent(item, !queued, size)
+  main.append(poster)
+  if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
+  else main.append(copy)
+  const openActions = enableItemActions(main, () => item)
+  tapFeedback(main)
+  main.addEventListener('click', () => {
+    if (queued) {
+      $('#queue-dialog').close()
+      if (state.now) queue.remember(state.now.item)
+      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: true, keepPosition: resumePosition(item) })
+    } else if (suggested) {
+      queue.remember(state.now.item)
+      start(item, { expand: true, keepPosition: resumePosition(item) })
+    } else {
+      playItem(item)
+    }
+  })
+  row.append(main)
+  if (home) {
+    const byline = node('div', 'tile-meta')
+    const channel = channelLink(item)
+    const title = copy.querySelector('.item-title')
+    const author = copy.querySelector('.item-subtitle')
+    const play = node('button', 'item-title', title.textContent)
+    play.addEventListener('click', () => main.click())
+    enableItemActions(play, () => item)
+    const visit = node('button', 'item-subtitle', author.textContent)
+    visit.addEventListener('click', () => channel.click())
+    title.replaceWith(play)
+    author.replaceWith(visit)
+    byline.append(channel, copy)
+    row.append(byline)
+  }
+  if (queued) {
+    row.dataset.order = item.order
+    const promote = icon('first', 'Riproduci subito dopo', () => {
+      changeQueue('Spostato in cima', () => queue.moveToFront(item))
+      $('#queue-dialog').scrollTop = 0
+    })
+    promote.classList.add('promote')
+    row.append(promote)
+    const remove = () => changeQueue('Rimosso dalla coda', () => queue.consume(item))
+    swipeToRemove(row, remove)
+    row.append(icon('close', 'Rimuovi dalla coda', remove))
+  } else {
+    row.append(icon('add', 'Aggiungi alla coda', () => addToQueue(item)))
+    if (home) {
+      const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(true))
+      more.classList.add('desktop-only', 'more-options')
+      row.append(more)
+    }
+    if (removable && item.entryId) row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
   }
   return row
 }
 
+const repeatLabels = { off: 'Ripetizione disattivata', all: 'Ripeti coda', one: 'Ripeti brano' }
+const queueDialog = $('#queue-dialog')
+const queueFeedback = $('#queue-feedback')
+let undoQueue = null
+
+// An undo applies to the last local edit only, never across a track change.
+function resetUndo() {
+  undoQueue = null
+  queueFeedback.hidden = true
+}
+
+function changeQueue(message, edit) {
+  const previous = { items: [...queue.items], history: [...queue.history], playlist: queue.playlist }
+  edit()
+  renderQueue()
+  undoQueue = previous
+  queueFeedback.querySelector('span').textContent = message
+  queueFeedback.hidden = false
+}
+
+$('#undo-queue').addEventListener('click', () => {
+  if (!undoQueue) return
+  queue.items = undoQueue.items
+  queue.history = undoQueue.history
+  queue.playlist = undoQueue.playlist
+  renderQueue()
+})
+queueDialog.addEventListener('close', resetUndo)
+$('#queue-now').addEventListener('click', () => {
+  queueDialog.close()
+  expandPlayer(true)
+})
+
+function queuePositions() {
+  return new Map([...ui.queue.children].map(row => [row.dataset.order, row.getBoundingClientRect().top]))
+}
+
 function renderQueue() {
-  ui.queue.replaceChildren(...state.queue.map((item, queueIndex) => resultRow(item, { queueIndex })))
-  ui.queueEmpty.hidden = state.queue.length > 0
-  ui.clear.hidden = !state.queue.length
-  ui.next.disabled = !state.queue.length
-  localStorage.setItem('openyt-queue', JSON.stringify(state.queue))
+  resetUndo()
+  const items = queue.items.filter(item => item !== state.now?.queued)
+  const rows = new Map([...ui.queue.children].map(row => [Number(row.dataset.order), row]))
+  const changed = rows.size !== items.length || items.some((item, i) => rows.get(item.order) !== ui.queue.children[i])
+  const before = changed && !reducedMotion.matches && $('#queue-dialog').open ? queuePositions() : null
+  if (changed) {
+    ui.queue.replaceChildren(...items.map(item => rows.get(item.order) || resultRow(item, { queued: true })))
+  }
+  for (const button of $$('.top [data-queue]')) {
+    if (items.length) button.dataset.count = items.length
+    else delete button.dataset.count
+    button.setAttribute('aria-description', items.length + ' in attesa')
+  }
+  $('#queue-playlist').hidden = !queue.playlist
+  $('#queue-playlist').textContent = queue.playlist?.title || ''
+  $('#queue-count').textContent = items.length || ''
+  $('#mini-count').textContent = items.length || ''
+  $('#queue-tab span').textContent = items.length
+  $('#queue-now').hidden = !state.now
+  $('#queue-info').textContent = items.length ? 'A seguire · ' + items.length : 'Coda vuota'
+  ui.queueEmpty.hidden = items.length > 0
+  ui.clear.hidden = !items.length
+  if (before) {
+    const after = queuePositions()
+    for (const row of ui.queue.children) {
+      const key = row.dataset.order
+      const distance = before.get(key) - after.get(key)
+      if (!distance || after.get(key) > innerHeight || after.get(key) < -80) continue
+      const shift = Math.max(-100, Math.min(100, distance))
+      animate(row, [{ transform: 'translateY(' + shift + 'px)', opacity: .35 }, { transform: 'none', opacity: 1 }])
+    }
+  }
+  renderNext()
+  $$('[data-shuffle]').forEach(button => button.setAttribute('aria-pressed', String(queue.shuffle)))
+  $$('[data-repeat]').forEach(button => {
+    button.setAttribute('aria-pressed', String(queue.repeat !== 'off'))
+    button.setAttribute('aria-label', repeatLabels[queue.repeat])
+    button.title = repeatLabels[queue.repeat]
+    button.replaceChildren(glyph(queue.repeat === 'one' ? 'one' : 'all'))
+  })
+  localStorage.setItem('openyt-queue', JSON.stringify(queue.items))
+  localStorage.setItem('openyt-repeat', queue.repeat)
+  localStorage.setItem('openyt-shuffle', queue.shuffle)
   prepareNext()
+  handoff.changed(true)
+}
+
+const autoplayButton = $('#autoplay')
+let autoplay = localStorage.getItem('openyt-autoplay') !== 'false'
+autoplayButton.setAttribute('aria-checked', String(autoplay))
+autoplayButton.addEventListener('click', () => {
+  autoplay = !autoplay
+  autoplayButton.setAttribute('aria-checked', String(autoplay))
+  localStorage.setItem('openyt-autoplay', String(autoplay))
+  renderNext()
+  prepareNext()
+  handoff.changed(true)
+})
+
+function canContinue(now) {
+  return autoplay && state.now === now && now?.mediaStarted && !queue.items.length && queue.repeat === 'off'
+}
+
+function suggestNext(now) {
+  if (now.relatedRequest) return now.relatedRequest
+  const path = '/videos/' + now.item.id + '/related' + (now.item.fromMusic ? '?source=music' : '')
+  now.relatedRequest = api(path).then(({ items }) => {
+    now.suggestions = items
+      .filter(item => visibleItem(item) && item.id !== now.item.id && item.kind !== 'playlist')
+      .map(item => ({ ...item, fromMusic: !!now.item.fromMusic }))
+    now.related = similarItem(now.suggestions, now.item, queue.history)
+    if (canContinue(now)) {
+      renderNext()
+      if (now.related && activeMedia().duration - activeMedia().currentTime <= 45) prepareNext()
+    }
+    return now.related
+  }).catch(() => {
+    now.relatedFailed = true
+    return null
+  })
+  return now.relatedRequest
+}
+
+function renderNext() {
+  const now = state.now
+  const related = canContinue(now) && now.related
+  const upcoming = queue.items.find(item => item !== now?.queued) || related
+  const cover = $('#queue-cover')
+  cover.hidden = !upcoming
+  if (upcoming && (cover.dataset.video !== upcoming.id || cover.classList.contains('square') !== !!upcoming.fromMusic)) {
+    cover.dataset.video = upcoming.id
+    cover.classList.toggle('square', !!upcoming.fromMusic)
+    cover.replaceChildren(thumbFor(upcoming, upcoming.fromMusic ? 'music-small' : 'mqdefault'))
+  }
+  $('#queue-preview').textContent = upcoming
+    ? (related ? 'Autoplay · ' : 'A seguire · ') + upcoming.title
+    : 'Nessun elemento in attesa'
+  $('#mini-upcoming').textContent = upcoming
+    ? (related ? 'Autoplay · ' : '') + upcoming.title
+    : 'Coda vuota'
+  ui.next.disabled = !queue.items.length && queue.repeat !== 'all' && !related
+  $('#mini-next').hidden = ui.next.disabled
+  ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
+    : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
 }
 
 function prepareNext() {
-  const item = state.queue.find(item => item !== state.now?.queued)
-  if (!item || !state.now) return
-  const mode = playbackMode()
+  const now = state.now
+  if (!now?.mediaStarted || queue.repeat === 'one') return
+  let item = queue.items.find(item => item !== now.queued)
+  if (!item && canContinue(now)) {
+    if (!now.relatedRequest) suggestNext(now)
+    if (activeMedia().duration - activeMedia().currentTime <= 45) item = now.related
+  }
+  if (!item) return
+  const mode = 'audio'
   const key = mode + ':' + item.id
   if (state.prepared?.key === key && Date.now() - state.prepared.time < 180_000) return
   state.prepared = { key, time: Date.now() }
-  api('/media/prepare', { method: 'POST', body: { id: item.id, mode } }).catch(() => {
-    // A speculative request must not interrupt the current track or empty the queue.
-  })
+  api('/media/prepare', { method: 'POST', body: { id: item.id, mode, codecs: nativeHls ? '' : codecs.audio } }).catch(() => {})
 }
-ui.clear.addEventListener('click', () => {
-  state.queue = []
+
+$$('[data-queue]').forEach(button => button.addEventListener('click', () => {
+  if (desktop.matches && state.expanded && !ui.player.classList.contains('theater')) {
+    if (queueDialog.open) return queueDialog.close()
+    $('.watch-sheet[open]')?.close()
+    queueDialog.classList.add('docked')
+    queueDialog.show()
+  } else {
+    queueDialog.classList.remove('docked')
+    queueDialog.showModal()
+  }
+  queueDialog.scrollTop = 0
+}))
+$$('[data-shuffle]').forEach(button => button.addEventListener('click', () => {
+  queue.setShuffle(!queue.shuffle)
   renderQueue()
+  if (!$('#queue-dialog').open) notify(queue.shuffle ? 'Ordine casuale attivo' : 'Ordine originale')
+}))
+$$('[data-repeat]').forEach(button => button.addEventListener('click', () => {
+  queue.repeat = { off: 'all', all: 'one', one: 'off' }[queue.repeat]
+  renderQueue()
+  if (!$('#queue-dialog').open) notify(repeatLabels[queue.repeat])
+}))
+ui.clear.addEventListener('click', () => {
+  changeQueue('Coda svuotata', () => {
+    queue.replace([], queue.shuffle)
+    queue.playlist = null
+  })
 })
 
-function showQueueNext() {
-  const next = state.queue[0]
-  if (!next) return
+async function showQueueNext(automatic = false) {
+  const now = state.now
+  const current = now?.item
+  if (!current) return
+  // Skip a pending stream only on an explicit Next, not when it fails.
+  if (!automatic && state.now?.queued) queue.consume(state.now.queued)
+  const next = queue.next(current, automatic)
+  if (!next) {
+    if (!canContinue(now)) return
+    // A preload may have failed minutes earlier on a different connection.
+    if (now.relatedFailed) {
+      now.relatedRequest = null
+      now.relatedFailed = false
+    }
+    if (!now.related) await suggestNext(now)
+    const item = now.related
+    if (!canContinue(now) || (automatic && !activeMedia().ended)) return
+    if (!item) {
+      if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
+      return
+    }
+    queue.remember(current)
+    start(item)
+    return
+  }
+  if (next === current) return restartTrack()
   start(next, { queued: next })
 }
-ui.next.addEventListener('click', showQueueNext)
+
+function restartTrack() {
+  const media = activeMedia()
+  media.currentTime = 0
+  media.play().catch(() => status(ui.playerStatus, 'Tocca Play per continuare.'))
+}
+
+function previous() {
+  if (!state.now) return
+  const item = queue.previous(state.now.item)
+  if (!item) return restartTrack()
+  start(item)
+}
+
+ui.next.addEventListener('click', () => showQueueNext())
+$('#mini-next').addEventListener('click', () => showQueueNext())
+$('#previous').addEventListener('click', previous)
+
+const controls = playerControls(ui.player, activeMedia, jumpTo)
+const speed = $('#speed')
+const quality = $('#quality')
+
+function setSpeed(rate) {
+  speed.value = String(rate)
+  for (const media of [ui.audio, ui.video]) {
+    media.defaultPlaybackRate = rate
+    media.playbackRate = rate
+  }
+}
+speed.addEventListener('change', () => setSpeed(Number(speed.value)))
+
+function setQualities(heights, selected = 0) {
+  quality.replaceChildren(new Option('Massima', '0'), ...heights.map(h => new Option(h + 'p', String(h))))
+  quality.value = String(selected)
+  quality.disabled = heights.length < 2 && !selected
+}
+
+async function loadQualities(now, ticket) {
+  try {
+    const { item } = await api('/media/metadata/' + ticket)
+    if (state.now !== now || now.visualTicket !== ticket || !now.visual || !item.qualities?.length) return
+    // A fallback representation may support fewer sizes than the original.
+    const options = new Set([...now.qualities, ...item.qualities])
+    now.qualities = [...options].sort((a, b) => b - a)
+    setQualities(now.qualities, now.height)
+  } catch { /* Playback is independent of the optional quality list. */ }
+}
+
+quality.addEventListener('change', () => {
+  const now = state.now
+  if (!now?.visual || now.height === Number(quality.value)) return
+  now.height = Number(quality.value)
+  clearVisualTimers(now)
+  now.visualPause = null
+  now.visualRetry = null
+  now.visualAttempts = 0
+  releaseAudio(now)
+  if (!ui.audio.error && !now.mediaRetry) {
+    ui.retry.hidden = true
+    status(ui.playerStatus)
+  }
+  loadVisual(now)
+})
 
 function renderMode() {
-  $$('[data-mode]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.mode === state.mode)))
+  $('.watch-sheet[open]')?.close()
+  controls.setMode(state.mode)
 }
 
-$$('[data-mode]').forEach(button => button.addEventListener('click', () => {
-  const mode = button.dataset.mode
-  if (state.mode === mode) return
-  const position = activeMedia().currentTime || 0
+const codecs = supportedCodecs(ui.video, ui.audio)
+const nativeHls = isIOS && !!ui.video.canPlayType('application/vnd.apple.mpegurl')
+const retryDelays = [400, 1200, 3000]
+
+function clearPlaybackTimers(now) {
+  clearTimeout(now?.alignTimer)
+  now?.recovery?.cancel()
+  clearInterval(now?.watchdog)
+  clearVisualTimers(now)
+  clearTimeout(now?.mediaRetry)
+}
+
+function clearVisualTimers(now) {
+  clearTimeout(now?.visualPause)
+  clearTimeout(now?.visualRetry)
+}
+
+function unloadVisual() {
+  releaseAudio(state.now)
+  ui.video.pause()
+  if (!ui.video.hasAttribute('src')) return
+  ui.video.removeAttribute('src')
+  ui.video.load()
+}
+
+function loadVisual(now) {
+  if (state.now !== now || !now.visual || !state.expanded || document.hidden) return
+  now.visualFailed = false
+  now.visualStarted = null
+  now.visualSeek = null
+  now.visualWaiting = null
+  ui.video.muted = true
+  ui.video.preload = now.wantsPlayback ? 'auto' : 'metadata'
+  // The final attempt uses the combined MP4, still muted. Audio keeps its clock.
+  const mode = now.visualAttempts === retryDelays.length ? 'video' : 'visual'
+  now.visualTicket = randomTicket()
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, now.height)
+  syncVideo(true)
+}
+
+function recoverVisual(now) {
+  releaseAudio(now)
+  // A failed picture can also emit "pause". Keep the independent audio running.
+  clearTimeout(now.visualPause)
+  now.visualPause = null
+  now.visualStarted = null
+  now.visualWaiting = null
+  now.visualFailed = true
+  updateScreen()
+  if (now.visualRetry || !now.wantsPlayback || !state.expanded || document.hidden || ui.audio.error || ui.audio.ended) return
+  reportPlayback(now, ui.video, ui.video.error ? 'error' : 'stall')
+  if (now.visualAttempts >= retryDelays.length) {
+    status(ui.playerStatus, 'Immagine non disponibile dopo più tentativi.', true)
+    ui.retry.hidden = false
+    return
+  }
+  status(ui.playerStatus, 'Riconnessione video…')
+  now.visualRetry = setTimeout(() => {
+    now.visualRetry = null
+    if (state.now !== now || !now.visual || !now.wantsPlayback || !state.expanded || document.hidden || ui.audio.error || ui.audio.ended) return
+    now.visualAttempts++
+    loadVisual(now)
+  }, retryDelays[now.visualAttempts])
+}
+
+function switchMode(mode) {
+  const now = state.now
+  if (!now || state.mode === mode) return
+  const media = activeMedia()
+  if (media.error) {
+    start(now.item, { mode, keepPosition: now.initialPosition || media.currentTime, queued: now.queued, paused: !now.wantsPlayback })
+    return
+  }
   state.mode = mode
-  localStorage.setItem('openyt-mode', mode)
+  clearVisualTimers(now)
+  now.visualPause = null
+  now.visualRetry = null
+  now.visualAttempts = 0
+  now.visual = mode === 'video'
+  now.visualFailed = false
+  ui.audioPanel.hidden = now.visual
+  ui.video.hidden = !now.visual
+  ui.retry.hidden = true
+  status(ui.playerStatus)
+  if (now.visual) {
+    loadVisual(now)
+  } else {
+    unloadVisual()
+  }
   renderMode()
-  if (state.now) start(state.now.item, { keepPosition: position, queued: state.now.queued })
+  updateScreen()
+  updateNow(now.item, now.ticket)
+  handoff.changed(true)
+}
+
+$$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => switchMode(button.dataset.mode)))
+
+let dismissal
+function expandPlayer(expanded) {
+  // The next track can start between touchend and the end of the animation.
+  // Refresh its content without reopening the sheet or resetting the drag.
+  if (expanded && state.expanded && (dismissal || drag?.distance)) {
+    if (!document.hidden) showDetails(state.now.item.id)
+    syncVideo(true)
+    return
+  }
+  if (!expanded) {
+    $('.watch-sheet[open]')?.close()
+    ui.player.hidden = true
+    resetScrub()
+  }
+  dismissal?.cancel()
+  dismissal = null
+  resetPlayerDrag()
+  if (expanded && state.now?.restored) return activatePlayer(true)
+  state.expanded = expanded
+  if (!expanded) {
+    $('#queue-dialog.docked[open]')?.close()
+    ui.app.classList.remove('watch-nav')
+  }
+  updateBuffer()
+  updateScreen()
+  desktopShell()
+  if (expanded) ui.player.hidden = false
+  controls.reset()
+  $('#mini').hidden = expanded || !state.now
+  ui.app.classList.toggle('has-mini', !$('#mini').hidden)
+  document.body.classList.toggle('expanded', expanded)
+  if (expanded) {
+    if (!document.hidden) showDetails(state.now.item.id)
+    $('#toast').hidden = true
+    ui.player.scrollTop = 0
+    $(desktop.matches ? '#surface' : '#minimize').focus({ preventScroll: true })
+    showVisual()
+  } else if (state.now?.visual) {
+    unloadVisual()
+  }
+}
+
+ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
+$('#expand').addEventListener('click', () => expandPlayer(true))
+$('#minimize').addEventListener('click', () => expandPlayer(false))
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return
+  if (controls.closeSettings()) return
+  if (!$('#suggestions').hidden) return closeSuggestions()
+  if (ui.app.classList.contains('watch-nav') && !$('dialog:modal')) {
+    ui.app.classList.remove('watch-nav')
+    return desktopShell()
+  }
+  const sheet = $('dialog.docked[open]')
+  if (sheet && !$('dialog:modal')) return sheet.close()
+  if ($('dialog[open]')) return
+  if (state.expanded && controls.exitFullscreen()) return
+  if (state.expanded) expandPlayer(false)
+  else if (event.target !== ui.query || !ui.query.value) goBack()
+})
+
+// Pulling the media or title dismisses the player. In the recommendations
+// let a downward scroll return to the top first.
+let drag = null
+ui.player.addEventListener('touchstart', event => {
+  if (drag) finishDrag(false)
+  if (dismissal || event.touches.length !== 1 || event.target.closest('input, textarea, select, #playback-settings, [contenteditable=true]') ||
+      (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
+  const touch = event.touches[0]
+  drag = { x: touch.clientX, y: touch.clientY, distance: 0 }
+}, { passive: true, capture: true })
+
+function resetPlayerDrag() {
+  ui.player.style.removeProperty('transform')
+  ui.player.style.removeProperty('border-radius')
+}
+
+function playerTranslation(offset) {
+  return ui.player.classList.contains('rotated') ? 'translateX(-' + offset + ')' : 'translateY(' + offset + ')'
+}
+
+function playerFrame(distance) {
+  const progress = Math.min(1, distance / 210)
+  return {
+    transform: playerTranslation(distance + 'px') + ' scale(' + (1 - progress * .07) + ')',
+    borderRadius: progress * 26 + 'px'
+  }
+}
+
+function finishDrag(dismiss) {
+  if (!drag) return
+  const distance = drag.distance
+  drag = null
+  const close = dismiss && distance >= 52
+  if (close && reducedMotion.matches) return expandPlayer(false)
+  if (!distance || reducedMotion.matches) {
+    resetPlayerDrag()
+    return
+  }
+  // Finish from the exact drag offset. Reset the video layer only once hidden.
+  const motion = ui.player.animate([
+    playerFrame(distance),
+    close ? { transform: playerTranslation('100%') + ' scale(.88)', borderRadius: '28px' } : playerFrame(0)
+  ], { duration: close ? 210 : 260, easing: close ? 'cubic-bezier(.36,0,.8,.55)' : 'cubic-bezier(.2,.82,.32,1.08)', fill: 'forwards' })
+  dismissal = motion
+  motion.onfinish = () => {
+    if (dismissal !== motion) return
+    if (close) expandPlayer(false)
+    else {
+      resetPlayerDrag()
+      motion.cancel()
+      dismissal = null
+    }
+  }
+}
+
+ui.player.addEventListener('touchmove', event => {
+  if (!drag) return
+  const touch = event.touches[0]
+  const rotated = ui.player.classList.contains('rotated')
+  const dy = rotated ? drag.x - touch.clientX : touch.clientY - drag.y
+  const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
+  if (event.touches.length !== 1 || !event.cancelable || $('dialog:modal') || dy < -6 ||
+      Math.abs(dx) > Math.max(12, dy)) return finishDrag(false)
+  if (dy < 6 && !drag.distance) return
+  event.preventDefault()
+  if (!drag.distance) {
+    for (const motion of ui.player.getAnimations()) {
+      if (motion.animationName === 'player-in') motion.finish()
+    }
+  }
+  drag.distance = Math.max(0, dy)
+  if (!reducedMotion.matches) Object.assign(ui.player.style, playerFrame(drag.distance))
+}, { passive: false, capture: true })
+ui.player.addEventListener('touchend', event => {
+  if (drag?.distance && event.cancelable) event.preventDefault()
+  finishDrag(true)
+}, { passive: false, capture: true })
+ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
+$('#stop').addEventListener('click', () => {
+  handoff.clear()
+  stopPlayer()
+})
+function stopPlayer() {
+  savePosition()
+  clearPlaybackTimers(state.now)
+  state.now = null
+  showDetails(null)
+  for (const media of [ui.video, ui.audio]) {
+    media.pause()
+    media.removeAttribute('src')
+    media.load()
+  }
+  if (navigator.mediaSession) {
+    navigator.mediaSession.playbackState = 'none'
+    navigator.mediaSession.metadata = null
+    clearPublishedPosition()
+  }
+  expandPlayer(false)
+  renderQueue()
+}
+
+function renderPlayback() {
+  updateScreen()
+  controls.reveal()
+  const playing = (state.now?.alignTimer || !ui.audio.paused) && !ui.audio.ended
+  ui.app.classList.toggle('playing', playing)
+  $$('[data-toggle]').forEach(button => {
+    if (button.querySelector(playing ? '.pause' : '.play')) return
+    button.setAttribute('aria-label', playing ? 'Pausa' : 'Riproduci')
+    button.replaceChildren(glyph(playing ? 'pause' : 'play'))
+  })
+}
+
+// A restored mini-player has no stream or playback ticket until the user acts.
+function activatePlayer(openPaused = false) {
+  const now = state.now
+  start(now.item, { keepPosition: now.initialPosition, paused: openPaused, expand: openPaused })
+}
+
+function pausePlayback() {
+  const now = state.now
+  if (!now) return
+  // The lock screen can send pause when the element is already suspended.
+  now.wantsPlayback = false
+  now.resumeOnReconnect = false
+  updateBuffer()
+  now.playingWhenHidden = false
+  now.recovery?.cancel()
+  if (now.alignTimer) {
+    releaseAudio(now)
+    ui.video.pause()
+    renderPlayback()
+    savePosition()
+    handoff.changed()
+  }
+  activeMedia().pause()
+  if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
+}
+
+function resumePlayback() {
+  if (!state.now) return
+  state.now.recovery?.reset()
+  if (state.now.restored) return activatePlayer()
+  if (state.now.exhausted || activeMedia().error) return ui.retry.click()
+  activeMedia().play().catch(() => expandPlayer(true))
+}
+
+$$('[data-toggle]').forEach(button => button.addEventListener('click', () => {
+  const media = activeMedia()
+  if (media.paused && !state.now?.alignTimer) resumePlayback()
+  else pausePlayback()
 }))
 
-function playbackMode() {
-  return separateVideoOnDevice ? 'audio' : state.mode
+const seek = $('#seek')
+let scrubbing = false
+
+function jumpTo(seconds) {
+  const media = activeMedia()
+  if (!state.now || !Number.isFinite(seconds) || !Number.isFinite(media.duration) || !media.duration) return false
+  const time = Math.max(0, Math.min(media.duration, seconds))
+  state.now.initialPosition = 0
+  media.currentTime = time
+  // Start loading the new video range immediately, even during buffering.
+  if (state.now.visual && state.expanded && ui.video.readyState) {
+    state.now.visualSeek = time
+    ui.video.currentTime = time
+  }
+  controls.reveal()
+  updateTimeline()
+  return true
 }
 
+function updateTimeline() {
+  const media = activeMedia()
+  const duration = Number.isFinite(media.duration) ? media.duration : state.now?.item.duration
+  const time = scrubbing ? Number(seek.value) : state.now?.initialPosition || media.currentTime || 0
+  seek.disabled = !Number.isFinite(media.duration) || !media.duration
+  seek.max = duration || 1
+  if (!scrubbing) seek.value = time
+  const progress = duration ? Math.min(1, time / duration) : 0
+  updateBuffer()
+  const mini = $('#mini-seek')
+  if (!mini.matches(':active')) {
+    mini.disabled = seek.disabled
+    mini.max = seek.max
+    mini.value = seek.value
+    mini.style.setProperty('--played', progress * 100 + '%')
+    mini.previousElementSibling.textContent = durationText(time)
+    mini.nextElementSibling.textContent = durationText(duration)
+  }
+  seek.style.setProperty('--played', progress * 100 + '%')
+  $('#mini-progress').style.transform = 'scaleX(' + progress + ')'
+  $('#elapsed').textContent = durationText(time)
+  $('#duration').textContent = durationText(duration)
+  seek.setAttribute('aria-valuetext', durationText(time) + ' / ' + durationText(duration))
+}
+seek.addEventListener('input', () => {
+  scrubbing = true
+  updateTimeline()
+})
+seek.addEventListener('change', () => {
+  scrubbing = false
+  jumpTo(Number(seek.value))
+})
+function resetScrub() {
+  if (!scrubbing) return
+  scrubbing = false
+  updateTimeline()
+}
+seek.addEventListener('pointercancel', resetScrub)
+// A slider returned to its original position may not dispatch change.
+seek.addEventListener('pointerup', () => requestAnimationFrame(resetScrub))
+
+// Audio owns playback on every device. The picture can be discarded at
+// any time without restarting the song or changing its position.
 function activeMedia() {
-  return playbackMode() === 'video' ? ui.video : ui.audio
+  return ui.audio
 }
 
 function randomTicket() {
@@ -228,10 +1396,58 @@ function randomTicket() {
 
 function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
-  state.now.item = item
+  state.now.item = { ...item, fromMusic: state.now.item.fromMusic }
+  if (state.now.mediaStarted) rememberPlayer()
+  const nowButton = $('#queue-now')
+  nowButton.replaceChildren(...itemContent(item, false), glyph('right'))
+  nowButton.querySelector('.item-subtitle').textContent = 'Apri lettore'
+  const expand = $('#expand')
+  if (expand.querySelector('img')?.dataset.video !== item.id) {
+    expand.replaceChildren(...itemContent(item, false))
+  } else {
+    expand.querySelector('.item-title').textContent = item.title || 'Video YouTube'
+    expand.querySelector('.item-subtitle').textContent = item.author || ''
+  }
   ui.nowTitle.textContent = item.title || 'Video YouTube'
-  const height = state.now.visual ? ui.video.videoHeight : item.height
-  ui.nowAuthor.textContent = [item.author, state.mode === 'video' && height ? height + 'p' : ''].filter(Boolean).join(' · ')
+  const height = ui.video.videoHeight
+  $('#description-title').textContent = ui.nowTitle.textContent + (state.mode === 'video' && height ? ' · ' + height + 'p' : '')
+  ui.nowAuthor.textContent = item.author || 'YouTube'
+  const channel = $('#watch-channel')
+  if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
+    channel.dataset.author = ui.nowAuthor.textContent
+    channel.replaceChildren(channelLink(item))
+    if (!channelByVideo.has(item.id)) loadAvatars([item])
+  }
+  if (!state.now.restored) publishMetadata(item)
+}
+
+function publishPlayback(now, media) {
+  const session = navigator.mediaSession
+  if (!session) return
+  publishMetadata(now.item)
+  session.playbackState = 'playing'
+  publishPosition(media)
+  // WebKit can create the remote command listener only once playback starts.
+  registerTransport()
+  now.refreshTransport = isIOS
+}
+
+function clearPublishedPosition() {
+  try { navigator.mediaSession?.setPositionState?.() } catch { /* Optional browser control. */ }
+}
+
+function publishPosition(media) {
+  const session = navigator.mediaSession
+  if (!session?.setPositionState || !Number.isFinite(media.duration) || media.duration <= 0) return
+  try {
+    session.setPositionState({
+      duration: media.duration, position: Math.min(media.duration, Math.max(0, media.currentTime)),
+      playbackRate: media.playbackRate || 1
+    })
+  } catch { /* Optional for browsers that only expose the transport controls. */ }
+}
+
+function publishMetadata(item) {
   if ('mediaSession' in navigator && 'MediaMetadata' in window) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: item.title || 'Video YouTube',
@@ -241,239 +1457,720 @@ function updateNow(item, ticket) {
   }
 }
 
-function start(item, { keepPosition = 0, queued = null } = {}) {
-  const ticket = randomTicket()
+function rememberPlayer() {
+  if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
+}
+
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false } = {}) {
+  savePosition()
+  state.mode = mode
+  scrubbing = false
+  setSpeed(1)
+  setQualities([])
+  renderMode()
+  const ticket = restored ? null : randomTicket()
   const media = activeMedia()
-  const other = media === ui.audio ? ui.video : ui.audio
-  const visual = separateVideoOnDevice && state.mode === 'video'
-  clearTimeout(state.now?.visualPause)
+  const visual = state.mode === 'video'
+  clearPlaybackTimers(state.now)
   if (state.now?.item.id !== item.id) {
-    state.reportedVideo = null
-    state.playableSeconds = 0
+    if (state.now) {
+      clearPublishedPosition()
+      const details = expand ? $('.player-details') : $('#expand')
+      animate(details, [{ opacity: .1, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }])
+    }
+    showDetails(null)
     status(ui.historyStatus)
   }
-  state.now = { item, ticket, previousTime: keepPosition, queued, visual, visualSeek: null }
-  other.pause()
-  if (other.hasAttribute('src')) {
-    other.removeAttribute('src')
-    other.load()
+  if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
+  state.now = {
+    item, ticket, progressKey: positions.key, previousTime: keepPosition, initialPosition: keepPosition, queued, restored,
+    visual, height: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
-  ui.player.hidden = false
+  unloadVisual()
   ui.video.hidden = state.mode !== 'video'
   ui.video.muted = visual
   ui.audioPanel.hidden = state.mode !== 'audio'
-  ui.cover.src = 'https://i.ytimg.com/vi/' + item.id + '/mqdefault.jpg'
+  musicArtwork(ui.cover, item)
+  artwork($('#glow'), item.id)
   updateNow(item, ticket)
   ui.retry.hidden = true
-  status(ui.playerStatus, 'Apertura dello stream…')
-
-  media.src = '/api/media/play/' + ticket + '/' + playbackMode() + '/' + item.id
-  if (visual) ui.video.src = '/api/media/play/' + randomTicket() + '/visual/' + item.id
-  media.play().catch(error => {
-    if (state.now?.ticket === ticket && error.name === 'NotAllowedError') {
-      status(ui.playerStatus, 'Tocca Play per continuare.')
+  status(ui.playerStatus, restored ? '' : 'Apertura dello stream…')
+  if (!restored) {
+    const now = state.now
+    if (isIOS) {
+      now.recovery = new AudioRecovery(media, audioSession, () => {
+        if (state.now !== now || !now.wantsPlayback || media.error || media.ended) return
+        now.wantsPlayback = false
+        reportPlayback(now, media, 'denied')
+        status(ui.playerStatus, 'Tocca Play per continuare.')
+        if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
+        renderPlayback()
+      })
     }
-  })
-  prepareNext()
-  ui.player.scrollIntoView({ block: 'nearest' })
+    openPrimary(now, media)
+    now.watchdog = setInterval(() => checkPlayback(now, media), 1000)
+  }
+  expandPlayer(expand)
+  renderQueue()
+  renderPlayback()
+  updateTimeline()
 }
 ui.retry.addEventListener('click', () => {
-  if (state.now) start(state.now.item, { keepPosition: activeMedia().currentTime || 0, queued: state.now.queued })
+  const now = state.now
+  if (!now) return
+  if (now.visual && now.visualFailed && !ui.audio.error && !now.exhausted) {
+    ui.retry.hidden = true
+    now.visualAttempts = 0
+    status(ui.playerStatus)
+    loadVisual(now)
+    return
+  }
+  start(now.item, { keepPosition: now.initialPosition || activeMedia().currentTime || now.previousTime, queued: now.queued })
 })
 
-// iOS can suspend a video with sound at lock. The audio element owns playback,
-// and the silent video follows its clock only while the app is visible.
+function showVisual() {
+  const now = state.now
+  if (!now?.visual || now.restored || now.visualRetry || now.exhausted) return
+  if (!ui.video.hasAttribute('src')) loadVisual(now)
+  else syncVideo(true)
+}
+
+// Decoding the first UHD keyframe can take longer than the sync tolerance.
+// Hold the clock briefly instead of continually seeking past that frame.
+function alignAudio(now) {
+  if (!now.mediaStarted || now.alignTimer || ui.audio.paused || !now.wantsPlayback) return
+  now.alignTimer = setTimeout(() => {
+    if (state.now === now) recoverVisual(now)
+  }, now.visualStarted ? 7500 : 4000)
+  ui.audio.pause()
+  handoff.changed()
+}
+
+function releaseAudio(now) {
+  if (!now?.alignTimer) return
+  clearTimeout(now.alignTimer)
+  now.alignTimer = null
+  if (!now.wantsPlayback || ui.audio.error || audioSession?.state === 'interrupted') return
+  now.clock.reset(ui.audio.currentTime, performance.now())
+  ui.audio.play().catch(() => {
+    if (state.now === now && ui.audio.paused && now.wantsPlayback && !now.alignTimer) {
+      status(ui.playerStatus, 'Tocca Play per continuare.')
+      renderPlayback()
+    }
+  })
+}
+
 function syncVideo(resume = false) {
   const now = state.now
   const { audio, video } = ui
-  if (!now?.visual || now.visualFailed || document.hidden || now.visualPause || audio.paused) return
+  if (!state.expanded || !now?.visual || document.hidden || now.visualPause || audio.paused || audioSession?.state === 'interrupted') return
+  if (!now.mediaStarted || now.mediaRetry) return
+  if (now.visualRetry) return
+  if (!video.hasAttribute('src')) return loadVisual(now)
+  if (now.visualFailed) {
+    if (resume) recoverVisual(now)
+    return
+  }
+  if (pictureStalled(now, video, performance.now())) return recoverVisual(now)
+  if (now.visualAttempts && now.visualStarted && performance.now() - now.visualStarted > 10_000) now.visualAttempts = 0
   if (video.paused && !resume) return
-  if (video.readyState >= 1 && !video.seeking) {
+  if (video.readyState >= 3 && !video.seeking && !audio.seeking && !now.initialPosition) {
     const target = Math.min(audio.currentTime, video.duration || Infinity)
     if (Math.abs(video.currentTime - target) > 0.4) {
       now.visualSeek = target
       video.currentTime = target
+      alignAudio(now)
     }
   }
   if (video.playbackRate !== audio.playbackRate) video.playbackRate = audio.playbackRate
   if (video.paused && !video.ended) video.play().catch(() => {})
+  if (video.seeking && video.readyState < 3) alignAudio(now)
 }
 
+ui.video.addEventListener('canplay', () => {
+  if (!ui.video.seeking && ui.video.readyState >= 3) releaseAudio(state.now)
+})
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
+    loadQualities(state.now, state.now.visualTicket)
     updateNow(state.now.item, state.now.ticket)
+    if (ui.audio.paused && state.now.visualAttempts && !ui.audio.error) status(ui.playerStatus)
+    const position = state.now.initialPosition || ui.audio.currentTime
+    if (position > 0.4 && position < ui.video.duration) {
+      state.now.visualSeek = position
+      ui.video.currentTime = position
+      alignAudio(state.now)
+    }
     syncVideo()
   }
 })
 ui.video.addEventListener('playing', () => {
   if (!state.now?.visual) return
-  state.now.visualStarted = true
+  const now = state.now
+  if (now.visualAttempts && !now.visualStarted && !now.visualRetry && !now.visualFailed) {
+    reportPlayback(now, ui.video, 'recovered')
+    if (!ui.audio.error) status(ui.playerStatus)
+  }
+  now.visualStarted = performance.now()
   syncVideo()
 })
 ui.video.addEventListener('play', () => {
-  if (!state.now?.visualStarted || document.hidden || !ui.audio.paused || ui.audio.ended) return
+  // A queued video play event can arrive after the user already paused audio.
+  if (!state.now?.visual || !state.now.wantsPlayback || ui.video.paused || state.now.alignTimer || !state.expanded || document.hidden || !ui.audio.paused || ui.audio.ended) return
   ui.audio.play().catch(() => {})
 })
 ui.video.addEventListener('seeked', () => {
   const now = state.now
-  if (!now?.visual || document.hidden) return
+  if (!now?.visual || !state.expanded || document.hidden) return
   const target = now.visualSeek
   now.visualSeek = null
-  if (target !== null && Math.abs(ui.video.currentTime - target) < 0.25) return
+  if (target !== null || ui.audio.seeking || now.initialPosition || now.mediaRetry) return
   if (Math.abs(ui.audio.currentTime - ui.video.currentTime) > 0.4) ui.audio.currentTime = ui.video.currentTime
-})
-ui.video.addEventListener('ratechange', () => {
-  if (state.now?.visualStarted && !document.hidden && ui.audio.playbackRate !== ui.video.playbackRate) {
-    ui.audio.playbackRate = ui.video.playbackRate
-  }
 })
 ui.video.addEventListener('pause', () => {
   const now = state.now
-  if (!now?.visualStarted || document.hidden || ui.audio.paused || ui.video.ended) return
+  if (!state.expanded || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || document.hidden || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
   now.visualPause = setTimeout(() => {
     now.visualPause = null
-    if (state.now === now && !document.hidden && ui.video.paused && !ui.video.ended) ui.audio.pause()
+    if (state.now === now && now.visual && state.expanded && !document.hidden && ui.video.hasAttribute('src') &&
+        ui.video.paused && !ui.video.ended) pausePlayback()
   }, 350)
 })
 ui.video.addEventListener('error', () => {
-  if (!state.now?.visual || !ui.video.hasAttribute('src')) return
-  state.now.visualFailed = true
-  status(ui.playerStatus, 'Immagine non disponibile. Riprova per caricare il video.', true)
-  ui.retry.hidden = false
+  const now = state.now
+  if (!now?.visual || !ui.video.error || !ui.video.hasAttribute('src')) return
+  recoverVisual(now)
 })
 
-for (const media of [ui.audio, ui.video]) {
+function reportPlayback(now, media, event) {
+  const mode = media === ui.audio ? 'audio' : now.visualAttempts === retryDelays.length ? 'video' : 'visual'
+  const format = media.src.includes('/index.m3u8') ? 'hls' : media.src.includes('?codecs=') ? 'direct' : 'mp4'
+  api('/media/issue', { method: 'POST', body: {
+    mode, event, format, ready: media.readyState, error: media.error?.code || 0
+  } }).catch(() => {})
+}
+
+function openPrimary(now, media) {
+  now.recovery?.cancel()
+  if (now.mediaAttempts) now.ticket = randomTicket()
+  now.clock.reset(0, performance.now())
+  now.mediaStarted = null
+  media.preload = now.wantsPlayback ? 'auto' : 'metadata'
+  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
+  if (!now.wantsPlayback) return
+  const ticket = now.ticket
+  media.play().catch(error => {
+    if (state.now !== now || now.ticket !== ticket || media.error || now.mediaRetry) return
+    if (now.recovery?.pending) return
+    if (error.name === 'NotAllowedError') {
+      reportPlayback(now, media, 'denied')
+      now.wantsPlayback = false
+      status(ui.playerStatus, 'Tocca Play per continuare.')
+      if (!state.expanded) notify('Tocca Play per continuare.')
+      renderPlayback()
+    } else if (now.wantsPlayback && error.name !== 'AbortError') recoverMedia(now, media)
+  })
+}
+
+function waitingForAudio(now, media) {
+  return now.alignTimer || audioSession?.state === 'interrupted' || (now.recovery?.pending && media.paused)
+}
+
+function checkPlayback(now, media) {
+  if (state.now !== now || !now.wantsPlayback || now.exhausted || now.mediaRetry || media.ended) return
+  if (waitingForAudio(now, media)) return
+  if (now.clock.stalled(media, performance.now())) return recoverMedia(now, media, true)
+  // timeupdate may be throttled or absent during a stalled startup.
+  if (now.visual && now.mediaStarted && !media.paused && !media.seeking && !now.visualFailed &&
+      !now.visualPause && !now.visualRetry && state.expanded && !document.hidden &&
+      pictureStalled(now, ui.video, performance.now())) recoverVisual(now)
+}
+
+function recoverMedia(now, media, stalled = false) {
+  if (now.mediaRetry || now.exhausted || state.now !== now) return
+  reportPlayback(now, media, stalled ? 'stall' : 'error')
+  if (now.mediaAttempts >= retryDelays.length) {
+    now.exhausted = true
+    now.resumeOnReconnect = now.wantsPlayback
+    now.wantsPlayback = false
+    media.pause()
+    status(ui.playerStatus, 'Riproduzione interrotta. Riproverò al ritorno della connessione.', true)
+    ui.retry.hidden = false
+    if (!state.expanded) notify('Riproduzione interrotta')
+    renderPlayback()
+    return
+  }
+  status(ui.playerStatus, 'Riconnessione…')
+  now.mediaRetry = setTimeout(() => {
+    now.mediaRetry = null
+    if (state.now !== now || media !== activeMedia()) return
+    if (stalled && (!now.wantsPlayback || waitingForAudio(now, media) || !now.clock.stalled(media, performance.now()))) {
+      status(ui.playerStatus)
+      return
+    }
+    now.initialPosition = now.initialPosition || media.currentTime || now.previousTime
+    now.mediaAttempts++
+    openPrimary(now, media)
+  }, retryDelays[now.mediaAttempts])
+}
+
+// A network outage can last longer than the retry window.
+window.addEventListener('online', () => {
+  const now = state.now
+  if (!now) return
+  const media = activeMedia()
+  if ((media.error || now.exhausted) && !now.mediaRetry) {
+    if (now.exhausted) now.wantsPlayback = now.resumeOnReconnect
+    now.exhausted = false
+    ui.retry.hidden = true
+    now.mediaAttempts = 0
+    recoverMedia(now, media)
+  } else if (now.visualFailed && !now.visualRetry) {
+    ui.retry.hidden = true
+    now.visualAttempts = 0
+    recoverVisual(now)
+  }
+})
+
+{
+  const media = ui.audio
+  media.addEventListener('play', () => {
+    if (state.now && media === activeMedia() && !media.paused) {
+      state.now.wantsPlayback = true
+      state.now.clock.reset(media.currentTime, performance.now())
+    }
+  })
   media.addEventListener('loadedmetadata', async () => {
     const now = state.now
     if (!now || media !== activeMedia()) return
-    if (now.previousTime && now.previousTime < media.duration - 1) media.currentTime = now.previousTime
+    if (now.initialPosition && now.initialPosition < media.duration) media.currentTime = now.initialPosition
+    now.initialPosition = 0
+    if (media.paused && !media.error && !now.visualFailed) {
+      status(ui.playerStatus)
+      if (now.visual && !ui.video.hasAttribute('src')) loadVisual(now)
+    }
+    updateTimeline()
     try {
       const result = await api('/media/metadata/' + now.ticket)
       updateNow(result.item, now.ticket)
     } catch { /* Il player può continuare anche senza metadati aggiuntivi. */ }
   })
   media.addEventListener('playing', () => {
-    if (media !== activeMedia() || !state.now) return
-    if (navigator.mediaSession) navigator.mediaSession.playbackState = 'playing'
-    status(ui.playerStatus)
-    syncVideo(true)
-    const index = state.queue.indexOf(state.now.queued)
-    state.now.queued = null
-    if (index >= 0) {
-      state.queue.splice(index, 1)
-      renderQueue()
+    if (media !== activeMedia() || !state.now || media.paused) return
+    state.now.recovery?.cancel()
+    if (state.now.mediaAttempts && !state.now.mediaStarted) reportPlayback(state.now, media, 'recovered')
+    if (!state.now.mediaStarted && state.now.item.fromMusic && state.now.progressKey === positions.key) {
+      rememberMusic('played', [state.now.item.id], 100)
     }
+    const firstPlay = !state.now.mediaStarted
+    state.now.mediaStarted = performance.now()
+    rememberPlayer()
+    publishPlayback(state.now, media)
+    if (!state.now.visualFailed) status(ui.playerStatus)
+    syncVideo(true)
+    renderPlayback()
+    if (state.now.queued) {
+      queue.consume(state.now.queued)
+      state.now.queued = null
+      renderQueue()
+    } else {
+      // The visible recommendations can arrive before the first playing event.
+      if (state.now.related) renderNext()
+      prepareNext()
+    }
+    if (firstPlay) handoff.started()
+    else handoff.changed()
   })
   media.addEventListener('pause', () => {
-    if (media !== activeMedia() || !state.now || !media.paused) return
-    const transition = backgroundPlayback
-    backgroundPlayback = null
-    if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
-    // Retry an unexpected pause once, only while the app is moving to the background.
-    if (document.hidden && !media.ended && audioSession?.state !== 'interrupted' &&
-        transition?.ticket === state.now.ticket && performance.now() - transition.started < 2000) {
-      media.play().catch(() => {})
-      return
-    }
-    if (state.now.visual) ui.video.pause()
-  })
-  media.addEventListener('error', async () => {
+    if (media !== activeMedia() || !state.now || state.now.alignTimer || !media.paused) return
     const now = state.now
-    if (!now || media !== activeMedia() || !media.hasAttribute('src')) return
-    try {
-      await api('/media/metadata/' + now.ticket)
-      if (state.now?.ticket === now.ticket) {
-        status(ui.playerStatus, 'Lo stream si è interrotto. Puoi riprovare o cambiare modalità.', true)
-        ui.retry.hidden = false
-      }
-    } catch (error) {
-      if (state.now?.ticket === now.ticket) {
-        status(ui.playerStatus, error.message, true)
-        ui.retry.hidden = false
-      }
+    now.visualWaiting = null
+    savePosition()
+    handoff.changed()
+    renderPlayback()
+    if (now.visual) ui.video.pause()
+    if (!now.wantsPlayback && media.readyState && !media.error && !now.visualFailed && !now.exhausted) {
+      status(ui.playerStatus)
+      updateTimeline()
     }
+    if (now.wantsPlayback && now.recovery?.pause(document.hidden)) return
+    if (!media.error) now.wantsPlayback = false
+    if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
+  })
+  media.addEventListener('error', () => {
+    const now = state.now
+    if (now && media === activeMedia() && media.error && media.hasAttribute('src')) recoverMedia(now, media)
+  })
+  media.addEventListener('seeked', () => {
+    if (media !== activeMedia() || !state.now) return
+    publishPosition(media)
+    handoff.changed()
+    if (media.paused) {
+      updateTimeline()
+      savePosition()
+    }
+  })
+  media.addEventListener('ratechange', () => {
+    if (media === activeMedia() && state.now) publishPosition(media)
   })
   media.addEventListener('timeupdate', () => {
     const now = state.now
-    if (!now || media !== activeMedia()) return
+    if (!now || media !== activeMedia() || !media.readyState || now.initialPosition) return
+    if (now.refreshTransport && !media.paused && !media.seeking) {
+      now.refreshTransport = false
+      registerTransport()
+    }
+    if (now.mediaAttempts && now.mediaStarted && performance.now() - now.mediaStarted > 10_000) now.mediaAttempts = 0
+    updateTimeline()
+    handoff.tick()
     const elapsed = media.currentTime - now.previousTime
     if (elapsed > 0 && elapsed <= 2 && !media.seeking) state.playableSeconds += elapsed
     now.previousTime = media.currentTime
+    if (Math.floor(media.currentTime / 5) !== now.savedAt) {
+      now.savedAt = Math.floor(media.currentTime / 5)
+      savePosition(false)
+    }
     syncVideo()
     if (media.duration - media.currentTime <= 45) prepareNext()
     const threshold = Math.min(20, Number.isFinite(media.duration) ? Math.max(5, media.duration / 2) : 20)
-    if (state.playableSeconds >= threshold) sendHistory(now)
+    if (state.playableSeconds >= threshold && state.playableSeconds >= (now.nextReport || 0)) sendHistory(now)
   })
   media.addEventListener('ended', () => {
     if (media !== activeMedia() || !state.now) return
-    if (state.playableSeconds >= 4) sendHistory(state.now)
-    showQueueNext()
+    state.now.recovery?.cancel()
+    state.now.wantsPlayback = false
+    savePosition()
+    renderPlayback()
+    handoff.changed()
+    showQueueNext(true)
   })
 }
 
-async function sendHistory(now) {
-  const id = now.item.id
-  if (!state.connected || state.reportedVideo === id || state.reportPending.has(id) || now.reportFailed) return
-  state.reportPending.add(id)
+async function sendHistory(now, flush = false) {
+  if (!state.connected || now.progressKey !== positions.key || now.reportFailed || state.playableSeconds < 4) return
+  const media = activeMedia()
+  // Music still counts as a listen, without overwriting the video's bookmark.
+  let position
+  if (now.item.fromMusic) {
+    if (now.historySent) return
+    now.historySent = true
+  } else {
+    position = media.ended ? Math.ceil(media.duration) : Math.floor(media.currentTime)
+    if (!Number.isFinite(position) || now.lastReport === position) return
+    now.lastReport = position
+  }
+  now.nextReport = state.playableSeconds + 30
+  const sequence = now.reportSequence = (now.reportSequence || 0) + 1
   try {
-    const result = await api('/media/watched', { method: 'POST', body: { ticket: now.ticket } })
-    if (state.now?.item.id === id) {
-      state.reportedVideo = id
-      status(ui.historyStatus, result.verified ? 'Visione confermata nella cronologia YouTube.' : 'Visione inviata. Aggiorna la cronologia per controllare.')
+    const result = await api('/media/watched', {
+      method: 'POST', keepalive: flush, body: { ticket: now.ticket, position }
+    })
+    if (now.progressKey !== positions.key || sequence !== now.reportSequence) return
+    if (result.positionSent) positions.sent(now.item.id, position)
+    else if (result.positionSent === false) now.lastReport = null
+    invalidatePreview('/library/history')
+    if (state.now === now) {
+      const failed = result.positionSent === false
+      status(ui.historyStatus, failed ? 'Posizione salvata sul dispositivo. YouTube non ha confermato l’invio.' : '', failed)
     }
   } catch (error) {
-    if (error.status !== 409 || error.code === 'history_paused') {
-      now.reportFailed = true
-      if (state.now?.item.id === id) status(ui.historyStatus, 'Cronologia: ' + error.message, true)
-    }
+    if (sequence !== now.reportSequence) return
+    now.historySent = false
+    now.lastReport = null
+    now.reportFailed = error.status === 412 || error.code === 'history_paused'
+    if (state.now === now) status(ui.historyStatus, 'Cronologia: ' + error.message, true)
+  }
+}
+
+const transportActions = {
+  seekbackward: null,
+  seekforward: null,
+  seekto: event => jumpTo(event.seekTime),
+  play: resumePlayback,
+  pause: pausePlayback,
+  previoustrack: previous,
+  nexttrack: () => showQueueNext()
+}
+
+function registerTransport() {
+  const session = navigator.mediaSession
+  if (!session) return
+  for (const [action, handler] of Object.entries(transportActions)) {
+    try { session.setActionHandler(action, handler) } catch { /* Optional browser action. */ }
+  }
+}
+
+function rememberPage() {
+  state.page.scroll = window.scrollY
+  state.page.rails = $$('#list .rail').map(rail => rail.scrollLeft)
+  if (state.section === 'search') state.page.draft = ui.query.value
+}
+
+// Preserve the page we are leaving, including the loaded thumbnails. The
+// shadow tree keeps its IDs and controls out of live queries and tab order.
+let backPreview
+function saveBackPreview() {
+  if (!backPreview) {
+    backPreview = node('div')
+    backPreview.id = 'back-preview'
+    backPreview.inert = true
+    backPreview.hidden = true
+    backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode())
+    ui.app.before(backPreview)
+  }
+  const { scroll, rails } = state.page
+  const tabScroll = $('.channel-tabs')?.scrollLeft
+  const copy = ui.app.cloneNode(false)
+  // drawView is about to clear this list. Move the rows instead of cloning
+  // an entire infinite feed, and never copy the player or bottom dock.
+  const rows = document.createDocumentFragment()
+  rows.append(...ui.list.childNodes)
+  copy.append(ui.browse.cloneNode(true))
+  copy.querySelector('#list').append(rows)
+  return { copy, scroll, rails, tabScroll }
+}
+
+function revealBackPreview({ copy, scroll, rails, tabScroll }) {
+  copy.classList.toggle('has-mini', ui.app.classList.contains('has-mini'))
+  backPreview.shadowRoot.append(copy)
+  backPreview.hidden = false
+  backPreview.scrollTop = scroll
+  copy.querySelectorAll('#list .rail').forEach((rail, index) => { rail.scrollLeft = rails[index] || 0 })
+  if (tabScroll) copy.querySelector('.channel-tabs').scrollLeft = tabScroll
+  return () => {
+    backPreview.hidden = true
+    copy.remove()
+  }
+}
+
+function setSection(section, listId = null, collection = null) {
+  rememberPage()
+  const page = { section, listId, collection }
+  if (section === 'library' && !desktop.matches) {
+    const preview = saveBackPreview()
+    page.reveal = () => revealBackPreview(preview)
+  }
+  stacks[state.tab].push(page)
+  showPage(1)
+  if (section === 'search') ui.query.focus({ preventScroll: true })
+}
+
+async function goBack(direction = -1) {
+  if (stacks[state.tab].length < 2) return
+  stacks[state.tab].pop()
+  if (direction) return showPage(direction)
+  // The gesture already completed the transition. Skip the second entrance.
+  ui.browse.classList.add('restoring')
+  try {
+    await showPage(0)
   } finally {
-    state.reportPending.delete(id)
+    requestAnimationFrame(() => ui.browse.classList.remove('restoring'))
   }
 }
 
-if ('mediaSession' in navigator) {
-  const handlers = {
-    play: () => activeMedia().play().catch(() => {}),
-    pause: () => {
-      backgroundPlayback = null
-      activeMedia().pause()
-    },
-    nexttrack: showQueueNext,
-    seekbackward: event => { activeMedia().currentTime = Math.max(0, activeMedia().currentTime - (event.seekOffset || 10)) },
-    seekforward: event => { if (Number.isFinite(activeMedia().duration)) activeMedia().currentTime = Math.min(activeMedia().duration, activeMedia().currentTime + (event.seekOffset || 10)) }
+function switchTab(tab) {
+  if (tab === state.tab && stacks[tab].length === 1) {
+    window.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    return
   }
-  for (const [action, handler] of Object.entries(handlers)) {
-    try { navigator.mediaSession.setActionHandler(action, handler) } catch { /* Azione facoltativa del browser. */ }
-  }
+  rememberPage()
+  const direction = Math.sign(sections.indexOf(tab) - sections.indexOf(state.tab))
+  if (tab === state.tab) stacks[tab].length = 1
+  state.tab = tab
+  showPage(direction)
 }
 
-function setSection(section, listId = null) {
-  state.section = section
-  state.currentList = listId
-  $$('[data-tab]').forEach(button => {
-    if (button.dataset.tab === section) button.setAttribute('aria-current', 'page')
+function desktopShell() {
+  const toolbarActive = desktop.matches && !ui.player.classList.contains('theater')
+  for (const el of [...ui.app.children, ...ui.browse.children]) {
+    const shared = toolbarActive && el.matches('#browse-page, .toolbar, .desktop-nav, #suggestions')
+    el.inert = el === ui.player ? !state.expanded : state.expanded && !shared && el.id !== 'toast'
+  }
+  $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
+}
+setupDesktop(ui, state, { jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination })
+
+function desktopHeader() {
+  const { section, page } = state
+  const route = page.listId || page.source || section
+  for (const link of $$('.desktop-nav nav button')) {
+    if (link.dataset.route === route) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  desktopShell()
+  if (desktop.matches) $('#library-view').prepend(ui.back)
+  else $('#page-title').before(ui.back)
+  $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
+  $('#desktop-heading h1').textContent = {
+    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
+    history: 'Cronologia', library: 'Playlist', search: 'Cerca'
+  }[route] || ''
+  if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
+  $('#desktop-heading').hidden = !$('#desktop-heading h1').textContent
+  ui.app.dataset.kind = page.kind || 'all'
+  for (const b of $$('#feed-types button')) b.setAttribute('aria-pressed', String(ui.app.dataset.kind === b.dataset.kind))
+  ui.searchPanel.hidden = section !== 'search' && !desktop.matches
+  ui.query.placeholder = desktop.matches ? 'Cerca video, musica e playlist'
+    : state.tab === 'music' ? 'Brano, artista o link' : 'Titolo o link YouTube'
+}
+desktop.addEventListener('change', () => {
+  cancelBackSwipe()
+  $('dialog.docked[open]')?.close()
+  desktopHeader()
+})
+for (const link of $$('[data-route]')) link.addEventListener('click', () => {
+  if (state.expanded) expandPlayer(false)
+  const route = link.dataset.route
+  rememberPage()
+  const tab = homePages[route] ? 'home' : route === 'music' ? 'music' : 'account'
+  stacks[tab].length = 1
+  if (tab === 'home') stacks.home[0] = homePages[route]
+  state.tab = tab
+  if (route === 'history' || route === 'library') stacks.account.push({ section: route })
+  if (route === 'WL' || route === 'LL') stacks.account.push({ section: 'library', listId: route })
+  showPage()
+})
+$('#desktop-settings').addEventListener('click', openAccount)
+$('#desktop-refresh').addEventListener('click', refreshView)
+$('#desk-return').addEventListener('click', () => expandPlayer(false))
+document.addEventListener('pointerdown', event => {
+  if (!desktop.matches) return
+  if (!event.target.closest('#search, #suggestions')) closeSuggestions()
+  if (!event.target.closest('#nav-toggle, .desktop-nav') && ui.app.classList.contains('watch-nav')) {
+    ui.app.classList.remove('watch-nav')
+    desktopShell()
+  }
+})
+document.addEventListener('keydown', event => {
+  if (!desktop.matches || $('dialog:modal') || event.target.matches('input:not([type=range]), select, textarea')) return
+  if (event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return
+  if (event.key === '/') {
+    event.preventDefault()
+    ui.query.focus()
+    ui.query.select()
+  }
+})
+
+function slideIn(element, direction) {
+  animate(element, [
+    { translate: direction * 52 + 'px', opacity: .45 },
+    { translate: '0px', opacity: 1 }
+  ], 270, 'cubic-bezier(.16,.76,.22,1)')
+}
+
+async function showPage(direction = 0) {
+  cancelBackSwipe()
+  closeSuggestions()
+  const { page, section } = state
+  ui.query.value = page.draft ?? page.query ?? ''
+  ui.app.dataset.section = section
+  ui.app.dataset.tab = state.tab
+  $$('.tabs [data-tab]').forEach(button => {
+    if (button.dataset.tab === state.tab) button.setAttribute('aria-current', 'page')
     else button.removeAttribute('aria-current')
   })
-  ui.searchPanel.hidden = section !== 'search'
-  ui.back.hidden = !listId
-  ui.refresh.hidden = section === 'search'
-  drawView()
+  const title = $('#page-title')
+  if (direction) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
+  title.textContent = { music: 'Music', account: 'Account', search: 'Cerca', history: 'Cronologia', library: 'Playlist', channel: 'Canale' }[section] || ''
+  title.hidden = section === 'home'
+  $('#home-switch').hidden = section !== 'home'
+  for (const button of $$('[data-feed]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.feed === (page.source || 'home')))
+  }
+  ui.back.hidden = stacks[state.tab].length === 1
+  ui.refresh.hidden = !['history', 'library'].includes(section)
+  ui.accountOpen.hidden = section !== 'account'
+  $('#search-open').hidden = section === 'search'
+  desktopHeader()
+  window.scrollTo(0, 0)
+  const rendering = drawView(null, true)
+  if (direction && !desktop.matches) {
+    slideIn($('#library-view'), direction)
+    if (!$('#feature').hidden) slideIn($('#feature'), direction)
+  }
+  await rendering
+  if (state.page !== page) return
+  if (section === 'search' && page.draft && page.draft !== page.query) updateSuggestions()
+  if (page.scroll) window.scrollTo(0, page.scroll)
+  updateToolbar()
+  $$('#list .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
-$$('[data-tab]').forEach(button => button.addEventListener('click', () => setSection(button.dataset.tab)))
-ui.back.addEventListener('click', () => setSection('library'))
+
+$$('[data-feed]').forEach(button => button.addEventListener('click', () => {
+  const page = homePages[button.dataset.feed]
+  if (state.page === page) return
+  rememberPage()
+  stacks.home[0] = page
+  showPage(page.source ? 1 : -1)
+}))
+
+const tabs = $('.tabs')
+const tabButtons = $$('.tabs [data-tab]')
+let tabGesture = null
+let ignoreTabClick = false
+
+tabs.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0) return
+  ignoreTabClick = false
+  tabGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, bounds: tabs.getBoundingClientRect() }
+  // Capture on the button so an ordinary tap still produces its native click.
+  const origin = event.target.closest('button') || tabs
+  origin.setPointerCapture(event.pointerId)
+})
+
+function previewTab(event) {
+  const gesture = tabGesture
+  if (!gesture || event.pointerId !== gesture.id) return
+  if (!ignoreTabClick && Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) < 6) return
+  ignoreTabClick = true
+  const { top, bottom, left, width } = gesture.bounds
+  const position = (event.clientX - left) / width * tabButtons.length
+  const index = Math.max(0, Math.min(tabButtons.length - 1, Math.floor(position)))
+  const inside = event.clientY >= top - 40 && event.clientY <= bottom + 40
+  gesture.target = inside ? tabButtons[index] : null
+  tabs.classList.toggle('dragging', inside)
+  const offset = Math.max(0, Math.min(tabButtons.length - 1, position - .5))
+  if (inside) tabs.style.setProperty('--drag-position', offset * 100 + '%')
+  else tabs.style.removeProperty('--drag-position')
+  for (const button of tabButtons) button.toggleAttribute('data-preview', button === gesture.target)
+}
+
+function finishTabDrag(event) {
+  if (!tabGesture || event.pointerId !== tabGesture.id) return
+  const released = event.type === 'pointerup'
+  if (released) previewTab(event)
+  const target = tabGesture.target?.dataset.tab
+  tabGesture = null
+  tabs.classList.remove('dragging')
+  tabs.style.removeProperty('--drag-position')
+  for (const button of tabButtons) button.removeAttribute('data-preview')
+  if (released && target && target !== state.tab) switchTab(target)
+}
+
+tabs.addEventListener('pointermove', previewTab)
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) tabs.addEventListener(type, finishTabDrag)
+tabs.addEventListener('click', event => {
+  // A drag may also generate a click on the original button. Keep keyboard activation intact.
+  if (ignoreTabClick && event.detail) return
+  const button = event.target.closest('button')
+  if (button) switchTab(button.dataset.tab)
+})
+$('#search-open').addEventListener('click', () => setSection('search'))
+ui.back.addEventListener('click', () => goBack())
+function updateToolbar() {
+  ui.app.classList.toggle('scrolled', window.scrollY > 8)
+}
+window.addEventListener('scroll', updateToolbar, { passive: true })
 ui.refresh.addEventListener('click', refreshView)
 
 async function refreshView() {
   if (ui.pullRefresh.dataset.state === 'loading') return
   ui.pullRefresh.dataset.state = 'loading'
-  ui.pullRefresh.style.removeProperty('--pull-offset')
-  ui.pullLabel.textContent = 'Aggiornamento…'
-  ui.pullRefresh.hidden = false
+  ui.pullRefresh.hidden = true
   try {
-    if (state.section === 'search' && state.searchQuery) await runSearch(state.searchQuery)
-    else await drawView()
+    await drawView()
   } finally {
     ui.pullRefresh.hidden = true
     delete ui.pullRefresh.dataset.state
@@ -499,8 +2196,8 @@ for (const type of ['gesturestart', 'gesturechange']) {
 document.addEventListener('touchstart', event => {
   cancelPull()
   if (event.touches.length !== 1 || window.scrollY > 1 || ui.app.hidden ||
-      ui.pullRefresh.dataset.state === 'loading' || ui.accountDialog.open || ui.saveDialog.open ||
-      event.target.closest(`input, textarea, [contenteditable=true], ${nativeControls}`) ||
+      ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
+      event.target.closest(`footer, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
   const touch = event.touches[0]
   pull = { x: touch.clientX, y: touch.clientY, dragging: false, distance: 0 }
@@ -523,7 +2220,9 @@ document.addEventListener('touchmove', event => {
   const ready = dy >= refreshDistance
   const phase = ready ? 'ready' : 'pulling'
   ui.pullRefresh.hidden = dy <= 0
-  ui.pullRefresh.style.setProperty('--pull-offset', Math.min(48, pull.distance * 0.5) + 'px')
+  const progress = Math.min(1, pull.distance / refreshDistance)
+  ui.pullRefresh.style.setProperty('--pull', progress)
+  ui.pullRefresh.style.setProperty('--pull-offset', Math.min(74, pull.distance * .72) + 'px')
   if (ui.pullRefresh.dataset.state !== phase) {
     ui.pullRefresh.dataset.state = phase
     ui.pullLabel.textContent = ready ? 'Rilascia per aggiornare' : 'Tira per aggiornare'
@@ -539,117 +2238,740 @@ document.addEventListener('touchend', event => {
 }, { passive: false })
 document.addEventListener('touchcancel', cancelPull, { passive: true })
 
-async function drawView(cursor = null) {
-  const epoch = ++state.viewRequest
-  ui.loadMore.hidden = true
-  if (!cursor) {
-    state.libraryNext = null
-    ui.list.replaceChildren()
-    ui.title.textContent = { search: 'Risultati', history: 'Cronologia YouTube', library: 'Playlist YouTube' }[state.section]
+const positions = new WatchPositions()
+const resumePosition = item => positions.get(item).time
+
+function updateProgress(poster, item) {
+  const { percent, time } = positions.get(item)
+  poster.classList.toggle('watched', percent > 0)
+  poster.classList.toggle('resumable', time > 0 && percent < 100)
+  poster.style.setProperty('--progress', percent + '%')
+  const label = time ? 'Riprendi da ' + durationText(time) : percent === 100 ? 'Già visto' : ''
+  if (label) poster.setAttribute('aria-label', label)
+  else poster.removeAttribute('aria-label')
+}
+
+function refreshProgress(item) {
+  for (const poster of $$('#list .poster[data-video]')) {
+    if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
-  if (state.section === 'search') {
-    status(ui.status, state.searchResults.length ? '' : state.searchQuery ? 'Nessun risultato.' : 'Cerca un titolo o incolla un link di YouTube.')
-    ui.list.append(...state.searchResults.map(item => resultRow(item)))
+  if (state.featured?.id === item.id) updateFeatureLabel()
+}
+
+function savePosition(flush = true) {
+  const media = activeMedia()
+  const now = state.now
+  if (!now || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
+  if (!media.currentTime && !now.previousTime) return
+  const time = media.ended ? Math.ceil(media.duration) : Math.floor(media.currentTime)
+  if (!now.item.fromMusic) {
+    positions.save(now.item.id, time, media.duration)
+    refreshProgress(now.item)
+  }
+  if (flush) sendHistory(now, true)
+}
+window.addEventListener('pagehide', () => savePosition())
+
+function updateFeatureLabel() {
+  const label = resumePosition(state.featured) ? 'Riprendi' : state.browseMode === 'audio' ? 'Ascolta' : 'Riproduci'
+  if ($('#feature-play').textContent !== label) $('#feature-play').replaceChildren(glyph('play'), label)
+}
+
+function activePlaylist() {
+  return state.currentList ? { id: state.currentList, title: ui.title.textContent || 'Playlist' } : null
+}
+
+function playItem(item) {
+  const mode = state.browseMode
+  const sameVideo = state.now?.item.id === item.id && !item.fromMusic && !state.now.item.fromMusic
+  if (sameVideo && !state.now.restored && !activeMedia().error) {
+    expandPlayer(true)
+    switchMode(mode)
+    if (activeMedia().paused) activeMedia().play().catch(() => {})
     return
   }
+  if ((state.section === 'music' || state.currentList) && !queue.items.length) {
+    const index = state.items.indexOf(item)
+    const following = state.items.slice(index + 1)
+    if (queue.shuffle || state.section === 'music') following.push(...state.items.slice(0, index))
+    queue.replace(following, queue.shuffle)
+    queue.playlist = activePlaylist()
+    if (queue.playlist) queue.history = state.items.slice(0, index).slice(-limit)
+  } else if (state.now && state.now.item.id !== item.id) {
+    queue.remember(state.now.item)
+  }
+  start(item, { mode, expand: true, keepPosition: resumePosition(item) })
+}
+
+function playSelection(shuffle, tracks = state.items) {
+  if (!tracks.length) return
+  queue.replace(tracks, shuffle)
+  queue.playlist = activePlaylist()
+  const first = queue.items[0]
+  start(first, { queued: first, mode: state.browseMode, expand: true, keepPosition: state.browseMode === 'video' ? resumePosition(first) : 0 })
+}
+$('#play-all').addEventListener('click', () => playSelection(false))
+$('#mix-all').addEventListener('click', () => playSelection(true))
+$('#feature-add').addEventListener('click', () => {
+  if (state.featured) addToQueue(state.featured)
+})
+for (const el of [$('#art'), $('#feature-play')]) el.addEventListener('click', () => {
+  if (state.featured) playItem(state.featured)
+})
+
+function playlistRow(item) {
+  const button = node('button', 'item-main playlist')
+  tapFeedback(button)
+  button.dataset.id = item.id
+  const badge = node('span', 'playlist-icon')
+  badge.append(glyph('queue'))
+  button.append(badge, node('span', 'item-title', item.title), glyph('right'))
+  button.addEventListener('click', () => setSection('library', item.id))
+  return button
+}
+
+function libraryGroup(label, section) {
+  const group = node('section', 'group')
+  const heading = node('button', 'group-title', label)
+  heading.append(glyph('right'))
+  heading.addEventListener('click', () => setSection(section))
+  const content = node('div', section === 'history' ? 'rail' : 'playlists')
+  if (section === 'history') {
+    const head = node('div', 'history-heading')
+    head.append(heading)
+    addRailControls(head, content)
+    group.append(head, content)
+  } else group.append(heading, content)
+  ui.list.append(group)
+  return content
+}
+
+async function drawAccount(epoch, refresh) {
+  const profile = node('button', 'item-main profile')
+  const badge = node('span', 'profile-icon', (state.name || 'YT').slice(0, 2).toUpperCase())
+  const copy = node('span', 'item-copy')
+  copy.append(node('span', 'item-title', state.name || 'YouTube'),
+    node('span', 'item-subtitle', state.connected ? 'Account collegato' : 'Collega il tuo account'))
+  profile.append(badge, copy, glyph('right'))
+  profile.addEventListener('click', openAccount)
+  ui.list.append(profile)
+  const history = libraryGroup('Cronologia', 'history')
+  const lists = libraryGroup('Playlist', 'library')
   if (!state.connected) {
-    status(ui.status, 'Collega il tuo account YouTube per vedere la libreria.')
+    history.append(node('p', 'muted', 'Accedi a YouTube per vedere la cronologia.'))
+    lists.append(node('p', 'muted', 'Qui troverai le tue playlist YouTube.'))
+    return
+  }
+  await Promise.all([['history', history], ['playlists', lists]].map(async ([path, target]) => {
+    showLoading(target, true)
+    try {
+      const data = await preview('/library/' + path, refresh)
+      if (epoch !== state.viewRequest) return
+      const entries = data.items ? data.items.slice(0, 12).map(item => resultRow(item, { tile: true }))
+        : data.playlists.slice(0, 6).map(playlistRow)
+      target.replaceChildren(...entries)
+      if (!entries.length) target.textContent = path === 'history' ? 'Cronologia vuota.' : 'Nessuna playlist.'
+    } catch (error) { status(target, error.message, true) }
+  }))
+}
+
+function feature(item) {
+  state.featured = item
+  $('#feature').hidden = false
+  ui.app.classList.add('featured')
+  $('#feature').style.removeProperty('--hero-image')
+  $('#art').replaceChildren(thumbFor(item, 'music', true))
+  $('#feature-title').textContent = item.title
+  $('#feature-author').textContent = [item.author, durationText(item.duration)].filter(Boolean).join(' · ')
+  updateFeatureLabel()
+}
+
+function collectionTile(item) {
+  const button = node('button', 'tile collection')
+  const cover = node('span', 'poster')
+  cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
+  if (state.tab === 'music' && state.section !== 'search' && (item.thumbnail || item.seed)) {
+    cover.append(thumbFor(item, 'music'))
+  } else if (item.thumbnail) {
+    const img = node('img', 'thumb')
+    img.alt = ''
+    img.loading = 'lazy'
+    img.onerror = () => img.remove()
+    img.src = item.thumbnail
+    cover.append(img)
+  }
+  const label = state.page.channelTab === 'podcasts' ? 'Podcast'
+    : item.id.startsWith('RD') ? 'Mix' : /^(OLAK|MPR)/.test(item.id) ? 'Album' : 'Playlist'
+  const badge = node('span', 'collection-type', label)
+  if (state.tab === 'home' || state.section === 'search') badge.append(glyph(label === 'Mix' ? 'music' : 'queue'))
+  cover.append(badge)
+  const copy = node('span', 'item-copy')
+  copy.append(node('span', 'item-title', item.title || label))
+  if (item.author) copy.append(node('span', 'item-subtitle', item.author))
+  button.append(cover, copy)
+  tapFeedback(button)
+  button.addEventListener('click', () => {
+    const publicList = state.section === 'channel' || state.section === 'search'
+    const source = publicList ? (state.connected ? 'home' : 'search') : state.tab
+    setSection('library', item.id, { ...item, source })
+  })
+  return button
+}
+
+function feedTile(item) {
+  return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: true })
+}
+
+function recentMusic(key) {
+  try {
+    const ids = JSON.parse(localStorage.getItem('openyt-music-' + key + '-' + state.progressKey))
+    if (Array.isArray(ids)) return ids
+  } catch { /* Local storage is optional. */ }
+  return []
+}
+
+function rememberMusic(key, ids, limit) {
+  const recent = [...new Set([...ids, ...recentMusic(key)])].slice(0, limit)
+  try { localStorage.setItem('openyt-music-' + key + '-' + state.progressKey, JSON.stringify(recent)) } catch {}
+}
+
+// A cached server page has enough candidates for several visits. Keep this
+// browser's selection fixed while navigating away and back to the same page.
+function discoveryPicks(data) {
+  if (data.picks) return data.picks
+  const played = new Set(recentMusic('played'))
+  const previous = recentMusic('shown')
+  return (data.discovery?.items || []).filter(item =>
+    !played.has(item.id) && !positions.local.has(item.id) && !positions.remote.has(item.id))
+    .sort((a, b) => previous.indexOf(b.id) - previous.indexOf(a.id))
+    .slice(0, 13)
+}
+
+function musicRow(title, entries) {
+  if (!entries.length) return
+  const group = node('section', 'music-row')
+  const header = node('div', 'section-heading')
+  const caption = node('div', 'item-copy')
+  caption.append(node('h2', '', title))
+  header.append(caption)
+  const tracks = entries.filter(item => item.kind !== 'playlist')
+  if (tracks.length > 1) {
+    header.append(icon('play', 'Riproduci ' + title, () => playSelection(false, tracks)),
+      icon('shuffle', 'Mescola ' + title, () => playSelection(true, tracks)))
+  }
+  const rail = node('div', 'rail')
+  rail.append(...entries.map(feedTile))
+  addRailControls(header, rail)
+  group.append(header, rail)
+  ui.list.append(group)
+}
+
+function showFeed(data) {
+  status(ui.status)
+  const page = state.page
+  const music = state.section === 'music'
+  const fromMusic = state.tab === 'music'
+  const fresh = item => {
+    const key = (item.kind || 'video') + ':' + item.id
+    if (page.seen.has(key)) return false
+    page.seen.add(key)
+    return true
+  }
+  // Copy the playback origin onto queue entries, leaving cached feeds untouched.
+  const entriesForTab = items => items.filter(fresh).map(item => fromMusic ? { ...item, fromMusic: true } : item)
+  if (music && data.discovery) {
+    if (!data.picks) {
+      data.picks = discoveryPicks(data)
+      rememberMusic('shown', data.picks.map(item => item.id), 39)
+    }
+    const picks = entriesForTab(data.picks)
+    state.items.push(...picks)
+    if (picks.length) feature(picks[0])
+    musicRow('Scopri', picks.slice(1))
+  }
+  const shelves = (data.shelves || [data]).map(row => ({ title: row.title, items: entriesForTab(row.items) }))
+  const entries = shelves.flatMap(row => row.items)
+  const videos = entries.filter(item => item.kind !== 'playlist')
+  if (!fromMusic) positions.remember(videos)
+  state.items.push(...videos)
+  if (music) {
+    for (const row of shelves) musicRow(row.title || 'Consigliati per te', row.items)
+  } else {
+    const initial = !ui.list.childElementCount
+    const tiles = entries.map(feedTile)
+    if (initial) {
+      const cover = tiles[0]?.querySelector('img')
+      if (cover) {
+        cover.fetchPriority = 'high'
+        cover.loading = 'eager'
+      }
+    }
+    ui.list.append(...tiles)
+    if (state.connected) loadAvatars(videos)
+  }
+  if (!page.seen.size && page.section === 'search') status(ui.status, 'Nessun risultato.')
+  else if (!page.seen.size) status(ui.status, page.source === 'subscriptions'
+    ? 'Nessun video disponibile dai canali a cui sei iscritto.' : 'YouTube non ha proposto contenuti. Riprova più tardi.')
+}
+
+function displayPage(response, append) {
+  status(ui.status)
+  if (response.playlists) {
+    if (!append && !response.playlists.length && !response.next) status(ui.status, 'Nessuna playlist restituita da YouTube.')
+    for (const item of response.playlists) {
+      if (![...ui.list.children].some(child => child.dataset.id === item.id)) ui.list.append(playlistRow(item))
+    }
+  } else {
+    if (response.title || state.page.collection) ui.title.textContent = state.page.collection?.title || response.title
+    if (!append && !response.items.length && !response.next) status(ui.status, 'Nessun risultato.')
+    const items = state.tab === 'music' ? response.items.map(item => ({ ...item, fromMusic: true })) : response.items
+    if (state.tab !== 'music') positions.remember(items)
+    state.items.push(...items)
+    $('#list-actions').hidden = state.items.length < 2
+    if (response.next || state.items.length > limit) {
+      status(ui.status, 'Riproduzione in serie sui primi ' + Math.min(limit, state.items.length) + ' contenuti caricati.')
+    }
+    ui.list.append(...items.map(item => resultRow(item, { removable: response.editable })))
+  }
+}
+
+function pagePath(page) {
+  if (page.section === 'channel') return '/channels/' + encodeURIComponent(page.channel.id) + '/' + page.channelTab
+  if (page.section === 'music' || page.section === 'home') return '/feeds/' + (page.source || page.section)
+  if (page.section === 'search') return '/search'
+  if (page.section === 'history') return '/library/history'
+  if (page.collection) return '/' + (page.collection.source || state.tab) + '/collections/' + encodeURIComponent(page.listId)
+  return page.listId ? '/library/playlists/' + encodeURIComponent(page.listId) : '/library/playlists'
+}
+
+// The server issues single-use cursors. Keep a pending page with its parent
+// response so switching tabs midway cannot consume that cursor twice.
+const continuations = new WeakMap()
+function loadContinuation(previous, url) {
+  if (!continuations.has(previous)) {
+    const request = api(url).catch(error => {
+      continuations.delete(previous)
+      throw error
+    })
+    continuations.set(previous, request)
+  }
+  return continuations.get(previous)
+}
+
+const moreStatus = $('#more-status')
+const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
+  if (entries.at(-1).isIntersecting && state.libraryNext && !moreStatus.hidden && !moreStatus.childElementCount) {
+    drawView(state.libraryNext)
+  }
+}, { rootMargin: '0px 0px 550px' }) : null
+
+function pagination(next, manual = false) {
+  observer?.disconnect()
+  state.libraryNext = next || null
+  ui.loadMore.textContent = 'Carica altro'
+  ui.loadMore.hidden = !next || (!!observer && !manual)
+  moreStatus.replaceChildren()
+  moreStatus.hidden = !next || !ui.loadMore.hidden
+  if (!moreStatus.hidden) observer.observe(moreStatus)
+}
+
+async function drawView(cursor = null, restore = false) {
+  const epoch = ++state.viewRequest
+  const { page, section } = state
+  const query = page.query
+  if (!cursor && section === 'search') desktopHeader()
+  const feed = section === 'home' || section === 'music'
+  if (feed || section === 'search') ui.refresh.hidden = true
+  pagination(null)
+  const searchResults = section === 'search' && !!query
+  if (!cursor) {
+    page.emptyPages = 0
+    ui.app.classList.toggle('search-results', searchResults)
+    $('#search-filters').hidden = !searchResults
+    for (const button of $$('#search-filters button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.filter === (page.filter || 'all')))
+    }
+    if (feed && restore && page.responses) {
+      // Revalidate silently. Adopt a refreshed first page on the next visit
+      // only if it won't discard a scroll position or additional pages.
+      const path = pagePath(page)
+      const entry = previews.get(path)
+      if (entry?.data && entry.loadedAt > page.loadedAt && !page.scroll && page.responses.length === 1) {
+        page.responses = [entry.data]
+        page.loadedAt = entry.loadedAt
+      }
+      if (!entry || entry.expires <= Date.now()) preview(path).catch(() => {})
+    }
+    if (!restore) {
+      delete page.responses
+      page.scroll = 0
+      page.rails = []
+    }
+    if (feed || searchResults) page.seen = new Set()
+    state.items = []
+    state.featured = null
+    ui.app.classList.remove('featured')
+    $('#feature').hidden = true
+    $('#list-actions').hidden = true
+    ui.list.replaceChildren()
+    $('#channel-header').hidden = section !== 'channel'
+    if (section === 'channel') {
+      ui.list.dataset.channelTab = page.channelTab
+      channelHeader(page)
+    } else delete ui.list.dataset.channelTab
+    ui.title.textContent = ''
+  }
+  status(ui.status)
+  if (section === 'account') return drawAccount(epoch, !restore)
+  if (section === 'search' && !query) return showRecentSearches()
+  if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {
+    const messages = {
+      home: 'Collega YouTube per vedere i video consigliati e le tue iscrizioni.',
+      music: 'Collega YouTube per scoprire brani, mix e playlist per te.'
+    }
+    status(ui.status, messages[section] || 'Collega il tuo account YouTube per vedere la libreria.')
     const button = node('button', 'text-button', 'Apri account YouTube')
     button.addEventListener('click', openAccount)
     ui.list.append(button)
     return
   }
-  status(ui.status, 'Caricamento…')
-  const path = state.currentList ? '/library/playlists/' + encodeURIComponent(state.currentList) : '/library/' + (state.section === 'history' ? 'history' : 'playlists')
+  const display = feed || searchResults ? showFeed : section === 'channel' ? displayChannel : displayPage
+  if (restore && page.responses) {
+    page.responses.forEach((response, i) => display(response, i > 0))
+    pagination(page.responses.at(-1)?.next)
+    return
+  }
+  if (cursor) moreStatus.hidden = false
+  showLoading(cursor ? moreStatus : ui.status, Boolean(cursor))
   try {
-    const response = await api(path + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''))
+    const params = new URLSearchParams()
+    if (query) params.set('q', query)
+    if (searchResults && page.filter) params.set('type', page.filter)
+    if (page.collection?.seed) params.set('seed', page.collection.seed)
+    if (cursor) params.set('cursor', cursor)
+    const path = pagePath(page)
+    const url = path + (params.toString() ? '?' + params : '')
+    const response = cursor ? await loadContinuation(page.responses.at(-1), url)
+      : feed ? await preview(path, !restore) : await api(url)
     if (epoch !== state.viewRequest) return
     status(ui.status)
-    if (response.playlists) {
-      if (!cursor && !response.playlists.length && !response.next) status(ui.status, 'Nessuna playlist restituita da YouTube.')
-      for (const item of response.playlists) {
-        if ([...ui.list.children].some(child => child.dataset.id === item.id)) continue
-        const button = node('button', 'item-main', item.title + ' ›')
-        button.dataset.id = item.id
-        button.addEventListener('click', () => setSection('library', item.id))
-        ui.list.append(button)
-      }
-    } else {
-      if (response.title) ui.title.textContent = response.title
-      if (!cursor && !response.items.length && !response.next) status(ui.status, 'Nessun contenuto da mostrare.')
-      ui.list.append(...response.items.map(item => resultRow(item, { removable: response.editable })))
+    if (!cursor) {
+      page.loadedAt = previews.get(path)?.loadedAt ?? Date.now()
+      page.responses = []
     }
-    state.libraryNext = response.next || null
-    ui.loadMore.hidden = !state.libraryNext
+    const before = ui.list.childElementCount
+    page.responses.push(response)
+    display(response, Boolean(cursor))
+    page.emptyPages = ui.list.childElementCount === before ? page.emptyPages + 1 : 0
+    const noMatches = desktop.matches && section === 'home' && page.kind && page.kind !== 'all' &&
+      ![...ui.list.children].some(el => !el.hidden && el.getClientRects().length)
+    pagination(response.next, page.emptyPages >= 2 || noMatches)
   } catch (error) {
     if (epoch === state.viewRequest) {
-      status(ui.status, error.message, true)
-      ui.loadMore.hidden = !cursor || error.status === 410
+      pagination(cursor, true)
+      if (cursor) {
+        ui.loadMore.textContent = error.status === 410 ? 'Aggiorna elenco' : 'Riprova'
+        if (error.status === 410) state.libraryNext = null
+      } else {
+        status(ui.status, error.message, true)
+        ui.refresh.hidden = false
+      }
     }
   }
 }
+
 ui.loadMore.addEventListener('click', () => {
   if (state.libraryNext) drawView(state.libraryNext)
+  else refreshView()
 })
 
-ui.search.addEventListener('submit', event => {
-  event.preventDefault()
-  const query = ui.query.value.trim()
-  if (!query) return
-  ui.query.blur()
-  runSearch(query)
-})
-
-async function runSearch(query) {
-  const epoch = ++state.viewRequest
-  ui.list.replaceChildren()
-  status(ui.status, 'Ricerca su YouTube…')
-  state.searchQuery = query
-  try {
-    const data = await api('/search?q=' + encodeURIComponent(query))
-    if (epoch !== state.viewRequest) return
-    state.searchResults = data.items
-    await drawView()
-    if (data.direct) status(ui.status, 'Tocca il risultato per riprodurre il link.')
-  } catch (error) {
-    if (epoch === state.viewRequest) status(ui.status, error.message, true)
+// Keep searches in this page only. Nothing is written to the browser's storage.
+let recentSearches = []
+function showRecentSearches() {
+  if (!recentSearches.length) {
+    status(ui.status, 'Cerca un titolo, un artista o incolla un link YouTube.')
+    return
+  }
+  ui.title.textContent = 'Ricerche recenti'
+  for (const query of recentSearches) {
+    const row = node('div', 'result recent')
+    const button = node('button', 'item-main')
+    button.append(glyph('clock'), node('span', 'item-title', query))
+    button.addEventListener('click', () => search(query))
+    row.append(button, icon('close', 'Dimentica ' + query, () => {
+      recentSearches = recentSearches.filter(text => text !== query)
+      drawView()
+    }))
+    ui.list.append(row)
   }
 }
+
+function search(query, filter = 'all') {
+  if (state.expanded) expandPlayer(false)
+  closeSuggestions()
+  if (state.section !== 'search') {
+    rememberPage()
+    stacks[state.tab].push({ section: 'search', query, filter })
+    if (query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
+    ui.query.blur()
+    showPage(1)
+    return
+  }
+  state.page.filter = filter
+  state.page.draft = query
+  ui.query.value = query
+  state.page.query = query
+  state.page.scroll = 0
+  window.scrollTo(0, 0)
+  if (query) {
+    ui.query.blur()
+    if (visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
+  }
+  drawView()
+}
+const suggestions = $('#suggestions')
+let suggestTimer
+let suggestRequest
+function closeSuggestions() {
+  clearTimeout(suggestTimer)
+  suggestRequest?.abort()
+  suggestions.hidden = true
+  suggestions.replaceChildren()
+}
+
+function updateSuggestions() {
+  closeSuggestions()
+  const query = ui.query.value.trim()
+  if (!query) {
+    if (state.page.query) search('')
+    return
+  }
+  if (/https?:\/\/|youtu(?:be\.com|\.be)\//i.test(query)) return
+  if (!desktop.matches) window.scrollTo(0, 0)
+  const local = recentSearches.filter(text => text.toLowerCase().startsWith(query.toLowerCase()))
+  function render(matches) {
+    const rows = [...new Set([...local, ...matches])].slice(0, 8).map(text => {
+      const row = node('div', 'result recent')
+      const button = node('button', 'item-main')
+      button.append(glyph(local.includes(text) ? 'clock' : 'search'), node('span', 'item-title', text))
+      button.addEventListener('click', () => search(text))
+      row.append(button, icon('first', 'Completa con ' + text, () => {
+        ui.query.value = text
+        ui.query.focus()
+        updateSuggestions()
+      }))
+      return row
+    })
+    suggestions.replaceChildren(...rows)
+    suggestions.hidden = !rows.length
+  }
+  render([])
+  suggestTimer = setTimeout(async () => {
+    const request = suggestRequest = new AbortController()
+    try {
+      const result = await api('/search/suggestions?q=' + encodeURIComponent(query), { signal: request.signal })
+      if (!request.signal.aborted && (desktop.matches || state.section === 'search') && ui.query.value.trim() === query) render(result.suggestions)
+    } catch { /* Local matches and the submit button still work offline. */ }
+  }, 210)
+}
+ui.query.addEventListener('input', updateSuggestions)
+ui.query.addEventListener('focus', () => {
+  if (ui.query.value.trim()) updateSuggestions()
+})
+for (const button of $$('#search-filters button')) {
+  button.addEventListener('click', () => {
+    if (button.getAttribute('aria-pressed') === 'true') return
+    search(state.page.query, button.dataset.filter)
+  })
+}
+ui.search.addEventListener('submit', event => {
+  event.preventDefault()
+  search(ui.query.value.trim())
+})
 
 async function removeFromPlaylist(item) {
   const playlist = state.currentList
   if (!playlist || !confirm('Rimuovere questo video dalla playlist YouTube?')) return
   try {
     await api('/library/playlists/' + encodeURIComponent(playlist) + '/items/' + encodeURIComponent(item.entryId), { method: 'DELETE' })
+    invalidatePreview('/library/playlists')
     if (state.currentList === playlist) drawView()
   } catch (error) { status(ui.status, error.message, true) }
 }
 
-ui.savePlaylist.addEventListener('click', () => {
+const actions = $('#item-actions')
+let selectedItem
+// A touch that opened the sheet can dispatch its click on the new backdrop.
+// Only act on a fresh pointer gesture or a keyboard activation.
+let awaitingRelease = false
+actions.addEventListener('pointerdown', () => { awaitingRelease = false }, true)
+actions.addEventListener('click', event => {
+  if (!awaitingRelease || !event.detail) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+}, true)
+
+function enableItemActions(element, getItem) {
+  element.setAttribute('aria-controls', actions.id)
+  element.setAttribute('aria-haspopup', 'dialog')
+  let press
+  let suppressClick = false
+  function cancel() {
+    clearTimeout(press?.timer)
+    press = null
+  }
+  function open(explicit = false) {
+    cancel()
+    const item = getItem()
+    if (!item || actions.open || !element.isConnected) return
+    cancelPull()
+    selectedItem = item
+    $('#not-interested').hidden = !state.connected || !item.canDismiss
+    $('#action-preview').replaceChildren(...itemContent(item, false))
+    $('#enqueue-item').hidden = queueDialog.open || element === $('#surface') || element === $('#expand')
+    awaitingRelease = !explicit
+    actions.showModal()
+    suppressClick = !explicit
+  }
+  element.addEventListener('pointerdown', event => {
+    cancel()
+    suppressClick = false
+    if (!event.isPrimary || event.button !== 0) return
+    press = { x: event.clientX, y: event.clientY, timer: setTimeout(open, 500) }
+  })
+  element.addEventListener('pointermove', event => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 8) cancel()
+  })
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) element.addEventListener(type, cancel)
+  element.addEventListener('contextmenu', event => {
+    event.preventDefault()
+    // Touch long presses already have a cancellable timer. A late native
+    // contextmenu must not reopen the sheet after a scroll or queue swipe.
+    if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents) return
+    open()
+  })
+  element.addEventListener('keydown', event => {
+    if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      event.preventDefault()
+      open()
+    }
+  })
+  element.addEventListener('click', event => {
+    if (!suppressClick || !event.detail) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    suppressClick = false
+  }, true)
+  return open
+}
+
+tapFeedback($('#art'))
+enableItemActions($('#art'), () => state.featured)
+for (const el of [$('#expand'), $('#queue-now'), $('#surface')]) {
+  enableItemActions(el, () => state.now?.item)
+}
+actions.querySelector('.action-list').addEventListener('click', async event => {
+  const button = event.target.closest('button')
+  if (!button) return
+  const item = selectedItem
+  actions.close()
+  if (queueDialog.open) queueDialog.close()
+  if (button.id === 'enqueue-item') return addToQueue(item)
+  if (button.id === 'copy-link') return copyLink(item)
   if (!state.connected) return openAccount()
+  if (button.id === 'not-interested') return dismissSuggestion(item)
+  if (button.id === 'choose-playlist') return choosePlaylist(item)
+  if (button.id === 'watch-later') {
+    try {
+      await saveToPlaylist('WL', item.id)
+      notify('Salvato in Guarda più tardi')
+    } catch (error) { notify(error.message) }
+  }
+})
+
+async function dismissSuggestion({ id }) {
+  try {
+    const response = await api('/videos/' + id + '/not-interested', { method: 'POST' })
+    if (!response.sent) return notify('YouTube non offre questa opzione per il video.')
+  } catch {
+    return notify('YouTube non ha confermato la preferenza.')
+  }
+
+  // Update only loaded recommendations. Future feeds are always decided by YouTube.
+  const keep = item => item.id !== id
+  for (const page of [homePages.home, stacks.music[0]]) {
+    for (const response of page.responses || []) {
+      for (const shelf of response.shelves || []) shelf.items = shelf.items.filter(keep)
+      if (response.picks) response.picks = response.picks.filter(keep)
+      if (response.discovery) response.discovery.items = response.discovery.items.filter(keep)
+    }
+    previews.delete(pagePath(page))
+  }
+  if ((state.page === homePages.home || state.page === stacks.music[0]) && state.items.some(item => item.id === id)) {
+    const rails = $$('#list .rail').map(rail => rail.scrollLeft)
+    drawView(null, true)
+    $$('#list .rail').forEach((rail, i) => { rail.scrollLeft = rails[i] || 0 })
+  }
+  const now = state.now
+  if (now?.suggestions?.some(item => item.id === id)) {
+    now.suggestions = now.suggestions.filter(keep)
+    now.related = similarItem(now.suggestions, now.item, queue.history)
+    renderNext()
+    if (state.expanded) {
+      now.showingRelated = false
+      showDetails(now.item.id)
+    }
+  }
+}
+
+async function copyLink(item) {
+  try {
+    await navigator.clipboard.writeText('https://youtu.be/' + item.id)
+    notify('Link copiato')
+  } catch { notify('Impossibile copiare il link.') }
+}
+
+$('#share-video').addEventListener('click', async () => {
+  const item = state.now.item
+  if (!navigator.share) return copyLink(item)
+  try {
+    await navigator.share({ title: item.title, url: 'https://youtu.be/' + item.id })
+  } catch (error) {
+    if (error.name !== 'AbortError') await copyLink(item)
+  }
+})
+
+ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
+function choosePlaylist(item) {
+  if (!state.connected) return openAccount()
+  ui.saveMore.disabled = $('#save-later').disabled = false
   ui.saveDialog.showModal()
   ui.saveSubmit.disabled = true
   ui.saveChoice.replaceChildren()
-  ui.saveForm.dataset.video = state.now?.item.id || ''
+  ui.saveForm.dataset.video = item.id
   state.saveNext = null
   loadPlaylistChoices()
-})
+}
+let playlistRequest = 0
 async function loadPlaylistChoices(cursor = null) {
+  const request = ++playlistRequest
   ui.saveMore.hidden = true
-  status(ui.saveStatus, 'Caricamento playlist…')
+  showLoading(ui.saveStatus, true)
   try {
     const response = await api('/library/playlists' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''))
+    if (request !== playlistRequest) return
     for (const item of response.playlists) {
-      if (item.editable === false || [...ui.saveChoice.options].some(option => option.value === item.id)) continue
+      if (item.editable === false || item.id === 'WL' || [...ui.saveChoice.options].some(option => option.value === item.id)) continue
       const option = node('option', '', item.title)
       option.value = item.id
       ui.saveChoice.append(option)
     }
     state.saveNext = response.next || null
     ui.saveMore.hidden = !state.saveNext
-    ui.saveSubmit.disabled = !ui.saveChoice.options.length
+    ui.saveSubmit.disabled = $('#save-later').disabled || !ui.saveChoice.options.length
     status(ui.saveStatus, ui.saveChoice.options.length || state.saveNext ? '' : 'Nessuna playlist disponibile.')
   } catch (error) {
+    if (request !== playlistRequest) return
     status(ui.saveStatus, error.message, true)
     ui.saveMore.hidden = !cursor || error.status === 410
   }
@@ -657,26 +2979,62 @@ async function loadPlaylistChoices(cursor = null) {
 ui.saveMore.addEventListener('click', () => {
   if (state.saveNext) loadPlaylistChoices(state.saveNext)
 })
-ui.saveForm.addEventListener('submit', async event => {
-  event.preventDefault()
-  ui.saveSubmit.disabled = true
-  try {
-    await api('/library/playlists/' + encodeURIComponent(ui.saveChoice.value) + '/items', { method: 'POST', body: { id: ui.saveForm.dataset.video } })
-    ui.saveDialog.close()
-    status(ui.playerStatus, 'Salvato su YouTube.')
-    if (state.currentList === ui.saveChoice.value) drawView()
-  } catch (error) { status(ui.saveStatus, error.message, true) }
-  finally { ui.saveSubmit.disabled = false }
-})
+async function saveToPlaylist(list, id) {
+  await api('/library/playlists/' + encodeURIComponent(list) + '/items', { method: 'POST', body: { id } })
+  invalidatePreview('/library/playlists')
+  for (const page of stacks.account) {
+    if (page.listId === list) delete page.responses
+  }
+  if (state.currentList === list) drawView()
+}
 
-async function refreshConnection() {
-  const connection = await api('/account')
+ui.saveForm.addEventListener('submit', event => {
+  event.preventDefault()
+  submitSave(ui.saveChoice.value)
+})
+$('#save-later').addEventListener('click', () => submitSave('WL'))
+
+async function submitSave(list) {
+  const request = playlistRequest
+  ui.saveSubmit.disabled = ui.saveMore.disabled = $('#save-later').disabled = true
+  try {
+    await saveToPlaylist(list, ui.saveForm.dataset.video)
+    if (request !== playlistRequest) return
+    playlistRequest++
+    ui.saveDialog.close()
+    notify(list === 'WL' ? 'Salvato in Guarda più tardi' : 'Salvato su YouTube')
+  } catch (error) {
+    if (request === playlistRequest) status(ui.saveStatus, error.message, true)
+  } finally {
+    if (request === playlistRequest) {
+      ui.saveMore.disabled = $('#save-later').disabled = false
+      ui.saveSubmit.disabled = !ui.saveChoice.options.length
+    }
+  }
+}
+
+async function refreshConnection(reset = false, connection = null) {
+  connection ??= await api('/account')
+  const key = connection.progressKey || (connection.connected ? 'connected' : 'guest')
+  if (state.now?.restored && state.progressKey !== key) $('#stop').click()
+  if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
+    state.progressKey = key
+    positions.open(key)
+    previews.clear()
+    channelByVideo.clear()
+    pendingAvatars.clear()
+    if (connection.connected) preloadTabs()
+    recentSearches = []
+    for (const page of [...Object.values(homePages), ...Object.values(stacks).flat()]) {
+      delete page.responses
+      page.pages?.clear()
+      page.scroll = 0
+      page.rails = []
+    }
+  }
   state.connected = connection.connected
-  ui.accountConnected.hidden = !connection.connected
-  ui.accountOffline.hidden = connection.connected
-  ui.googleConnect.hidden = !connection.deviceConfigured
-  ui.accountName.textContent = connection.connected ? 'Collegato a YouTube' + (connection.name ? ' come ' + connection.name : '') + '.' : ''
-  ui.accountOpen.textContent = connection.connected ? 'YouTube collegato' : 'Account YouTube'
+  ui.accountName.textContent = connection.name || ''
+  state.name = connection.name || ''
 }
 async function openAccount() {
   if (!ui.accountDialog.open) ui.accountDialog.showModal()
@@ -685,71 +3043,19 @@ async function openAccount() {
 }
 ui.accountOpen.addEventListener('click', openAccount)
 $$('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()))
-
-async function accountAction(form, action) {
-  const submit = form.querySelector('button[type="submit"]')
-  submit.disabled = true
-  status(ui.accountStatus, 'Connessione in corso…')
-  try {
-    await action()
-    form.reset()
-    await refreshConnection()
-    status(ui.accountStatus, state.connected ? 'Account YouTube collegato.' : 'Configurazione salvata.')
-    if (state.section !== 'search') drawView()
-  } catch (error) { status(ui.accountStatus, error.message, true) }
-  finally { submit.disabled = false }
-}
-
-ui.cookieUpload.addEventListener('submit', event => {
-  event.preventDefault()
-  accountAction(ui.cookieUpload, async () => {
-    const file = $('#cookie-file').files[0]
-    if (!file || file.size > 100_000) throw new Error('Scegli un file di cookie YouTube di massimo 100 KB.')
-    await api('/account/cookies', { method: 'POST', body: { cookies: await file.text() } })
+for (const dialog of [queueDialog, ui.saveDialog, actions, ...$$('.watch-sheet')]) {
+  dialog.addEventListener('click', event => {
+    if (event.target !== dialog) return
+    const box = dialog.getBoundingClientRect()
+    if (event.clientY < box.top || event.clientY > box.bottom ||
+        event.clientX < box.left || event.clientX > box.right) dialog.close()
   })
-})
-ui.deviceConfig.addEventListener('submit', event => {
-  event.preventDefault()
-  accountAction(ui.deviceConfig, () => api('/account/device/configure', {
-    method: 'POST', body: { id: $('#client-id').value.trim(), secret: $('#client-secret').value.trim() }
-  }))
-})
-ui.googleConnect.addEventListener('click', async () => {
-  try {
-    const response = await api('/account/device/start', { method: 'POST' })
-    ui.deviceCode.textContent = response.code
-    ui.deviceLink.href = response.url
-    ui.googleCode.hidden = false
-    status(ui.accountStatus)
-    clearTimeout(state.deviceTimer)
-    state.deviceTimer = setTimeout(pollDevice, response.interval)
-  } catch (error) { status(ui.accountStatus, error.message, true) }
-})
-
-async function pollDevice() {
-  try {
-    const result = await api('/account/device/poll', { method: 'POST' })
-    if (result.pending) return void (state.deviceTimer = setTimeout(pollDevice, result.interval))
-    ui.googleCode.hidden = true
-    await refreshConnection()
-    status(ui.accountStatus, 'Account YouTube collegato.')
-    if (state.section !== 'search') drawView()
-  } catch (error) { status(ui.accountStatus, error.message, true) }
 }
 
-ui.disconnect.addEventListener('click', async () => {
-  try {
-    await api('/account', { method: 'DELETE' })
-    clearTimeout(state.deviceTimer)
-    ui.googleCode.hidden = true
-    await refreshConnection()
-    if (state.section !== 'search') drawView()
-  } catch (error) { status(ui.accountStatus, error.message, true) }
-})
 ui.signOut.addEventListener('click', async () => {
   try {
     await api('/session/end', { method: 'POST' })
-    location.reload()
+    location.replace('/')
   } catch (error) { status(ui.accountStatus, error.message, true) }
 })
 checkSession()

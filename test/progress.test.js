@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { publication, viewCount, WatchPositions } from '../public/progress.js'
+
+const data = new Map()
+globalThis.localStorage = {
+  getItem: key => data.get(key),
+  setItem: (key, value) => data.set(key, value),
+  removeItem: key => data.delete(key)
+}
+
+test('prefer a YouTube timestamp over its rounded overlay and restart completed videos', () => {
+  const positions = new WatchPositions()
+  positions.open('first')
+  const video = { id: 'one', duration: 200, watchedPercent: 10, resumeSeconds: 12 }
+  positions.remember([video])
+  assert.deepEqual(positions.get(video), { time: 12, percent: 6 })
+  assert.deepEqual(positions.get({ id: 'two', duration: 80, watchedPercent: 25 }), { time: 20, percent: 25 })
+  assert.deepEqual(positions.get({ id: 'three', duration: 80, watchedPercent: 100 }), { time: 0, percent: 100 })
+  positions.save('one', 199, 200)
+  assert.deepEqual(positions.get(video), { time: 0, percent: 100 })
+})
+
+test('retain multiple positions and rewinds across reloads, isolated by account', () => {
+  const positions = new WatchPositions()
+  localStorage.setItem('openyt-position', 'old:12')
+  positions.open('account')
+  positions.save('one', 40, 100)
+  positions.save('two', 80, 100)
+  positions.save('one', 25, 100)
+  positions.open('other')
+  assert.equal(positions.get({ id: 'one' }).time, 0)
+  positions.open('account')
+  assert.equal(positions.get({ id: 'old' }).time, 12)
+  assert.equal(positions.get({ id: 'two' }).time, 80)
+  assert.equal(positions.get({ id: 'one', resumeSeconds: 40 }).time, 25)
+})
+
+test('stale YouTube responses do not override a local seek, but a fresh timestamp can', t => {
+  let now = 1000
+  t.mock.method(Date, 'now', () => now)
+  const positions = new WatchPositions()
+  positions.open('sync')
+  const item = { id: 'one', duration: 100, resumeSeconds: 60 }
+  positions.save(item.id, 12, 100)
+  positions.sent(item.id, 12)
+  positions.remember([item])
+  now += 300000
+  assert.equal(positions.get(item).time, 12)
+  positions.remember([item])
+  assert.equal(positions.get(item).time, 60)
+})
+
+test('Music always starts at zero while the same video retains its Home position', () => {
+  const positions = new WatchPositions()
+  positions.open('music')
+  const item = { id: 'dQw4w9WgXcQ', title: 'Video', duration: 100, resumeSeconds: 30, watchedPercent: 30 }
+  const song = { ...item, fromMusic: true }
+  positions.remember([item])
+  assert.deepEqual(positions.get(song), { time: 0, percent: 0 })
+  positions.save(item.id, 65, 100)
+  positions.rememberPlayer(song, 'audio')
+  positions.open('music')
+  assert.deepEqual(positions.get(song), { time: 0, percent: 0 })
+  assert.deepEqual(positions.get(item), { time: 65, percent: 65 })
+  assert.equal(positions.lastPlayer().keepPosition, 0)
+  assert.equal(positions.lastPlayer().mode, 'audio')
+})
+
+test('the last player is scoped to the account and ignores invalid or expired stream data', () => {
+  const positions = new WatchPositions()
+  positions.open('player')
+  const item = { id: 'dQw4w9WgXcQ', title: 'Video', duration: 120, author: 'Canale', ticket: 'private' }
+  positions.rememberPlayer(item, 'video')
+  positions.save(item.id, 52, 124)
+  positions.open('someone-else')
+  assert.equal(positions.lastPlayer(), null)
+  positions.open('player')
+  assert.deepEqual(positions.lastPlayer(), {
+    item: { id: item.id, title: item.title, author: item.author, duration: 124, fromMusic: false },
+    mode: 'video', keepPosition: 52
+  })
+  positions.save(item.id, 124, 124)
+  assert.equal(positions.lastPlayer().keepPosition, 0)
+  for (const value of ['invalid', '{"item":{"id":"../bad"},"mode":"audio"}']) {
+    localStorage.setItem(positions.playerKey, value)
+    assert.equal(positions.lastPlayer(), null)
+  }
+})
+
+test('video labels are compact, localized, and absent when unknown', () => {
+  assert.equal(viewCount(3500), '3,5K')
+  assert.equal(viewCount('3,1 Mln di visualizzazioni'), '3,1 Mln')
+  assert.equal(viewCount('3,5K visualizzazioni'), '3,5K')
+  assert.equal(viewCount('10.474 visualizzazioni'), '10,5K')
+  assert.equal(viewCount(0), '0')
+  assert.equal(viewCount(undefined), '')
+  assert.equal(publication('51 minuti fa'), '51 min fa')
+  assert.equal(publication('2026-03-10T12:00:00Z'), '10 mar 2026')
+})
