@@ -402,4 +402,5 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 #quick-section .section-heading { margin: 0 0 12px; }
 #quick-row { gap: 14px; }
 .quick-card { width: clamp(138px, 11vw, 174px); }
-.quick-open .item-title { font-size: 15px; inset: auto 12px 12px; }
+.quick-controls { bottom: 10px; }
+.quick-controls .icon-button { width: 50px; min-height: 36px; }

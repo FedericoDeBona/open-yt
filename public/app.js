@@ -2649,7 +2649,6 @@ function drawQuickLinks() {
     const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
     open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
     open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
-    poster.append(node('span', 'item-title', title))
     open.append(poster)
     quickMenus.set(card, enableItemActions(open, () => item, true))
     tapFeedback(open)
@@ -2659,8 +2658,14 @@ function drawQuickLinks() {
     })
     card.append(open)
     if (playlist) {
-      card.append(icon('play', 'Riproduci ' + title, event => playQuickPlaylist(item, false, event.currentTarget)),
+      // Give playlists without artwork a stable colour even after reordering.
+      let hue = 0
+      for (const char of item.id) hue = (hue * 31 + char.charCodeAt(0) * 137) % 360
+      poster.style.setProperty('--cover-hue', hue + 'deg')
+      const buttons = node('div', 'quick-controls')
+      buttons.append(icon('play', 'Riproduci ' + title, event => playQuickPlaylist(item, false, event.currentTarget)),
         icon('shuffle', 'Mescola ' + title, event => playQuickPlaylist(item, true, event.currentTarget)))
+      card.append(buttons)
     }
     return card
   }))

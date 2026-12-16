@@ -55,7 +55,7 @@ All'apertura, l'app carica in parallelo i suggerimenti di Home, Music e Iscrizio
 
 Tieni premuto un video o una playlist e scegli **Aggiungi a Rapidi**. Sul computer puoi anche usare il tasto destro. I **Rapidi** compaiono in cima a **Per te** in una fila di copertine quadrate. Scorri di lato per vederli tutti.
 
-- Sulle playlist, tocca **Play** per partire in ordine o le **frecce incrociate** per mescolare i primi 100 contenuti disponibili. Tocca il titolo o il centro della copertina per aprire la playlist.
+- In basso sulle copertine delle playlist, tocca **Play** per partire in ordine o le **frecce incrociate** per mescolare i primi 100 contenuti disponibili. Tocca il centro della copertina per aprire la playlist.
 - Per cambiare l’ordine, tieni premuta una copertina finché si solleva, trascinala a destra o sinistra e rilasciala. Avvicinala al bordo per scorrere lungo la fila. Con la tastiera seleziona la copertina con Tab e usa Alt insieme alla freccia sinistra o destra.
 - Per aprire il menu, tieni premuta la copertina e rilasciala senza spostarla. Scegli **Rimuovi da Rapidi** per toglierla. Quando la fila è vuota, scompare.
 - NanniTube condivide i Rapidi e il loro ordine tra i dispositivi dello stesso account. Al primo accesso da ciascun browser unisce i vecchi Rapidi a quelli già presenti, senza duplicati. I Rapidi restano separati dalla libreria e dalle playlist di YouTube.
