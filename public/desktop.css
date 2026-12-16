@@ -147,11 +147,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 .tile .item-stats .views { display: none; }
 #app #list .collection .item-copy { padding: 0 3px; }
 #app #list .collection .poster { margin-bottom: 11px; }
-#app #list .collection-type {
-  inset: auto 7px 7px auto; width: auto; border-radius: 7px; font-size: 12px;
-  padding: 5px 8px; flex-direction: row-reverse; gap: 5px; background: #071419cd;
-}
-#app #list .collection-type .glyph { width: 15px; height: 15px; }
 #app:is(.search-results,[data-section=home])[data-layout=list] #list { grid-template-columns: 1fr; gap: 18px; max-width: 1160px; }
 #app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile {
   --picture: clamp(240px,24vw,368px); display: grid; grid-template-columns: var(--picture) minmax(0,1fr) 36px;
