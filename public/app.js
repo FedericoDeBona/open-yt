@@ -15,6 +15,12 @@ const $ = selector => document.querySelector(selector)
 const $$ = selector => [...document.querySelectorAll(selector)]
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
 
+// Opening a modal by touch can match :focus-visible on its first button.
+document.addEventListener('keydown', event => {
+  if (event.key === 'Tab') document.documentElement.classList.add('keyboard-nav')
+}, true)
+document.addEventListener('pointerdown', () => document.documentElement.classList.remove('keyboard-nav'), true)
+
 // Visual feedback never blocks a user gesture or the start of playback.
 function animate(element, frames, duration = 260, easing = 'cubic-bezier(.2,.8,.25,1)') {
   if (reducedMotion.matches || document.hidden || !element.animate) return

@@ -342,7 +342,7 @@ dialog.watch-sheet.docked[open] { top: calc(var(--header) + 20px); }
 #queue-dialog.docked .dialog-heading h2::after { content: 'Riproduzione'; font-size: 15px; }
 #queue-dialog.docked .icon-button { width: 34px; min-height: 34px; }
 #queue-dialog.docked .item-title { font-size: 14px; }
-#queue-dialog.docked .dialog-heading button { background-color: #ffffff0d; box-shadow: none; }
+#queue-dialog.docked .dialog-heading button:not([data-close]) { background-color: #ffffff0d; box-shadow: none; }
 #queue-list li { gap: 3px; }
 #queue-list .poster { width: 50px; border-radius: 8px; }
 #queue-list .item-main { gap: 10px; }
