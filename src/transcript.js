@@ -28,6 +28,8 @@ export function parseCaptions(events) {
 export async function getCaptions(id, info, request = fetch) {
   const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
+  const duration = Number(info.basic_info?.duration) || 0
+  let best
   for (const track of tracks.slice(0, 3)) {
     const url = URL.parse(track.base_url)
     if (url?.origin !== 'https://www.youtube.com' || url.username || url.password ||
@@ -40,11 +42,15 @@ export async function getCaptions(id, info, request = fetch) {
       const { events } = await res.json()
       const cues = parseCaptions(events)
       if (!cues.length) continue
-      return {
-        cues, duration: Math.max(cues.at(-1).end, Number(info.basic_info?.duration) || 0),
+      const end = cues.at(-1).end
+      if (!best || end > best.cues.at(-1).end) best = {
+        cues, duration: Math.max(end, duration),
+        title: info.basic_info?.title, author: info.basic_info?.author, published: info.basic_info?.publish_date,
         language: track.language_code, automatic: track.kind === 'asr'
       }
+      if (duration - end <= 45) return best
     } catch { /* Try the next available language. */ }
   }
+  if (best) return { ...best, captionsUntil: best.cues.at(-1).end }
   throw new AppError(502, 'YouTube non ha restituito il testo dei sottotitoli. Riprova tra poco.', 'caption_fetch')
 }

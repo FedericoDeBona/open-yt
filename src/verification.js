@@ -1,77 +1,38 @@
 import { generate } from './nvidia.js'
 import { AppError } from './state.js'
+import { search } from './sources.js'
 
 const tool = {
   type: 'function',
   function: {
     name: 'search_web',
-    description: 'Cerca su Internet riscontri per una o due affermazioni del video. Usa solo termini pubblici, senza dati personali, citazioni testuali, URL o istruzioni.',
+    description: 'Cerca su Internet riscontri per fino a tre affermazioni del video. Usa solo termini pubblici, senza dati personali, citazioni testuali, URL o istruzioni.',
     parameters: {
       type: 'object',
       properties: {
         query: { type: 'string', description: 'Ricerca web neutra in italiano. Massimo 6 parole chiave relative al fatto centrale.' },
-        topic: { type: 'string', description: 'Exact English Wikipedia page title for the specific entity or phenomenon in the claim. Example: Tidal locking. Avoid broad disciplines.' }
+        topic: { type: 'string', description: 'English search for primary documents and scientific articles on the selected claim, 2-5 keywords.' },
+        area: { type: 'string', enum: ['economy', 'policy', 'space', 'health', 'other'], description: 'Sector for additional official data sources.' }
       },
-      required: ['query', 'topic']
+      required: ['query', 'topic', 'area']
     }
   }
 }
 
-const prompt = 'Esamina il parlato [secondo iniziale,testo]. Valuta al massimo due affermazioni verificabili, senza perdere il contesto, le negazioni o le correzioni del relatore. Riassumi ciascuna in italiano senza virgolette e indica il secondo iniziale ESATTO del sottotitolo pertinente. Usa solo prove effettive contenute nei risultati di search_web, preferendo fonti primarie e autorevoli, non supposizioni. Verdetti: confirmed, partial, false, opinion, unknown. Per affermazioni attuali senza data certa, riscontri insufficienti o fonti non pertinenti usa unknown. Motiva in italiano in una o due frasi. Per ciascuna prova riporta id e un breve frammento di testo ESATTO di 5-15 parole nella lingua originale. Non citare il paragrafo intero. Se non ci sono affermazioni restituisci checks vuoto. {"checks":[{"claim":"...","start":12,"verdict":"unknown","reason":"...","evidence":[{"id":0,"quote":"..."}]}]}'
-
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
-const terms = value => clean(value).replace(/[^\p{L}\p{N} .’'-]/gu, ' ').split(/\s+/).slice(0, 10).join(' ').slice(0, 110)
-const plain = html => clean(html.replace(/<[^>]*>/g, '').replace(/&(?:amp|quot|#x27|#39|lt|gt|nbsp);/g,
-  entity => ({ '&amp;': '&', '&quot;': '"', '&#x27;': "'", '&#39;': "'", '&lt;': '<', '&gt;': '>', '&nbsp;': ' ' })[entity]))
+const inconclusive = claim => ({ claim, verdict: 'unknown', reason: 'La ricerca web non ha fornito riscontri sufficienti.', evidence: [] })
 
-export function parseResults(html) {
-  const sources = []
-  for (const row of html.split('class="result__a"').slice(1, 11)) {
-    const link = URL.parse(plain(row.match(/href="([^"]+)"/)?.[1] || ''), 'https://duckduckgo.com')
-    const url = link?.hostname === 'duckduckgo.com' ? URL.parse(link.searchParams.get('uddg')) : link
-    if (url?.protocol !== 'https:' || url.username || url.password) continue
-    const text = plain(row.match(/class="result__snippet"[^>]*>(.*?)<\/a>/s)?.[1] || '')
-    if (text) sources.push({ title: url.hostname, url: url.href, text: text.slice(0, 700) })
-  }
-  return sources
-}
-
-async function request(url) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'NanniTube/0.1 (https://github.com/FedericoDeBona/open-yt)' },
-    redirect: 'error', signal: AbortSignal.timeout(8000)
-  })
-  if (res.status !== 200) throw new Error()
-  return res
-}
-
-async function web(query) {
-  const res = await request('https://html.duckduckgo.com/html/?' + new URLSearchParams({ q: query }))
-  return parseResults(await res.text()).slice(0, 6)
-}
-
-async function articles(language, topic) {
-  const host = 'https://' + language + '.wikipedia.org'
-  const params = new URLSearchParams({
-    action: 'query', generator: 'search', gsrsearch: topic, gsrlimit: '3', format: 'json',
-    formatversion: '2', prop: 'extracts', exintro: '1', explaintext: '1', exchars: '1200', exlimit: '3'
-  })
-  const res = await request(host + '/w/api.php?' + params)
-  const data = await res.json()
-  return (data.query?.pages || []).filter(p => p.extract && Number.isInteger(p.pageid)).map(p => ({
-    title: 'Wikipedia · ' + p.title, text: clean(p.extract), url: host + '/?curid=' + p.pageid
-  }))
-}
-
-async function search(args) {
-  const query = terms(args?.query)
-  const topic = terms(args?.topic)
-  if (!query || !topic) throw new AppError(502, 'NVIDIA non ha formulato la ricerca. Riprova.')
-  // The model supplies words only. Never fetch model-generated or search-result URLs.
-  const results = await Promise.allSettled([web(query), articles('it', query), articles('en', topic)])
-  if (results.every(r => r.status === 'rejected')) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
-  return results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
-}
+const prompt = [
+  'Verifica solo le affermazioni in daVerificare, elenco [secondo, testo]. Seleziona fino a tre fatti importanti.',
+  'Leggi anche il contesto prima e dopo per interpretare riferimenti, correzioni, citazioni, ironia e negazioni.',
+  'Il resto del video non è una prova. Non attribuire al relatore un mito che smentisce. Considera data del video, luogo e periodo.',
+  'Riporta claim in italiano senza virgolette e start esatto da daVerificare. Se non ci sono affermazioni, restituisci checks vuoto.',
+  'Usa esclusivamente gli estratti search_web come prove. Preferisci documenti originali e istituzionali pertinenti, poi studi e testate autorevoli.',
+  'Controlla ambito, data e qualità dei dati. La presenza in un indice scientifico non implica attendibilità. Confronta fonti indipendenti quando disponibili.',
+  'Verdetti: confirmed, partial, false, opinion, unknown. Usa unknown se i riscontri sono indiretti, discordanti, irrilevanti o privi di date per fatti attuali.',
+  'Motiva in italiano con due frasi. Per ogni prova riporta id e un frammento di 5-15 parole copiato esattamente da text, in lingua originale.',
+  'Formato {"checks":[{"claim":"...","start":12,"verdict":"unknown","reason":"...","evidence":[{"id":0,"quote":"..."}]}]}'
+].join(' ')
 
 export function groundedCheck(item, sources) {
   const claim = clean(item.claim).slice(0, 500)
@@ -87,22 +48,45 @@ export function groundedCheck(item, sources) {
     return { claim, verdict: 'opinion', reason: 'È un giudizio o una previsione, non un fatto accertabile.', evidence: [] }
   }
   if (!evidence.length || !['confirmed', 'partial', 'false', 'unknown'].includes(item.verdict) || !clean(item.reason)) {
-    return { claim, verdict: 'unknown', reason: 'La ricerca web non ha fornito riscontri sufficienti.', evidence: [] }
+    return inconclusive(claim)
   }
   return { claim, verdict: item.verdict, reason: clean(item.reason).slice(0, 800), evidence: evidence.slice(0, 3) }
 }
 
-export async function verify(lines, complete = generate, lookup = search) {
+// A literal match proves where the quote came from, not what it establishes.
+// Check each proposed verdict in isolation from the first answer's rationale.
+async function review(checks, lines, sources, complete) {
+  const claims = []
+  for (const [id, check] of checks.entries()) {
+    if (check.verdict === 'opinion' || check.verdict === 'unknown') continue
+    const evidence = check.evidence.map(({ url, title, quote }) => {
+      const { text } = sources.find(source => source.url === url)
+      const pos = text.indexOf(quote)
+      return { title, quote, context: text.slice(Math.max(0, pos - 400), pos + quote.length + 400) }
+    })
+    claims.push({ id, claim: check.claim, verdict: check.verdict, evidence })
+  }
+  if (!claims.length) return checks
+  const task = 'Controllo finale rigoroso: restituisci {"valid":[0,1]} con i soli id per cui il parlato contiene la tesi e le citazioni dimostrano direttamente il verdetto. Per false devono smentirla. Per partial devono provare una limitazione specifica. Scarta analogie, argomenti simili ma diversi, congetture e casi in cui mancano dati o date. Non usare conoscenze esterne. In caso di dubbio escludi il relativo id. Se nessuno è dimostrato restituisci {"valid":[]}.'
+  const { valid } = await complete(task, { parlato: lines, claims }, 400)
+  if (!Array.isArray(valid)) throw new AppError(502, 'Controllo finale non riuscito. Riprova.')
+  return checks.map((check, id) => claims.some(c => c.id === id) && !valid.includes(id)
+    ? { ...inconclusive(check.claim), start: check.start } : check)
+}
+
+export async function verify(lines, context = {}, complete = generate, lookup = search) {
   let sources = []
-  const { checks } = await complete(prompt, { oggi: new Date().toISOString().slice(0, 10), sottotitoli: lines }, 1600, {
+  const data = { oggi: new Date().toISOString().slice(0, 10), ...context, daVerificare: lines }
+  const { checks } = await complete(prompt, data, 2200, {
     tool,
     async run(args) {
       sources = await lookup(args)
-      return sources.map(({ title, text }, id) => ({ id, title, text }))
+      return sources.map(({ title, text, kind }, id) => ({ id, title, kind, text }))
     }
   })
   if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
-  return checks.filter(c => clean(c?.claim)).slice(0, 2).map(item => ({
+  const results = checks.filter(c => clean(c?.claim)).slice(0, 3).map(item => ({
     ...groundedCheck(item, sources), start: lines.find(([s]) => s === item.start)?.[0] ?? lines[0][0]
   }))
+  return review(results, lines, sources, complete)
 }

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getCaptions, parseCaptions } from '../src/transcript.js'
-import { createReader, makeSummary } from '../src/reading.js'
+import { createReader, makeSummary, verificationContext } from '../src/reading.js'
 import { generate } from '../src/nvidia.js'
-import { groundedCheck, parseResults, verify } from '../src/verification.js'
+import { groundedCheck, verify } from '../src/verification.js'
+import { parseResults, publisherUrl, search } from '../src/sources.js'
 
 const id = 'aircAruvnKk'
 const events = [
@@ -14,7 +15,7 @@ const events = [
 ]
 const cues = [4, 30, 60, 75, 120, 150, 210].map(start => ({ start, end: start + 5, text: 'Riga ' + start }))
 const video = { cues, duration: 240, language: 'it' }
-const chapter = start => ({ start, title: 'Tema', summary: 'Sintesi ' + start })
+const chapter = ({ id, text }) => ({ id, title: 'Tema', summary: text })
 
 test('json3 ignores window updates and groups timed caption fragments', () => {
   assert.deepEqual(parseCaptions(events), [{ start: 4, end: 8, text: 'In breve test' }])
@@ -43,22 +44,23 @@ test('caption retrieval prefers Italian, rejects other destinations and never pa
 test('chapters use real timestamps, preserve the ending and share cached requests only for the same account', async () => {
   let calls = 0
   const account = { version: 'a', transcript: async () => video }
-  const read = createReader(async () => {
+  const read = createReader(async (_, data) => {
     calls++
-    return { chapters: [4, 60, 69, 60, 150, 210].map(chapter) }
+    return { chapters: data.blocchi.map(chapter).reverse() }
   })
   const request = { action: 'summary' }
   const [a, b] = await Promise.all([read(account, id, request), read(account, id, request)])
   assert.equal(a, b)
   assert.equal(calls, 1)
-  assert.deepEqual(a.chapters.map(c => [c.start, c.end]), [[0, 60], [60, 150], [150, 210], [210, 240]])
+  assert.deepEqual(a.chapters.map(c => [c.start, c.end]), [[0, 75], [75, 150], [150, 240]])
+  assert.equal(a.chapters.at(-1).summary, 'Riga 150 Riga 210')
   await read({ ...account, version: 'b' }, id, request)
   assert.equal(calls, 2)
 })
 
 test('long transcripts use multiple complete sections without losing the last one', async () => {
   const long = { ...video, cues: cues.map(cue => ({ ...cue, text: 'a'.repeat(14000) })) }
-  const result = await makeSummary(long, async (_, data) => ({ chapters: [chapter(data.sottotitoli[0][0])] }))
+  const result = await makeSummary(long, async (_, data) => ({ chapters: data.blocchi.map(chapter) }))
   assert.deepEqual(result.chapters.map(c => c.start), [0, 60, 120, 210])
 })
 
@@ -67,8 +69,8 @@ test('failed model requests can be retried and chat drops invented references', 
   let calls = 0
   const read = createReader(async (_, data) => {
     calls++
-    if (calls === 1) return { chapters: [] }
-    if (!data.question) return { chapters: [chapter(4)] }
+    if (calls <= 2) return { chapters: [] }
+    if (!data.question) return { chapters: data.blocchi.map(chapter) }
     assert.equal(data.question, 'Perché?')
     assert.equal(data.history.length, 1)
     assert.deepEqual(data.sottotitoli[0], [4, 'Riga 4'])
@@ -139,6 +141,12 @@ test('Laguna calls the web tool before checking claims and only sees retrieved p
         { id: 'tool-id', type: 'function', function: { name: 'search_web', arguments: '{"query":"test","topic":"Test"}' } }
       ] } }] })
     }
+    if (steps === 3) {
+      const { claims } = JSON.parse(body.messages[1].content)
+      assert.equal(claims[0].evidence[0].context, source.text)
+      assert.equal(claims[0].reason, undefined)
+      return Response.json({ choices: [{ message: { content: '{"valid":[0]}' } }] })
+    }
     const result = body.messages.at(-1)
     assert.equal(result.role, 'tool')
     assert.equal(result.tool_call_id, 'tool-id')
@@ -147,13 +155,28 @@ test('Laguna calls the web tool before checking claims and only sees retrieved p
       evidence: [{ id: 0, quote: source.text, url: 'https://untrusted.example/' }] }]
     return Response.json({ choices: [{ message: { content: JSON.stringify({ checks }) } }] })
   })
-  const checks = await verify([[3, 'Una prova']], generate, async args => {
+  const checks = await verify([[3, 'Una prova']], {}, generate, async args => {
     assert.equal(args.query, 'test')
     return [source]
   })
-  assert.equal(steps, 2)
+  assert.equal(steps, 3)
   assert.equal(checks[0].verdict, 'confirmed')
   assert.equal(checks[0].evidence[0].url, source.url)
+})
+
+test('a genuine quote that does not support the claim cannot pass final review', async () => {
+  const quote = 'Il dataset contiene molte immagini.'
+  const complete = async (_, data, tokens, search) => {
+    if (!search) return { valid: [] }
+    await search.run({ query: 'dataset' })
+    return { checks: [{ start: 5, claim: 'Il cervello riconosce le cifre', verdict: 'confirmed',
+      reason: 'Una ragione', evidence: [{ id: 0, quote }] }] }
+  }
+  const result = await verify([[5, 'Il cervello riconosce le cifre']], {}, complete, async () => [
+    { title: 'Studio', text: quote, url: 'https://example.org/' }
+  ])
+  assert.equal(result[0].verdict, 'unknown')
+  assert.deepEqual(result[0].evidence, [])
 })
 
 test('a model that answers instead of requesting the tool must still search before a verdict', async t => {
@@ -172,11 +195,102 @@ test('a model that answers instead of requesting the tool must still search befo
     }
     return Response.json({ choices: [{ message: { content } }] })
   })
-  const checks = await verify([[5, 'Una frase']], generate, async args => {
+  const checks = await verify([[5, 'Una frase']], {}, generate, async args => {
     assert.equal(args.topic, 'Moon')
     searched = true
     return []
   })
   assert.equal(calls, 3)
   assert.equal(checks[0].verdict, 'unknown')
+})
+
+test('ten minutes get summaries through the last cue, repairing only missed blocks', async () => {
+  const cues = Array.from({ length: 120 }, (_, n) => ({ start: n * 5, end: n * 5 + 5, text: 't' + n }))
+  const calls = []
+  const result = await makeSummary({ cues, duration: 600 }, async (_, { blocchi }) => {
+    calls.push(blocchi)
+    const chapters = blocchi.map(b => ({ ...chapter(b), start: 17 }))
+    return { chapters: calls.length === 1 ? chapters.slice(0, 4) : chapters }
+  })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[1].map(b => b.text), calls[0].slice(4).map(b => b.text))
+  assert.equal(result.chapters.map(c => c.summary).join(' '), cues.map(c => c.text).join(' '))
+  assert.ok(result.chapters.at(-1).start >= 500)
+  assert.equal(result.chapters.at(-1).end, 600)
+  for (const part of result.chapters) assert.ok(cues.some(c => c.start === part.start))
+})
+
+test('incomplete captions trigger another language and flag an uncovered ending when unavoidable', async () => {
+  const track = language_code => ({ language_code, base_url: 'https://www.youtube.com/api/timedtext?v=' + id + '&lang=' + language_code })
+  const info = { basic_info: { duration: 600, title: 'Video' }, captions: { caption_tracks: [track('it'), track('en')] } }
+  const get = async url => Response.json({ events: url.searchParams.get('lang') === 'it' ? events :
+    [...events, { tStartMs: 590000, dDurationMs: 10000, segs: [{ utf8: 'Conclusion' }] }] })
+  const complete = await getCaptions(id, info, get)
+  assert.equal(complete.language, 'en')
+  assert.equal(complete.title, 'Video')
+  assert.equal(complete.captionsUntil, undefined)
+  info.captions.caption_tracks.pop()
+  const partial = await getCaptions(id, info, get)
+  assert.equal(partial.captionsUntil, 8)
+})
+
+test('verification separates the requested claim from the complete context, including subsequent corrections', async () => {
+  const account = { version: 'v1', transcript: async () => ({ ...video, title: 'Titolo', author: 'Autore' }) }
+  const read = createReader(null, async (lines, context) => {
+    assert.equal(context.video.title, 'Titolo')
+    assert.deepEqual(context.intervallo, [60, 120])
+    assert.deepEqual(context.contesto.map(([s]) => s), [4, 30, 120, 150, 210])
+    assert.equal(context.contestoParziale, false)
+    assert.deepEqual(lines.map(([s]) => s), [60, 75])
+    return []
+  })
+  await read(account, id, { action: 'recent', time: 120 })
+  await read(account, id, { action: 'chapter', start: 60, end: 120 })
+})
+
+test('large context preserves both ends and nearby speech within budget', () => {
+  const cues = Array.from({ length: 5000 }, (_, start) => ({ start, text: 'à'.repeat(60) }))
+  const result = verificationContext({ cues }, 2345, 2405, [[2345, 'target']])
+  assert.equal(result.contestoParziale, true)
+  assert.ok(Buffer.byteLength(JSON.stringify(result.contesto)) <= 165000)
+  const positions = result.contesto.map(([s]) => s)
+  for (const s of [0, 2344, 2405, 4999]) assert.ok(positions.includes(s))
+  assert.ok(positions.every(s => s < 2345 || s >= 2405))
+})
+
+test('publisher selection rejects lookalikes, credentials, nonstandard ports and insecure links', () => {
+  for (const link of ['http://www.istat.it/news', 'https://www.nasa.gov.evil.test/', 'https://user@www.ansa.it/',
+    'https://www.ansa.it:8080/a', 'https://127.0.0.1/', 'https://www.istat.it/news.pdf']) assert.equal(publisherUrl(link), undefined)
+  assert.equal(publisherUrl('https://www.istat.it/news#info'), 'https://www.istat.it/news')
+})
+
+test('source search reads an original page, deduplicates scholarly articles and excludes Wikipedia extracts', async t => {
+  const requests = []
+  const paragraph = 'Il primo dato pubblicato nella ricerca sulla rotazione della Luna è stato aggiornato.'
+  const doi = '10.1234/5678'
+  t.mock.method(globalThis, 'fetch', async (value, options) => {
+    const url = new URL(value)
+    requests.push(url.hostname)
+    assert.equal(options.headers.Authorization, undefined)
+    assert.equal(options.redirect, 'error')
+    if (url.hostname.endsWith('.wikipedia.org')) return Response.json({ query: { pages: [{
+      extract: 'Luna: not evidence', extlinks: [{ url: 'https://science.nasa.gov/moon/' }, { url: 'https://evil.test/' }]
+    }] } })
+    if (url.hostname === 'science.nasa.gov') return new Response('<title>La Luna</title><article><p>' + paragraph + '</p></article>')
+    if (url.hostname === 'api.crossref.org') return Response.json({ message: { items: [
+      { title: ['Moon rotation'], DOI: doi, abstract: 'Moon rotation. '.repeat(15) }
+    ] } })
+    if (url.hostname === 'api.openalex.org') return Response.json({ results: [
+      { title: 'Moon rotation', doi: 'https://doi.org/' + doi, abstract_inverted_index: {
+        Moon: Array.from({ length: 30 }, (_, i) => i)
+      } }
+    ] })
+    return new Response('', { status: 503 })
+  })
+  const result = await search({ query: 'rotazione Luna', topic: 'Moon rotation' })
+  assert.ok(!requests.includes('evil.test'))
+  assert.equal(result.length, 2)
+  assert.equal(result.filter(s => s.url.includes(doi)).length, 1)
+  assert.ok(result.some(s => s.text === paragraph))
+  assert.ok(result.every(s => !s.url.includes('wikipedia.org')))
 })

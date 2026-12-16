@@ -152,6 +152,7 @@ export function createReading(api, desktop, audio, seek) {
       section.append(row, node('p', '', chapter.summary))
       content.append(section)
     }
+    if (data.captionsUntil) content.append(node('div', 'reading-note', 'Sottotitoli fino a ' + timestamp(data.captionsUntil)))
     active = -1
     sync()
   }

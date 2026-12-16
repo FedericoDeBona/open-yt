@@ -80,9 +80,15 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 Nel lettore, apri **In breve** per leggere i punti chiave e tocca un orario o un titolo per riprodurre quel passaggio. Il capitolo corrente è evidenziato. Sul desktop il pannello si apre nella colonna a destra e sotto al video compare il testo del momento. Sul telefono lo trovi prima dei commenti.
 
+Il server divide i sottotitoli in blocchi consecutivi, cercando le pause e la fine delle frasi. Assegna i tempi e verifica che ci sia una sintesi per ogni blocco, finale incluso. Se la prima traccia finisce oltre 45 secondi prima del video, prova altre tracce. Se il divario rimane, mostra dove terminano i sottotitoli.
+
 **Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Gli orari nelle risposte riportano al punto del video. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
 
-**Verifica** analizza il capitolo scelto. **Verifica ultimi 60 s** considera il minuto che precede la pressione del pulsante, oppure il parlato dall’inizio se il video è appena partito. Il modello richiede una ricerca web all’app, che invia parole chiave a DuckDuckGo e Wikipedia in italiano e inglese. La disponibilità degli estratti varia. NanniTube mostra il link e il testo di riscontro solo se la citazione si trova nell’estratto recuperato. Controlla il contesto nella fonte originale, perché anche una citazione autentica può essere interpretata male.
+**Verifica** analizza il capitolo scelto. **Verifica ultimi 60 s** considera il minuto che precede la pressione del pulsante, oppure il parlato dall’inizio se il video è appena partito. Per interpretare fino a tre affermazioni, NVIDIA riceve anche i metadati disponibili e il resto della trascrizione, comprese eventuali correzioni successive. Per trascrizioni molto lunghe il server conserva il passaggio selezionato, le parti vicine e un campione distribuito sul video.
+
+Il modello formula le parole chiave per la ricerca web. Il server cerca pagine di istituzioni, università e testate selezionate usando DuckDuckGo, i riferimenti esterni di Wikipedia e i feed ANSA. Legge i passaggi pertinenti direttamente dalle pagine raggiungibili. Interroga OpenAlex e Crossref per gli abstract e, secondo l’argomento, anche PubMed, Banca Mondiale, data.europa.eu, ISTAT e NASA.
+
+NanniTube controlla che ogni citazione compaia nell’estratto recuperato. Prima di mostrare un verdetto sul fatto, chiede allo stesso modello di rivalutare se le citazioni lo sostengono, senza suggerirgli la motivazione precedente. I risultati dipendono dalle fonti accessibili e possono contenere errori. Apri i link per controllare i documenti originali.
 
 Le funzioni partono su richiesta e richiedono sottotitoli YouTube, anche automatici. Il server privilegia l’italiano, conserva in memoria fino a 16 trascrizioni e riassunti con validità di un’ora e manda a NVIDIA Build il testo necessario alla funzione scelta. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
