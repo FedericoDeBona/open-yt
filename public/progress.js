@@ -41,8 +41,9 @@ export class WatchPositions {
     } catch { /* Playback still works with in-memory positions. */ }
   }
 
-  playerItem({ id, title, author, duration, fromMusic, isMusic }) {
+  playerItem({ id, title, author, duration, fromMusic, isMusic, order }) {
     const item = { id, title, author, duration, fromMusic: !!fromMusic }
+    if (Number.isSafeInteger(order)) item.order = order
     if (isMusic || this.music.has(id)) item.isMusic = true
     return item
   }

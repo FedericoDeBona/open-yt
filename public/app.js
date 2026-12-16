@@ -9,7 +9,7 @@ import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureS
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicPicks } from './music.js'
 import { floatingPlayer } from './floating.js'
-import { PlayQueue, limit, similarItem } from './queue.js'
+import { PlayQueue, limit, queueEntry, similarItem } from './queue.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
@@ -119,6 +119,8 @@ function playbackSnapshot(full) {
 function receivePlayback(data, position) {
   const restored = new PlayQueue(data.queue, data.shuffle, data.repeat)
   Object.assign(queue, restored, { history: data.history, playlist: data.playlist })
+  recent.length = 0
+  setCurrentOrder(data.item.order)
   ui.queue.replaceChildren()
   autoplay = data.autoplay
   autoplayButton.setAttribute('aria-checked', String(autoplay))
@@ -551,12 +553,23 @@ function itemContent(item, duration = true, size) {
   return [poster, copy]
 }
 
+// Previous and autoplay can use recent plays without adding them to the queue.
+const recent = []
+
+function rememberCurrent() {
+  const item = state.now?.item
+  if (!item || state.now.queued) return
+  if (queueEntry(item)) return queue.remember(item)
+  recent.push(item)
+  if (recent.length > limit) recent.shift()
+}
+
 function addToQueue(item) {
   const media = activeMedia()
-  const idle = !state.now || media.paused || media.ended || media.error
+  const idle = !state.now || (media.paused && !state.now.alignTimer) || media.ended || media.error
   if (!queue.add(positions.classified(item), idle)) return notify('La coda contiene già 100 contenuti.')
   if (idle) {
-    if (state.now && state.now.item.id !== item.id) queue.remember(state.now.item)
+    if (state.now?.item.id !== item.id) rememberCurrent()
     const queued = queue.items[0]
     start(queued, { queued, mode: state.browseMode, expand: false, resume: true })
     return
@@ -752,10 +765,10 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   main.addEventListener('click', () => {
     if (queued) {
       queueDialog.close()
-      if (state.now) queue.remember(state.now.item)
+      rememberCurrent()
       start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: !state.now || state.expanded, resume: true })
     } else if (suggested) {
-      queue.remember(state.now.item)
+      rememberCurrent()
       start(item, { expand: true, resume: true })
     } else {
       playItem(item)
@@ -825,12 +838,14 @@ function resetUndo() {
 
 function changeQueue(message, edit) {
   if (state.expanded) watchOpen = true
-  const previous = { items: [...queue.items], history: [...queue.history], playlist: queue.playlist }
+  const previous = {
+    items: [...queue.items], history: [...queue.history], playlist: queue.playlist, order: state.now?.item.order
+  }
   edit()
   renderQueue()
   undoQueue = previous
   queueFeedback.querySelector('span').textContent = message
-  // Removing the final extra item hides the panel, but undo must still work.
+  // Emptying the queue hides the panel, but undo must still work.
   if (queuePanel.hidden) {
     document.body.append(queueFeedback)
     undoTimer = setTimeout(resetUndo, 6000)
@@ -843,6 +858,7 @@ $('#undo-queue').addEventListener('click', () => {
   queue.items = undoQueue.items
   queue.history = undoQueue.history
   queue.playlist = undoQueue.playlist
+  setCurrentOrder(undoQueue.order)
   renderQueue()
 })
 const queueHeading = $('#queue-heading')
@@ -853,8 +869,8 @@ let miniOpen = false, watchOpen = null
 
 function revealCurrent() {
   const current = $('#queue-now')
-  if (current.hidden || queueFold.inert) return
-  queueScroll.scrollTop = current.offsetTop - 8
+  if (queueFold.inert) return
+  queueScroll.scrollTop = current.hidden ? 0 : current.offsetTop - 8
 }
 
 function syncQueuePanel(expanded = state.expanded) {
@@ -889,7 +905,7 @@ function displayHistory() {
     row.track = item
     row.append(...itemContent(item))
     row.onclick = () => {
-      const track = queue.rewind(state.now.item, index)
+      const track = queue.rewind(queueEntry(state.now.item), index)
       if (!track) return notify('Libera spazio nella coda per tornare indietro.')
       start(track)
     }
@@ -903,39 +919,36 @@ function queuePositions() {
 
 function renderQueue() {
   resetUndo()
-  const items = queue.items.filter(item => item !== state.now?.queued)
+  const { current, upcoming: items, entries } = queue.view(state.now)
   const rows = new Map([...ui.queue.children].map(row => [Number(row.dataset.order), row]))
   const changed = rows.size !== items.length || items.some((item, i) => rows.get(item.order) !== ui.queue.children[i])
   const before = changed && !reducedMotion.matches && queueContent.clientHeight ? queuePositions() : null
   if (changed) {
     ui.queue.replaceChildren(...items.map(item => rows.get(item.order) || resultRow(item, { queued: true })))
   }
-  // Count history and the current item just as in the visible counter. A
-  // pending stream is already counted as current, even before it starts.
-  const position = state.now ? queue.history.length + 1 : 0
-  const total = position + items.length
-  const single = !!state.now && total === 1
-  if (queuePanel.hidden !== single) {
-    if (!single) controls.closeSettings()
-    queuePanel.hidden = single
-    if (single) $('#playback-settings').append(playbackOptions)
+  const empty = !entries.length
+  const hidePanel = !!state.now && empty
+  if (queuePanel.hidden !== hidePanel) {
+    if (!hidePanel) controls.closeSettings()
+    queuePanel.hidden = hidePanel
+    if (hidePanel) $('#playback-settings').append(playbackOptions)
     else ui.clear.before(playbackOptions)
   }
   for (const button of $$('.top [data-queue]')) {
-    button.hidden = single
+    button.hidden = hidePanel
     if (items.length) button.dataset.count = items.length
     else delete button.dataset.count
     button.setAttribute('aria-description', items.length + ' in attesa')
   }
   $('#queue-playlist').hidden = !queue.playlist
   $('#queue-playlist').textContent = queue.playlist?.title || ''
-  $('#queue-count').textContent = position + ' / ' + total
-  $('#queue-now').hidden = !state.now
-  $('#queue-save').hidden = !state.now && !items.length
+  $('#queue-count').textContent = current ? (queue.history.length + 1) + ' / ' + entries.length : String(entries.length)
+  $('#queue-now').hidden = !current
+  $('#queue-save').hidden = empty
   displayHistory()
   syncQueuePanel()
   ui.queueEmpty.hidden = items.length > 0
-  ui.clear.hidden = !items.length && !queue.history.length
+  ui.clear.hidden = empty
   if (before) {
     const after = queuePositions()
     for (const row of ui.queue.children) {
@@ -985,7 +998,7 @@ function suggestNext(now) {
     now.suggestions = items
       .filter(item => visibleItem(item) && item.id !== now.item.id && item.kind !== 'playlist')
       .map(item => ({ ...item, fromMusic: !!now.item.fromMusic }))
-    now.related = similarItem(now.suggestions, now.item, queue.history)
+    now.related = similarItem(now.suggestions, now.item, [...queue.history, ...recent])
     if (canContinue(now)) {
       renderNext()
       if (now.related && activeMedia().duration - activeMedia().currentTime <= 45) prepareNext()
@@ -1045,8 +1058,18 @@ $$('[data-repeat]').forEach(button => button.addEventListener('click', () => {
   renderQueue()
   if (!$('#queue-dialog').open) notify(repeatLabels[queue.repeat])
 }))
+function setCurrentOrder(order) {
+  const now = state.now
+  if (!now || now.item.order === order) return
+  now.item = { ...now.item, order }
+  if (now.mediaStarted || now.restored) rememberPlayer()
+}
+
 ui.clear.addEventListener('click', () => {
-  changeQueue('Coda svuotata', () => queue.clear())
+  changeQueue('Coda svuotata', () => {
+    queue.clear()
+    setCurrentOrder(undefined)
+  })
 })
 
 async function showQueueNext(automatic = false) {
@@ -1055,7 +1078,8 @@ async function showQueueNext(automatic = false) {
   if (!current) return
   // Skip a pending stream only on an explicit Next, not when it fails.
   if (!automatic && state.now?.queued) queue.consume(state.now.queued)
-  const next = queue.next(current, automatic)
+  const next = queue.next(queueEntry(current), automatic)
+  if (!next && (queue.repeat === 'all' || (automatic && queue.repeat === 'one'))) return restartTrack()
   if (!next) {
     if (!canContinue(now)) return
     // A preload may have failed minutes earlier on a different connection.
@@ -1070,7 +1094,7 @@ async function showQueueNext(automatic = false) {
       if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
       return
     }
-    queue.remember(current)
+    rememberCurrent()
     start(item)
     return
   }
@@ -1086,7 +1110,8 @@ function restartTrack() {
 
 function previous() {
   if (!state.now) return
-  const item = queue.previous(state.now.item)
+  const current = queueEntry(state.now.item)
+  const item = !current && recent.length ? recent.pop() : queue.previous(current)
   if (!item) return restartTrack()
   start(item)
 }
@@ -1509,6 +1534,7 @@ function stopPlayer(exit) {
   savePosition()
   clearPlaybackTimers(state.now)
   state.now = null
+  recent.length = 0
   watchOpen = null
   miniOpen = false
   pip.exit()
@@ -1669,7 +1695,7 @@ function randomTicket() {
 function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
   const previous = state.now.item
-  state.now.item = { ...item, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
+  state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
   if (state.now.mediaStarted) rememberPlayer()
   const nowButton = $('#queue-now')
   const bars = node('span', 'now-bars')
@@ -1732,6 +1758,7 @@ function rememberPlayer() {
 
 function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false } = {}) {
   quickRequest?.abort()
+  if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
   savePosition()
   state.mode = playbackMode(mode)
@@ -2728,16 +2755,7 @@ function playItem(item) {
     if (activeMedia().paused) activeMedia().play().catch(() => {})
     return
   }
-  if ((state.section === 'music' || state.currentList) && !queue.items.length) {
-    const index = state.items.indexOf(item)
-    const following = state.items.slice(index + 1)
-    if (queue.shuffle || state.section === 'music') following.push(...state.items.slice(0, index))
-    queue.replace(following, queue.shuffle)
-    queue.playlist = activePlaylist()
-    if (queue.playlist) queue.history = state.items.slice(0, index).slice(-limit)
-  } else if (state.now && state.now.item.id !== item.id) {
-    queue.remember(state.now.item)
-  }
+  if (state.now?.item.id !== item.id) rememberCurrent()
   start(item, { mode, expand: true, resume: true })
 }
 
@@ -3546,7 +3564,7 @@ async function dismissSuggestion({ id }) {
   const now = state.now
   if (now?.suggestions?.some(item => item.id === id)) {
     now.suggestions = now.suggestions.filter(keep)
-    now.related = similarItem(now.suggestions, now.item, queue.history)
+    now.related = similarItem(now.suggestions, now.item, [...queue.history, ...recent])
     renderNext()
     if (state.expanded) {
       now.showingRelated = false
@@ -3576,8 +3594,7 @@ $('#share-video').addEventListener('click', async () => {
 ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
 let saveIds = []
 $('#queue-save').onclick = () => {
-  const items = state.now ? [...queue.history, state.now.item] : []
-  choosePlaylist([...items, ...queue.items.filter(item => item !== state.now?.queued)])
+  choosePlaylist(queue.view(state.now).entries)
 }
 
 function choosePlaylist(item) {

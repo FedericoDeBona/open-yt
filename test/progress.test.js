@@ -151,3 +151,13 @@ test('video labels are compact, localized, and absent when unknown', () => {
   assert.equal(publication('51 minuti fa'), '51 min fa')
   assert.equal(publication('2026-03-10T12:00:00Z'), '10 mar 2026')
 })
+
+test('restoring the player distinguishes an explicit queue entry from a direct play of the same video', () => {
+  const positions = new WatchPositions()
+  positions.open('queue')
+  const item = { id: 'abcdefghijk', title: 'Video' }
+  positions.rememberPlayer({ ...item, order: 0 }, 'video')
+  assert.equal(positions.lastPlayer().item.order, 0)
+  positions.rememberPlayer(item, 'video')
+  assert.equal(positions.lastPlayer().item.order, undefined)
+})

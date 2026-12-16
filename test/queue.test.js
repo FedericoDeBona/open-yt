@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { PlayQueue, limit, similarItem } from '../public/queue.js'
+import { PlayQueue, limit, queueEntry, similarItem } from '../public/queue.js'
 
 const tracks = ['a', 'b', 'c', 'd'].map(id => ({ id }))
 const ids = queue => queue.items.map(item => item.id)
@@ -100,4 +100,42 @@ test('rewinding past the queue limit leaves both lists intact', () => {
   assert.equal(queue.rewind(tracks[2], 0), null)
   assert.deepEqual(queue.history, tracks.slice(0, 2))
   assert.equal(queue.items.length, limit - 1)
+})
+
+test('ordinary plays stay out of the queue, including when the same video is added explicitly', () => {
+  const queue = new PlayQueue()
+  for (const item of tracks) {
+    assert.deepEqual(queue.view({ item }).entries, [])
+    assert.equal(queueEntry(item), null)
+  }
+  const now = { item: tracks[0] }
+  queue.add(now.item)
+  const { current, entries, upcoming } = queue.view(now)
+  assert.equal(current, null)
+  assert.deepEqual(entries, upcoming)
+  assert.deepEqual(entries.map(item => item.id), ['a'])
+  const first = queue.next(queueEntry(now.item))
+  assert.deepEqual(queue.history, [])
+  assert.deepEqual(queue.view({ item: first, queued: first }).entries, [first])
+  queue.consume(first)
+  assert.deepEqual(queue.view({ item: first }).entries, [first])
+})
+
+test('only explicit entries participate in queue history, rewind and repeat all', () => {
+  const queue = new PlayQueue(tracks.slice(1, 3), false, 'all')
+  const outside = queueEntry(tracks[0])
+  const first = queue.next(outside, true)
+  queue.consume(first)
+  const second = queue.next(queueEntry(first))
+  queue.consume(second)
+  assert.deepEqual(queue.history, [first])
+  queue.remember(second)
+  assert.deepEqual(queue.view({ item: tracks[3] }).entries, [first, second])
+  assert.equal(queue.rewind(outside, 0), first)
+  assert.deepEqual(ids(queue), ['c'])
+  const last = queue.next(first)
+  queue.consume(last)
+  queue.remember(last)
+  assert.equal(queue.next(outside, true).id, 'b')
+  assert.deepEqual(ids(queue), ['b', 'c'])
 })

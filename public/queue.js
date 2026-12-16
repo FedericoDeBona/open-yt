@@ -1,5 +1,11 @@
 export const limit = 100
 
+// Only queue entries have an insertion order. The same video can also be
+// playing independently, even while another copy is waiting in the queue.
+export function queueEntry(item) {
+  return Number.isSafeInteger(item?.order) ? item : null
+}
+
 // Keep the order of addition independent of the visible (possibly shuffled) queue.
 export class PlayQueue {
   constructor(items = [], shuffle = false, repeat = 'off') {
@@ -46,6 +52,15 @@ export class PlayQueue {
     this.playlist = null
   }
 
+  view(now) {
+    const current = queueEntry(now?.item)
+    const upcoming = this.items.filter(item => item !== now?.queued)
+    const entries = [...this.history]
+    if (current) entries.push(current)
+    entries.push(...upcoming)
+    return { current, upcoming, entries }
+  }
+
   // A failed stream stays available for retry until playback actually begins.
   consume(item) {
     const index = this.items.indexOf(item)
@@ -65,23 +80,24 @@ export class PlayQueue {
   }
 
   previous(current) {
-    if (!this.history.length || !this.add(current, true)) return null
+    if (!this.history.length || (current && !this.add(current, true))) return null
     return this.history.pop()
   }
 
   rewind(current, index) {
     const count = this.history.length - index
-    if (!Number.isInteger(index) || index < 0 || count < 1 || this.items.length + count > limit) return null
+    const returning = current ? count : count - 1
+    if (!Number.isInteger(index) || index < 0 || count < 1 || this.items.length + returning > limit) return null
     for (let i = 0; i < count; i++) current = this.previous(current)
     return current
   }
 
   next(current, automatic = false) {
     if (automatic && this.repeat === 'one') return current
-    if (!this.items.length && this.repeat === 'all' && current) {
-      const cycle = [...this.history, current]
+    if (!this.items.length && this.repeat === 'all' && (current || this.history.length)) {
+      const cycle = current ? [...this.history, current] : this.history
       this.replace(cycle, this.shuffle)
-      if (this.shuffle && this.items.length > 1 && this.items[0].id === current.id) {
+      if (this.shuffle && this.items.length > 1 && this.items[0].id === current?.id) {
         this.items.push(this.items.shift())
       }
     } else if (this.items.length && current) {
