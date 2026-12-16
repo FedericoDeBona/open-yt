@@ -335,6 +335,31 @@ footer .back-top { bottom: calc(100% + 20px); }
 #stage:not(.audio) .transport [data-toggle] { order: -1; }
 #stage:not(.audio) #timeline { bottom: 10px; display: flex; flex-direction: column-reverse; }
 #stage:not(.audio) .times { margin: 0 0 0 145px; min-height: 40px; }
+#stage:not(.audio) .times:has(#volume-control:not([hidden])) { margin-left: 130px; container-type: inline-size; }
+#volume-control { flex: none; align-items: center; margin-right: 8px; }
+#mute { width: 40px; min-height: 40px; }
+#mute .glyph { width: 23px; height: 23px; }
+#volume {
+  --track: linear-gradient(to right, #fff var(--level), #ffffff50 var(--level));
+  appearance: none; background: none; width: 0; min-width: 0; height: 36px;
+  opacity: 0; padding: 0; margin: 0; cursor: pointer; touch-action: none;
+}
+#volume::-webkit-slider-runnable-track { height: 4px; background: var(--track); border-radius: 4px; }
+#volume::-moz-range-track { height: 4px; background: var(--track); border-radius: 4px; }
+#volume::-webkit-slider-thumb { appearance: none; background: white; width: 12px; height: 12px; border-radius: 50%; margin-top: -4px; }
+#volume::-moz-range-thumb { background: white; width: 12px; height: 12px; border-radius: 50%; border: none; }
+#stage.audio #volume-control { order: 1; margin: 0; }
+#stage.audio #volume, #volume-control:is(:hover,:has(:focus-visible),:has(:active)) #volume {
+  width: 86px; opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #volume { transition: width .16s ease, opacity .14s; }
+}
+@container (max-width: 410px) {
+  #volume { transition: none; }
+  #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #duration { display: none; }
+  #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #elapsed { margin-right: auto; }
+}
 #stage:not(.audio) :is(#pip,#fullscreen) { min-height: 40px; }
 #stage:not(.audio) #seek { height: 24px; }
 dialog.docked[open], #queue-dialog.docked[open] {

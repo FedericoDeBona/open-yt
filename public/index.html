@@ -179,6 +179,10 @@
             </div>
             <div id="timeline">
               <div class="times">
+                <div id="volume-control" class="desktop-only" hidden>
+                  <button class="icon-button" id="mute" aria-label="Disattiva audio" aria-keyshortcuts="M"></button>
+                  <input id="volume" type="range" min="0" max="100" step="1" value="100" aria-label="Volume" autocomplete="off">
+                </div>
                 <span id="elapsed">0:00</span><span id="duration"></span>
                 <span id="resolution" title="Risoluzione del video"></span>
                 <button class="icon-button" id="pip" data-icon="pip" aria-label="Picture in Picture" aria-pressed="false" hidden></button>

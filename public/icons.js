@@ -1,4 +1,8 @@
+const speaker = 'M3 9h4l5-4v14l-5-4H3Z'
 const paths = {
+  volumeHigh: speaker + 'M15.5 9a4 4 0 0 1 0 6M18 5.5a8.5 8.5 0 0 1 0 13',
+  volumeLow: speaker + 'M15.5 9a4 4 0 0 1 0 6',
+  volumeOff: speaker + 'M16 9.5l5 5m0-5-5 5',
   bolt: 'M13.6 2 4.5 13h6.6l-.8 9L20 10.5h-7.2L13.6 2Z',
   loading: 'M12 2a10 10 0 1 1 0 20a10 10 0 1 1 0-20',
   dismiss: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M5.64 5.64l12.72 12.72',

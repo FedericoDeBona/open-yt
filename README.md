@@ -6,6 +6,8 @@ Webapp privata per telefono e desktop con riproduzione video, modalità Solo aud
 
 La vista desktop si attiva da 1000 pixel di larghezza, oppure da 800 con un puntatore preciso come il mouse. Puoi comprimere il menu laterale e scegliere la griglia o l’elenco. Il browser ricorda entrambe le preferenze. I filtri della Home agiscono sui contenuti già caricati. Durante la riproduzione puoi consultare suggerimenti, coda, descrizione e commenti a destra del video. Il mini-player in basso consente anche di cambiare posizione.
 
+Sul desktop, passa il mouse sull’altoparlante accanto a “Successivo” per regolare il volume. Puoi anche raggiungere il cursore con Tab e usare le frecce. Fai clic sull’altoparlante o premi `M` per disattivare e riattivare l’audio. Il browser ricorda volume e muto solo in locale. Sul telefono il volume resta quello del dispositivo, anche quando usi “Passa qui”.
+
 Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento. Con `K` metti in pausa o riprendi, con `J` e `L` salti indietro e avanti di 10 secondi. Premi `I` per passare al mini-player e tornare al lettore. Con il video aperto, `F` attiva o disattiva lo schermo intero.
 
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Porta con sé la modalità audio o video, la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.

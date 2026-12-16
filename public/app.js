@@ -2180,7 +2180,7 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination })
+setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination })
 
 function desktopHeader() {
   const { section, page } = state

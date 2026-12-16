@@ -29,8 +29,71 @@ export function addRailControls(header, rail) {
   new MutationObserver(update).observe(rail, { childList: true })
 }
 
-export function setupDesktop(ui, state, { jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination }) {
+// Only the audio element is audible. Keep this preference out of handoff
+// snapshots and never read or apply it on phones, even in landscape.
+export function setupVolume(audio, group, isIOS) {
+  if (isIOS || navigator.userAgentData?.mobile || /Android|Mobi/i.test(navigator.userAgent) ||
+      matchMedia('(pointer: coarse) and (hover: none)').matches) return
+  if (!desktop.matches) {
+    desktop.addEventListener('change', () => setupVolume(audio, group, isIOS), { once: true })
+    return
+  }
+
+  const button = group.querySelector('#mute')
+  const slider = group.querySelector('#volume')
+  const key = 'nt-desktop-volume'
+  let level = 100
+  try {
+    const saved = JSON.parse(localStorage.getItem(key))
+    if (Number.isInteger(saved?.level) && saved.level > 0 && saved.level <= 100) {
+      level = saved.level
+      audio.volume = level / 100
+      audio.muted = saved.muted === true
+    }
+  } catch { /* Storage is optional. */ }
+
+  function render() {
+    const value = audio.muted ? 0 : Math.round(audio.volume * 100)
+    const name = audio.muted ? 'Riattiva audio' : 'Disattiva audio'
+    const icon = audio.muted ? 'volumeOff' : value < 50 ? 'volumeLow' : 'volumeHigh'
+    if (button.dataset.icon !== icon) {
+      button.dataset.icon = icon
+      button.replaceChildren(glyph(icon))
+    }
+    button.setAttribute('aria-label', name)
+    button.title = name + ' (M)'
+    slider.value = String(value)
+    slider.title = value + '%'
+    slider.setAttribute('aria-valuetext', slider.title)
+    slider.style.setProperty('--level', slider.title)
+  }
+  function save() {
+    try { localStorage.setItem(key, JSON.stringify({ level, muted: audio.muted })) } catch {}
+  }
+  button.addEventListener('click', () => {
+    audio.muted = !audio.muted
+    render()
+    save()
+  })
+  slider.addEventListener('input', () => {
+    const value = slider.valueAsNumber
+    // Dragging to zero should restore the level from before the drag on unmute.
+    audio.muted = value === 0
+    audio.volume = (value || level) / 100
+    render()
+  })
+  slider.addEventListener('change', () => {
+    if (!audio.muted) level = slider.valueAsNumber
+    save()
+  })
+  render()
+  group.hidden = false
+}
+
+export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination }) {
   const { app, player, audio, query } = ui
+  const volume = $('#volume-control')
+  setupVolume(audio, volume, isIOS)
   const queue = $('#queue-dialog')
   const compact = matchMedia('(max-width: 1199px)')
   const applyWidth = () => {
@@ -136,7 +199,9 @@ export function setupDesktop(ui, state, { jumpTo, durationText, previous, deskto
         e.target.closest('input:not([type=range]),textarea,select,dialog') || $('dialog:modal')) return
     const key = e.key.toLowerCase()
     if (key === 'j' || key === 'l') jumpTo(audio.currentTime + (key === 'j' ? -10 : 10))
-    else if (key === 'k' || (key === ' ' && !e.target.closest('button'))) {
+    else if (key === 'm' && !volume.hidden) {
+      if (!e.repeat) $('#mute').click()
+    } else if (key === 'k' || (key === ' ' && !e.target.closest('button'))) {
       if (!e.repeat) $('.transport [data-toggle]').click()
     } else if (key === 'f' && state.now.visual && state.expanded) $('#fullscreen').click()
     else if (key === 'i') expandPlayer(!state.expanded)
