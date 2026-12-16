@@ -11,7 +11,6 @@ const paths = {
   dismiss: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M5.64 5.64l12.72 12.72',
   menu: "M3 5h18M3 12h18M3 19h18",
   minimize: "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM12 11h7v5h-7z",
-  maximize: 'M4 13V5a1 1 0 0 1 1-1h8M4 4l9 9M9 20h10a1 1 0 0 0 1-1V9',
   grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
   list: "M3 5h4v4H3zM3 15h4v4H3zM11 5h10M11 9h6M11 15h10M11 19h6",
   more: "M5 11a1 1 0 1 0 .01 0M12 11a1 1 0 1 0 .01 0M19 11a1 1 0 1 0 .01 0",

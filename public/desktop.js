@@ -90,7 +90,7 @@ export function setupVolume(audio, group, isIOS) {
   group.hidden = false
 }
 
-export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination }) {
+export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopShell, expandPlayer, closeSuggestions, pagination }) {
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
@@ -143,7 +143,6 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous,
     desktopShell()
   }).observe(player, { attributes: true, attributeFilter: ['class'] })
 
-  $('#mini-prev').onclick = previous
   const mini = $('#mini-seek')
   mini.oninput = () => {
     mini.style.setProperty('--played', mini.value / mini.max * 100 + '%')

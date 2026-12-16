@@ -952,7 +952,6 @@ function renderNext() {
   const now = state.now
   const related = canContinue(now) && now.related
   ui.next.disabled = !queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related
-  $('#mini-next').disabled = ui.next.disabled
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
 }
@@ -1042,7 +1041,6 @@ function previous() {
 }
 
 ui.next.addEventListener('click', () => showQueueNext())
-$('#mini-next').addEventListener('click', () => showQueueNext())
 $('#previous').addEventListener('click', previous)
 
 const installedAppleApp = navigator.standalone ||
@@ -1300,7 +1298,7 @@ function expandPlayer(expanded, from) {
 }
 
 ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
-$('#expand').addEventListener('click', () => expandPlayer(true))
+$('#mini-surface').addEventListener('click', () => expandPlayer(true))
 $('#minimize').addEventListener('click', () => {
   if (dismissal) return
   if (reducedMotion.matches || ui.player.classList.contains('theater')) return expandPlayer(false)
@@ -2218,7 +2216,7 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous, desktopShell, expandPlayer, closeSuggestions, pagination })
+setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopShell, expandPlayer, closeSuggestions, pagination })
 
 function desktopHeader() {
   const { section, page } = state

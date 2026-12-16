@@ -1157,7 +1157,7 @@ noscript { display: block; padding: 22px; }
 }
 
 /* Buttons on top of artwork keep a dark base even on a white frame. */
-#player-settings, #minimize, #player-mode button::before, #mini :is(#expand,#stop) {
+#player-settings, #minimize, #player-mode button::before, #mini #stop {
   background: #0614188c; box-shadow: var(--rim);
   -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px);
 }
