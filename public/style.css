@@ -488,6 +488,9 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   position: absolute; inset: 4px var(--right) auto var(--left); gap: 3px;
 }
 #minimize { margin-right: auto; }
+#pip[aria-pressed=true] { color: var(--rose); }
+#pip[aria-pressed=true] .glyph { transform: rotate(180deg); }
+#pip .glyph { width: 24px; height: 24px; }
 #minimize .glyph, #fullscreen .glyph { width: 25px; height: 25px; stroke-width: 2.2; }
 #player-mode button { position: relative; padding-inline: 12px; font-size: 13px; font-weight: 640; gap: 5px; }
 #player-mode button::before {
@@ -521,7 +524,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage:not(.audio) :is(#previous,#next) {
   background: #08080b55; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
 }
-#stage:not(.audio) :is([data-shuffle],[data-repeat]), #stage.audio #fullscreen { display: none; }
+#stage:not(.audio) :is([data-shuffle],[data-repeat]), #stage.audio :is(#pip,#fullscreen) { display: none; }
 .transport .glyph { width: 25px; height: 25px; }
 #stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 22px; height: 22px; }
 .transport [data-toggle] {

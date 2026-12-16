@@ -335,7 +335,7 @@ footer .back-top { bottom: calc(100% + 20px); }
 #stage:not(.audio) .transport [data-toggle] { order: -1; }
 #stage:not(.audio) #timeline { bottom: 10px; display: flex; flex-direction: column-reverse; }
 #stage:not(.audio) .times { margin: 0 0 0 145px; min-height: 40px; }
-#stage:not(.audio) #fullscreen { min-height: 40px; }
+#stage:not(.audio) :is(#pip,#fullscreen) { min-height: 40px; }
 #stage:not(.audio) #seek { height: 24px; }
 dialog.docked[open], #queue-dialog.docked[open] {
   display: block; margin: 0; height: auto; max-height: none; z-index: 8; border: none;

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { playerControls } from '../public/player-controls.js'
 
-function setup(t) {
+function setup(t, pip) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const elements = new Map()
   function element() {
@@ -45,7 +45,7 @@ function setup(t) {
   }
   const media = { currentTime: 30, readyState: 4, paused: false }
   const jump = time => { media.currentTime = time; return true }
-  const controls = playerControls(get('#player'), () => media, jump)
+  const controls = playerControls(get('#player'), () => media, jump, pip)
   controls.setMode('video')
   function tap(x, y) {
     get('#surface').dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: y, detail: 1 }))
@@ -81,6 +81,17 @@ test('fullscreen animates in both directions, replaces unfinished motion and res
   assert.ok(get('#player').classList.contains('theater'))
   assert.equal(transitions.length, 4)
   assert.ok(transitions.at(-1).cancelled)
+})
+
+test('rotation leaves PiP alone, but an explicit fullscreen request exits PiP', t => {
+  let exits = 0
+  const { get, rotate } = setup(t, { active: () => true, exit: () => exits++ })
+  rotate(true)
+  assert.equal(exits, 0)
+  assert.ok(!get('#player').classList.contains('theater'))
+  get('#fullscreen').click()
+  assert.equal(exits, 1)
+  assert.ok(get('#player').classList.contains('theater'))
 })
 
 test('rotation expands only an open touch video and preserves manual fullscreen', t => {

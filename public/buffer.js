@@ -31,14 +31,14 @@ export function loadingReason(now, audio, video) {
   return ''
 }
 
-export function watchBuffer({ audio, video, player, app }, state) {
+export function watchBuffer({ audio, video, player, app }, state, pictureVisible) {
   const stage = player.querySelector('#stage')
   const indicator = player.querySelector('#buffering')
   const resolution = player.querySelector('#resolution')
   const mini = app.querySelector('#mini')
   let pending, frame, lastTrack, lastGradient
   function pictureFor(now) {
-    return now?.visual && state.expanded && !document.hidden ? video : null
+    return now?.visual && pictureVisible() ? video : null
   }
   function paint() {
     frame = null

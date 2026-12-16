@@ -2,7 +2,7 @@ import { glyph } from './icons.js'
 
 // The stage drives the audible clock, including when a muted video follows
 // a separate audio element on iPhone.
-export function playerControls(player, activeMedia, jump) {
+export function playerControls(player, activeMedia, jump, pip) {
   const stage = player.querySelector('#stage')
   const surface = stage.querySelector('#surface')
   const toggle = stage.querySelector('[data-toggle]')
@@ -216,6 +216,10 @@ export function playerControls(player, activeMedia, jump) {
     return true
   }
   function enterFullscreen(automatic = false) {
+    if (pip?.active()) {
+      if (automatic) return
+      pip.exit()
+    }
     theater(true, automatic)
     // Rotation alone may not grant permission to hide the browser chrome.
     if (document.fullscreenEnabled && (!automatic || navigator.userActivation?.isActive)) {
