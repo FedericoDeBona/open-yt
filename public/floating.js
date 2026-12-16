@@ -24,6 +24,7 @@ export function floatingPlayer(player, animate) {
   const deck = player.querySelector('.deck')
   const mini = player.querySelector('#mini')
   const stage = player.querySelector('#stage')
+  const queuePanel = player.querySelector('#queue-panel')
   const key = 'nt-mini-corner'
   const saved = localStorage.getItem(key)
   let preferred = /^(top|bottom)-(left|right)$/.test(saved) ? saved : 'bottom-right'
@@ -111,7 +112,7 @@ export function floatingPlayer(player, animate) {
       const dock = document.querySelector('footer .dock').getBoundingClientRect()
       pullState = {
         origin: stage.getBoundingClientRect(),
-        bottom: dock.top - 68, // summary and gap above the navigation dock
+        bottom: dock.top - 10 - (queuePanel.hidden ? 0 : 58), // gap and optional summary
         frame: null
       }
       player.classList.add('pulling')

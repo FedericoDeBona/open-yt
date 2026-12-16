@@ -503,7 +503,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage:not(.audio) :is(#previous,#next) {
   background: #08080b55; -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
 }
-#stage:not(.audio) :is([data-shuffle],[data-repeat]), #stage.audio :is(#pip,#fullscreen) { display: none; }
+#stage:not(.audio) .transport :is([data-shuffle],[data-repeat]), #stage.audio :is(#pip,#fullscreen) { display: none; }
 .transport .glyph { width: 25px; height: 25px; }
 #stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 22px; height: 22px; }
 .transport [data-toggle] {

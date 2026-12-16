@@ -41,7 +41,8 @@ test('pulling from a saved top-left corner batches moves and lands bottom-right'
     getBoundingClientRect() { reads++; return rect },
     style: { removeProperty(key) { delete this[key] } }
   }
-  const parts = { '#stage': stage, '#mini': { hidden: true }, '.deck': new EventTarget() }
+  const panel = { hidden: false }
+  const parts = { '#stage': stage, '#mini': { hidden: true }, '#queue-panel': panel, '.deck': new EventTarget() }
   const player = {
     dataset: {}, classList: { add() {}, remove() {} },
     querySelector: key => parts[key]
@@ -75,4 +76,15 @@ test('pulling from a saved top-left corner batches moves and lands bottom-right'
   assert.equal(frames.size, 0)
   assert.equal(stage.style.transform, undefined)
   assert.equal(floating.pullTarget().corner, 'bottom-right')
+
+  // A one-item mini-player has no summary bar below the video.
+  floating.pull(850, 0)
+  const withQueue = floating.pullTarget()
+  floating.resetPull()
+  panel.hidden = true
+  floating.pull(850, 0)
+  const single = floating.pullTarget()
+  assert.equal(single.top - withQueue.top, 58)
+  assert.equal(single.top + single.width * 9 / 16, 770)
+  floating.resetPull()
 })

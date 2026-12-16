@@ -780,13 +780,18 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
 
 const repeatLabels = { off: 'Ripetizione disattivata', all: 'Ripeti coda', one: 'Ripeti brano' }
 const queueDialog = $('#queue-dialog')
+const queuePanel = $('#queue-panel')
 const queueFeedback = $('#queue-feedback')
+const playbackOptions = $('#playback-options')
+let undoTimer
 let undoQueue = null
 
 // An undo applies to the last local edit only, never across a track change.
 function resetUndo() {
   undoQueue = null
+  clearTimeout(undoTimer)
   queueFeedback.hidden = true
+  if (queueFeedback.parentElement !== queueContent) queueContent.append(queueFeedback)
 }
 
 function changeQueue(message, edit) {
@@ -796,6 +801,11 @@ function changeQueue(message, edit) {
   renderQueue()
   undoQueue = previous
   queueFeedback.querySelector('span').textContent = message
+  // Removing the final extra item hides the panel, but undo must still work.
+  if (queuePanel.hidden) {
+    document.body.append(queueFeedback)
+    undoTimer = setTimeout(resetUndo, 6000)
+  }
   queueFeedback.hidden = false
 }
 
@@ -819,8 +829,7 @@ function revealCurrent() {
 }
 
 function syncQueuePanel() {
-  const hasQueue = !!(queue.playlist || ui.queue.childElementCount || queue.history.length)
-  const open = state.expanded ? watchOpen ?? hasQueue : miniOpen
+  const open = !!state.now && !queuePanel.hidden && (state.expanded ? watchOpen ?? true : miniOpen)
   queueHeading.setAttribute('aria-expanded', String(open))
   queueFold.inert = !open
 }
@@ -872,15 +881,25 @@ function renderQueue() {
   if (changed) {
     ui.queue.replaceChildren(...items.map(item => rows.get(item.order) || resultRow(item, { queued: true })))
   }
+  // Count history and the current item just as in the visible counter. A
+  // pending stream is already counted as current, even before it starts.
+  const position = state.now ? queue.history.length + 1 : 0
+  const total = position + items.length
+  const single = !!state.now && total === 1
+  if (queuePanel.hidden !== single) {
+    queuePanel.hidden = single
+    if (single) $('#playback-settings').append(playbackOptions)
+    else ui.clear.before(playbackOptions)
+  }
   for (const button of $$('.top [data-queue]')) {
+    button.hidden = single
     if (items.length) button.dataset.count = items.length
     else delete button.dataset.count
     button.setAttribute('aria-description', items.length + ' in attesa')
   }
   $('#queue-playlist').hidden = !queue.playlist
   $('#queue-playlist').textContent = queue.playlist?.title || ''
-  const position = state.now ? queue.history.length + 1 : 0
-  $('#queue-count').textContent = position + ' / ' + (position + items.length)
+  $('#queue-count').textContent = position + ' / ' + total
   $('#queue-now').hidden = !state.now
   $('#queue-save').hidden = !state.now && !items.length
   displayHistory()
