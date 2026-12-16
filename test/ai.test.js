@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { aiFor } from '../src/ai.js'
+import { createAI } from '../src/ai.js'
 import { createReader } from '../src/reading.js'
 import { verify } from '../src/verification.js'
 
@@ -14,7 +14,7 @@ test('Luna uses an isolated one-shot process with no shell, web search or app se
     delete process.env.TEST_PRIVATE_SETTING
     await rm(dir, { recursive: true, force: true })
   })
-  const { guide: generateGuide } = aiFor('summary', { OPEN_YT_CODEX: bin })
+  const { guide: generateGuide } = createAI({ OPEN_YT_AI: 'cli:gpt-6-luna', OPEN_YT_CODEX: bin })
   process.env.TEST_PRIVATE_SETTING = 'must stay private'
   await writeFile(bin, `#!${process.execPath}
     const fs = require('node:fs')
@@ -48,42 +48,48 @@ test('Luna uses an isolated one-shot process with no shell, web search or app se
   await assert.rejects(stat((await probe()).config), { code: 'ENOENT' })
 })
 
-test('the server selects each task independently, rejects invalid settings and never silently switches providers', () => {
+test('one AI engine ignores legacy per-task overrides and never switches provider implicitly', () => {
   const env = {
-    OPEN_YT_AI: 'cli:gpt-6-luna', OPEN_YT_CODEX_EFFORT: 'medium',
-    OPEN_YT_AI_SUMMARY: 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b',
-    OPEN_YT_AI_VERIFY: 'nvidia:qwen/qwen4-35b-a3b', NVIDIA_API_KEY: 'test-secret'
+    OPEN_YT_AI_SUMMARY: 'cli:gpt-6-luna', OPEN_YT_AI_CHAT: 'nvidia:org/old', OPEN_YT_AI_VERIFY: 'cli:old'
   }
-  assert.equal(aiFor('summary', env).id, env.OPEN_YT_AI_SUMMARY)
-  assert.equal(aiFor('verify', env).id, env.OPEN_YT_AI_VERIFY)
-  assert.equal(aiFor('chat', env).id, 'cli:gpt-6-luna:medium')
-  delete env.NVIDIA_API_KEY
-  assert.throws(() => aiFor('summary', env), { code: 'no_model' })
-  assert.equal(aiFor('chat', env).id, 'cli:gpt-6-luna:medium')
+  assert.throws(() => createAI(env), { code: 'no_model' })
+  assert.equal(createAI({ ...env, NVIDIA_API_KEY: 'test-secret' }).id, 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b')
+  assert.equal(createAI({ ...env, OPEN_YT_AI: 'cli:gpt-6-luna', OPEN_YT_CODEX_EFFORT: 'medium' }).id, 'cli:gpt-6-luna:medium')
   for (const selector of ['', 'nvidia:', 'unknown:model', 'cli:--help', 'cli:test --help']) {
-    assert.throws(() => aiFor('chat', { OPEN_YT_AI: selector }), { code: 'invalid_model' })
+    assert.throws(() => createAI({ OPEN_YT_AI: selector }), { code: 'invalid_model' })
   }
 })
 
-test('changing models replaces only the guide and a late failure cannot evict its replacement', async t => {
+test('changing the shared engine refreshes guides and a late failure cannot evict the replacement', async t => {
   const old = { ...process.env }
   t.after(() => {
-    for (const name of ['OPEN_YT_AI_SUMMARY', 'NVIDIA_API_KEY']) {
+    for (const name of ['OPEN_YT_AI', 'NVIDIA_API_KEY']) {
       if (old[name] == null) delete process.env[name]
       else process.env[name] = old[name]
     }
   })
-  process.env.OPEN_YT_AI_SUMMARY = 'nvidia:org/first'
+  process.env.OPEN_YT_AI = 'nvidia:org/first'
   process.env.NVIDIA_API_KEY = 'test-secret'
   const started = Promise.withResolvers()
   const pending = Promise.withResolvers()
   const requests = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://integrate.api.nvidia.com/v1/chat/completions')
     const body = JSON.parse(options.body)
     requests.push(body)
     if (body.model === 'org/first') {
       started.resolve()
       return pending.promise
+    }
+    if (body.tools) {
+      const call = { id: 'tool', type: 'function', function: { name: 'search_web', arguments: '{"query":"test","topic":"test"}' } }
+      return Response.json({ choices: [{ message: { tool_calls: [call] } }] })
+    }
+    if (body.messages.some(row => row.role === 'tool')) {
+      return Response.json({ choices: [{ message: { content: '{"checks":[]}' } }] })
+    }
+    if (body.response_format.type === 'json_object') {
+      return Response.json({ choices: [{ message: { content: '{"answer":"Prima","starts":[5]}' } }] })
     }
     const guide = {
       clickbait: { level: 'assente', reason: 'Una ragione.' },
@@ -100,13 +106,16 @@ test('changing models replaces only the guide and a late failure cannot evict it
   const summary = () => read(account, 'v1', { action: 'summary', model: 'not-allowed', provider: 'cli' })
   const first = summary()
   await started.promise
-  process.env.OPEN_YT_AI_SUMMARY = 'nvidia:org/second'
+  process.env.OPEN_YT_AI = 'nvidia:org/second'
   const second = await summary()
   pending.resolve(new Response(null, { status: 503 }))
   await assert.rejects(first, { code: 'model_busy' })
   assert.equal(await summary(), second)
+  const reply = await read(account, 'v1', { action: 'chat', question: 'Quando?', time: 0, history: [] })
+  assert.equal(reply.answer, 'Prima')
+  assert.deepEqual(await verify([[5, 'Prima']], {}, undefined, async () => []), [])
   assert.equal(transcripts, 1)
-  assert.deepEqual(requests.map(r => r.model), ['org/first', 'org/second'])
+  assert.deepEqual(requests.map(r => r.model), ['org/first', 'org/second', 'org/second', 'org/second', 'org/second'])
   const body = requests[1]
   assert.equal(body.response_format.type, 'json_schema')
   assert.equal(body.chat_template_kwargs.enable_thinking, false)
@@ -121,7 +130,7 @@ test('a Build model without JSON schema support receives the guide format on the
     if (requests.length === 1) return new Response(null, { status: 422 })
     return Response.json({ choices: [{ message: { content: '{"ok":true}' } }] })
   })
-  const ai = aiFor('summary', { OPEN_YT_AI: 'nvidia:org/other', NVIDIA_API_KEY: 'test-secret' })
+  const ai = createAI({ OPEN_YT_AI: 'nvidia:org/other', NVIDIA_API_KEY: 'test-secret' })
   assert.deepEqual(await ai.guide({ lines: [[1, 'Un esempio']] }), { ok: true })
   assert.equal(requests.length, 2)
   assert.equal(requests[1].model, 'org/other')
@@ -144,8 +153,8 @@ test('CLI handles chat, plans a server-side lookup and reviews only the retrieve
     } else console.log('{"query":"Prova","topic":"Test","area":"other"}')
   `, { mode: 0o700 })
   const env = { OPEN_YT_CODEX: bin, OPEN_YT_AI: 'cli:another-model', OPEN_YT_CODEX_EFFORT: 'medium' }
-  const { generate } = aiFor('verify', env)
-  assert.deepEqual(await aiFor('chat', env).generate('Rispondi', { question: 'Cosa?' }), { answer: 'Prova', starts: [3] })
+  const { generate } = createAI(env)
+  assert.deepEqual(await generate('Rispondi', { question: 'Cosa?' }), { answer: 'Prova', starts: [3] })
   let calls = 0
   const result = await verify([[3, 'Una prova']], { intervalli: [[3, 10]] }, generate, async args => {
     calls++

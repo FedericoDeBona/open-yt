@@ -1,5 +1,5 @@
 import { AppError } from './state.js'
-import { aiFor } from './ai.js'
+import { createAI } from './ai.js'
 import { verify } from './verification.js'
 
 const invalid = () => new AppError(400, 'Richiesta di lettura non valida.')
@@ -39,7 +39,7 @@ export function sections(cues) {
 const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
 const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
 
-export async function makeSummary(video, summarize = aiFor('summary').guide) {
+export async function makeSummary(video, summarize = createAI().guide) {
   const { title, author, published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines })
@@ -180,7 +180,7 @@ export function createReader(complete, check = verify, summarize) {
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
       })
       if (body.action === 'summary') {
-        const { id, guide } = summarize ? { id: 'custom', guide: summarize } : aiFor('summary')
+        const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
           const result = makeSummary(video, guide).catch(error => {
             if (entry.summary?.result === result) delete entry.summary
@@ -190,7 +190,7 @@ export function createReader(complete, check = verify, summarize) {
         }
         return await entry.summary.result
       }
-      if (body.action === 'chat') return await chat(video, body, complete ?? aiFor('chat').generate)
+      if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate)
       if (body.action === 'topic') return await checkTopic(video, body.ranges, check)
       const recent = body.action === 'recent'
       const end = recent ? body.time : body.end

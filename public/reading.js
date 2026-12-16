@@ -134,17 +134,25 @@ export function createReading(api, desktop, audio, seek) {
       heading.append(glyph('down'))
       const body = node('div', 'topic-body')
       body.append(node('p', '', topic.summary))
-      for (const moment of topic.moments) {
-        const link = button('moment-jump', moment.label, () => seek(moment.start))
+      const moments = node('div', 'moment-list')
+      for (const [i, moment] of topic.moments.entries()) {
+        const link = button('moment-jump', '', () => seek(moment.start))
+        if (i > 0) {
+          const continuous = topic.moments[i - 1].end === moment.start
+          if (continuous) link.classList.add('continues')
+          link.setAttribute('aria-description', continuous ? 'Segue subito il passaggio precedente' : 'Il tema riprende dopo altri argomenti')
+        }
+        const track = node('span', 'moment-track')
         const stamp = node('span', 'reading-time', timestamp(moment.start))
         stamp.prepend(glyph('speaking'))
-        link.prepend(stamp)
-        body.append(link)
+        track.append(stamp)
+        link.append(track, node('span', 'moment-label', moment.label))
+        moments.append(link)
         timeline.push({ moment, link })
       }
       const check = button('topic-check', 'Verifica argomento', () => verify(topic), 'verify')
       check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
-      body.append(check)
+      body.append(moments, check)
       section.append(heading, body)
       content.append(section)
       if (topic === reopen) section.open = true

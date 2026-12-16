@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getCaptions, parseCaptions } from '../src/transcript.js'
 import { createReader, makeSummary, verificationContext } from '../src/reading.js'
-import { aiFor } from '../src/ai.js'
+import { createAI } from '../src/ai.js'
 import { groundedCheck, verify } from '../src/verification.js'
 import { parseResults, publisherUrl, search } from '../src/sources.js'
 
@@ -77,7 +77,7 @@ test('long transcripts reach the last cue in a single request', async () => {
   assert.equal(result.topics[0].moments.at(-1).end, video.duration)
 })
 
-test('a failed guide can be retried manually and chat keeps its own provider and references', async () => {
+test('a failed guide can be retried manually and chat keeps its references', async () => {
   const account = { version: 'v1', transcript: async () => video }
   let calls = 0
   const read = createReader(async (_, data) => {
@@ -178,9 +178,9 @@ test('unsupported conclusions and fabricated quotes become inconclusive', () => 
   }
 })
 
-const { generate } = aiFor('chat', { OPEN_YT_AI: 'nvidia:qwen/qwen4-35b-a3b', NVIDIA_API_KEY: 'test-secret' })
+const { generate } = createAI({ NVIDIA_API_KEY: 'test-secret' })
 
-test('Qwen disables thinking for chat and uses the requested output budget', async t => {
+test('Nemotron disables thinking for chat and uses the requested output budget', async t => {
   const requests = []
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     requests.push(JSON.parse(options.body))
@@ -192,7 +192,7 @@ test('Qwen disables thinking for chat and uses the requested output budget', asy
   for (const body of requests) assert.equal(body.chat_template_kwargs.enable_thinking, false)
 })
 
-test('Qwen calls the web tool before checking claims and only sees retrieved passages', async t => {
+test('Nemotron calls the web tool before checking claims and only sees retrieved passages', async t => {
   const source = { title: 'Prova', text: 'Una fonte di prova.', url: 'https://example.org/' }
   let steps = 0
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -200,7 +200,7 @@ test('Qwen calls the web tool before checking claims and only sees retrieved pas
     assert.equal(options.headers.Authorization, 'Bearer test-secret')
     assert.equal(options.redirect, 'error')
     const body = JSON.parse(options.body)
-    assert.equal(body.model, 'qwen/qwen4-35b-a3b')
+    assert.equal(body.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b')
     assert.equal(body.chat_template_kwargs.enable_thinking, false)
     if (steps++ === 0) {
       assert.equal(body.tool_choice, 'required')

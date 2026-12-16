@@ -5,11 +5,7 @@ import { guideInput, guideSchema, guideSchemaPath, instructions } from './guide.
 import { nvidiaCompletion } from './nvidia.js'
 import { AppError } from './state.js'
 
-const defaults = {
-  summary: 'cli:gpt-6-luna',
-  chat: 'nvidia:qwen/qwen4-35b-a3b',
-  verify: 'nvidia:qwen/qwen4-35b-a3b'
-}
+const defaultEngine = 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b'
 
 function settings() {
   // Read once per operation, without exporting any secrets to child processes.
@@ -27,8 +23,8 @@ const guideFormat = 'Formato JSON: {"clickbait":{"level":"assente","reason":"...
 const messages = (system, content) => [{ role: 'system', content: system }, { role: 'user', content }]
 
 // Bind one provider for every step, including search planning and final review.
-export function aiFor(feature, env = settings()) {
-  const selector = env['OPEN_YT_AI_' + feature.toUpperCase()] ?? env.OPEN_YT_AI ?? defaults[feature]
+export function createAI(env = settings()) {
+  const selector = env.OPEN_YT_AI ?? defaultEngine
   const match = /^(cli|nvidia):([a-z0-9][a-z0-9._/-]{0,159})$/i.exec(selector)
   const invalid = () => new AppError(503, 'Configurazione IA non valida sul server.', 'invalid_model')
   if (!match) throw invalid()
@@ -39,10 +35,14 @@ export function aiFor(feature, env = settings()) {
   if (!cli && !env.NVIDIA_API_KEY) throw new AppError(503, 'NVIDIA non è configurato sul server.', 'no_model')
   const config = cli ? { model, effort, bin: env.OPEN_YT_CODEX } : { model, key: env.NVIDIA_API_KEY }
 
+  function complete(request, maxTokens, { tool, schema } = {}) {
+    if (!cli) return nvidiaCompletion(config, request, maxTokens, { tool, schema })
+    if (tool) return null // CLI requests search terms as JSON instead.
+    return runCodex(config, request.map(row => row.content).join('\n'), schema && guideSchemaPath)
+  }
+
   function guide(data) {
-    const input = guideInput(data)
-    if (cli) return runCodex(config, instructions + '\n' + input, guideSchemaPath)
-    return nvidiaCompletion(config, messages(instructions + '\n' + guideFormat, input), 5000, { schema: guideSchema })
+    return complete(messages(instructions + '\n' + guideFormat, guideInput(data)), 5000, { schema: guideSchema })
   }
 
   async function generate(task, data, maxTokens = 1300, search) {
@@ -51,7 +51,7 @@ export function aiFor(feature, env = settings()) {
     const request = messages(system, input)
     if (search) {
       // Prefer a native tool call where available. CLI has no direct web or shell access.
-      const plan = !cli && await nvidiaCompletion(config, messages(planSearch + ' Call search_web once now.', input),
+      const plan = await complete(messages(planSearch + ' Call search_web once now.', input),
         650, { tool: search.tool })
       if (plan) {
         const results = await search.run(plan.args)
@@ -69,8 +69,7 @@ export function aiFor(feature, env = settings()) {
         daVerificare: data.daVerificare
       }) })
     }
-    if (cli) return runCodex(config, request.map(row => row.content).join('\n'))
-    return nvidiaCompletion(config, request, maxTokens)
+    return complete(request, maxTokens)
   }
 
   return { id: cli ? selector + ':' + effort : selector, guide, generate }
