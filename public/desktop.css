@@ -389,3 +389,17 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
   #player:not(.theater) .watch-actions > button:hover { background-color: #ffffff21; }
   .action-list button:hover { background: #ffffff0e; }
 }
+
+#desktop-quick {
+  padding: 0 13px; min-height: 33px; font-size: 13px; border-radius: 10px;
+  color: #ff9aa6; background: #ff536414;
+}
+#desktop-quick .glyph { width: 16px; }
+#app[data-quick] :is(#feed-types,#layouts,#desktop-refresh) { display: none; }
+#app[data-quick] #list {
+  grid-template-columns: repeat(auto-fill,minmax(230px,1fr)); gap: 26px 18px; padding: 0;
+}
+.quick-open .item-title { font-size: 15px; }
+@media (max-width: 1199px) {
+  #desktop-heading { flex-wrap: wrap; }
+}

@@ -7,6 +7,7 @@ import { swipeChannel, swipePlaylist, swipeToRemove, tapFeedback } from './gestu
 import { AudioRecovery, PlaybackClock, pictureStalled, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
+import { quickLinks, sameShortcut, setQuickLink } from './quick.js'
 import { createDetails } from './details.js'
 import { glyph } from './icons.js'
 
@@ -49,11 +50,13 @@ const ui = {
 }
 
 $$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
+$$('[data-toggle]').forEach(button => button.append(glyph('loading')))
 const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
 const sections = ['home', 'music', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePages = {
   home: stacks.home[0],
+  quick: { section: 'home', source: 'quick' },
   subscriptions: { section: 'home', source: 'subscriptions' }
 }
 const state = {
@@ -1288,7 +1291,7 @@ function renderPlayback() {
   $$('[data-toggle]').forEach(button => {
     if (button.querySelector(playing ? '.pause' : '.play')) return
     button.setAttribute('aria-label', playing ? 'Pausa' : 'Riproduci')
-    button.replaceChildren(glyph(playing ? 'pause' : 'play'))
+    button.querySelector('.play, .pause').replaceWith(glyph(playing ? 'pause' : 'play'))
   })
 }
 
@@ -2014,7 +2017,7 @@ function desktopHeader() {
   else $('#page-title').before(ui.back)
   $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
   $('#desktop-heading h1').textContent = {
-    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
+    home: 'Per te', quick: 'Rapidi', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
     history: 'Cronologia', library: 'Playlist', search: 'Cerca'
   }[route] || ''
   if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
@@ -2076,6 +2079,8 @@ async function showPage(direction = 0) {
   const { page, section } = state
   ui.query.value = page.draft ?? page.query ?? ''
   ui.app.dataset.section = section
+  ui.app.toggleAttribute('data-quick', page === homePages.quick)
+  $('#desktop-quick').hidden = page !== homePages.home
   ui.app.dataset.tab = state.tab
   $$('.tabs [data-tab]').forEach(button => {
     if (button.dataset.tab === state.tab) button.setAttribute('aria-current', 'page')
@@ -2111,9 +2116,11 @@ async function showPage(direction = 0) {
 $$('[data-feed]').forEach(button => button.addEventListener('click', () => {
   const page = homePages[button.dataset.feed]
   if (state.page === page) return
+  const pages = Object.values(homePages)
+  const direction = Math.sign(pages.indexOf(page) - pages.indexOf(state.page))
   rememberPage()
   stacks.home[0] = page
-  showPage(page.source ? 1 : -1)
+  showPage(direction)
 }))
 
 const tabs = $('.tabs')
@@ -2333,6 +2340,7 @@ for (const el of [$('#art'), $('#feature-play')]) el.addEventListener('click', (
 
 function playlistRow(item) {
   const button = node('button', 'item-main playlist')
+  enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
   tapFeedback(button)
   button.dataset.id = item.id
   const badge = node('span', 'playlist-icon')
@@ -2398,8 +2406,7 @@ function feature(item) {
   updateFeatureLabel()
 }
 
-function collectionTile(item) {
-  const button = node('button', 'tile collection')
+function collectionContent(item) {
   const cover = node('span', 'poster')
   cover.append(glyph(state.tab === 'music' ? 'music' : 'queue'))
   if (state.tab === 'music' && state.section !== 'search' && (item.thumbnail || item.seed)) {
@@ -2420,15 +2427,54 @@ function collectionTile(item) {
   const copy = node('span', 'item-copy')
   copy.append(node('span', 'item-title', item.title || label))
   if (item.author) copy.append(node('span', 'item-subtitle', item.author))
-  button.append(cover, copy)
+  return [cover, copy]
+}
+
+function collectionTile(item) {
+  const button = node('button', 'tile collection')
+  const publicList = state.section === 'channel' || state.section === 'search'
+  const source = publicList ? (state.connected ? 'home' : 'search') : state.tab
+  const collection = { ...item, source }
+  button.append(...collectionContent(collection))
+  enableItemActions(button, () => collection)
   tapFeedback(button)
-  button.addEventListener('click', () => {
-    const publicList = state.section === 'channel' || state.section === 'search'
-    const source = publicList ? (state.connected ? 'home' : 'search') : state.tab
-    setSection('library', item.id, { ...item, source })
-  })
+  button.addEventListener('click', () => setSection('library', item.id, collection))
   return button
 }
+
+const quickKey = () => 'openyt-quick-' + state.progressKey
+
+function drawQuickLinks() {
+  const entries = quickLinks(quickKey())
+  state.items = entries.filter(item => item.kind === 'video')
+  ui.list.replaceChildren()
+  if (!entries.length) {
+    const empty = node('div', 'quick-empty')
+    empty.append(glyph('bolt'), node('h2', '', 'I tuoi Rapidi'),
+      node('p', '', 'Tieni premuto un video o una playlist e scegli “Aggiungi a Rapidi”.'),
+      node('span', '', 'Salvati solo in questo browser.'))
+    ui.list.append(empty)
+    return
+  }
+  for (const item of entries) {
+    const playlist = item.kind === 'playlist'
+    const card = node('article', 'quick-card')
+    const open = node('button', 'quick-open')
+    open.append(...(playlist ? collectionContent(item) : itemContent(item)))
+    const menu = enableItemActions(open, () => item)
+    tapFeedback(open)
+    open.addEventListener('click', () => {
+      if (!playlist) return playItem(item)
+      setSection('library', item.id, item.source === 'library' ? null : item)
+    })
+    card.append(open, icon('more', 'Opzioni per ' + item.title, () => menu(true)))
+    ui.list.append(card)
+  }
+}
+
+window.addEventListener('storage', event => {
+  if (state.page === homePages.quick && (event.key === quickKey() || event.key === null)) drawQuickLinks()
+})
 
 function feedTile(item) {
   return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: true })
@@ -2634,6 +2680,7 @@ async function drawView(cursor = null, restore = false) {
     ui.title.textContent = ''
   }
   status(ui.status)
+  if (page === homePages.quick) return drawQuickLinks()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {
@@ -2812,6 +2859,8 @@ async function removeFromPlaylist(item) {
 }
 
 const actions = $('#item-actions')
+const quickToggle = $('#quick-toggle')
+const holdFeedback = $('#hold-feedback')
 let selectedItem
 // A touch that opened the sheet can dispatch its click on the new backdrop.
 // Only act on a fresh pointer gesture or a keyboard activation.
@@ -2824,12 +2873,19 @@ actions.addEventListener('click', event => {
 }, true)
 
 function enableItemActions(element, getItem) {
-  element.setAttribute('aria-controls', actions.id)
+  if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
   let press
   let suppressClick = false
   function cancel() {
-    clearTimeout(press?.timer)
+    if (!press) return
+    clearTimeout(press.timer)
+    clearTimeout(press.feedback)
+    if (element.classList.contains('holding')) {
+      element.classList.remove('holding')
+      holdFeedback.hidePopover?.()
+      holdFeedback.hidden = true
+    }
     press = null
   }
   function open(explicit = false) {
@@ -2838,9 +2894,14 @@ function enableItemActions(element, getItem) {
     if (!item || actions.open || !element.isConnected) return
     cancelPull()
     selectedItem = item
-    $('#not-interested').hidden = !state.connected || !item.canDismiss
-    $('#action-preview').replaceChildren(...itemContent(item, false))
-    $('#enqueue-item').hidden = queueDialog.open || element === $('#surface') || element === $('#expand')
+    const playlist = item.kind === 'playlist'
+    const pinned = quickLinks(quickKey()).some(other => sameShortcut(item, other))
+    quickToggle.querySelector('span').textContent = pinned ? 'Rimuovi da Rapidi' : 'Aggiungi a Rapidi'
+    quickToggle.classList.toggle('pinned', pinned)
+    $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
+    $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
+    $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
+    $('#enqueue-item').hidden = playlist || queueDialog.open || element === $('#surface') || element === ui.nowTitle || element === $('#expand')
     awaitingRelease = !explicit
     actions.showModal()
     suppressClick = !explicit
@@ -2849,7 +2910,17 @@ function enableItemActions(element, getItem) {
     cancel()
     suppressClick = false
     if (!event.isPrimary || event.button !== 0) return
-    press = { x: event.clientX, y: event.clientY, timer: setTimeout(open, 500) }
+    const x = event.clientX, y = event.clientY
+    // Let a normal tap or scroll pass without flashing the hold indicator.
+    const feedback = setTimeout(() => {
+      if (!element.isConnected || actions.open) return cancel()
+      element.classList.add('holding')
+      holdFeedback.style.left = Math.max(26, Math.min(innerWidth - 26, x)) + 'px'
+      holdFeedback.style.top = (y < 95 ? y + 72 : y - 64) + 'px'
+      holdFeedback.hidden = false
+      holdFeedback.showPopover?.()
+    }, 90)
+    press = { x, y, feedback, timer: setTimeout(open, 500) }
   })
   element.addEventListener('pointermove', event => {
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 8) cancel()
@@ -2879,7 +2950,8 @@ function enableItemActions(element, getItem) {
 
 tapFeedback($('#art'))
 enableItemActions($('#art'), () => state.featured)
-for (const el of [$('#expand'), $('#queue-now'), $('#surface')]) {
+enableItemActions($('#feature-title'), () => state.featured)
+for (const el of [$('#expand'), $('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
 actions.querySelector('.action-list').addEventListener('click', async event => {
@@ -2888,8 +2960,17 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   const item = selectedItem
   actions.close()
   if (queueDialog.open) queueDialog.close()
+  if (button === quickToggle) {
+    const add = !quickToggle.classList.contains('pinned')
+    try { setQuickLink(quickKey(), item, add) }
+    catch { return notify('Impossibile aggiornare i Rapidi in questo browser.') }
+    if (state.page === homePages.quick) drawQuickLinks()
+    notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
+    return
+  }
   if (button.id === 'enqueue-item') return addToQueue(item)
   if (button.id === 'copy-link') return copyLink(item)
+  if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
   if (button.id === 'not-interested') return dismissSuggestion(item)
   if (button.id === 'choose-playlist') return choosePlaylist(item)
@@ -2938,7 +3019,8 @@ async function dismissSuggestion({ id }) {
 
 async function copyLink(item) {
   try {
-    await navigator.clipboard.writeText('https://youtu.be/' + item.id)
+    const base = item.kind === 'playlist' ? 'https://www.youtube.com/playlist?list=' : 'https://youtu.be/'
+    await navigator.clipboard.writeText(base + item.id)
     notify('Link copiato')
   } catch { notify('Impossibile copiare il link.') }
 }
