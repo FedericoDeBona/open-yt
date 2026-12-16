@@ -116,7 +116,7 @@ export function createReading(api, desktop, audio, seek) {
   async function load(body, target, done, retry) {
     const controller = new AbortController()
     request = controller
-    const message = body.action === 'summary' ? 'Leggo i sottotitoli e preparo i punti chiave…'
+    const message = body.action === 'summary' ? 'Riassumo…'
       : body.action === 'chat' ? 'Cerco nel video…' : 'Cerco riscontri sul web…'
     const status = node('div', 'reading-note', message)
     status.setAttribute('role', 'status')
@@ -152,8 +152,6 @@ export function createReading(api, desktop, audio, seek) {
       section.append(row, node('p', '', chapter.summary))
       content.append(section)
     }
-    const language = data.language?.toUpperCase() || ''
-    content.append(node('div', 'reading-info', 'NVIDIA · Sottotitoli ' + (data.automatic ? 'automatici ' : '') + language))
     active = -1
     sync()
   }
@@ -204,7 +202,6 @@ export function createReading(api, desktop, audio, seek) {
     const box = node('div', 'reading-chat')
     const messages = node('div', 'reading-messages')
     messages.setAttribute('aria-live', 'polite')
-    if (!history.length) messages.append(node('p', '', 'Fai una domanda sul video o sul punto che stai ascoltando.'))
     for (const entry of history) {
       const response = node('div', 'reading-answer', entry.answer)
       const refs = node('div', 'reading-refs')
@@ -240,7 +237,7 @@ export function createReading(api, desktop, audio, seek) {
       }
       ask()
     }
-    box.append(messages, form, node('div', 'reading-info', 'NVIDIA · Risposte basate sui sottotitoli'))
+    box.append(messages, form)
     content.append(box)
     messages.scrollTop = messages.scrollHeight
     reveal()
