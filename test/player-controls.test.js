@@ -42,7 +42,17 @@ function setup(t) {
   function tap(x, y) {
     get('#surface').dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: y, detail: 1 }))
   }
-  return { get, controls, media, tap, rotate, touch, hidden: () => get('#stage').classList.contains('quiet') }
+  function finger(x, y, dy = 0, cancelable = true) {
+    const surface = get('#surface')
+    const point = { identifier: 1, clientX: x, clientY: y }
+    const end = { ...point, clientY: y + dy }
+    surface.dispatchEvent(Object.assign(new Event('touchstart'), { touches: [point] }))
+    surface.dispatchEvent(Object.assign(new Event('touchmove'), { touches: [end] }))
+    const up = Object.assign(new Event('touchend', { cancelable }), { touches: [], changedTouches: [end] })
+    surface.dispatchEvent(up)
+    if (!up.defaultPrevented) tap(x, y + dy)
+  }
+  return { get, controls, media, tap, finger, rotate, touch, hidden: () => get('#stage').classList.contains('quiet') }
 }
 
 test('rotation expands only an open touch video and preserves manual fullscreen', t => {
@@ -122,6 +132,40 @@ test('double taps seek five seconds and consecutive taps accumulate until timeou
   assert.ok(feedback.hidden)
   tap(55)
   assert.equal(media.currentTime, 35)
+})
+
+test('touchend seeks without a click and ignores compatibility clicks and swipes', t => {
+  const { finger, media, get } = setup(t)
+  finger(365, 100, 8)
+  t.mock.timers.tick(320)
+  finger(365, 100, 8, false)
+  assert.equal(media.currentTime, 35)
+  // The decoder has not reached the first target yet.
+  media.currentTime = 30
+  media.seeking = true
+  finger(365, 100)
+  assert.equal(media.currentTime, 40)
+  assert.equal(get('#skip-feedback').textContent, '+10 s')
+  finger(365, 100, 60)
+  finger(365, 100)
+  assert.equal(media.currentTime, 40)
+})
+
+test('touch gestures respect the hidden overlay, rotation and audio mode', t => {
+  const { finger, media, get, controls, hidden } = setup(t)
+  get('#fullscreen').click()
+  t.mock.timers.tick(3000)
+  assert.ok(hidden())
+  finger(210, 740)
+  finger(210, 740)
+  assert.equal(media.currentTime, 35)
+  finger(210, 70)
+  finger(210, 70)
+  assert.equal(media.currentTime, 30)
+  controls.setMode('audio')
+  finger(380, 100)
+  finger(380, 100)
+  assert.equal(media.currentTime, 30)
 })
 
 test('left and right follow the rotated video and reset between tracks', t => {

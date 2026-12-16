@@ -10,6 +10,13 @@ function element(tag, className, text) {
   return el
 }
 
+function loadingLines(target) {
+  const lines = element('span', 'placeholder-lines')
+  lines.setAttribute('role', 'status')
+  lines.setAttribute('aria-label', 'Caricamento')
+  target.replaceChildren(lines)
+}
+
 function statistics({ views, likes, published }) {
   return [
     Number.isFinite(views) ? number.format(views) + (views === 1 ? ' visualizzazione' : ' visualizzazioni') : views,
@@ -157,7 +164,7 @@ export function createDetails(api, seek, notify) {
     const { signal } = detailsRequest
     retry.hidden = true
     stats.textContent = ''
-    description.textContent = 'Caricamento…'
+    loadingLines(description)
     try {
       const data = await api('/videos/' + current, { signal })
       if (signal.aborted) return
@@ -181,10 +188,10 @@ export function createDetails(api, seek, notify) {
     if (next) params.set('cursor', next)
     else {
       list.replaceChildren()
-      preview.textContent = 'Caricamento commenti…'
+      loadingLines(preview)
     }
     more.hidden = true
-    status.textContent = 'Caricamento commenti…'
+    loadingLines(status)
     try {
       const data = await api('/videos/' + current + '/comments?' + params, { signal })
       if (signal.aborted) return

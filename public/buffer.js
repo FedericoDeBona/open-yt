@@ -34,7 +34,6 @@ export function loadingReason(now, audio, video) {
 export function watchBuffer({ audio, video, player, app }, state) {
   const stage = player.querySelector('#stage')
   const indicator = player.querySelector('#buffering')
-  const label = indicator.querySelector('span')
   const resolution = player.querySelector('#resolution')
   const mini = app.querySelector('#mini')
   let pending, frame, lastTrack, lastGradient
@@ -69,7 +68,7 @@ export function watchBuffer({ audio, video, player, app }, state) {
       lastTrack = now
     }
     if (!reason) return
-    if (label.textContent !== reason) label.textContent = reason
+    if (indicator.textContent !== reason) indicator.textContent = reason
     if (!pending && indicator.hidden) {
       pending = setTimeout(() => {
         pending = null
@@ -77,7 +76,7 @@ export function watchBuffer({ audio, video, player, app }, state) {
         indicator.hidden = false
         app.classList.add('buffering')
         stage.setAttribute('aria-busy', 'true')
-      }, 280)
+      }, now.mediaStarted ? 240 : 100)
     }
   }
   function update() {

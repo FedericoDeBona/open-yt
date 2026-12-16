@@ -11,7 +11,8 @@ export function playerControls(player, activeMedia, jump) {
   const settings = stage.querySelector('#playback-settings')
   const gear = stage.querySelector('#player-settings')
   let idleTimer, tapTimer
-  let pendingSide = 0, tapSeconds = 0
+  let pendingSide = 0, tapSeconds = 0, seekTarget
+  let contact, lastTouch = -Infinity
   let keyboard = false
   let hiddenAt
 
@@ -46,18 +47,26 @@ export function playerControls(player, activeMedia, jump) {
   function cancelTap() {
     clearTimeout(tapTimer)
     pendingSide = tapSeconds = 0
+    seekTarget = null
     feedback.hidden = true
   }
 
   function skip(seconds, accumulate = false) {
+    const media = activeMedia()
     const total = seconds + (accumulate ? tapSeconds : 0)
+    // A mobile decoder may still report the old time during a seek.
+    const from = accumulate && media.seeking && seekTarget != null ? seekTarget : media.currentTime
+    const target = Math.max(0, Math.min(from + seconds, media.duration || Infinity))
     cancelTap()
-    if (!jump(activeMedia().currentTime + seconds)) return
-    if (accumulate) tapSeconds = total
+    if (!jump(target)) return
+    if (accumulate) {
+      tapSeconds = total
+      seekTarget = target
+    }
     feedback.textContent = (total > 0 ? '+' : '−') + Math.abs(total) + ' s'
     feedback.classList.toggle('forward', total > 0)
     feedback.hidden = false
-    tapTimer = setTimeout(cancelTap, 620)
+    tapTimer = setTimeout(cancelTap, 700)
     reveal()
   }
 
@@ -67,14 +76,14 @@ export function playerControls(player, activeMedia, jump) {
     stage.classList.add('quiet')
   }
 
-  surface.addEventListener('click', event => {
+  function tap(event) {
     if (closeSettings()) return
     if (stage.classList.contains('audio') || event.pointerType === 'mouse') return toggleControls(event)
     const bounds = stage.getBoundingClientRect()
     const x = player.classList.contains('rotated')
       ? (event.clientY - bounds.top) / bounds.height
       : (event.clientX - bounds.left) / bounds.width
-    const side = event.detail === 0 ? 0 : x < .35 ? -1 : x > .65 ? 1 : 0
+    const side = event.detail === 0 ? 0 : x < .38 ? -1 : x > .62 ? 1 : 0
     // After the double tap, every tap on that side adds another five seconds.
     if (side && (pendingSide === side || Math.sign(tapSeconds) === side)) {
       return skip(side * 5, true)
@@ -89,7 +98,41 @@ export function playerControls(player, activeMedia, jump) {
     tapTimer = setTimeout(() => {
       pendingSide = 0
       if (show) reveal()
-    }, 270)
+    }, 380)
+  }
+
+  // Use the touch itself, not the synthetic click which some mobile browsers
+  // delay, retarget or omit. Keep click for mouse, keyboard and assistive tech.
+  surface.addEventListener('touchstart', event => {
+    contact = event.touches.length === 1 ? { point: event.touches[0], time: event.timeStamp } : null
+    if (!contact) cancelTap()
+  }, { passive: true })
+  surface.addEventListener('touchmove', event => {
+    if (!contact) return
+    const point = event.touches[0]
+    if (event.touches.length !== 1 || Math.hypot(point.clientX - contact.point.clientX,
+      point.clientY - contact.point.clientY) > 14) {
+      contact = null
+      cancelTap()
+    }
+  }, { passive: true })
+  surface.addEventListener('touchcancel', () => {
+    contact = null
+    cancelTap()
+  })
+  surface.addEventListener('touchend', event => {
+    const start = contact
+    contact = null
+    lastTouch = event.timeStamp
+    if (event.defaultPrevented) return
+    if (event.cancelable) event.preventDefault()
+    if (!start || event.touches.length || event.timeStamp - start.time >= 500) return
+    const end = event.changedTouches[0]
+    if (end.identifier === start.point.identifier) tap(start.point)
+  }, { passive: false })
+  surface.addEventListener('click', event => {
+    if (event.detail && event.timeStamp - lastTouch < 500) return
+    tap(event)
   })
 
   stage.addEventListener('pointerdown', () => {
@@ -183,6 +226,7 @@ export function playerControls(player, activeMedia, jump) {
   })
 
   function reset() {
+    contact = null
     closeSettings()
     cancelTap()
     if (player.hidden) {

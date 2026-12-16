@@ -37,12 +37,10 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 .brand-icon { width: 33px; height: 33px; border-radius: 9px; filter: none; }
 #nav-toggle { width: 38px; min-height: 38px; color: #d7d7de; }
 #nav-toggle .glyph { width: 20px; }
-#nav-toggle:hover, .icon-button:hover { background-color: #ffffff10; }
 .top [data-queue], #desk-return {
   width: auto; min-height: 36px; border-radius: 12px; font-weight: 570; font-size: 14px;
   padding: 0 10px; background: none; box-shadow: none; backdrop-filter: none; gap: 8px;
 }
-.top [data-queue]:hover, #desk-return:hover { background: #ffffff10; }
 .top [data-queue][data-count]::after {
   position: static; background: #ffffff14; padding-inline: 5px; font-size: 11px; height: 20px;
 }
@@ -61,7 +59,6 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
   position: absolute; left: 3px; border-radius: 10px; min-height: 36px; width: 40px;
   color: #b6b6c1; padding: 0; box-shadow: none; background: none;
 }
-#search .accent:hover { color: white; }
 #search .glyph { display: block; width: 20px; }
 #search .accent span { display: none; }
 #search:not(:focus-within):has(#query:placeholder-shown)::after {
@@ -75,7 +72,7 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 }
 #suggestions:not([hidden]) ~ #library-view { display: block; }
 #suggestions .result { border-radius: 10px; padding: 0 6px 0 12px; }
-#suggestions .result:is(:hover,.selected) { background: #ffffff10; }
+#suggestions .result.selected { background: #ffffff10; }
 #app #back-library { position: absolute; top: 0; left: 0; width: 36px; min-height: 36px; background: #222329; box-shadow: none; }
 #app:has(#back-library:not([hidden])) #desktop-heading { padding-left: 52px; }
 #app:not(.has-mini) footer, .expanded #app #back-library { display: none; }
@@ -93,7 +90,6 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
   min-height: 43px; border-radius: 11px; font-size: 14px; font-weight: 540; color: #d3d3da; white-space: nowrap;
 }
 .desktop-nav nav button[aria-current] { background: #ff33451e; color: #ff5366; font-weight: 680; }
-.desktop-nav nav button:hover:not([aria-current]), #desktop-settings:hover { background: #ffffff0d; color: white; }
 .desktop-nav .glyph { width: 20px; height: 20px; }
 .nav-divider { height: 1px; margin: 19px 10px; background: #ffffff10; }
 .desktop-nav h2 { font-size: 11px; text-transform: uppercase; font-weight: 650; color: #8d8e9b; margin: 0 14px 14px; letter-spacing: .09em; }
@@ -114,7 +110,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #feed-types, #layouts { display: flex; align-items: center; gap: 7px; }
 #feed-types { margin-left: 9px; padding-left: 20px; border-left: 1px solid #ffffff14; }
 #feed-types button, #search-filters button { min-height: 33px; background: #202126; font-size: 13px; font-weight: 570; padding-inline: 14px; border-radius: 10px; }
-#feed-types button:hover, #search-filters button:hover { background: #303138; }
 #feed-types button[aria-pressed=true], #search-filters button[aria-pressed=true] { background: #f5f5f7; color: #151519; }
 #app:not([data-section=home]) #feed-types, #app:not([data-section=home],.search-results) #layouts { display: none; }
 #layouts { margin-left: auto; padding: 3px; border-radius: 11px; background: #191a1f; gap: 1px; }
@@ -141,12 +136,10 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 }
 #app .tile .icon-button .glyph { width: 18px; }
 #app .tile .more-options .glyph { width: 21px; }
-#app #list .tile .icon-button:hover { background-color: #38393f; }
 #app .tile-meta .item-copy { padding-inline: 0; }
 #app #list .tile-meta { padding-left: 1px; gap: 11px; }
 #app #list .channel-avatar { width: 34px; height: 34px; }
 #app #list .tile .item-title { font-size: 15.5px; line-height: 1.32; font-weight: 640; -webkit-line-clamp: 2; }
-#app #list .tile-meta .item-subtitle:hover { color: white; }
 #app #list .item-meta { display: block; }
 #app #list .tile .item-stats { max-width: 100%; margin-top: 3px; font-size: 12.5px; gap: 6px; }
 .tile .item-stats span + span::before { content: '·'; margin-right: 6px; }
@@ -210,7 +203,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 }
 .music-row .icon-button .glyph, .rail-tools .glyph { width: 17px; }
 .rail-tools { gap: 6px; margin-left: 9px; }
-.rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: #ffffff21; }
 .history-heading { display: flex; align-items: center; grid-column: 1/-1; margin-bottom: 12px; }
 .history-heading .group-title { margin: 0 auto 0 0; width: auto; }
 #app .group .rail .tile { width: clamp(226px,19vw,300px); }
@@ -219,7 +211,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 .profile .item-title { font-size: 18px; }
 .playlists, #list:has(> .playlist) { display: grid; grid-template-columns: repeat(auto-fill,minmax(280px,1fr)); gap: 12px; }
 #app .playlist { margin: 0; padding: 14px; background: #191a1f; border-radius: 12px; }
-#app .playlist:hover { background: #212228; }
 .playlist-icon { border-radius: 9px; }
 #app:is([data-section=history],[data-section=library]) #list:has(> .result) { display: flex; flex-direction: column; gap: 4px; }
 #app:is([data-section=history],[data-section=library]) #list .result {
@@ -320,7 +311,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #player:not(.theater) .player-details { margin-top: 17px; }
 #now-title { -webkit-line-clamp: 3; }
 #player:not(.theater) .watch-actions { margin: 6px 0 20px; }
-#player:not(.theater) .watch-actions > button:hover { background-color: #ffffff21; }
 #comment-preview { padding: 18px; background: #1c1d22; }
 #preview-body { font-size: 15px; }
 #player #minimize { visibility: hidden; }
@@ -330,7 +320,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #stage.audio .times { justify-content: start; margin: 0; }
 #stage.audio .times #duration { margin-right: auto; }
 #stage.audio #duration:not(:empty)::before { display: inline; }
-#app #stage:not(.audio) #buffering { top: 50%; }
 #stage:not(.audio) .transport { position: absolute; inset: auto auto 10px 14px; transform: none; gap: 4px; }
 #stage:not(.audio) .transport :is(#previous,#next,[data-toggle]) {
   width: 40px; min-height: 40px; background: none; backdrop-filter: none; box-shadow: none;
@@ -363,7 +352,6 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 #item-actions { width: 375px; padding: 16px; }
 .action-list { border-radius: 12px; }
 .action-list button { font-size: 14px; min-height: 44px; }
-.action-list button:hover { background: #ffffff0e; }
 @media (max-width: 1199px) {
   #app { --edge: 19px; }
   #app .toolbar { padding-inline: 16px; }
@@ -385,4 +373,19 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
   #app #desktop-heading { flex-wrap: wrap; }
   #feed-types { order: 2; flex: 1 0 100%; border: 0; padding: 0; margin: 6px 0 0; }
   #app #stage:not(.audio) #resolution { display: none; }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  #nav-toggle:hover, .icon-button:hover { background-color: #ffffff10; }
+  .top [data-queue]:hover, #desk-return:hover { background: #ffffff10; }
+  #search .accent:hover { color: white; }
+  #suggestions .result:hover { background: #ffffff10; }
+  .desktop-nav nav button:hover:not([aria-current]), #desktop-settings:hover { background: #ffffff0d; color: white; }
+  #feed-types button:hover:not([aria-pressed=true]), #search-filters button:hover:not([aria-pressed=true]) { background: #303138; }
+  #app #list .tile .icon-button:hover { background-color: #38393f; }
+  #app #list .tile-meta .item-subtitle:hover { color: white; }
+  .rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: #ffffff21; }
+  #app .playlist:hover { background: #212228; }
+  #player:not(.theater) .watch-actions > button:hover { background-color: #ffffff21; }
+  .action-list button:hover { background: #ffffff0e; }
 }

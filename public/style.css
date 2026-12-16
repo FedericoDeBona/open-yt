@@ -29,20 +29,26 @@ body {
   -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
 }
-#now-title, .item-title, output, input, textarea, [contenteditable=true] {
+output, input, textarea, [contenteditable=true] {
   -webkit-user-select: text;
   user-select: text;
   -webkit-touch-callout: default;
 }
 img { -webkit-user-drag: none; }
-[aria-controls=item-actions] .item-title {
-  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+@media (hover: hover) and (pointer: fine) {
+  #now-title, .item-title { -webkit-user-select: text; user-select: text; }
+}
+@media (any-pointer: coarse) {
+  button, #now-title, .item-title {
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
 }
 [hidden] { display: none !important; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .48; cursor: default; }
 :focus { outline: none; }
+:is(button,a,select,input):focus-visible { outline: 2px solid var(--rose); outline-offset: 2px; }
 a { color: inherit; }
 #pull-refresh {
   position: fixed; top: var(--top); left: 50%; z-index: 8; pointer-events: none;
@@ -67,6 +73,8 @@ a { color: inherit; }
 .placeholder-lines { display: grid; gap: 9px; padding-inline: 5px; }
 .placeholder-lines::before, .placeholder-lines::after { content: ''; width: 80%; height: 13px; }
 .placeholder-lines::after { height: 10px; width: 48%; opacity: .7; }
+#preview-body .placeholder-lines { flex: 1; padding: 0; gap: 7px; }
+#preview-body .placeholder-lines::before, #preview-body .placeholder-lines::after { height: 9px; }
 [data-section=music] .loading-cards { grid-template-columns: repeat(2,1fr); gap: var(--edge); }
 [data-section=music] .placeholder-art { aspect-ratio: 1; }
 .loading-cards.compact { grid-template-columns: 1fr; gap: 14px; }
@@ -128,7 +136,7 @@ button, .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 7px;
   min-height: 44px; touch-action: manipulation;
 }
-button:active:not(.item-main,.collection,.channel-link,#art,.playlist) { opacity: .7; }
+:is(.icon-button,.text-button,.watch-actions > button,.button):active { opacity: .75; }
 .button, .text-button { font-weight: 650; font-size: 15px; border-radius: 30px; text-decoration: none; }
 .button { padding: 10px 17px; }
 .text-button { color: var(--rose); }
@@ -354,11 +362,9 @@ input::placeholder { color: var(--muted); }
 }
 #autoplay::after {
   content: ''; width: 44px; height: 26px; border-radius: 16px; flex: none;
-  background: radial-gradient(circle 10px at 13px, white 96%, transparent) #48484c;
+  background: radial-gradient(circle, white 9.5px, transparent 10.5px) left center / 26px 26px no-repeat #48484c;
 }
-#autoplay[aria-checked=true]::after {
-  background: radial-gradient(circle 10px at 31px, white 96%, transparent) var(--accent);
-}
+#autoplay[aria-checked=true]::after { background-color: var(--accent); background-position: right center; }
 #load-more { display: flex; margin: 12px auto; }
 .group { margin-top: 20px; }
 .group h2, .group-title { margin-bottom: 12px; }
@@ -527,10 +533,25 @@ footer {
 #stage.quiet :is(.player-top,.transport,#timeline) :is(button,input) { pointer-events: none; }
 #stage.quiet { cursor: none; }
 #skip-feedback {
-  position: absolute; top: 48%; left: 16%; translate: -50% -50%; border-radius: 40px; padding: 9px 14px;
-  pointer-events: none; z-index: 2; background: #08080ba8; font-size: 14px; font-weight: 650; white-space: nowrap;
+  position: absolute; top: 48%; left: 17%; translate: -50% -50%; border-radius: 40px; padding: 9px 12px;
+  display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 680;
+  pointer-events: none; z-index: 2; background: #08080bc9; white-space: nowrap;
+  font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px #ffffff38, 0 3px 14px #0003;
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
 }
-#skip-feedback.forward { left: 84%; }
+#skip-feedback::before {
+  content: ''; width: 7px; height: 7px; border: solid var(--rose); border-width: 0 0 2px 2px;
+  rotate: 45deg;
+}
+#skip-feedback.forward { left: 83%; flex-direction: row-reverse; }
+#skip-feedback.forward::before { rotate: 225deg; }
+/* A third tap may otherwise hit Next when the overlay reappears. */
+@media (pointer: coarse) {
+  #stage:not(.audio):has(#skip-feedback:not([hidden])) :is(#previous,#next) {
+    opacity: 0; pointer-events: none;
+  }
+}
+#stage:not(.audio) :is(#previous,#next):disabled { pointer-events: none; }
 #stage.audio { padding: 58px 0 0; }
 #audio-panel {
   position: relative; overflow: hidden; width: min(72vw, 35svh, 390px); aspect-ratio: 1;
@@ -664,7 +685,17 @@ footer {
 }
 #player.theater #player-retry { top: 72%; }
 @media (prefers-reduced-motion: no-preference) {
-  #stage :is(.player-top,.transport,#timeline), #stage::after { transition: opacity .2s ease-out; }
+  #stage :is(.player-top,.transport,#timeline), #stage::after {
+    transition: opacity .18s ease-out, translate .24s var(--settle);
+  }
+  #stage:not(.audio).quiet .player-top { translate: 0 -7px; }
+  #stage:not(.audio).quiet #timeline { translate: 0 7px; }
+  #player-settings .glyph { transition: rotate .3s var(--settle); }
+  #player-settings[aria-expanded=true] .glyph { rotate: 45deg; }
+  #playback-settings:not([hidden]) { transform-origin: top right; animation: menu-in .21s var(--settle); }
+  @keyframes menu-in { from { opacity: 0; transform: scale(.92) translateY(-6px); } }
+  #skip-feedback:not([hidden]) { animation: skip-in .18s var(--spring); }
+  @keyframes skip-in { from { opacity: .25; scale: .8; } }
 }
 dialog.watch-sheet {
   width: min(620px,100%); max-width: 100%; height: 70dvh; padding: 0 18px var(--bottom);
@@ -802,8 +833,24 @@ noscript { display: block; padding: 22px; }
   button, .button {
     transition: scale .22s var(--spring), opacity .16s, color .18s, background-color .18s;
   }
-  button:active:not(.item-main,.collection,.channel-link,#art,.playlist), .button:active { scale: .94; transition-duration: 80ms; }
-  .group-title:active { scale: .98; }
+  :is(.icon-button,.text-button,.watch-actions > button,.button):active { scale: .93; transition-duration: 80ms; }
+  #autoplay::after { transition: background-position .22s var(--spring), background-color .18s ease-out; }
+  .thumb.loaded, .channel-avatar img, #preview-body .preview-text { animation: fade-in .25s ease-out; }
+  #handoff:not([hidden]) { animation: rise .24s var(--settle); }
+  #suggestions:not([hidden]) { animation: fade-in .16s ease-out; }
+  :is(#list,#related) > :is(.tile,.result,.playlist,.music-row):nth-child(-n+5) {
+    animation: rise .28s var(--settle) backwards;
+  }
+  :is(#list,#related) > :nth-child(2) { animation-delay: 35ms; }
+  :is(#list,#related) > :nth-child(3) { animation-delay: 70ms; }
+  :is(#list,#related) > :nth-child(4) { animation-delay: 95ms; }
+  :is(#list,#related) > :nth-child(5) { animation-delay: 115ms; }
+  #player:not([hidden]) :is(.player-details,.watch-actions,#comment-preview,#player-queue) {
+    animation: rise .3s var(--settle) backwards;
+  }
+  #player:not([hidden]) .watch-actions { animation-delay: 45ms; }
+  #player:not([hidden]) #comment-preview { animation-delay: 80ms; }
+  #player:not([hidden]) #player-queue { animation-delay: 105ms; }
   #art { overflow: hidden; }
   .toolbar { transition: background-color .2s, box-shadow .2s; }
   #queue-feedback { animation: rise .2s var(--settle); }
@@ -872,7 +919,7 @@ noscript { display: block; padding: 22px; }
   }
   @keyframes icon-in { from { opacity: .25; transform: scale(.65) rotate(-12deg); } }
   @keyframes fade-in { from { opacity: 0; } }
-  @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes rise { from { opacity: 0; translate: 0 10px; } }
   @keyframes sheet-in { from { opacity: 0; transform: translateY(54px) scale(.98); } }
   @keyframes player-in { from { opacity: .15; transform: translateY(27%) scale(.9); } }
   @keyframes mini-in { from { opacity: .1; transform: translateY(18px) scale(.94); } }
@@ -974,26 +1021,23 @@ noscript { display: block; padding: 22px; }
   background: #111116ed; color: white; padding: 5px 9px; font-size: 13px;
   font-variant-numeric: tabular-nums; border-radius: 7px; box-shadow: 0 2px 8px #0005;
 }
+/* Keep the loading reason available to assistive technology. The visible
+   indicator takes the place of the play glyph without moving the button. */
 #buffering {
-  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); z-index: 2;
-  display: flex; align-items: center; gap: 10px; white-space: nowrap; border-radius: 28px;
-  padding: 10px 15px; background: #101015d9; color: #fff; pointer-events: none;
-  backdrop-filter: blur(12px); font-size: 13px; font-weight: 620;
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; pointer-events: none;
 }
-#stage.audio #buffering { top: 36%; }
-#buffering i, .buffering #mini [data-toggle]::before {
-  content: ''; width: 20px; height: 20px; border-radius: 50%; box-sizing: border-box;
-  border: 2px solid #ffffff40; border-top-color: var(--rose); border-right-color: var(--rose);
+.buffering :is(#stage,#mini) [data-toggle] .glyph { display: none; }
+.buffering :is(#stage,#mini) [data-toggle]::before {
+  content: ''; width: 26px; aspect-ratio: 1; border-radius: 50%; box-sizing: border-box;
+  border: 3px solid currentColor; border-left-color: transparent; border-bottom-color: #ffffff45;
   animation: buffering .76s linear infinite;
 }
-.buffering #mini [data-toggle] .glyph { display: none; }
+.buffering #stage.audio [data-toggle]::before { border-bottom-color: #0003; }
+.buffering #mini [data-toggle]::before { width: 21px; border-width: 2.5px; }
+#stage.quiet[aria-busy=true] .transport { opacity: 1; }
+#stage.quiet[aria-busy=true] .transport button:not([data-toggle]) { visibility: hidden; }
 @keyframes buffering { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
-  #buffering i, .buffering #mini [data-toggle]::before { animation: none; }
-}
-@media (max-width: 999px) {
-  #stage[aria-busy=true]:not(.audio) #buffering { top: 66%; }
-  #stage[aria-busy=true]:not(.audio) #buffering i { width: 14px; height: 14px; }
-  #stage[aria-busy=true]:not(.audio) #buffering { font-size: 11px; padding: 5px 10px; }
-  #stage.quiet[aria-busy=true]:not(.audio) #buffering { top: 50%; }
+  .buffering :is(#stage,#mini) [data-toggle]::before { animation: none; }
 }

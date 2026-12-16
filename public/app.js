@@ -1154,7 +1154,11 @@ function expandPlayer(expanded) {
 
 ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
 $('#expand').addEventListener('click', () => expandPlayer(true))
-$('#minimize').addEventListener('click', () => expandPlayer(false))
+$('#minimize').addEventListener('click', () => {
+  if (dismissal) return
+  if (reducedMotion.matches || ui.player.classList.contains('theater')) return expandPlayer(false)
+  settlePlayer(0, true)
+})
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return
   if (controls.closeSettings()) return
@@ -1209,6 +1213,10 @@ function finishDrag(dismiss) {
     resetPlayerDrag()
     return
   }
+  settlePlayer(distance, close)
+}
+
+function settlePlayer(distance, close) {
   // Finish from the exact drag offset. Reset the video layer only once hidden.
   const motion = ui.player.animate([
     playerFrame(distance),
@@ -1234,7 +1242,7 @@ ui.player.addEventListener('touchmove', event => {
   const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
   if (event.touches.length !== 1 || !event.cancelable || $('dialog:modal') || dy < -6 ||
       Math.abs(dx) > Math.max(12, dy)) return finishDrag(false)
-  if (dy < 6 && !drag.distance) return
+  if (dy < 14 && !drag.distance) return
   event.preventDefault()
   if (!drag.distance) {
     for (const motion of ui.player.getAnimations()) {
@@ -1492,6 +1500,8 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   ui.audioPanel.hidden = state.mode !== 'audio'
   musicArtwork(ui.cover, item)
   artwork($('#glow'), item.id)
+  // Reuse the artwork already being fetched until the first frame is ready.
+  ui.video.poster = $('#glow').src
   updateNow(item, ticket)
   ui.retry.hidden = true
   status(ui.playerStatus, restored ? '' : 'Apertura dello stream…')
@@ -2177,7 +2187,7 @@ async function refreshView() {
   }
 }
 
-const selectable = '#now-title, .item-title, output, input, textarea, [contenteditable=true]'
+const selectable = 'output, input, textarea, [contenteditable=true], #description, .video-text'
 const nativeControls = 'audio, video, select'
 const refreshDistance = 78
 let pull = null
@@ -2188,7 +2198,9 @@ function cancelPull() {
 }
 
 document.addEventListener('contextmenu', event => {
-  if (!event.target.closest(`${selectable}, ${nativeControls}`)) event.preventDefault()
+  if (event.target.closest(`${selectable}, ${nativeControls}`)) return
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches && event.target.closest('#now-title, .item-title')) return
+  event.preventDefault()
 })
 for (const type of ['gesturestart', 'gesturechange']) {
   document.addEventListener(type, event => event.preventDefault(), { passive: false })
