@@ -329,10 +329,13 @@ footer .back-top { bottom: calc(100% + 20px); }
   inset: 0; z-index: 19; padding: 0; scroll-padding: 0;
   background: linear-gradient(black 100dvh, var(--bg) 100dvh);
 }
-#player.cinema:not(.theater) .deck { width: 100%; }
+#player.cinema:not(.theater) .deck {
+  display: grid; grid-template: 100dvh auto / minmax(0, 1fr); width: 100%;
+}
 #player.cinema #glow { display: none; }
 #player.cinema:not(.theater) #stage {
-  height: 100dvh; max-height: none; width: min(calc(100% - 2 * var(--edge)), 100dvh * 16 / 9);
+  --cinema-height: 80dvh;
+  height: var(--cinema-height); max-height: none; width: min(90%, var(--cinema-height) * 16 / 9);
   margin: auto; border-radius: 0;
 }
 #player.cinema:not(.theater) #watch-body {

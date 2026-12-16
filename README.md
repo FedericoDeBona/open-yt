@@ -12,7 +12,7 @@ Sul desktop, passa il mouse sull’altoparlante accanto a “Successivo” per r
 
 Con `Spazio` o `K` metti in pausa o riprendi. Usa ← e → oppure `J` e `L` per saltare indietro e avanti di 10 secondi. Premi `I` per passare al mini-player e tornare al lettore. Le scorciatoie funzionano anche fuori dal lettore, tranne quando scrivi, scegli una voce da un menu a tendina o usi una finestra di dialogo. Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento.
 
-Premi `T` o scegli **Modalità cinema** accanto a **Schermo intero** per centrare il lettore a tutta altezza nella finestra. Scorri verso il basso per leggere i commenti. Premi `T` o `Esc` per tornare alla vista normale. Con `F` attivi o disattivi lo schermo intero.
+Premi `T` o scegli **Modalità cinema** accanto a **Schermo intero** per centrare il video nella finestra con due bande nere sopra e sotto. Scorri verso il basso per leggere i commenti. Premi `T` o `Esc` per tornare alla vista normale. Con `F` attivi o disattivi lo schermo intero.
 
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Porta con sé la modalità audio o video, la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
 
