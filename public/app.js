@@ -1255,7 +1255,7 @@ $$('#player-mode [data-mode]').forEach(button => button.addEventListener('click'
 const floating = floatingPlayer(ui.player, animate)
 
 let dismissal
-function expandPlayer(expanded) {
+function expandPlayer(expanded, from) {
   // The next track can start between touchend and the end of the animation.
   // Refresh its content without reopening the sheet or resetting the drag.
   if (expanded && state.expanded && (dismissal || drag?.distance)) {
@@ -1269,6 +1269,7 @@ function expandPlayer(expanded) {
   }
   dismissal?.cancel()
   dismissal = null
+  drag = null
   resetPlayerDrag()
   if (expanded && state.now?.restored) return activatePlayer(true)
   const wasExpanded = state.expanded
@@ -1280,8 +1281,8 @@ function expandPlayer(expanded) {
   }
   ui.player.hidden = !state.now
   ui.app.classList.toggle('has-mini', !!state.now && !expanded)
-  floating.show(!!state.now && !expanded)
   syncQueuePanel()
+  floating.show(!!state.now && !expanded, from)
   if (wasExpanded !== expanded) revealCurrent()
   updateBuffer()
   updateScreen()
@@ -1303,6 +1304,7 @@ $('#expand').addEventListener('click', () => expandPlayer(true))
 $('#minimize').addEventListener('click', () => {
   if (dismissal) return
   if (reducedMotion.matches || ui.player.classList.contains('theater')) return expandPlayer(false)
+  finishPlayerEntry()
   settlePlayer(0, true)
 })
 document.addEventListener('keydown', event => {
@@ -1334,7 +1336,14 @@ ui.player.addEventListener('touchstart', event => {
   drag = { x: touch.clientX, y: touch.clientY, distance: 0 }
 }, { passive: true, capture: true })
 
+function finishPlayerEntry() {
+  for (const motion of ui.player.getAnimations()) {
+    if (motion.animationName === 'player-in') motion.finish()
+  }
+}
+
 function resetPlayerDrag() {
+  floating.resetPull()
   ui.player.style.removeProperty('transform')
   ui.player.style.removeProperty('border-radius')
 }
@@ -1364,7 +1373,34 @@ function finishDrag(dismiss) {
   settlePlayer(distance, close)
 }
 
+function canFoldVideo() {
+  return !desktop.matches && !ui.player.classList.contains('theater') && state.now?.visual
+}
+
+// With a short swipe (or the chevron), finish fading out the watch details
+// before handing the exact picture rectangle to the floating layout.
+function settleFold(distance, close) {
+  const end = close ? Math.max(distance, 130) : 0
+  const duration = close ? end - distance : 210
+  const start = performance.now()
+  let frame
+  dismissal = { cancel: () => cancelAnimationFrame(frame) }
+  function tick(now) {
+    const t = duration ? Math.min(1, Math.max(0, now - start) / duration) : 1
+    const easing = close ? t : 1 - (1 - t) ** 3
+    floating.pull(distance + (end - distance) * easing)
+    if (t < 1) frame = requestAnimationFrame(tick)
+    else if (close) expandPlayer(false, $('#stage').getBoundingClientRect())
+    else {
+      resetPlayerDrag()
+      dismissal = null
+    }
+  }
+  tick(start)
+}
+
 function settlePlayer(distance, close) {
+  if (canFoldVideo()) return settleFold(distance, close)
   // Finish from the exact drag offset. Reset the video layer only once hidden.
   const motion = ui.player.animate([
     playerFrame(distance),
@@ -1392,13 +1428,11 @@ ui.player.addEventListener('touchmove', event => {
       Math.abs(dx) > Math.max(12, dy)) return finishDrag(false)
   if (dy < 14 && !drag.distance) return
   event.preventDefault()
-  if (!drag.distance) {
-    for (const motion of ui.player.getAnimations()) {
-      if (motion.animationName === 'player-in') motion.finish()
-    }
-  }
+  if (!drag.distance) finishPlayerEntry()
   drag.distance = Math.max(0, dy)
-  if (!reducedMotion.matches) Object.assign(ui.player.style, playerFrame(drag.distance))
+  if (reducedMotion.matches) return
+  if (canFoldVideo()) floating.pull(drag.distance)
+  else Object.assign(ui.player.style, playerFrame(drag.distance))
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchend', event => {
   if (drag?.distance && event.cancelable) event.preventDefault()
