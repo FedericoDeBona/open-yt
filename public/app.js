@@ -5,7 +5,7 @@ import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
-import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath, supportedCodecs } from './playback.js'
+import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
@@ -1065,9 +1065,10 @@ function setSpeed(rate) {
 speed.addEventListener('change', () => setSpeed(Number(speed.value)))
 
 function setQualities(heights, selected = 0) {
-  quality.replaceChildren(new Option('Massima', '0'), ...heights.map(h => new Option(h + 'p', String(h))))
+  const options = directQuality ? [new Option('Auto', '0'), new Option('Massima', 'direct')] : [new Option('Massima', '0')]
+  quality.replaceChildren(...options, ...heights.map(h => new Option(h + 'p', String(h))))
   quality.value = String(selected)
-  quality.disabled = heights.length < 2 && !selected
+  quality.disabled = !directQuality && heights.length < 2 && !selected
 }
 
 async function loadQualities(now, ticket) {
@@ -1077,14 +1078,15 @@ async function loadQualities(now, ticket) {
     // A fallback representation may support fewer sizes than the original.
     const options = new Set([...now.qualities, ...item.qualities])
     now.qualities = [...options].sort((a, b) => b - a)
-    setQualities(now.qualities, now.height)
+    setQualities(now.qualities, now.quality)
   } catch { /* Playback is independent of the optional quality list. */ }
 }
 
 quality.addEventListener('change', () => {
   const now = state.now
-  if (!now?.visual || now.height === Number(quality.value)) return
-  now.height = Number(quality.value)
+  const selected = quality.value === 'direct' ? 'direct' : Number(quality.value)
+  if (!now?.visual || now.quality === selected) return
+  now.quality = selected
   clearVisualTimers(now)
   now.visualPause = null
   now.visualRetry = null
@@ -1103,7 +1105,9 @@ function renderMode() {
 }
 
 const codecs = supportedCodecs(ui.video, ui.audio)
-const nativeHls = isIOS && !!ui.video.canPlayType('application/vnd.apple.mpegurl')
+const nativeHls = preferNativeHls(ui.video, isIOS)
+// Keep higher direct resolutions available on Mac without switching audio.
+const directQuality = nativeHls && !isIOS && !!codecs.visual
 const retryDelays = [400, 1200, 3000]
 
 function clearPlaybackTimers(now) {
@@ -1145,7 +1149,7 @@ function loadVisual(now) {
   // The final attempt uses the combined MP4, still muted. Audio keeps its clock.
   const mode = now.visualAttempts === retryDelays.length ? 'video' : 'visual'
   now.visualTicket = randomTicket()
-  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, now.height)
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, now.quality)
   syncVideo(true)
 }
 
@@ -1632,7 +1636,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   state.now = {
     item: positions.classified(item), ticket, progressKey: positions.key,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
-    visual, height: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
+    visual, quality: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
   // Replace the source directly to keep the system window open across tracks.
   if (visual && pip.active()) loadVisual(state.now)

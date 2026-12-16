@@ -29,11 +29,22 @@ export function supportedCodecs(video, audio) {
   }
 }
 
-export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', height = 0) {
+// Safari may scan fragmented files from byte zero on a seek. Check for
+// WebKit as well as native HLS, since desktop Chrome can advertise HLS too.
+export function preferNativeHls(video, isIOS) {
+  return (isIOS || typeof video.webkitSupportsPresentationMode === 'function') &&
+    !!video.canPlayType('application/vnd.apple.mpegurl')
+}
+
+export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', quality = 0) {
+  const height = quality === 'direct' ? 0 : quality
+  // The H.264 playlist can omit UHD sizes. On explicit request try the
+  // higher direct representation first, then fall back to indexed playback.
+  if (nativeHls && mode === 'visual' && (quality === 'direct' || height > 1080) && attempt < 2) {
+    attempt = 1 - attempt
+  }
   // A direct URL can serve WebM too. HLS must always use the MP4 profile.
   let path = '/api/media/play/' + ticket + '/' + mode + '/' + id
-  // iOS may read a fragmented direct file from byte zero all the way to
-  // a resume point. Give both tracks an indexed native playlist first.
   if (nativeHls && mode !== 'video' && (attempt === 0 || (mode === 'audio' && attempt === 3))) {
     path += '/index.m3u8'
   } else if (attempt === (nativeHls ? 1 : 0) && codecs && mode !== 'video') {

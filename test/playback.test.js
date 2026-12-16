@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, sourcePath } from '../public/playback.js'
+import { AudioRecovery, PlaybackClock, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
 
 test('a late seeked or playing event releases audio when canplay was early or missing', () => {
@@ -45,6 +45,30 @@ test('native HLS has a direct MP4 fallback and progressive MP4 stays direct', ()
     assert.equal(sourcePath('ticket', 'id', mode, true, 0), mode === 'video' ? direct : direct + '/index.m3u8')
     assert.equal(sourcePath('ticket', 'id', mode, true, 1), direct)
   }
+})
+
+test('Safari on Mac resumes both tracks with indexed HLS while Chrome keeps direct formats', () => {
+  const video = { canPlayType: type => type === 'application/vnd.apple.mpegurl' ? 'maybe' : '' }
+  assert.equal(preferNativeHls(video, false), false)
+  assert.equal(preferNativeHls(video, true), true)
+  // Installed Safari apps can expose the WebKit API but disable PiP.
+  video.webkitSupportsPresentationMode = () => false
+  const native = preferNativeHls(video, false)
+  assert.equal(native, true)
+  assert.equal(sourcePath('t', 'id', 'audio', native, 0, 'opus'), '/api/media/play/t/audio/id/index.m3u8')
+  assert.equal(sourcePath('t', 'id', 'visual', native, 0, 'av1,vp9'), '/api/media/play/t/visual/id/index.m3u8')
+  video.canPlayType = () => ''
+  assert.equal(preferNativeHls(video, false), false)
+})
+
+test('Safari can explicitly request maximum quality and still recover via HLS', () => {
+  const path = (quality, attempt) => sourcePath('t', 'id', 'visual', true, attempt, 'av1,vp9', quality)
+  assert.equal(path('direct', 0), '/api/media/play/t/visual/id?codecs=av1,vp9')
+  assert.equal(path('direct', 1), '/api/media/play/t/visual/id/index.m3u8')
+  assert.equal(path('direct', 2), '/api/media/play/t/visual/id')
+  assert.equal(path(2160, 0), '/api/media/play/t/visual/id?codecs=av1,vp9&quality=2160')
+  assert.equal(path(2160, 1), '/api/media/play/t/visual/id/index.m3u8?quality=2160')
+  assert.equal(path(1080, 0), '/api/media/play/t/visual/id/index.m3u8?quality=1080')
 })
 
 test('iOS starts with indexed streams even when the browser advertises every extra codec', () => {
