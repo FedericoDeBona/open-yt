@@ -14,6 +14,7 @@ function setup(t, pip, orientPhone) {
         contains: name => classes.has(name)
       },
       setAttribute(name, value) { this[name] = value },
+      before(el) { this.previous = el }, after(el) { this.next = el },
       append() {}, replaceChildren() {}, querySelectorAll: () => [], querySelector: get,
       click() { this.dispatchEvent(new Event('click')) },
       getBoundingClientRect: () => ({ left: 10, width: 400, top: 20, height: 800 })
@@ -64,6 +65,23 @@ function setup(t, pip, orientPhone) {
   }
   return { get, controls, media, tap, finger, rotate, touch, desktop, reduced, transitions, hidden: () => get('#stage').classList.contains('quiet') }
 }
+
+test('settings move to the desktop toolbar and back to the phone header on resize', t => {
+  const { get, desktop } = setup(t)
+  const gear = get('#player-settings')
+  const menu = get('#playback-settings')
+  desktop.matches = true
+  desktop.dispatchEvent(new Event('change'))
+  assert.equal(get('#pip').previous, gear)
+  assert.equal(get('#timeline').next, menu)
+  gear.click()
+  assert.equal(menu.hidden, false)
+  desktop.matches = false
+  desktop.dispatchEvent(new Event('change'))
+  assert.equal(menu.hidden, true)
+  assert.equal(get('#player-mode').next, gear)
+  assert.equal(get('.player-top').next, menu)
+})
 
 test('resume hides controls quickly even after Tab, but respects pause and open settings', t => {
   const { get, controls, hidden, media } = setup(t)

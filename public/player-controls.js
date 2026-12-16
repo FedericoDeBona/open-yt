@@ -45,6 +45,18 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     setSettings(false)
     return true
   }
+  function placeSettings() {
+    closeSettings()
+    if (desktop.matches) {
+      stage.querySelector('#pip').before(gear)
+      stage.querySelector('#timeline').after(settings)
+    } else {
+      stage.querySelector('#player-mode').after(gear)
+      stage.querySelector('.player-top').after(settings)
+    }
+  }
+  if (desktop?.matches) placeSettings()
+  desktop?.addEventListener('change', placeSettings)
   gear.addEventListener('click', () => setSettings(settings.hidden))
   settings.addEventListener('change', closeSettings)
   document.addEventListener('click', event => {

@@ -77,7 +77,7 @@ const state = {
   get page() { return stacks[this.tab].at(-1) },
   get section() { return this.page.section },
   get currentList() { return this.page.listId },
-  get browseMode() { return this.tab === 'music' ? 'audio' : 'video' },
+  get browseMode() { return playbackMode(this.tab === 'music' ? 'audio' : 'video') },
   mode: 'video', now: null, viewRequest: 0,
   playableSeconds: 0, libraryNext: null, saveNext: null,
   prepared: null, items: [], featured: null, expanded: false
@@ -1253,7 +1253,13 @@ function recoverVisual(now) {
   }, retryDelays[now.visualAttempts])
 }
 
-function switchMode(mode) {
+// A playlist, saved session or handoff can request audio independently of the current tab.
+function playbackMode(requested) {
+  return desktop.matches ? 'video' : requested
+}
+
+function switchMode(requested) {
+  const mode = playbackMode(requested)
   const now = state.now
   if (!now || state.mode === mode) return
   const media = activeMedia()
@@ -1273,7 +1279,7 @@ function switchMode(mode) {
   ui.retry.hidden = true
   status(ui.playerStatus)
   if (now.visual) {
-    loadVisual(now)
+    if (!now.restored) loadVisual(now)
   } else {
     unloadVisual()
   }
@@ -1699,7 +1705,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   quickRequest?.abort()
   if (resume) keepPosition = resumePosition(item)
   savePosition()
-  state.mode = mode
+  state.mode = playbackMode(mode)
   scrubbing = false
   setSpeed(1)
   setQualities([])
@@ -2365,6 +2371,8 @@ function desktopHeader() {
 }
 desktop.addEventListener('change', () => {
   cancelBackSwipe()
+  if (desktop.matches) switchMode('video')
+  if (state.featured) updateFeatureLabel()
   $('dialog.docked[open]')?.close()
   desktopHeader()
 })

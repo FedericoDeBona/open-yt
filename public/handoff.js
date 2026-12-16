@@ -101,8 +101,10 @@ export function createHandoff({ api, read, display, receive, release, notify }) 
     watchRequest?.abort()
     clearTimeout(timer)
     try {
+      // Validate the source session as offered. The update after the transfer
+      // publishes the destination's mode, which can differ on desktop.
       const result = await post(source
-        ? { action: 'take', owner: key, from: source.owner, id: state.id, mode: state.data.mode }
+        ? { action: 'take', owner: key, from: source.owner, id: state.id, mode: source.data.mode }
         : { action: 'start', owner: key, expected, ...state })
       if (claiming !== key) return
       owner = key

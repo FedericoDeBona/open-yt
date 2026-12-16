@@ -247,11 +247,7 @@ footer .back-top { bottom: calc(100% + 20px); }
   width: calc(100% - var(--rail) - 27px);
 }
 #player:not(.theater) #stage { border-radius: 23px; overflow: hidden; max-height: 72svh; }
-#player:not(.theater) #stage.audio {
-  padding: 28px 0 10px; max-height: none; background: var(--surface); box-shadow: var(--rim);
-}
 #player:not(.theater) #glow { height: 65svh; }
-#player:not(.theater) #audio-panel { width: min(34svh, 380px); }
 #player:not(.theater,.floating) #watch-rail {
   position: fixed; inset: calc(var(--header) + 22px) var(--outer) 0 auto; width: var(--rail);
   padding: 0 4px 20px 0; overflow-y: auto; overscroll-behavior-y: contain;
@@ -278,13 +274,12 @@ footer .back-top { bottom: calc(100% + 20px); }
 #comments .dialog-heading { display: inline-flex; vertical-align: middle; margin: 0 18px 0 0; }
 #comments h2 { font-size: 18px; }
 #comment-sort { vertical-align: middle; padding: 8px 12px; }
-#player #minimize { visibility: hidden; }
+#stage .player-top, #stage #resolution { display: none; }
 #player.theater { z-index: 20; }
-#player #stage:not(.audio) .player-top { inset-inline: 16px; top: 9px; }
-#stage #resolution { font-size: 12px; }
-#stage.audio .times { justify-content: start; margin: 0; }
-#stage.audio .times #duration { margin-right: auto; }
-#stage.audio #duration:not(:empty)::before { display: inline; }
+#player #stage #playback-settings {
+  top: auto; bottom: 76px; right: calc(var(--right) + 8px); transform-origin: bottom right;
+  max-height: calc(100% - 84px); overflow-y: auto;
+}
 #stage:not(.audio) .transport { position: absolute; inset: auto auto 10px 14px; transform: none; gap: 4px; }
 #stage:not(.audio) .transport :is(#previous,#next,[data-toggle]) {
   width: 40px; min-height: 40px; background: none; backdrop-filter: none; box-shadow: none;
@@ -305,25 +300,26 @@ footer .back-top { bottom: calc(100% + 20px); }
 #volume::-moz-range-track { height: 4px; background: var(--track); border-radius: 4px; }
 #volume::-webkit-slider-thumb { appearance: none; background: white; width: 12px; height: 12px; border-radius: 50%; margin-top: -4px; }
 #volume::-moz-range-thumb { background: white; width: 12px; height: 12px; border-radius: 50%; border: none; }
-#stage.audio #volume-control { order: 1; margin: 0; }
-#stage.audio #volume, #volume-control:is(:hover,:has(:focus-visible),:has(:active)) #volume {
+#volume-control:is(:hover,:has(:focus-visible),:has(:active)) #volume {
   width: 86px; opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
   #volume { transition: width .16s ease, opacity .14s; }
 }
-@container (max-width: 410px) {
+@container (max-width: 460px) {
   #volume { transition: none; }
   #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #duration { display: none; }
   #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #elapsed { margin-right: auto; }
 }
-@container (max-width: 345px) {
+@container (max-width: 385px) {
+  #volume-control { margin-right: 4px; }
   #volume-control:is(:hover,:has(:focus-visible),:has(:active)) #volume { width: 60px; }
-  #stage:not(.audio) :is(#pip,#cinema,#fullscreen) { width: 36px; }
+  #elapsed, #duration { font-size: 12px; }
+  #stage:not(.audio) :is(#player-settings,#pip,#cinema,#fullscreen) { width: 32px; }
 }
-#stage:not(.audio) :is(#pip,#cinema,#fullscreen) { min-height: 40px; }
+#stage:not(.audio) :is(#player-settings,#pip,#cinema,#fullscreen) { min-height: 40px; }
 #stage:not(.audio) #seek { height: 24px; }
-#app #stage.audio #cinema, #app .theater #cinema { display: none; }
+#app .theater #cinema { display: none; }
 #cinema[aria-pressed=true] .glyph { stroke-width: 3.5; }
 #player.cinema:not(.theater) {
   inset: 0; z-index: 19; padding: 0; scroll-padding: 0;
@@ -368,7 +364,6 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
   #related .result.tile { grid-template-columns: 39% minmax(0,1fr) 28px; gap: 7px; }
   #app #desktop-heading { flex-wrap: wrap; }
   #feed-types { margin: 0; }
-  #app #stage:not(.audio) #resolution { display: none; }
 }
 
 @media (hover: hover) and (pointer: fine) {

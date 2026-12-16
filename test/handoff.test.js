@@ -78,6 +78,32 @@ test('a browser remembers its own playback across login renewal and still accept
   assert.equal(offer, null)
 })
 
+test('desktop claims the offered audio session before publishing its video mode', async t => {
+  browser(t)
+  const source = { ...remote, data: { ...remote.data, mode: 'audio' } }
+  const sent = []
+  let local, resumedAt
+  const player = createHandoff({
+    api: async (path, { body }) => {
+      if (!body) return source
+      sent.push(body)
+      return { data: source.data, position: 23 }
+    },
+    read: () => local, display() {}, notify() {},
+    receive(data, position) { resumedAt = position }
+  })
+  player.connect()
+  await Promise.resolve()
+  const { data } = player.take()
+  local = { id: data.item.id, playing: true, data: { ...data, mode: 'video' } }
+  await player.started()
+  assert.equal(sent[0].action, 'take')
+  assert.equal(sent[0].mode, 'audio')
+  assert.equal(resumedAt, 23)
+  assert.equal(sent[1].action, 'update')
+  assert.equal(sent[1].data.mode, 'video')
+})
+
 test('opening a Safari video link can take only the matching video session', async t => {
   browser(t)
   const player = createHandoff({
