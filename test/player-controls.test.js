@@ -453,7 +453,55 @@ test('viewport fullscreen exits on minimize or audio switch', t => {
   assert.ok(!player.classList.contains('theater'))
 })
 
-test('surface taps only toggle the controls for video, mouse and audio, even when paused', t => {
+test('desktop video clicks pause and resume, while a double click leaves playback unchanged', t => {
+  const { get, desktop, media } = setup(t)
+  desktop.matches = true
+  desktop.dispatchEvent(new Event('change'))
+  const surface = get('#surface')
+  const click = detail => surface.dispatchEvent(Object.assign(new Event('click'), { detail, pointerType: 'mouse' }))
+  let toggles = 0
+  get('[data-toggle]').addEventListener('click', () => {
+    toggles++
+    media.paused = !media.paused
+  })
+  assert.equal(surface['aria-label'], 'Riproduci o metti in pausa')
+  click(1)
+  t.mock.timers.tick(300)
+  assert.equal(media.paused, true)
+  click(1)
+  t.mock.timers.tick(300)
+  assert.equal(media.paused, false)
+  click(1)
+  t.mock.timers.tick(100)
+  click(2)
+  t.mock.timers.tick(300)
+  assert.equal(toggles, 2)
+  click(0)
+  assert.equal(media.paused, true)
+})
+
+test('a desktop click dismisses settings first and never follows a video into the mini-player', t => {
+  const { get, desktop, controls, tap } = setup(t)
+  desktop.matches = true
+  desktop.dispatchEvent(new Event('change'))
+  let toggles = 0
+  get('[data-toggle]').addEventListener('click', () => toggles++)
+  get('#player-settings').click()
+  tap(210)
+  t.mock.timers.tick(300)
+  assert.equal(get('#playback-settings').hidden, true)
+  tap(210)
+  get('#player').classList.add('floating')
+  controls.reset()
+  t.mock.timers.tick(300)
+  get('#player').classList.remove('floating')
+  controls.setMode('audio')
+  tap(210)
+  t.mock.timers.tick(300)
+  assert.equal(toggles, 0)
+})
+
+test('mobile surface taps only toggle the controls for video, mouse and audio, even when paused', t => {
   const { get, controls, media, tap, hidden } = setup(t)
   let toggles = 0
   get('[data-toggle]').addEventListener('click', () => toggles++)

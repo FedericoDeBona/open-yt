@@ -34,7 +34,6 @@ export function loadingReason(now, audio, video) {
 export function watchBuffer({ audio, video, player, app }, state, pictureVisible) {
   const stage = player.querySelector('#stage')
   const indicator = player.querySelector('#buffering')
-  const resolution = player.querySelector('#resolution')
   const seek = stage.querySelector('#seek')
   let pending, frame, lastTrack, lastGradient
   function pictureFor(now) {
@@ -56,8 +55,6 @@ export function watchBuffer({ audio, video, player, app }, state, pictureVisible
       seek.style.setProperty('--buffered', gradient)
       lastGradient = gradient
     }
-    const quality = picture?.videoHeight ? picture.videoHeight + 'p' : ''
-    if (resolution.textContent !== quality) resolution.textContent = quality
     const reason = loadingReason(now, audio, picture)
     if (now !== lastTrack || (!reason && (pending || !indicator.hidden))) {
       clearTimeout(pending)

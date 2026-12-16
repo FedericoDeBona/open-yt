@@ -1072,11 +1072,10 @@ noscript { display: block; padding: 22px; }
   .handoff-art { display: none; }
 }
 
-.desktop-only, .more-options.desktop-only, #app .desktop-only, #resolution:empty { display: none; }
+.desktop-only, .more-options.desktop-only, #app .desktop-only { display: none; }
 .tile-meta { display: flex; align-items: start; gap: 11px; min-width: 0; padding-left: 3px; }
 .tile-meta .channel-link { flex: none; width: auto; padding: 0; min-height: 0; }
 .tile-meta button:is(.item-title,.item-subtitle) { text-align: left; min-height: 0; max-width: 100%; }
-#resolution { font-size: 11px; font-weight: 580; padding: 3px 6px; border-radius: 5px; background: #0006; }
 #seek-wrap { position: relative; }
 #seek-hint {
   position: absolute; bottom: calc(100% + 1px); transform: translateX(-50%); pointer-events: none;
@@ -1207,7 +1206,6 @@ noscript { display: block; padding: 22px; }
   -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px);
 }
 #player-settings .glyph, #minimize .glyph { width: 22px; height: 22px; }
-#stage #resolution { border-radius: 12px; background: #061418a6; padding: 4px 8px; }
 .dialog-heading [data-close] { background: #ffffff0b; width: 36px; min-height: 36px; }
 .dialog-heading [data-close] .glyph { width: 18px; }
 @media (hover: hover) { #comment-preview:hover { background-color: #1c3035; } }

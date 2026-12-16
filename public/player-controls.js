@@ -55,8 +55,16 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     setSettings(false)
     return true
   }
+  function desktopVideo() {
+    return desktop?.matches && !stage.classList.contains('audio') && !player.classList.contains('floating')
+  }
+  function labelSurface() {
+    surface.setAttribute('aria-label', desktopVideo() ? 'Riproduci o metti in pausa' : 'Mostra o nascondi i comandi')
+  }
   function placeSettings() {
     closeSettings()
+    cancelTap()
+    labelSurface()
     if (desktop.matches) {
       stage.querySelector('#pip').before(gear)
       stage.querySelector('#timeline').after(settings)
@@ -183,6 +191,13 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
 
   function tap(event) {
     if (closeSettings()) return
+    if (event.type === 'click' && desktopVideo()) {
+      // Let a double click enter fullscreen without interrupting playback.
+      cancelTap()
+      if (!event.detail) return toggle.click()
+      if (event.detail === 1) tapTimer = setTimeout(() => toggle.click(), 250)
+      return
+    }
     if (stage.classList.contains('audio') || event.pointerType === 'mouse') return toggleControls(event)
     const bounds = stage.getBoundingClientRect()
     const x = player.classList.contains('rotated')
@@ -429,6 +444,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   })
 
   function reset() {
+    labelSurface()
     contact = null
     closeSettings()
     cancelTap()
