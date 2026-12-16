@@ -87,8 +87,8 @@
 .reading-check { padding: 5px var(--pad) 12px; }
 .reading-chat { padding: 12px var(--pad); }
 #reading h3 { margin: 3px 0 4px; font-size: 18px; line-height: 1.25; letter-spacing: -.03em; }
-.reading-check .reading-refs { margin-bottom: 14px; }
-.reading-check .reading-refs button { min-height: 34px; }
+.reading-check .reading-time { min-height: 34px; }
+.reading-check h3 + .checked-claim { padding-top: 10px; }
 .checked-claim { padding-block: 0 12px; }
 .checked-claim + .checked-claim { padding-top: 16px; }
 #reading .claim { padding: 12px; background: #ffffff09; border-radius: 0 10px 10px 0; color: var(--bright); border-left: 2px solid #89999c; }

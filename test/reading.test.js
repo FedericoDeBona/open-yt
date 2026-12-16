@@ -116,10 +116,14 @@ test('recent and chapter checks use only the requested caption range and never c
 test('one topic check takes only original cues across gaps and keeps every other line as context', async () => {
   const account = { version: 'a', transcript: async () => ({ ...video, published: '2026-12-15' }) }
   const ranges = [[4, 30], [60, 75], [75, 120], [150, 240]]
-  const claims = [candidate(4, 'Prima affermazione'), candidate(210, 'Seconda affermazione')]
+  const claims = [candidate(210, 'Seconda affermazione'), candidate(4, 'Prima affermazione')]
+  const updates = []
   let calls = 0
   const read = createReader(assert.fail, async (lines, context) => {
     calls++
+    assert.deepEqual(updates, [{ type: 'claims', claims: [
+      { start: 4, claim: 'Prima affermazione' }, { start: 210, claim: 'Seconda affermazione' }
+    ] }])
     assert.deepEqual(lines, [[4, 'Riga 4'], [60, 'Riga 60'], [75, 'Riga 75'], [150, 'Riga 150'], [210, 'Riga 210']])
     assert.deepEqual(context, {
       intervalli: ranges, contesto: [[30, 'Riga 30'], [120, 'Riga 120']], video: { published: '2026-12-15' },
@@ -129,8 +133,11 @@ test('one topic check takes only original cues across gaps and keeps every other
   }, async () => ({ clickbait, topics: [{ ...topic('Tema', 4, 60, 75, 150), claims }, topic('Altro', 30, 120)] }))
   const guide = await read(account, id, { action: 'summary' })
   assert.equal(calls, 0)
+  assert.deepEqual(guide.topics.map(t => t.canVerify), [true, false])
   assert.doesNotMatch(JSON.stringify(guide), /claims|candidates|Prima affermazione|parole per ricerca|search terms/)
-  const result = await read(account, id, { action: 'topic', ranges, claims: [candidate(4, 'Inventato')], text: 'Da ignorare' })
+  const request = { action: 'topic', ranges, claims: [candidate(4, 'Inventato')], text: 'Da ignorare' }
+  const result = await read(account, id, request, event => updates.push(event))
+  assert.equal(updates.length, 1)
   assert.deepEqual(result.checks, [{ start: 4 }, { start: 210 }])
   assert.equal(calls, 1)
 })
@@ -173,8 +180,9 @@ test('empty plans stay empty, and stale or foreign guides never trigger extracti
     topic('Altro', 30)
   ] }))
   const request = { action: 'topic', ranges: [[4, 30], [60, 240]], claims: [candidate(4, 'Inventato')] }
-  await read(account, id, { action: 'summary' })
-  assert.deepEqual(await read(account, id, request), { checks: [] })
+  const guide = await read(account, id, { action: 'summary' })
+  assert.deepEqual(guide.topics.map(t => t.canVerify), [false, false])
+  assert.deepEqual(await read(account, id, request, assert.fail), { checks: [] })
   assert.deepEqual(await read(account, id, { action: 'topic', ranges: [[30, 60]] }), { checks: [] })
   await assert.rejects(read({ ...account, version: 'b' }, id, request), { code: 'guide_expired' })
   await assert.rejects(read(account, 'another', request), { code: 'guide_expired' })

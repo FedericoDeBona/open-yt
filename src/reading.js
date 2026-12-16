@@ -103,7 +103,9 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   // within this account, video and model's in-memory guide.
   for (const [i, topic] of topics.entries()) {
     const ranges = topic.moments.map(m => [m.start, m.end])
-    plans.set(JSON.stringify(ranges), prepareClaims(candidates[i], lines, ranges))
+    const prepared = prepareClaims(candidates[i], lines, ranges)
+    topic.canVerify = prepared.length > 0
+    plans.set(JSON.stringify(ranges), prepared)
   }
   return { clickbait, topics }
 }
@@ -174,8 +176,13 @@ export function verificationContext(video, start, end, lines) {
 
 // A topic can resume after an unrelated discussion. Partition the original
 // track once, keeping the breaks explicit even when the ranges are adjacent.
-async function checkTopic(video, ranges, check, candidates, generate) {
+async function checkTopic(video, ranges, check, candidates, generate, emit) {
   if (!candidates.length) return { checks: [] }
+  // Reveal only the selected statements on demand. Search terms stay private.
+  emit?.({
+    type: 'claims',
+    claims: candidates.map(({ start, claim }) => ({ start, claim })).sort((a, b) => a.start - b.start)
+  })
   const rows = sections(video.cues).flat()
   const target = []
   const context = []
@@ -250,7 +257,7 @@ export function createReader(complete, check = verify, summarize) {
         await summary.result
         const candidates = summary.plans.get(JSON.stringify(body.ranges))
         if (!candidates) throw expiredGuide()
-        return await checkTopic(video, body.ranges, check, candidates, engine.generate)
+        return await checkTopic(video, body.ranges, check, candidates, engine.generate, emit)
       }
       const recent = body.action === 'recent'
       const end = recent ? body.time : body.end

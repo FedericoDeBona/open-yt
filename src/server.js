@@ -168,7 +168,7 @@ app.post('/api/videos/:id/reading', async (req, res) => {
   allow('reading', req.sessionId, 15, 60_000)
   const account = activeMediaAccount()
   const authorized = () => browserSession(req) === req.sessionId && account?.version === currentAccount()?.version
-  const stream = req.get('accept') === 'text/event-stream' && ['summary', 'chat'].includes(req.body?.action)
+  const stream = req.get('accept') === 'text/event-stream' && ['summary', 'chat', 'topic'].includes(req.body?.action)
   const controller = new AbortController()
   res.once('close', () => controller.abort())
   function send(event) {

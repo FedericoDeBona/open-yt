@@ -161,10 +161,7 @@ export function createReading(api, desktop, audio, seek) {
       link.append(track, node('span', 'moment-label', moment.label))
       moments.append(link)
     }
-    const check = button('topic-check', 'Verifica argomento', null, 'verify')
-    check.disabled = true
-    check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
-    body.append(moments, check)
+    body.append(moments)
     section.append(heading, body)
     section.ontoggle = () => {
       if (!section.open || !section.isConnected) return
@@ -218,9 +215,11 @@ export function createReading(api, desktop, audio, seek) {
           existing.replaceWith(section)
           section.open = existing.open
         }
-        const check = section.querySelector('.topic-check')
-        check.onclick = () => verify(topic)
-        check.disabled = false
+        if (topic.canVerify) {
+          const check = button('topic-check', 'Verifica argomento', () => verify(topic), 'verify')
+          check.setAttribute('aria-label', 'Verifica argomento · ' + topic.title)
+          section.querySelector('.topic-body').append(check)
+        }
         const links = section.querySelectorAll('.moment-jump')
         for (const [j, moment] of topic.moments.entries()) {
           const link = links[j]
@@ -244,26 +243,30 @@ export function createReading(api, desktop, audio, seek) {
   function verify(topic) {
     show('topic')
     const box = node('div', 'reading-check')
-    const refs = node('div', 'reading-refs')
     const ranges = topic.moments.map(({ start, end }) => [start, end])
-    for (const { start, label } of topic.moments) {
-      const link = jump(start)
-      link.title = label
-      link.setAttribute('aria-label', 'Vai a ' + timestamp(start) + ' · ' + label)
-      refs.append(link)
-    }
     box.append(button('reading-back', 'Punti chiave', () => brief(topic), 'back'),
-      node('h3', '', topic.title), refs)
+      node('h3', '', topic.title))
     content.append(box)
+    const pending = new Map()
+    const key = item => item.start + ':' + item.claim
+    function showClaim(item) {
+      const part = node('div', 'checked-claim')
+      const claim = node('p', 'claim', item.claim)
+      claim.prepend(jump(item.start), ' ')
+      part.append(claim)
+      box.append(part)
+      return part
+    }
     load({ action: 'topic', ranges }, box, result => {
-      if (!result.checks.length) box.append(node('p', '', 'Nessuna affermazione verificabile per questo argomento.'))
+      if (!pending.size && !result.checks.length) {
+        box.append(node('p', '', 'Nessuna affermazione verificabile per questo argomento.'))
+      }
       for (const item of result.checks) {
-        const part = node('div', 'checked-claim')
-        const claim = node('p', 'claim', item.claim)
-        claim.prepend(jump(item.start), ' ')
+        const part = pending.get(key(item)) ?? showClaim(item)
+        pending.delete(key(item))
         const verdict = node('strong', 'verdict ' + item.verdict, verdicts[item.verdict])
         verdict.prepend(glyph('verify'))
-        part.append(claim, verdict, node('p', '', item.reason))
+        part.append(verdict, node('p', '', item.reason))
         for (const source of item.evidence) {
           const link = node('a', 'reading-source', source.title + ' ↗')
           link.href = source.url
@@ -271,10 +274,13 @@ export function createReading(api, desktop, audio, seek) {
           link.rel = 'noopener noreferrer'
           part.append(link, node('blockquote', '', source.quote))
         }
-        box.append(part)
       }
-      box.append(node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
-    }, () => verify(topic))
+      for (const part of pending.values()) part.append(node('strong', 'verdict', 'Esclusa dalla verifica'))
+      if (result.checks.length) box.append(node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
+    }, () => verify(topic), event => {
+      if (event.type !== 'claims') return
+      for (const item of event.claims) pending.set(key(item), showClaim(item))
+    })
   }
 
   function conversation() {
