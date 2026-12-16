@@ -19,7 +19,7 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "summary", "moments"],
+        "required": ["title", "summary", "moments", "claims"],
         "properties": {
           "title": { "type": "string" },
           "summary": { "type": "string" },
@@ -34,6 +34,22 @@
               "properties": {
                 "start": { "type": "integer" },
                 "label": { "type": "string" }
+              }
+            }
+          },
+          "claims": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["start", "claim", "query", "topic", "area"],
+              "properties": {
+                "start": { "type": "integer" },
+                "claim": { "type": "string" },
+                "query": { "type": "string" },
+                "topic": { "type": "string" },
+                "area": { "type": "string", "enum": ["economy", "policy", "space", "health", "other"] }
               }
             }
           }

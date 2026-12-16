@@ -1,6 +1,6 @@
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
-import { verify } from './verification.js'
+import { prepareClaims, verify } from './verification.js'
 
 const invalid = () => new AppError(400, 'Richiesta di lettura non valida.')
 const badOutput = () => new AppError(502, 'Risposta incompleta del modello. Riprova.')
@@ -38,8 +38,9 @@ export function sections(cues) {
 
 const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
 const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
+const expiredGuide = () => new AppError(409, 'I punti chiave sono scaduti.', 'guide_expired')
 
-export async function makeSummary(video, summarize = createAI().guide) {
+export async function makeSummary(video, summarize = createAI().guide, plans = new Map()) {
   const { title, author, published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines })
@@ -52,6 +53,7 @@ export async function makeSummary(video, summarize = createAI().guide) {
   const starts = new Set(lines.map(([start]) => start))
   const timeline = []
   const topics = []
+  const candidates = []
   for (const topic of guide.topics) {
     const title = string(topic?.title, 110)
     const summary = string(topic?.summary, 700)
@@ -67,11 +69,18 @@ export async function makeSummary(video, summarize = createAI().guide) {
     moments.sort((a, b) => a.start - b.start)
     timeline.push(...moments)
     topics.push({ title, summary, moments })
+    candidates.push(topic.claims)
   }
   if (!topics.length) throw invalidGuide()
   timeline.sort((a, b) => a.start - b.start)
   for (const [i, moment] of timeline.entries()) {
     moment.end = timeline[i + 1]?.start ?? captionsUntil ?? duration
+  }
+  // Only the visible guide is returned. The exact ranges identify a topic
+  // within this account, video and model's in-memory guide.
+  for (const [i, topic] of topics.entries()) {
+    const ranges = topic.moments.map(m => [m.start, m.end])
+    plans.set(JSON.stringify(ranges), prepareClaims(candidates[i], lines, ranges))
   }
   let clickbait = { level, reason }
   if (!title?.trim()) clickbait = { level: 'non valutabile', reason: 'Il video è privo di titolo.' }
@@ -145,13 +154,9 @@ export function verificationContext(video, start, end, lines) {
 
 // A topic can resume after an unrelated discussion. Partition the original
 // track once, keeping the breaks explicit even when the ranges are adjacent.
-async function checkTopic(video, ranges, check) {
+async function checkTopic(video, ranges, check, candidates, generate) {
+  if (!candidates.length) return { checks: [] }
   const rows = sections(video.cues).flat()
-  const starts = new Set(rows.map(([start]) => start))
-  const limit = video.captionsUntil ?? video.duration
-  for (const [start, end] of ranges) {
-    if (!starts.has(start) || end > limit || (end !== limit && !starts.has(end))) throw invalid()
-  }
   const target = []
   const context = []
   let i = 0
@@ -161,8 +166,8 @@ async function checkTopic(video, ranges, check) {
     else context.push(row)
   }
   const checks = await check(target, {
-    intervalli: ranges, contesto: context, video: { published: video.published }
-  })
+    intervalli: ranges, contesto: context, video: { published: video.published }, candidates
+  }, generate)
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
@@ -178,6 +183,7 @@ export function createReader(complete, check = verify, summarize) {
     try {
       for (const [k, item] of cache) if (item.until < Date.now()) cache.delete(k)
       let entry = cache.get(key)
+      if (body.action === 'topic' && !entry?.summary) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
         entry = { until: Date.now() + 3600000, video: account.transcript(id) }
@@ -191,16 +197,25 @@ export function createReader(complete, check = verify, summarize) {
       if (body.action === 'summary') {
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
-          const result = makeSummary(video, guide).catch(error => {
+          const plans = new Map()
+          const result = makeSummary(video, guide, plans).catch(error => {
             if (entry.summary?.result === result) delete entry.summary
             throw error
           })
-          entry.summary = { id, result }
+          entry.summary = { id, result, plans }
         }
         return await entry.summary.result
       }
       if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate)
-      if (body.action === 'topic') return await checkTopic(video, body.ranges, check)
+      if (body.action === 'topic') {
+        const summary = entry.summary
+        const engine = summarize ? { id: 'custom' } : createAI()
+        if (summary?.id !== engine.id) throw expiredGuide()
+        await summary.result
+        const candidates = summary.plans.get(JSON.stringify(body.ranges))
+        if (!candidates) throw expiredGuide()
+        return await checkTopic(video, body.ranges, check, candidates, engine.generate)
+      }
       const recent = body.action === 'recent'
       const end = recent ? body.time : body.end
       const start = recent ? Math.max(0, end - 60) : body.start

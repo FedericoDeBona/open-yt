@@ -154,7 +154,101 @@ function relatedPassage(check, sources) {
     evidence: [{ title: best.title, url: best.url, quote: best.text }] }
 }
 
+function spokenClaims(lines, ranges = [[0, Infinity]]) {
+  // Never borrow a number from an unrelated part of the track or transfer it
+  // between different passages of the same topic.
+  const spoken = new Map()
+  for (const [start, end] of ranges) {
+    const figures = new Set()
+    for (const [second, text] of lines) {
+      if (second < start || second >= end) continue
+      for (const number of numbers(text)) figures.add(number)
+      spoken.set(second, figures)
+    }
+  }
+  return list => list.filter(c => {
+    const claim = clean(c?.claim)
+    const figures = spoken.get(c?.start)
+    return figures && claim && claim.length <= 135 && claim.split(' ').length <= 18 &&
+      numbers(claim).every(n => figures.has(n))
+  })
+}
+
+export function prepareClaims(candidates, lines, ranges) {
+  if (!Array.isArray(candidates) || !candidates.length) return []
+  const result = []
+  const seen = new Set()
+  for (const candidate of spokenClaims(lines, ranges)(candidates)) {
+    const claim = clean(candidate.claim)
+    const key = claim.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    const query = clean(candidate.query)
+    const topic = clean(candidate.topic)
+    if (!key || seen.has(key) || !query || !topic || /https?:|@|www\./i.test(query + ' ' + topic)) continue
+    seen.add(key)
+    const area = tool.function.parameters.properties.area.enum.includes(candidate.area) ? candidate.area : 'other'
+    result.push({ claim, start: candidate.start, search: { query: query.slice(0, 110), topic: topic.slice(0, 110), area } })
+    if (result.length === 3) break
+  }
+  return result
+}
+
+const verdictSchema = {
+  type: 'object', additionalProperties: false, required: ['checks'],
+  properties: {
+    checks: {
+      type: 'array', maxItems: 3, items: {
+        type: 'object', additionalProperties: false, required: ['id', 'verdict', 'reason', 'evidence'],
+        properties: {
+          id: { type: 'integer' },
+          verdict: { type: 'string', enum: ['confirmed', 'partial', 'false', 'unknown', 'discard'] },
+          reason: { type: 'string' },
+          evidence: { type: 'array', maxItems: 3, items: { type: 'integer' } }
+        }
+      }
+    }
+  }
+}
+
+const preparedPrompt = [
+  'Verifica esclusivamente le affermazioni numerate in daVerificare. Restituisci un esito per ogni id, senza aggiungere, scegliere o riformulare affermazioni.',
+  'Controlla nel parlato al secondo indicato e nel contesto globale citazioni, repliche, correzioni, negazioni e voci. Usa discard solo per tesi assenti, attribuzioni errate, opinioni o pubblicità.',
+  'Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
+  'Usa confirmed se la tesi è dimostrata integralmente, false se direttamente smentita, partial per limiti documentati, unknown se le prove sono insufficienti o indirette.',
+  'Motiva in una sola frase italiana. In evidence inserisci solo gli id numerici dei passaggi che dimostrano il verdetto. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
+].join(' ')
+
+async function verifyPrepared(lines, { candidates, ...context }, complete, lookup) {
+  if (!candidates.length) return []
+  // Fetch only on demand. Reserve space for each search so the first claim
+  // cannot use the entire evidence budget.
+  const searches = new Map()
+  for (const { search } of candidates) searches.set(JSON.stringify(search), search)
+  const batches = await Promise.allSettled([...searches.values()].map(args => lookup(args, lines)))
+  const available = batches.filter(batch => batch.status === 'fulfilled')
+  if (!available.length) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
+  const sources = available.flatMap(batch => passages(batch.value).slice(0, Math.floor(36 / available.length)))
+  const claims = candidates.map(({ claim, start }, id) => ({ id, claim, start }))
+  const { checks } = await complete(preparedPrompt, {
+    oggi: new Date().toISOString().slice(0, 10), ...context, parlato: lines,
+    search_web: sources.map(({ title, text, kind }, id) => ({ id, title, kind, text })),
+    daVerificare: claims
+  }, 1300, { schema: verdictSchema })
+  if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
+  const results = []
+  for (const { id, claim, start } of claims) {
+    const matching = checks.filter(check => check?.id === id)
+    const item = matching.length === 1 ? matching[0] : null
+    if (item?.verdict === 'discard') continue
+    const evidence = Array.isArray(item?.evidence) ? item.evidence.map(id => ({ id })) : []
+    const checked = groundedCheck({ claim, verdict: item?.verdict, reason: item?.reason, evidence }, sources)
+    results.push({ ...checked, start })
+  }
+  const reviewed = await review(results, lines, complete, context)
+  return reviewed.map(check => relatedPassage(check, sources))
+}
+
 export async function verify(lines, context = {}, complete = createAI().generate, lookup = search) {
+  if (context.candidates) return verifyPrepared(lines, context, complete, lookup)
   let sources = []
   const excerpts = () => sources.map(({ title, text, kind }, id) => ({ id, title, kind, text }))
   const data = { oggi: new Date().toISOString().slice(0, 10), ...context, daVerificare: lines }
@@ -166,23 +260,7 @@ export async function verify(lines, context = {}, complete = createAI().generate
     }
   })
   if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
-  // Never borrow a number from an unrelated part of the track or transfer it
-  // between different passages of the same topic.
-  const spoken = new Map()
-  for (const [start, end] of context.intervalli ?? [[0, Infinity]]) {
-    const figures = new Set()
-    for (const [second, text] of lines) {
-      if (second < start || second >= end) continue
-      for (const number of numbers(text)) figures.add(number)
-      spoken.set(second, figures)
-    }
-  }
-  const selected = list => list.filter(c => {
-    const claim = clean(c?.claim)
-    const figures = spoken.get(c?.start)
-    return figures && claim && claim.length <= 135 && claim.split(' ').length <= 18 &&
-      numbers(claim).every(n => figures.has(n))
-  })
+  const selected = spokenClaims(lines, context.intervalli)
   let matched = selected(checks)
   if (checks.length && !matched.length) {
     // When the model picked a different part of the transcript, retry with

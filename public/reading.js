@@ -115,7 +115,10 @@ export function createReading(api, desktop, audio, seek) {
     } catch (error) {
       if (controller.signal.aborted) return
       status.replaceChildren(error.status ? error.message : 'Connessione interrotta.')
-      if (error.code !== 'no_transcript') status.append(button('text-button', 'Riprova', retry))
+      if (error.code === 'guide_expired') {
+        data = null
+        status.append(button('text-button', 'Aggiorna punti chiave', () => brief()))
+      } else if (error.code !== 'no_transcript') status.append(button('text-button', 'Riprova', retry))
     } finally {
       if (request === controller) request = null
     }

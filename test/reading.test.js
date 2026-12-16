@@ -17,8 +17,9 @@ const cues = [4, 30, 60, 75, 120, 150, 210].map(start => ({ start, end: start + 
 const video = { title: 'Il confronto', cues, duration: 240, language: 'it' }
 const clickbait = { level: 'basso', reason: 'Il dibattito riguarda soprattutto il programma delle due coalizioni.' }
 const topic = (title, ...times) => ({
-  title, summary: 'Si confrontano le posizioni.', moments: times.map(start => ({ start, label: 'Passaggio' }))
+  title, summary: 'Si confrontano le posizioni.', moments: times.map(start => ({ start, label: 'Passaggio' })), claims: []
 })
+const candidate = (start, claim) => ({ start, claim, query: 'parole per ricerca', topic: 'search terms', area: 'other' })
 
 test('json3 ignores window updates and groups timed caption fragments', () => {
   assert.deepEqual(parseCaptions(events), [{ start: 4, end: 8, text: 'In breve test' }])
@@ -115,39 +116,112 @@ test('recent and chapter checks use only the requested caption range and never c
 test('one topic check takes only original cues across gaps and keeps every other line as context', async () => {
   const account = { version: 'a', transcript: async () => ({ ...video, published: '2026-12-15' }) }
   const ranges = [[4, 30], [60, 75], [75, 120], [150, 240]]
+  const claims = [candidate(4, 'Prima affermazione'), candidate(210, 'Seconda affermazione')]
   let calls = 0
   const read = createReader(assert.fail, async (lines, context) => {
     calls++
     assert.deepEqual(lines, [[4, 'Riga 4'], [60, 'Riga 60'], [75, 'Riga 75'], [150, 'Riga 150'], [210, 'Riga 210']])
     assert.deepEqual(context, {
-      intervalli: ranges, contesto: [[30, 'Riga 30'], [120, 'Riga 120']], video: { published: '2026-12-15' }
+      intervalli: ranges, contesto: [[30, 'Riga 30'], [120, 'Riga 120']], video: { published: '2026-12-15' },
+      candidates: claims.map(({ start, claim, ...search }) => ({ start, claim, search }))
     })
     return [{ start: 210 }, { start: 4 }]
-  }, assert.fail)
-  const result = await read(account, id, { action: 'topic', ranges, summary: 'Inventato', text: 'Da ignorare' })
+  }, async () => ({ clickbait, topics: [{ ...topic('Tema', 4, 60, 75, 150), claims }, topic('Altro', 30, 120)] }))
+  const guide = await read(account, id, { action: 'summary' })
+  assert.equal(calls, 0)
+  assert.doesNotMatch(JSON.stringify(guide), /claims|candidates|Prima affermazione|parole per ricerca|search terms/)
+  const result = await read(account, id, { action: 'topic', ranges, claims: [candidate(4, 'Inventato')], text: 'Da ignorare' })
   assert.deepEqual(result.checks, [{ start: 4 }, { start: 210 }])
   assert.equal(calls, 1)
 })
 
 test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {
   const account = { version: 'a', transcript: async () => video }
-  const read = createReader(assert.fail, assert.fail, assert.fail)
+  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, topics: [topic('Tema', 4)] }))
+  await read(account, id, { action: 'summary' })
   for (const ranges of [undefined, [], [null], [[30, 60, 'text']], [[30, '60']], [[30, 30]], [[4, 75], [60, 120]],
-    [[60, 75], [4, 30]], [[24, 60]], [[4, 61]], [[4, 241]]]) {
+    [[60, 75], [4, 30]]]) {
     await assert.rejects(read(account, id, { action: 'topic', ranges }), { status: 400 })
+  }
+  for (const ranges of [[[24, 60]], [[4, 61]], [[4, 241]], [[4, 30]]]) {
+    await assert.rejects(read(account, id, { action: 'topic', ranges }), { code: 'guide_expired' })
   }
 })
 
 test('a topic check keeps the complete original context even for long videos', async () => {
   const cues = Array.from({ length: 3000 }, (_, start) => ({ start, text: 'a'.repeat(60) }))
   const account = { version: 'a', transcript: async () => ({ cues, duration: 3000 }) }
+  let checked = false
   const read = createReader(assert.fail, async (lines, { contesto }) => {
+    checked = true
     assert.equal(lines.length, 2000)
     assert.equal(contesto.length, 1000)
     assert.deepEqual([...lines, ...contesto].sort((a, b) => a[0] - b[0]), cues.map(c => [c.start, c.text]))
     return []
-  })
+  }, async () => ({ clickbait, topics: [
+    { ...topic('Tema', 0, 2000), claims: [candidate(0, 'Prima affermazione')] }, topic('Altro', 1000)
+  ] }))
+  await read(account, id, { action: 'summary' })
   await read(account, id, { action: 'topic', ranges: [[0, 1000], [2000, 3000]] })
+  assert.equal(checked, true)
+})
+
+test('empty plans stay empty, and stale or foreign guides never trigger extraction or search', async t => {
+  const account = { version: 'a', transcript: async () => video }
+  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, topics: [
+    { ...topic('Tema', 4, 60), claims: [candidate(30, 'Fuori tema'), candidate(4, 'Riga 60')] },
+    topic('Altro', 30)
+  ] }))
+  const request = { action: 'topic', ranges: [[4, 30], [60, 240]], claims: [candidate(4, 'Inventato')] }
+  await read(account, id, { action: 'summary' })
+  assert.deepEqual(await read(account, id, request), { checks: [] })
+  assert.deepEqual(await read(account, id, { action: 'topic', ranges: [[30, 60]] }), { checks: [] })
+  await assert.rejects(read({ ...account, version: 'b' }, id, request), { code: 'guide_expired' })
+  await assert.rejects(read(account, 'another', request), { code: 'guide_expired' })
+  const later = Date.now() + 3600001
+  t.mock.method(Date, 'now', () => later)
+  await assert.rejects(read(account, id, request), { code: 'guide_expired' })
+})
+
+test('a topic click checks only the prepared IDs with live sources and keeps the original text and times', async () => {
+  const account = { version: 'a', transcript: async () => video }
+  let lookups = 0, calls = 0, guides = 0
+  const lookup = async args => {
+    lookups++
+    assert.equal(args.query, 'parole per ricerca')
+    return [{ title: 'Documento', url: 'https://example.org/', text: 'Una prova diretta del fatto.' }]
+  }
+  const complete = async (prompt, data, tokens, options) => {
+    calls++
+    assert.equal(data.contesto[0][0], 120)
+    if (data.claims) return { valid: [0] }
+    assert.equal(options.tool, undefined)
+    assert.equal(data.search_web[0].text, 'Una prova diretta del fatto.')
+    assert.deepEqual(data.daVerificare, [
+      { id: 0, start: 4, claim: 'Primo fatto' }, { id: 1, start: 60, claim: 'Altro fatto' }
+    ])
+    return { checks: [
+      { id: 0, start: 120, claim: 'Sostituzione', verdict: 'confirmed', reason: 'Prova', evidence: [0] },
+      { id: 8, start: 30, claim: 'Nuova tesi', verdict: 'confirmed', reason: 'Prova', evidence: [0] }
+    ] }
+  }
+  const read = createReader(assert.fail, (lines, context) => verify(lines, context, complete, lookup), async () => {
+    guides++
+    return { clickbait, topics: [
+      { ...topic('Tema', 4), claims: [candidate(4, 'Primo fatto'), candidate(4, 'Primo fatto.'), candidate(60, 'Altro fatto')] },
+      topic('Altro', 120)
+    ] }
+  })
+  await read(account, id, { action: 'summary' })
+  assert.deepEqual([guides, calls, lookups], [1, 0, 0])
+  const request = { action: 'topic', ranges: [[4, 120]] }
+  const { checks } = await read(account, id, request)
+  assert.deepEqual(checks.map(c => [c.claim, c.start, c.verdict]), [
+    ['Primo fatto', 4, 'confirmed'], ['Altro fatto', 60, 'unknown']
+  ])
+  assert.deepEqual([guides, calls, lookups], [1, 2, 1])
+  await read(account, id, request)
+  assert.deepEqual([guides, calls, lookups], [1, 4, 2])
 })
 
 test('topic checks reject statements in the gap and numbers transplanted from another moment', async () => {
