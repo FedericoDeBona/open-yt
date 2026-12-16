@@ -94,7 +94,6 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous,
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
-  const queue = $('#queue-dialog')
   const compact = matchMedia('(max-width: 1199px)')
   const applyWidth = () => {
     const pref = localStorage.getItem('nt-nav')
@@ -132,16 +131,10 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous,
     window.scrollTo(0, 0)
   }
 
-  const queueTab = $('#queue-tab')
-  function syncPanel() {
-    const open = queue.open && queue.classList.contains('docked')
-    queueTab.setAttribute('aria-pressed', String(open))
-    $('#suggested-tab').setAttribute('aria-pressed', String(!open))
-    $('#related').inert = open || !!$('.watch-sheet[open].docked')
-  }
-  const panels = new MutationObserver(syncPanel)
-  for (const panel of $$('#queue-dialog, .watch-sheet')) panels.observe(panel, { attributes: true, attributeFilter: ['open'] })
-  $('#suggested-tab').onclick = () => queue.close()
+  const panels = new MutationObserver(() => {
+    $('#watch-rail').inert = !!$('.watch-sheet[open].docked')
+  })
+  for (const panel of $$('.watch-sheet')) panels.observe(panel, { attributes: true, attributeFilter: ['open'] })
   new MutationObserver(() => {
     if (player.classList.contains('theater')) {
       $('dialog.docked[open]')?.close()
@@ -151,7 +144,6 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, previous,
   }).observe(player, { attributes: true, attributeFilter: ['class'] })
 
   $('#mini-prev').onclick = previous
-  $('#mini-open').onclick = () => expandPlayer(true)
   const mini = $('#mini-seek')
   mini.oninput = () => {
     mini.style.setProperty('--played', mini.value / mini.max * 100 + '%')

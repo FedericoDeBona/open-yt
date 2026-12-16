@@ -282,3 +282,13 @@ test('settings stay open during playback and dismiss on outside tap, change or r
   assert.equal(gear['aria-expanded'], 'false')
   assert.ok(panel.hidden)
 })
+
+test('rotating a visible floating video leaves it in the chosen corner', t => {
+  const { get, rotate, transitions } = setup(t)
+  const player = get('#player')
+  player.hidden = false
+  player.classList.add('floating')
+  rotate(true)
+  assert.ok(!player.classList.contains('theater'))
+  assert.equal(transitions.length, 0)
+})

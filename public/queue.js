@@ -69,6 +69,13 @@ export class PlayQueue {
     return this.history.pop()
   }
 
+  rewind(current, index) {
+    const count = this.history.length - index
+    if (!Number.isInteger(index) || index < 0 || count < 1 || this.items.length + count > limit) return null
+    for (let i = 0; i < count; i++) current = this.previous(current)
+    return current
+  }
+
   next(current, automatic = false) {
     if (automatic && this.repeat === 'one') return current
     if (!this.items.length && this.repeat === 'all' && current) {

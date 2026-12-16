@@ -85,3 +85,19 @@ test('automatic playback skips previous tracks, the current video and playlists 
   assert.deepEqual(similarItem(candidates, tracks[0], []), { id: 'b', fromMusic: false })
   assert.equal(tracks[2].fromMusic, undefined)
 })
+
+test('choosing a played row restores the intervening tracks in playback order', () => {
+  const queue = new PlayQueue([tracks[3]])
+  queue.history = tracks.slice(0, 2)
+  assert.equal(queue.rewind(tracks[2], 0), tracks[0])
+  assert.deepEqual(queue.history, [])
+  assert.deepEqual(ids(queue), ['b', 'c', 'd'])
+})
+
+test('rewinding past the queue limit leaves both lists intact', () => {
+  const queue = new PlayQueue(Array(limit - 1).fill(tracks[3]))
+  queue.history = tracks.slice(0, 2)
+  assert.equal(queue.rewind(tracks[2], 0), null)
+  assert.deepEqual(queue.history, tracks.slice(0, 2))
+  assert.equal(queue.items.length, limit - 1)
+})

@@ -1,0 +1,164 @@
+/* One queue, shared by the watch page and the floating player. */
+#queue-panel {
+  background: #202023; border-radius: 14px; overflow: hidden; margin: 0 0 18px;
+  box-shadow: inset 0 0 0 1px #ffffff24;
+}
+#queue-heading {
+  width: 100%; text-align: left; min-height: 60px; padding: 11px 15px;
+  font-size: 13px; font-weight: 500; color: #bcbcc3;
+}
+#queue-heading .item-copy { display: flex; align-items: center; gap: 10px; }
+#queue-heading .queue-label { color: white; font-weight: 700; font-size: 17px; }
+#queue-heading [data-icon] { display: flex; color: white; }
+#queue-heading[aria-expanded=true] [data-icon] { rotate: 180deg; }
+#mini-title { display: none; }
+#queue-fold { display: grid; grid-template-rows: 1fr; }
+#queue-fold[inert] { grid-template-rows: 0fr; }
+#queue-content {
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  max-height: min(46dvh, 470px);
+}
+.queue-tools {
+  display: flex; align-items: center; padding: 0 9px; gap: 2px; flex: none;
+  border-top: 1px solid #ffffff14;
+}
+.queue-tools button { font-size: 13px; min-height: 42px; font-weight: 650; }
+.queue-tools .icon-button { width: 34px; }
+.queue-tools .glyph { width: 18px; height: 18px; }
+#queue-save { margin-right: auto; padding: 0 4px; gap: 5px; }
+#queue-clear { padding: 0 5px; }
+#autoplay { width: 38px; }
+#autoplay::after { width: 30px; height: 18px; background-size: 18px 18px; background-image: radial-gradient(circle, white 6px, transparent 7px); }
+#queue-scroll {
+  background: #111114; position: relative; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #55555a transparent; min-height: 0;
+}
+#queue-playlist, #queue-empty { font-size: 13px; padding: 12px 14px; overflow-wrap: anywhere; }
+#queue-now, #queue-history button, #queue-list .result { width: 100%; padding: 6px 6px 6px 22px; gap: 1px; }
+#queue-content .item-main { gap: 9px; }
+#queue-content .poster { width: clamp(74px, 26%, 100px); border-radius: 7px; }
+#queue-content .duration { font-size: 11px; bottom: 3px; right: 3px; padding: 1px 3px; }
+#queue-content .item-title { font-size: 13.5px; line-height: 1.32; }
+#queue-content .item-subtitle { font-size: 12px; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+#queue-content .item-meta { display: block; margin-top: 4px; }
+#queue-content .item-stats { display: none; }
+#queue-list .icon-button { width: 32px; min-height: 38px; }
+#queue-list .glyph { width: 17px; }
+#queue-now { background: #373238; position: relative; }
+#queue-now > .glyph { position: absolute; width: 11px; left: 6px; color: #ffd3cd; }
+#queue-feedback { flex: none; margin: 0; border-radius: 0; }
+#queue-feedback button { min-height: 36px; }
+#queue-dialog #queue-content { max-height: 62dvh; }
+#queue-dialog .queue-tools { padding-inline: 0; }
+#queue-dialog { height: auto; }
+@media (hover: hover) {
+  #queue-heading:hover, .queue-tools button:hover, #queue-history button:hover, #queue-list .result:hover { background-color: #ffffff0c; }
+}
+@media (min-width: 1000px), (min-width: 800px) and (pointer: fine) {
+  #player:not(.floating) #queue-heading .item-copy { display: grid; gap: 3px; }
+  #player:not(.floating) #queue-heading .queue-label { font-size: 19px; }
+  #player:not(.floating) #queue-heading[aria-expanded=true] { padding-bottom: 6px; }
+  #player:not(.floating) .queue-tools { border: none; }
+}
+
+/* Keep the actual video and audio in place across both presentations. */
+#app #player.floating {
+  position: fixed; inset: calc(env(safe-area-inset-top) + 10px) max(env(safe-area-inset-right), 10px)
+    calc(env(safe-area-inset-bottom) + 66px) max(env(safe-area-inset-left), 10px);
+  display: flex; align-items: end; justify-content: end; container-type: size; z-index: 11;
+  pointer-events: none; overflow: visible; background: transparent; padding: 0; animation: none;
+}
+#app #player.floating[data-corner^=top] { align-items: start; }
+#app #player.floating[data-corner$=left] { justify-content: start; }
+#app #player.floating .deck {
+  --inset: 0px; --card: min(64vw, 260px, 83cqh); --summary: 58px;
+  width: var(--card); max-width: 100%; min-height: 0; flex: none; margin: 0; padding: 0;
+  pointer-events: auto; background: #222224; border-radius: 13px; overflow: hidden;
+  box-shadow: 0 7px 30px #0007, 0 1px 6px #0006;
+}
+#app #player.floating .deck:has(#queue-heading[aria-expanded=true]) { --card: min(354px, calc(100cqw - 10px), 83cqh); }
+#player.floating::before, #player.floating > .back-top, #player.floating #watch-rail #related,
+#player.floating .deck > :not(#stage,#watch-rail), #player.floating #stage::after,
+#player.floating #stage > :is(#surface,.player-top,.transport,#timeline,#skip-feedback) { display: none; }
+#app #player.floating #stage {
+  position: relative; inset: auto; aspect-ratio: 16/9; width: 100%; padding: 0; margin: 0;
+  background: #09090a; max-height: none; overflow: visible; box-shadow: none; border-radius: 0;
+  touch-action: none; z-index: 2;
+}
+#app #player.floating #audio-panel { height: 100%; width: auto; margin: auto; border-radius: 0; }
+#mini {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  cursor: grab; background: linear-gradient(#0008, #0002 38%, #0002 60%, #0009);
+}
+#mini .icon-button { width: 40px; min-height: 40px; }
+#mini .glyph { width: 21px; height: 21px; }
+#mini #expand, #mini #stop { position: absolute; top: 0; }
+#mini #expand { left: 0; }
+#mini #stop { right: 0; }
+.mini-controls { display: flex; align-items: center; gap: 7px; }
+#mini .mini-controls [data-toggle] { width: 46px; }
+#mini .mini-controls [data-toggle] .glyph { width: 27px; height: 27px; }
+#mini-time {
+  position: absolute; bottom: 12px; left: 0; right: 0; display: flex; padding: 0 11px;
+  font-size: 11.5px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000;
+}
+#mini-time span:last-child:not(:empty)::before { content: '/'; margin: 0 4px; }
+#mini #mini-seek { position: absolute; bottom: -24px; height: 24px; left: 0; touch-action: none; }
+#mini-seek::-webkit-slider-runnable-track { height: 3px; }
+#mini-seek::-webkit-slider-thumb { width: 11px; height: 11px; }
+#player.floating #queue-panel { margin: 0; border-radius: 0; box-shadow: none; }
+#player.floating #queue-heading {
+  height: var(--summary); min-height: 0; padding: 6px 11px; touch-action: none; cursor: grab;
+  color: #b5b5bb; font-size: 12px;
+}
+#player.floating #queue-heading .item-copy { display: block; }
+#player.floating #queue-heading .queue-label { color: inherit; font: inherit; }
+#player.floating #queue-count::before { content: '·'; margin-right: 4px; }
+#player.floating #mini-title {
+  color: white; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-weight: 650; font-size: 13.5px; margin-bottom: 4px;
+}
+#player.floating #queue-content { max-height: min(300px, calc(100cqh - var(--card) * .5625 - var(--summary))); }
+#player.floating .moving :is(#mini,#queue-heading) { cursor: grabbing; }
+#player.floating #queue-heading [data-icon] { cursor: pointer; rotate: 180deg; }
+#player.floating #queue-heading[aria-expanded=true] [data-icon] { rotate: 0deg; }
+@media (min-width: 1000px), (min-width: 800px) and (pointer: fine) {
+  #app #player.floating { inset: calc(var(--header) + 12px) 16px 16px; }
+  #app #player.floating .deck, #app #player.floating .deck:has(#queue-heading[aria-expanded=true]) {
+    --card: min(400px, 44vw, 78cqh); --summary: 74px;
+  }
+  #player.floating #queue-heading { padding-inline: 16px; font-size: 12.5px; }
+  #player.floating #mini-title { font-size: 14px; margin-bottom: 6px; }
+  #mini-time { font-size: 12px; bottom: 15px; }
+  #mini #mini-seek { bottom: -27px; }
+  #mini .mini-controls [data-toggle] .glyph { width: 34px; height: 34px; }
+  .mini-controls { gap: 19px; }
+}
+@media (hover: hover) and (pointer: fine) {
+  #mini { background: none; }
+  #mini::before { content: ''; position: absolute; inset: 0; background: #0007; pointer-events: none; }
+  #mini:not(:hover,:has(:focus-visible)) .mini-controls > :not([data-toggle]) { opacity: 0; }
+  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active))::before,
+  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active)) :is(button,#mini-time span) { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #queue-fold { transition: grid-template-rows .27s cubic-bezier(.2,.8,.25,1); }
+  #queue-heading [data-icon] { transition: rotate .23s ease; }
+  #player.floating .deck:not(.moving) { transition: width .27s cubic-bezier(.2,.8,.25,1); }
+  #mini::before, #mini button, #mini-time span { transition: opacity .16s; }
+}
+
+@media (hover: none) {
+  .playing:not(.buffering) #stage.quiet #mini { background: none; }
+  .playing:not(.buffering) #stage.quiet #mini :is(button,#mini-time span) { opacity: 0; pointer-events: none; }
+}
+/* In a short landscape window, put the list beside the picture. */
+@container (height < 390px) and (width >= 520px) {
+  #app #player.floating .deck:has(#queue-heading[aria-expanded=true]) {
+    width: min(94cqw, 590px); display: grid; grid-template-columns: 41% 59%; align-items: center;
+    background: #101013; --summary: 54px;
+  }
+  #player.floating #queue-content { max-height: min(240px, 100cqh - var(--summary) - 6px); }
+  #mini .mini-controls [data-toggle] .glyph { width: 25px; height: 25px; }
+  .mini-controls { gap: 5px; }
+}

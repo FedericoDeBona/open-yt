@@ -7,6 +7,7 @@ import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
+import { floatingPlayer } from './floating.js'
 import { PlayQueue, limit, similarItem } from './queue.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
@@ -531,9 +532,11 @@ function addToQueue(item) {
     return
   }
   renderQueue()
-  const queueButton = state.expanded ? (desktop.matches ? '#queue-tab' : '#player-queue')
-    : !desktop.matches && state.now ? '#mini-queue' : '.top [data-queue]'
-  animate($(queueButton + ' .glyph'), [
+  if (state.expanded) {
+    setQueueOpen(true)
+    if (desktop.matches) $('#watch-rail').scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+  }
+  animate($('#queue-heading .glyph'), [
     { transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-8deg)', color: 'var(--rose)' },
     { transform: 'scale(1)' }
   ], 380)
@@ -711,7 +714,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   const home = suggested || (tile && (state.section === 'home' || state.section === 'search'))
   let size = home ? 'hqdefault' : 'mqdefault'
   if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
-  const [poster, copy] = itemContent(item, !queued, size)
+  const [poster, copy] = itemContent(item, true, size)
   main.append(poster)
   if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
   else main.append(copy)
@@ -719,9 +722,9 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   tapFeedback(main)
   main.addEventListener('click', () => {
     if (queued) {
-      $('#queue-dialog').close()
+      queueDialog.close()
       if (state.now) queue.remember(state.now.item)
-      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: true, resume: true })
+      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: !state.now || state.expanded, resume: true })
     } else if (suggested) {
       queue.remember(state.now.item)
       start(item, { expand: true, resume: true })
@@ -749,7 +752,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     row.dataset.order = item.order
     const promote = icon('first', 'Riproduci subito dopo', () => {
       changeQueue('Spostato in cima', () => queue.moveToFront(item))
-      $('#queue-dialog').scrollTop = 0
+      revealCurrent()
     })
     promote.classList.add('promote')
     row.append(promote)
@@ -780,6 +783,7 @@ function resetUndo() {
 }
 
 function changeQueue(message, edit) {
+  if (state.expanded) watchOpen = true
   const previous = { items: [...queue.items], history: [...queue.history], playlist: queue.playlist }
   edit()
   renderQueue()
@@ -795,11 +799,58 @@ $('#undo-queue').addEventListener('click', () => {
   queue.playlist = undoQueue.playlist
   renderQueue()
 })
+const queueHeading = $('#queue-heading')
+const queueFold = $('#queue-fold')
+const queueContent = $('#queue-content')
+const queueScroll = $('#queue-scroll')
+let miniOpen = false, watchOpen = null
+
+function revealCurrent() {
+  const current = $('#queue-now')
+  if (current.hidden || queueFold.inert) return
+  queueScroll.scrollTop = current.offsetTop - 8
+}
+
+function syncQueuePanel() {
+  const hasQueue = !!(queue.playlist || ui.queue.childElementCount || queue.history.length)
+  const open = state.expanded ? watchOpen ?? hasQueue : miniOpen
+  queueHeading.setAttribute('aria-expanded', String(open))
+  queueFold.inert = !open
+}
+
+function setQueueOpen(open) {
+  if (state.expanded) watchOpen = open
+  else miniOpen = open
+  syncQueuePanel()
+  if (open) revealCurrent()
+  else resetUndo()
+}
+
+queueHeading.onclick = () => setQueueOpen(queueFold.inert)
 queueDialog.addEventListener('close', resetUndo)
-$('#queue-now').addEventListener('click', () => {
-  queueDialog.close()
-  expandPlayer(true)
-})
+$('#queue-now').onclick = () => {
+  if (state.expanded) $('.transport [data-toggle]').click()
+  else expandPlayer(true)
+}
+
+function displayHistory() {
+  const past = $('#queue-history')
+  if (!state.now) return past.replaceChildren()
+  // Keep the played rows stable while editing the upcoming list.
+  if (past.childElementCount === queue.history.length &&
+      queue.history.every((item, i) => past.children[i].track === item)) return
+  past.replaceChildren(...queue.history.map((item, index) => {
+    const row = node('button', 'item-main')
+    row.track = item
+    row.append(...itemContent(item))
+    row.onclick = () => {
+      const track = queue.rewind(state.now.item, index)
+      if (!track) return notify('Libera spazio nella coda per tornare indietro.')
+      start(track)
+    }
+    return row
+  }))
+}
 
 function queuePositions() {
   return new Map([...ui.queue.children].map(row => [row.dataset.order, row.getBoundingClientRect().top]))
@@ -810,7 +861,7 @@ function renderQueue() {
   const items = queue.items.filter(item => item !== state.now?.queued)
   const rows = new Map([...ui.queue.children].map(row => [Number(row.dataset.order), row]))
   const changed = rows.size !== items.length || items.some((item, i) => rows.get(item.order) !== ui.queue.children[i])
-  const before = changed && !reducedMotion.matches && $('#queue-dialog').open ? queuePositions() : null
+  const before = changed && !reducedMotion.matches && queueContent.clientHeight ? queuePositions() : null
   if (changed) {
     ui.queue.replaceChildren(...items.map(item => rows.get(item.order) || resultRow(item, { queued: true })))
   }
@@ -821,12 +872,14 @@ function renderQueue() {
   }
   $('#queue-playlist').hidden = !queue.playlist
   $('#queue-playlist').textContent = queue.playlist?.title || ''
-  $('#queue-count').textContent = items.length || ''
-  $('#queue-tab span').textContent = items.length
+  const position = state.now ? queue.history.length + 1 : 0
+  $('#queue-count').textContent = position + ' / ' + (position + items.length)
   $('#queue-now').hidden = !state.now
-  $('#queue-info').textContent = items.length ? 'A seguire · ' + items.length : 'Coda vuota'
+  $('#queue-save').hidden = !state.now && !items.length
+  displayHistory()
+  syncQueuePanel()
   ui.queueEmpty.hidden = items.length > 0
-  ui.clear.hidden = !items.length
+  ui.clear.hidden = !items.length && !queue.history.length
   if (before) {
     const after = queuePositions()
     for (const row of ui.queue.children) {
@@ -891,26 +944,8 @@ function suggestNext(now) {
 function renderNext() {
   const now = state.now
   const related = canContinue(now) && now.related
-  const upcoming = queue.items.find(item => item !== now?.queued) || related
-  const cover = $('#queue-cover')
-  cover.hidden = !upcoming
-  if (upcoming && (cover.dataset.video !== upcoming.id || cover.classList.contains('square') !== !!upcoming.fromMusic)) {
-    cover.dataset.video = upcoming.id
-    cover.classList.toggle('square', !!upcoming.fromMusic)
-    cover.replaceChildren(thumbFor(upcoming, upcoming.fromMusic ? 'music-small' : 'mqdefault'))
-  }
-  $('#queue-preview').textContent = upcoming
-    ? (related ? 'Autoplay · ' : 'A seguire · ') + upcoming.title
-    : 'Nessun elemento in attesa'
-  ui.next.disabled = !queue.items.length && queue.repeat !== 'all' && !related
-  // Keep the title and controls still as the panel slides out.
-  if (!miniExit) {
-    $('#mini-count').textContent = ui.queue.childElementCount || ''
-    $('#mini-upcoming').textContent = upcoming
-      ? (related ? 'Autoplay · ' : '') + upcoming.title
-      : 'Coda vuota'
-    $('#mini-next').hidden = ui.next.disabled
-  }
+  ui.next.disabled = !queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related
+  $('#mini-next').disabled = ui.next.disabled
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
 }
@@ -932,16 +967,16 @@ function prepareNext() {
 }
 
 $$('[data-queue]').forEach(button => button.addEventListener('click', () => {
-  if (desktop.matches && state.expanded && !ui.player.classList.contains('theater')) {
-    if (queueDialog.open) return queueDialog.close()
-    $('.watch-sheet[open]')?.close()
-    queueDialog.classList.add('docked')
-    queueDialog.show()
-  } else {
-    queueDialog.classList.remove('docked')
+  if (!state.now) {
+    queueDialog.append(queueContent)
     queueDialog.showModal()
+    return
   }
-  queueDialog.scrollTop = 0
+  $('.watch-sheet[open]')?.close()
+  const rail = $('#watch-rail')
+  const open = queueFold.inert || (state.expanded && rail.scrollTop > 0)
+  if (state.expanded) rail.scrollTop = 0
+  setQueueOpen(open)
 }))
 $$('[data-shuffle]').forEach(button => button.addEventListener('click', () => {
   queue.setShuffle(!queue.shuffle)
@@ -1125,7 +1160,7 @@ function clearVisualTimers(now) {
 
 // The system window stays visible even in another app or with the deck closed.
 function pictureVisible() {
-  return (state.expanded && !document.hidden) || pip.active()
+  return (!!state.now && !document.hidden) || pip.active()
 }
 
 function unloadVisual() {
@@ -1210,34 +1245,7 @@ function switchMode(mode) {
 
 $$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => switchMode(button.dataset.mode)))
 
-const miniPanel = $('#mini-panel')
-const miniPlayer = $('#mini')
-let miniExit
-
-function showMini(visible) {
-  const previous = miniExit
-  miniExit = null
-  previous?.cancel()
-  miniPanel.inert = false
-  miniPlayer.hidden = !visible
-  ui.app.classList.toggle('has-mini', visible)
-}
-
-function dismissMini() {
-  if (miniPlayer.hidden || reducedMotion.matches || document.hidden) return showMini(false)
-  // Stop playback and clear the queue immediately. Only the panel lingers.
-  miniPanel.inert = true
-  const motion = miniPanel.animate([
-    { height: miniPanel.offsetHeight + 'px', opacity: 1, transform: 'none' },
-    { height: '0px', opacity: 0, transform: 'translateY(12px) scale(.94)' }
-  ], { id: 'cinema', duration: 280, easing: 'cubic-bezier(.36,0,.18,1)', fill: 'forwards' })
-  miniExit = motion
-  motion.onfinish = motion.oncancel = () => {
-    if (miniExit !== motion) return
-    showMini(false)
-    renderNext()
-  }
-}
+const floating = floatingPlayer(ui.player, animate)
 
 let dismissal
 function expandPlayer(expanded) {
@@ -1250,30 +1258,34 @@ function expandPlayer(expanded) {
   }
   if (!expanded) {
     $('.watch-sheet[open]')?.close()
-    ui.player.hidden = true
     resetScrub()
   }
   dismissal?.cancel()
   dismissal = null
   resetPlayerDrag()
   if (expanded && state.now?.restored) return activatePlayer(true)
+  const wasExpanded = state.expanded
   state.expanded = expanded
-  if (!expanded) {
-    $('#queue-dialog.docked[open]')?.close()
-    ui.app.classList.remove('watch-nav')
+  if (!expanded) ui.app.classList.remove('watch-nav')
+  if (!state.now) {
+    watchOpen = null
+    miniOpen = false
   }
+  ui.player.hidden = !state.now
+  ui.app.classList.toggle('has-mini', !!state.now && !expanded)
+  floating.show(!!state.now && !expanded)
+  syncQueuePanel()
+  if (wasExpanded !== expanded) revealCurrent()
   updateBuffer()
   updateScreen()
   desktopShell()
-  if (expanded) ui.player.hidden = false
   controls.reset()
-  if (!state.now) dismissMini()
-  else showMini(!expanded)
   document.body.classList.toggle('expanded', expanded)
   if (expanded) {
     if (!document.hidden) showDetails(state.now.item.id)
     $('#toast').hidden = true
     ui.player.scrollTop = 0
+    $('#watch-rail').scrollTop = 0
     $(desktop.matches ? '#surface' : '#minimize').focus({ preventScroll: true })
   }
   if (!pip.active()) updateVisual()
@@ -1298,6 +1310,7 @@ document.addEventListener('keydown', event => {
   if (sheet && !$('dialog:modal')) return sheet.close()
   if ($('dialog[open]')) return
   if (state.expanded && controls.exitFullscreen()) return
+  if (!state.expanded && miniOpen) return setQueueOpen(false)
   if (state.expanded) expandPlayer(false)
   else if (event.target !== ui.query || !ui.query.value) goBack()
 })
@@ -1307,7 +1320,8 @@ document.addEventListener('keydown', event => {
 let drag = null
 ui.player.addEventListener('touchstart', event => {
   if (drag) finishDrag(false)
-  if (dismissal || event.touches.length !== 1 || event.target.closest('input, textarea, select, #playback-settings, [contenteditable=true]') ||
+  if (!state.expanded || dismissal || event.touches.length !== 1 ||
+      event.target.closest('#queue-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = event.touches[0]
   drag = { x: touch.clientX, y: touch.clientY, distance: 0 }
@@ -1510,7 +1524,7 @@ function updateTimeline() {
     mini.nextElementSibling.textContent = durationText(duration)
   }
   seek.style.setProperty('--played', progress * 100 + '%')
-  $('#mini-progress').style.transform = 'scaleX(' + progress + ')'
+  mini.setAttribute('aria-valuetext', durationText(time) + ' / ' + durationText(duration))
   $('#elapsed').textContent = durationText(time)
   $('#duration').textContent = durationText(duration)
   seek.setAttribute('aria-valuetext', durationText(time) + ' / ' + durationText(duration))
@@ -1548,15 +1562,8 @@ function updateNow(item, ticket) {
   state.now.item = { ...item, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
   if (state.now.mediaStarted) rememberPlayer()
   const nowButton = $('#queue-now')
-  nowButton.replaceChildren(...itemContent(item, false), glyph('right'))
-  nowButton.querySelector('.item-subtitle').textContent = 'Apri lettore'
-  const expand = $('#expand')
-  if (expand.querySelector('img')?.dataset.video !== item.id) {
-    expand.replaceChildren(...itemContent(item, false))
-  } else {
-    expand.querySelector('.item-title').textContent = item.title || 'Video YouTube'
-    expand.querySelector('.item-subtitle').textContent = item.author || ''
-  }
+  nowButton.replaceChildren(glyph('play'), ...itemContent(state.now.item))
+  $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   const height = ui.video.videoHeight
   $('#description-title').textContent = ui.nowTitle.textContent + (state.mode === 'video' && height ? ' · ' + height + 'p' : '')
@@ -1626,7 +1633,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   if (state.now?.item.id !== item.id) {
     if (state.now) {
       clearPublishedPosition()
-      const details = expand ? $('.player-details') : $('#expand')
+      const details = expand ? $('.player-details') : $('#mini-title')
       animate(details, [{ opacity: .1, transform: 'translateY(7px)' }, { opacity: 1, transform: 'none' }])
     }
     showDetails(null)
@@ -1666,8 +1673,11 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
     openPrimary(now, media)
     now.watchdog = setInterval(() => checkPlayback(now, media), 1000)
   }
+  if (queueDialog.open) queueDialog.close()
+  if (queueContent.parentElement !== queueFold) queueFold.append(queueContent)
   expandPlayer(expand)
   renderQueue()
+  revealCurrent()
   renderPlayback()
   updateTimeline()
 }
@@ -2176,7 +2186,7 @@ function desktopShell() {
   const toolbarActive = desktop.matches && !ui.player.classList.contains('theater')
   for (const el of [...ui.app.children, ...ui.browse.children]) {
     const shared = toolbarActive && el.matches('#browse-page, .toolbar, .desktop-nav, #suggestions')
-    el.inert = el === ui.player ? !state.expanded : state.expanded && !shared && el.id !== 'toast'
+    el.inert = el === ui.player ? !state.now : state.expanded && !shared && el.id !== 'toast'
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
@@ -2370,13 +2380,12 @@ function backToTop(container, ...views) {
   }
   for (const view of views) view.addEventListener('scroll', update, { passive: true })
   update()
-  if (container === ui.player) $('#player-queue').before(button)
-  else container.append(button)
+  container.append(button)
 }
 
 backToTop($('footer'), window)
-backToTop(ui.player, ui.player, $('#related'))
-for (const sheet of $$('.watch-sheet, #queue-dialog')) backToTop(sheet, sheet)
+backToTop(ui.player, ui.player, $('#watch-rail'))
+for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 
 ui.refresh.addEventListener('click', refreshView)
 
@@ -2414,7 +2423,7 @@ document.addEventListener('touchstart', event => {
   cancelPull()
   if (event.touches.length !== 1 || window.scrollY > 1 || ui.app.hidden ||
       ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
-      event.target.closest(`footer, input, textarea, [contenteditable=true], ${nativeControls}`) ||
+      event.target.closest(`footer, #player, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
   const touch = event.touches[0]
   pull = { x: touch.clientX, y: touch.clientY, dragging: false, distance: 0 }
@@ -3198,7 +3207,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
-    $('#enqueue-item').hidden = playlist || queueDialog.open || element === $('#surface') || element === ui.nowTitle || element === $('#expand')
+    $('#enqueue-item').hidden = playlist || !!element.closest('#queue-content') || element === $('#surface') || element === ui.nowTitle
     awaitingRelease = !explicit
     actions.showModal()
     watchQuickLinks()
@@ -3245,7 +3254,7 @@ function enableItemActions(element, getItem, reorderable = false) {
 tapFeedback($('#art'))
 enableItemActions($('#art'), () => state.featured)
 enableItemActions($('#feature-title'), () => state.featured)
-for (const el of [$('#expand'), $('#queue-now'), $('#surface'), ui.nowTitle]) {
+for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
 actions.querySelector('.action-list').addEventListener('click', async event => {
@@ -3330,13 +3339,21 @@ $('#share-video').addEventListener('click', async () => {
 })
 
 ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
+let saveIds = []
+$('#queue-save').onclick = () => {
+  const items = state.now ? [...queue.history, state.now.item] : []
+  choosePlaylist([...items, ...queue.items.filter(item => item !== state.now?.queued)])
+}
+
 function choosePlaylist(item) {
   if (!state.connected) return openAccount()
+  ui.saveChoice.disabled = false
   ui.saveMore.disabled = $('#save-later').disabled = false
   ui.saveDialog.showModal()
   ui.saveSubmit.disabled = true
   ui.saveChoice.replaceChildren()
-  ui.saveForm.dataset.video = item.id
+  saveIds = Array.isArray(item) ? [...new Set(item.map(track => track.id))] : [item.id]
+  $('#save-title').textContent = Array.isArray(item) ? 'Salva coda · ' + saveIds.length : 'Salva in playlist'
   state.saveNext = null
   loadPlaylistChoices()
 }
@@ -3384,9 +3401,22 @@ $('#save-later').addEventListener('click', () => submitSave('WL'))
 
 async function submitSave(list) {
   const request = playlistRequest
-  ui.saveSubmit.disabled = ui.saveMore.disabled = $('#save-later').disabled = true
+  ui.saveChoice.disabled = ui.saveSubmit.disabled = ui.saveMore.disabled = $('#save-later').disabled = true
   try {
-    await saveToPlaylist(list, ui.saveForm.dataset.video)
+    const ids = saveIds
+    const total = ids.length
+    while (ids.length) {
+      if (request !== playlistRequest || !ui.saveDialog.open) return
+      // The playlist endpoint accepts 30 edits per minute per session.
+      if (total !== ids.length && (total - ids.length) % 30 === 0) {
+        status(ui.saveStatus, 'Salvati ' + (total - ids.length) + ' di ' + total + '. Ripresa tra un minuto…')
+        await new Promise(resolve => setTimeout(resolve, 60000))
+        if (request !== playlistRequest || !ui.saveDialog.open) return
+      }
+      if (total > 1) status(ui.saveStatus, 'Salvataggio · ' + (total - ids.length + 1) + ' / ' + total)
+      await saveToPlaylist(list, ids[0])
+      ids.shift()
+    }
     if (request !== playlistRequest) return
     playlistRequest++
     ui.saveDialog.close()
@@ -3395,7 +3425,7 @@ async function submitSave(list) {
     if (request === playlistRequest) status(ui.saveStatus, error.message, true)
   } finally {
     if (request === playlistRequest) {
-      ui.saveMore.disabled = $('#save-later').disabled = false
+      ui.saveChoice.disabled = ui.saveMore.disabled = $('#save-later').disabled = false
       ui.saveSubmit.disabled = !ui.saveChoice.options.length
     }
   }

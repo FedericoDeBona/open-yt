@@ -171,7 +171,7 @@ export function playerControls(player, activeMedia, jump, pip) {
   let transition
   function resizeStage(change, physicalRotation = false) {
     transition?.cancel()
-    if (reducedMotion.matches || player.hidden || stage.classList.contains('audio')) return change()
+    if (reducedMotion.matches || player.hidden || player.classList.contains('floating') || stage.classList.contains('audio')) return change()
     const before = stage.getBoundingClientRect()
     const wasRotated = player.classList.contains('rotated')
     change()
@@ -235,7 +235,7 @@ export function playerControls(player, activeMedia, jump, pip) {
       else if (touch.matches) resizeStage(rotatePlayer, true)
       return
     }
-    if (event.matches && touch.matches && !player.hidden && !stage.classList.contains('audio')) enterFullscreen(true)
+    if (event.matches && touch.matches && !player.hidden && !player.classList.contains('floating') && !stage.classList.contains('audio')) enterFullscreen(true)
   })
   document.addEventListener('fullscreenchange', () => {
     if (document.fullscreenElement === player && !player.classList.contains('theater')) document.exitFullscreen().catch(() => {})
@@ -252,7 +252,7 @@ export function playerControls(player, activeMedia, jump, pip) {
     if (!stage.contains(event.target) || event.target.matches('input, select')) return
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') skip(event.key === 'ArrowLeft' ? -10 : 10)
     else if (event.key === 'k' || (event.key === ' ' && event.target === surface)) toggle.click()
-    else if (event.key === 'f' && !stage.classList.contains('audio')) fullscreen.click()
+    else if (event.key === 'f' && !player.classList.contains('floating') && !stage.classList.contains('audio')) fullscreen.click()
     else return
     event.preventDefault()
   })
@@ -261,7 +261,7 @@ export function playerControls(player, activeMedia, jump, pip) {
     contact = null
     closeSettings()
     cancelTap()
-    if (player.hidden) {
+    if (player.hidden || player.classList.contains('floating')) {
       transition?.cancel()
       exitFullscreen()
       keyboard = false

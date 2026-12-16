@@ -12,6 +12,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/desktop.css" media="(min-width: 1000px), (min-width: 800px) and (pointer: fine)">
+  <link rel="stylesheet" href="/floating.css">
   <link rel="modulepreload" href="/buffer.js">
   <link rel="modulepreload" href="/desktop.js">
   <link rel="modulepreload" href="/queue.js">
@@ -191,6 +192,16 @@
               <div id="seek-wrap"><output id="seek-hint" hidden></output>
               <input id="seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione"></div>
             </div>
+            <div id="mini" hidden>
+              <button id="expand" class="icon-button" data-icon="maximize" aria-label="Espandi lettore" title="Espandi (I)" aria-keyshortcuts="I"></button>
+              <button id="stop" class="icon-button" data-icon="close" aria-label="Chiudi lettore e svuota la coda" title="Chiudi lettore e svuota la coda"></button>
+              <div class="mini-controls">
+                <button class="icon-button" id="mini-prev" data-icon="previous" aria-label="Precedente"></button>
+                <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
+                <button class="icon-button" id="mini-next" data-icon="next" aria-label="Successivo"></button>
+              </div>
+              <div id="mini-time"><span></span><input id="mini-seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione nel mini-player"><span></span></div>
+            </div>
             <span id="skip-feedback" hidden></span>
           </div>
           <div class="player-details">
@@ -215,45 +226,42 @@
             <span class="preview-heading">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
             <span id="preview-body"></span>
           </button>
-          <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
+          <div id="watch-rail">
+            <section id="queue-panel" aria-label="Coda">
+              <button id="queue-heading" aria-expanded="false" aria-controls="queue-fold">
+                <span class="item-copy">
+                  <strong id="mini-title"></strong>
+                  <span class="queue-label">Coda</span>
+                  <span id="queue-count"></span>
+                </span>
+                <span data-icon="down"></span>
+              </button>
+              <div id="queue-fold" inert>
+                <div id="queue-content">
+                  <div class="queue-tools">
+                    <button id="queue-save" data-icon="save" title="Salva coda in playlist">Salva</button>
+                    <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
+                    <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
+                    <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica"></button>
+                    <button id="queue-clear">Svuota</button>
+                  </div>
+                  <div id="queue-scroll">
+                    <p id="queue-playlist" class="muted" hidden></p>
+                    <div id="queue-history"></div>
+                    <button class="item-main" id="queue-now" aria-current="true" hidden></button>
+                    <ol id="queue-list"></ol>
+                    <p id="queue-empty" class="muted"></p>
+                  </div>
+                  <div id="queue-feedback" hidden><span role="status"></span><button class="text-button" id="undo-queue">Annulla</button></div>
+                </div>
+              </div>
+            </section>
+            <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
+          </div>
         </div>
-        <div id="watch-tabs" class="desktop-only">
-          <button id="suggested-tab" aria-pressed="true" data-icon="spark">Suggeriti</button>
-          <button id="queue-tab" data-queue aria-controls="queue-dialog" aria-pressed="false" data-icon="queue">Coda <span></span></button>
-        </div>
-        <button id="player-queue" class="glass" data-queue aria-controls="queue-dialog" aria-haspopup="dialog">
-          <span id="queue-cover" hidden></span>
-          <span class="queue-copy">
-            <span class="queue-label" data-icon="queue">Coda <span id="queue-count"></span></span>
-            <span id="queue-preview"></span>
-          </span>
-          <span class="queue-chevron" data-icon="down"></span>
-        </button>
       </section>
       <footer>
         <div class="dock glass">
-          <div id="mini-panel">
-            <div id="mini" hidden>
-              <button id="expand" class="item-main" aria-label="Apri lettore"></button>
-              <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
-              <button class="icon-button" id="mini-next" data-icon="next" aria-label="Successivo" hidden></button>
-              <button class="icon-button" id="stop" aria-label="Chiudi lettore e svuota la coda" data-icon="close"></button>
-              <button id="mini-prev" class="desktop-only icon-button" data-icon="previous" aria-label="Precedente"></button>
-              <button id="mini-mix" class="desktop-only icon-button" data-icon="shuffle" data-shuffle aria-label="Riproduzione casuale"></button>
-              <button id="mini-repeat" class="desktop-only icon-button" data-icon="all" data-repeat aria-label="Ripetizione"></button>
-              <div id="mini-time" class="desktop-only"><span></span><input id="mini-seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione nel mini-player"><span></span></div>
-              <div class="desktop-only mini-tools">
-                <button class="icon-button" data-queue data-icon="queue" aria-label="Coda" title="Coda"></button>
-                <button id="mini-open" class="icon-button" data-icon="maximize" aria-label="Apri lettore" title="Apri lettore"></button>
-              </div>
-              <div id="mini-progress"></div>
-            </div>
-            <button id="mini-queue" data-queue aria-controls="queue-dialog" aria-haspopup="dialog" data-icon="queue">
-              Coda <span id="mini-count"></span>
-              <span id="mini-upcoming"></span>
-              <span data-icon="right"></span>
-            </button>
-          </div>
           <nav class="tabs" aria-label="Sezioni">
             <button data-tab="home" data-icon="home" aria-current="page">Home</button>
             <button data-tab="music" data-icon="music">Music</button>
@@ -314,20 +322,8 @@
   <dialog id="queue-dialog" aria-labelledby="queue-title">
     <div class="dialog-heading">
       <h2 id="queue-title">Coda</h2>
-      <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
-      <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
       <button class="icon-button" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
     </div>
-    <button class="item-main" id="queue-now" hidden></button>
-    <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica">
-      <span class="item-copy"><span class="item-title">Riproduzione automatica</span>
-      <span class="item-subtitle">Contenuti simili a fine coda</span></span>
-    </button>
-    <p id="queue-playlist" class="muted" hidden></p>
-    <div class="queue-info"><strong id="queue-info"></strong><button class="text-button" id="queue-clear">Svuota coda</button></div>
-    <p id="queue-empty" class="muted">Usa il pulsante + sulle copertine per aggiungere video e brani.</p>
-    <ol id="queue-list"></ol>
-    <div id="queue-feedback" hidden><span role="status"></span><button class="text-button" id="undo-queue">Annulla</button></div>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="dialog-heading">

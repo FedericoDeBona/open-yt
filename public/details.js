@@ -107,10 +107,7 @@ export function createDetails(api, seek, notify) {
   $('#fullscreen').addEventListener('click', closeSheets)
   function openSheet(sheet) {
     const wide = matchMedia('(min-width: 1000px), (min-width: 800px) and (pointer: fine)').matches
-    if (wide) {
-      document.querySelector('#queue-dialog.docked[open]')?.close()
-      closeSheets()
-    }
+    if (wide) closeSheets()
     const pin = wide || (docked.matches && !video.hidden)
     sheet.classList.toggle('docked', pin)
     if (pin) sheet.show()
