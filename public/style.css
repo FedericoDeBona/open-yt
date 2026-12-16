@@ -524,14 +524,14 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 }
 #duration { color: #ffffffcf; margin-right: auto; }
 #duration:not(:empty)::before { content: '/'; margin: 0 5px 0 2px; opacity: .75; }
-:is(#seek,#mini-seek) {
+#seek {
   display: block; width: 100%; height: 32px; appearance: none; margin: 0; background: transparent;
   cursor: pointer; touch-action: none; --track: linear-gradient(to right,var(--accent) var(--played,0%),transparent var(--played,0%)),var(--buffered,none),#ffffff45;
 }
-:is(#seek,#mini-seek)::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--track); }
-:is(#seek,#mini-seek)::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); margin-top: -4.5px; }
-:is(#seek,#mini-seek)::-moz-range-thumb { width: 13px; height: 13px; border: 0; background: var(--accent); border-radius: 50%; }
-:is(#seek,#mini-seek)::-moz-range-track { height: 4px; border-radius: 4px; background: var(--track); }
+#seek::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--track); }
+#seek::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); margin-top: -4.5px; }
+#seek::-moz-range-thumb { width: 13px; height: 13px; border: 0; background: var(--accent); border-radius: 50%; }
+#seek::-moz-range-track { height: 4px; border-radius: 4px; background: var(--track); }
 #stage.quiet :is(.player-top,.transport,#timeline), #stage.quiet::after { opacity: 0; }
 #stage.quiet :is(.player-top,.transport,#timeline) :is(button,input) { pointer-events: none; }
 #stage.quiet { cursor: none; }
@@ -568,6 +568,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 .audio #duration { margin: 0; }
 .audio #duration::before { display: none; }
 /* The channel and the action dock share one line only when the deck has room. */
+#watch-body { display: contents; }
 .player-details { margin: 16px 0; container-type: inline-size; }
 #now-title {
   width: 100%; min-height: 0; font-size: clamp(18px,4.8vw,24px); line-height: 1.22;
@@ -670,7 +671,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 }
 #player.theater { background: black; overflow: hidden; scroll-padding: 0; }
 #player.theater .deck { --inset: 0px; padding: 0; max-width: none; }
-#player.theater .deck > :not(#stage,.status,#player-retry) { display: none; }
+#player.theater #glow, #player.theater #watch-body > :not(.status,#player-retry) { display: none; }
 #player.theater #stage { position: relative; top: auto; height: 100dvh; margin: 0; max-height: none; aspect-ratio: auto; }
 #player.theater .player-top { top: calc(6px + env(safe-area-inset-top)); }
 #player.theater #timeline { bottom: env(safe-area-inset-bottom); }

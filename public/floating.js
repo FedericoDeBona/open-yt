@@ -7,23 +7,25 @@ export function nearestCorner(rect, bounds) {
   return vertical + '-' + horizontal
 }
 
-// Keep the centre under the gesture, independent of the last pinned corner.
-// Once compact, the video can travel to (but never below) its resting place.
+// Follow the finger with the picture's centre. Use the actual distance to
+// the dock so a slow pull can be reversed anywhere along the same path.
 export function pullFrame(distance, rect, bottom, dx = 0) {
-  const remaining = Math.max(0, 1 - distance / 210)
   const compact = Math.min(.64, 260 / rect.width)
-  const scale = compact + (1 - compact) * remaining ** 2
+  const travel = Math.max(1, bottom - rect.top - rect.height * (1 + compact) / 2)
+  const progress = Math.max(0, Math.min(1, distance / travel))
+  const scale = 1 - (1 - compact) * progress
   const inset = (1 - scale) * rect.width
   const x = Math.max(0, Math.min(inset, inset / 2 + dx))
-  const y = Math.min(distance + (1 - scale) * rect.height / 2,
-    Math.max(0, bottom - rect.top - rect.height * scale))
-  return { x, y, scale }
+  const y = progress * Math.max(0, bottom - rect.top - rect.height * compact)
+  return { x, y, scale, progress }
 }
 
 export function floatingPlayer(player, animate) {
   const deck = player.querySelector('.deck')
   const mini = player.querySelector('#mini')
   const stage = player.querySelector('#stage')
+  const details = player.querySelector('#watch-body')
+  const shade = player.querySelector('#pull-shade')
   const queuePanel = player.querySelector('#queue-panel')
   const key = 'nt-mini-corner'
   const saved = localStorage.getItem(key)
@@ -115,16 +117,28 @@ export function floatingPlayer(player, animate) {
         bottom: dock.top - 10 - (queuePanel.hidden ? 0 : 58), // gap and optional summary
         frame: null
       }
+      const { left, top } = pullState.origin
+      player.style.transformOrigin = left + 'px ' + top + 'px'
       player.classList.add('pulling')
     }
     const state = pullState
     state.position = pullFrame(distance, state.origin, state.bottom, dx)
-    if (state.frame !== null) return
-    state.frame = requestAnimationFrame(() => {
-      state.frame = null
-      const { x, y, scale } = state.position
-      stage.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')'
-    })
+    if (state.frame === null) {
+      state.frame = requestAnimationFrame(() => {
+        state.frame = null
+        const { x, y, scale, progress } = state.position
+        player.style.transform = 'translate3d(' + x + 'px,' + y + 'px,0) scale(' + scale + ')'
+        // Fade the text before revealing the feed, so the two never overlap.
+        details.style.opacity = Math.max(0, 1 - progress * 6)
+        shade.style.opacity = Math.max(0, Math.min(1, 2 - progress * 6))
+      })
+    }
+    return state.position.progress
+  }
+
+  function restoreDetails() {
+    details.style.removeProperty('opacity')
+    shade.style.removeProperty('opacity')
   }
 
   function resetPull() {
@@ -132,13 +146,16 @@ export function floatingPlayer(player, animate) {
     cancelAnimationFrame(pullState.frame)
     pullState = null
     player.classList.remove('pulling', 'returning')
-    stage.style.removeProperty('transform')
+    player.style.removeProperty('transform')
+    player.style.removeProperty('transform-origin')
+    restoreDetails()
   }
 
   function returnPull() {
     cancelAnimationFrame(pullState.frame)
     player.classList.add('returning')
-    return stage.animate([{ transform: stage.style.transform || 'none' }, { transform: 'none' }],
+    restoreDetails()
+    return player.animate([{ transform: player.style.transform || 'none' }, { transform: 'none' }],
       { duration: 190, easing: 'cubic-bezier(.2,.8,.25,1)', fill: 'forwards' })
   }
 
@@ -161,12 +178,14 @@ export function floatingPlayer(player, animate) {
     const scale = from.width / to.width
     const x = from.left - card.left - (to.left - card.left) * scale
     const y = from.top - card.top - (to.top - card.top) * scale
-    const crop = [to.top - card.top, card.right - to.right, card.bottom - to.bottom, to.left - card.left]
-    animate(deck, [
-      { transformOrigin: '0 0', transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')',
-        clipPath: 'inset(' + crop.join('px ') + 'px round ' + 23 / scale + 'px)' },
-      { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0px round 23px)' }
-    ], 295, 'cubic-bezier(.2,.78,.22,1)')
+    const start = { transformOrigin: '0 0', transform: 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' }
+    const end = { transformOrigin: '0 0', transform: 'none' }
+    if (!queuePanel.hidden) {
+      const crop = [to.top - card.top, card.right - to.right, card.bottom - to.bottom, to.left - card.left]
+      start.clipPath = 'inset(' + crop.join('px ') + 'px round ' + 23 / scale + 'px)'
+      end.clipPath = 'inset(0px round 23px)'
+    }
+    animate(deck, [start, end], 295, 'cubic-bezier(.2,.78,.22,1)')
     animate(mini, [{ opacity: 0 }, { opacity: 1 }], 230)
   }
 

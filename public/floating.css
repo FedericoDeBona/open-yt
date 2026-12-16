@@ -134,9 +134,12 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   box-shadow: var(--rim), 0 12px 42px #0008, 0 1px 6px #0006;
 }
 #app #player.floating .deck:has(#queue-heading[aria-expanded=true]) { --card: min(354px, calc(100cqw - 10px), 83cqh); }
+#app #player.floating .deck:has(#queue-panel[hidden]) {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
 #player.floating::before, #player.floating > .back-top, #player.floating #watch-rail #related,
 #player.floating .related-title,
-#player.floating .deck > :not(#stage,#watch-rail), #player.floating #stage::after,
+#player.floating #glow, #player.floating #watch-body > :not(#watch-rail), #player.floating #stage::after,
 #player.floating #stage > :is(#surface,.player-top,.transport,#timeline,#skip-feedback) { display: none; }
 #app #player.floating #stage {
   position: relative; inset: auto; aspect-ratio: 16/9; width: 100%; padding: 0; margin: 0;
@@ -158,16 +161,13 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 #mini [data-toggle] .glyph { width: 27px; height: 27px; }
-#mini-time {
-  position: absolute; bottom: 12px; left: 0; right: 0; display: flex; padding: 0 11px; pointer-events: none;
-  font-size: 11.5px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 4px #000;
+#mini-progress {
+  position: absolute; inset: auto 16px 10px; height: 3px; border-radius: 3px; overflow: hidden;
+  pointer-events: none; background: #ffffff47; box-shadow: 0 1px 4px #0009;
 }
-#mini-time span:last-child:not(:empty)::before { content: '/'; margin: 0 4px; }
-#mini #mini-seek { pointer-events: auto; position: absolute; bottom: -24px; height: 24px; left: 0; touch-action: none; }
-#mini-seek::-webkit-slider-runnable-track { height: 3px; }
-#mini-seek::-webkit-slider-thumb { width: 11px; height: 11px; }
-/* With no caption under the picture, keep the full seek handle inside it. */
-#player.floating:has(#queue-panel[hidden]) #mini-time { bottom: 25px; }
+#mini-progress span {
+  display: block; height: 100%; background: var(--accent); border-radius: inherit; transform: translateX(-100%);
+}
 #player.floating #queue-panel { background: none; backdrop-filter: none; -webkit-backdrop-filter: none; margin: 0; border-radius: 0; box-shadow: none; }
 #player.floating #queue-heading > .queue { display: none; }
 #player.floating #queue-heading {
@@ -192,27 +192,24 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   }
   #player.floating #queue-heading { padding-inline: 16px; font-size: 12.5px; }
   #player.floating #mini-title { font-size: 14px; margin-bottom: 6px; }
-  #mini-time { font-size: 12px; bottom: 15px; }
-  #mini #mini-seek { bottom: -27px; }
   #mini [data-toggle] .glyph { width: 26px; height: 26px; }
 }
 @media (hover: hover) and (pointer: fine) {
   #mini { background: none; }
   #mini::before { content: ''; position: absolute; inset: 0; background: #0007; pointer-events: none; }
   .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active))::before,
-  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active)) :is(.icon-button,#mini-time span) { opacity: 0; }
+  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active)) .icon-button { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #queue-fold { transition: grid-template-rows .27s cubic-bezier(.2,.8,.25,1); }
   #queue-heading [data-icon] { transition: rotate .23s ease; }
   #player.floating .deck:not(.moving) { transition: width .27s cubic-bezier(.2,.8,.25,1); }
-  #mini::before, #mini .icon-button, #mini-time span { transition: opacity .16s; }
+  #mini::before, #mini .icon-button { transition: opacity .16s; }
 }
 
 @media (hover: none) {
   .playing:not(.buffering) .floating #stage.quiet #mini { background: none; }
   .playing:not(.buffering) .floating #stage.quiet #mini .icon-button { opacity: .7; }
-  .playing:not(.buffering) .floating #stage.quiet #mini-time span { opacity: 0; }
 }
 /* In a short landscape window, put the list beside the picture. */
 @container (height < 390px) and (width >= 520px) {
@@ -224,25 +221,28 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   #mini [data-toggle] .glyph { width: 25px; height: 25px; }
 }
 
-/* Only the video moves. Fade the stationary page once, independent of the
-   touch rate. Keep the expensive glass controls hidden during the drag. */
-#player.pulling { background: transparent; }
-#player.pulling::after {
-  content: ''; position: fixed; inset: 0; z-index: -1; background: var(--canvas);
-  animation: clear-watch .13s ease-out .07s forwards;
+/* Move the sheet as a single layer. Only the content below the picture
+   fades with the pull. Avoid live backdrop blurs over the moving video. */
+#player.pulling {
+  background: transparent; overflow: hidden; will-change: transform; border-radius: 24px;
 }
-#player.pulling #stage {
-  z-index: 4; transform-origin: 0 0; overflow: hidden; border-radius: 24px;
-  will-change: transform; box-shadow: 0 10px 24px #0006;
+/* The picture can stay pinned while the user scrolls the suggestions. */
+#pull-shade { display: none; }
+#player.pulling #pull-shade {
+  display: block; position: sticky; top: 0; height: 0; will-change: opacity;
 }
-#player.pulling:not(.returning)::before, #player.pulling:not(.returning) > .back-top,
-#player.pulling:not(.returning) .deck > :not(#stage),
+#player.pulling #pull-shade::before {
+  content: ''; display: block; height: 100dvh; background: var(--canvas);
+}
+#player.pulling #watch-body { display: flow-root; will-change: opacity; }
+#player.pulling #stage { overflow: hidden; border-radius: 24px; box-shadow: none; }
+#player.pulling::before, #player.pulling > .back-top, #player.pulling #glow { visibility: hidden; }
+#player.pulling #player-mode button::before,
+#player.pulling :is(.glass,#stage button) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 #player.pulling:not(.returning) #stage :is(.player-top,.transport,#timeline,#playback-settings,#skip-feedback),
 #player.pulling:not(.returning) #stage::after {
   opacity: 0; transition: opacity .09s ease-out;
 }
-#player.returning::after { animation: none; }
-#player.returning .deck > :not(#stage) { transition: opacity .16s ease-out; }
-#player.returning #stage { border-radius: 0; transition: border-radius .18s; }
-@keyframes clear-watch { to { opacity: 0; } }
+#player.returning #pull-shade { transition: opacity .08s ease-out; }
+#player.returning #watch-body { transition: opacity .13s ease-out .05s; }
 #app #player.landing :is(.deck,#queue-fold,#queue-heading [data-icon]) { transition: none; }

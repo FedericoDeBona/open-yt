@@ -11,16 +11,18 @@ test('the card snaps by its centre within the usable area, including an open que
   assert.equal(nearestCorner({ ...card, height: 530, left: 500 }, bounds), 'bottom-right')
 })
 
-test('the mobile picture shrinks around its moving centre and can retrace the pull', () => {
+test('the mobile picture follows the pull over the full distance to the dock', () => {
   const rect = { top: 47, width: 390, height: 219.375 }
-  const pull = distance => pullFrame(distance, rect, 844)
-  const half = pull(75)
-  const small = pull(220)
-  assert.ok(1 > half.scale && half.scale > small.scale)
-  assert.equal(half.y + rect.height * half.scale / 2, 75 + rect.height / 2)
-  assert.equal(small.scale, pull(360).scale)
-  assert.ok(pull(360).y > small.y)
-  assert.deepEqual(pull(0), { x: 0, y: 0, scale: 1 })
+  const travel = 560
+  const bottom = rect.top + rect.height * (1 + .64) / 2 + travel
+  for (const distance of [0, 60, 210, 280, 400, 520, 560, 280, 0]) {
+    const { y, scale, progress } = pullFrame(distance, rect, bottom)
+    assert.equal(progress, distance / travel)
+    assert.ok(Math.abs(scale - (1 - .36 * progress)) < 1e-10)
+    assert.ok(Math.abs(y + rect.height * scale / 2 - (distance + rect.height / 2)) < 1e-10)
+  }
+  assert.deepEqual(pullFrame(900, rect, bottom), pullFrame(travel, rect, bottom))
+  assert.ok(pullFrame(210, rect, bottom - 100).scale < pullFrame(210, rect, bottom).scale)
 })
 
 test('a long vertical pull stays centred and leaves room for the mini title and dock', () => {
@@ -37,14 +39,15 @@ test('pulling from a saved top-left corner batches moves and lands bottom-right'
   const frames = new Map()
   let reads = 0
   const rect = { left: 0, top: 40, width: 390, height: 219.375 }
-  const stage = {
-    getBoundingClientRect() { reads++; return rect },
-    style: { removeProperty(key) { delete this[key] } }
-  }
+  const stage = { getBoundingClientRect() { reads++; return rect } }
+  const style = () => ({ removeProperty(key) { delete this[key] } })
+  const details = { style: style() }, shade = { style: style() }
   const panel = { hidden: false }
   const parts = { '#stage': stage, '#mini': { hidden: true }, '#queue-panel': panel, '.deck': new EventTarget() }
+  parts['#watch-body'] = details
+  parts['#pull-shade'] = shade
   const player = {
-    dataset: {}, classList: { add() {}, remove() {} },
+    style: style(), dataset: {}, classList: { add() {}, remove() {} },
     querySelector: key => parts[key]
   }
   const env = {
@@ -61,20 +64,24 @@ test('pulling from a saved top-left corner batches moves and lands bottom-right'
 
   const floating = floatingPlayer(player, () => {})
   assert.equal(player.dataset.corner, 'top-left')
-  for (const y of [15, 55, 180]) floating.pull(y, 0)
+  for (const y of [15, 55, 125]) floating.pull(y, 0)
   assert.equal(reads, 1)
   assert.equal(frames.size, 1)
   const [paint] = frames.values()
   frames.clear()
   paint()
-  assert.match(stage.style.transform, /^translate3d/)
+  assert.match(player.style.transform, /^translate3d/)
+  assert.equal(details.style.opacity, 0)
+  assert.ok(shade.style.opacity > 0 && shade.style.opacity < 1)
   floating.pull(220, -30)
   const target = floating.pullTarget()
   assert.equal(target.corner, 'bottom-right')
-  assert.equal(target.width, rect.width * .64)
+  assert.equal(target.width, rect.width * pullFrame(220, rect, 712).scale)
   floating.resetPull()
   assert.equal(frames.size, 0)
-  assert.equal(stage.style.transform, undefined)
+  assert.equal(player.style.transform, undefined)
+  assert.equal(details.style.opacity, undefined)
+  assert.equal(shade.style.opacity, undefined)
   assert.equal(floating.pullTarget().corner, 'bottom-right')
 
   // A one-item mini-player has no summary bar below the video.

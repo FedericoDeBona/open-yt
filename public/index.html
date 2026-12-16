@@ -144,6 +144,7 @@
         </section>
       </div>
       <section id="player" aria-label="Riproduzione" hidden>
+        <div id="pull-shade"></div>
         <div class="deck">
           <img id="glow" alt="">
           <div id="stage" role="group" aria-label="Lettore">
@@ -196,69 +197,71 @@
               <button id="mini-surface" aria-label="Espandi lettore" aria-keyshortcuts="I"></button>
               <button id="stop" class="icon-button" data-icon="close" aria-label="Chiudi lettore e svuota la coda" title="Chiudi lettore e svuota la coda"></button>
               <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
-              <div id="mini-time"><span></span><input id="mini-seek" type="range" min="0" max="1" value="0" step="0.1" aria-label="Posizione nel mini-player"><span></span></div>
+              <div id="mini-progress" role="progressbar" aria-label="Avanzamento" aria-valuenow="0"><span></span></div>
             </div>
             <span id="skip-feedback" hidden></span>
           </div>
-          <div class="player-details">
-            <h2><button id="now-title" aria-haspopup="dialog" aria-controls="description-sheet"></button></h2>
-            <div class="watch-row">
-              <div class="watch-meta">
-                <div id="watch-channel"></div>
-                <button id="now-author"></button>
-                <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet" aria-label="Mostra descrizione" aria-describedby="watch-stats">
-                  <span id="watch-stats"></span><span data-icon="down"></span>
-                </button>
-              </div>
-              <div class="watch-actions glass" role="group" aria-label="Azioni video">
-                <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
-                <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
-                <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
-              </div>
-            </div>
-          </div>
-          <p id="player-status" class="status" role="status"></p>
-          <button id="player-retry" class="button subtle" hidden>Riprova</button>
-          <p id="history-status" class="status" role="status"></p>
-          <button id="comment-preview" class="glass" aria-haspopup="dialog" aria-controls="comments-sheet">
-            <span class="preview-heading" data-icon="comments">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
-            <span id="preview-body"></span>
-          </button>
-          <div id="watch-rail">
-            <section id="queue-panel" class="glass" aria-label="Coda">
-              <button id="queue-heading" data-icon="queue" aria-expanded="false" aria-controls="queue-fold">
-                <span class="item-copy">
-                  <strong id="mini-title"></strong>
-                  <span class="queue-label">Coda</span>
-                  <span id="queue-count"></span>
-                </span>
-                <span data-icon="down"></span>
-              </button>
-              <div id="queue-fold" inert>
-                <div id="queue-content">
-                  <div class="queue-tools">
-                    <button id="queue-save" data-icon="save" title="Salva coda in playlist">Salva</button>
-                    <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
-                    <div id="playback-options">
-                      <span>Autoplay</span>
-                      <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
-                      <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica"></button>
-                    </div>
-                    <button id="queue-clear" class="icon-button" data-icon="clear" aria-label="Svuota coda" title="Svuota coda"></button>
-                  </div>
-                  <div id="queue-scroll">
-                    <p id="queue-playlist" class="muted" hidden></p>
-                    <div id="queue-history"></div>
-                    <button class="item-main" id="queue-now" aria-current="true" hidden></button>
-                    <ol id="queue-list"></ol>
-                    <p id="queue-empty" class="muted"></p>
-                  </div>
-                  <div id="queue-feedback" hidden><span role="status"></span><button class="text-button" id="undo-queue">Annulla</button></div>
+          <div id="watch-body">
+            <div class="player-details">
+              <h2><button id="now-title" aria-haspopup="dialog" aria-controls="description-sheet"></button></h2>
+              <div class="watch-row">
+                <div class="watch-meta">
+                  <div id="watch-channel"></div>
+                  <button id="now-author"></button>
+                  <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet" aria-label="Mostra descrizione" aria-describedby="watch-stats">
+                    <span id="watch-stats"></span><span data-icon="down"></span>
+                  </button>
+                </div>
+                <div class="watch-actions glass" role="group" aria-label="Azioni video">
+                  <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
+                  <button id="share-video" data-icon="share" aria-label="Condividi"><span>Condividi</span></button>
+                  <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" aria-haspopup="dialog"><span>Salva</span></button>
                 </div>
               </div>
-            </section>
-            <h2 class="related-title" data-icon="spark">Suggeriti</h2>
-            <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
+            </div>
+            <p id="player-status" class="status" role="status"></p>
+            <button id="player-retry" class="button subtle" hidden>Riprova</button>
+            <p id="history-status" class="status" role="status"></p>
+            <button id="comment-preview" class="glass" aria-haspopup="dialog" aria-controls="comments-sheet">
+              <span class="preview-heading" data-icon="comments">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
+              <span id="preview-body"></span>
+            </button>
+            <div id="watch-rail">
+              <section id="queue-panel" class="glass" aria-label="Coda">
+                <button id="queue-heading" data-icon="queue" aria-expanded="false" aria-controls="queue-fold">
+                  <span class="item-copy">
+                    <strong id="mini-title"></strong>
+                    <span class="queue-label">Coda</span>
+                    <span id="queue-count"></span>
+                  </span>
+                  <span data-icon="down"></span>
+                </button>
+                <div id="queue-fold" inert>
+                  <div id="queue-content">
+                    <div class="queue-tools">
+                      <button id="queue-save" data-icon="save" title="Salva coda in playlist">Salva</button>
+                      <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
+                      <div id="playback-options">
+                        <span>Autoplay</span>
+                        <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
+                        <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica"></button>
+                      </div>
+                      <button id="queue-clear" class="icon-button" data-icon="clear" aria-label="Svuota coda" title="Svuota coda"></button>
+                    </div>
+                    <div id="queue-scroll">
+                      <p id="queue-playlist" class="muted" hidden></p>
+                      <div id="queue-history"></div>
+                      <button class="item-main" id="queue-now" aria-current="true" hidden></button>
+                      <ol id="queue-list"></ol>
+                      <p id="queue-empty" class="muted"></p>
+                    </div>
+                    <div id="queue-feedback" hidden><span role="status"></span><button class="text-button" id="undo-queue">Annulla</button></div>
+                  </div>
+                </div>
+              </section>
+              <h2 class="related-title" data-icon="spark">Suggeriti</h2>
+              <section class="related-feed" id="related" aria-label="Video suggeriti"></section>
+            </div>
           </div>
         </div>
       </section>

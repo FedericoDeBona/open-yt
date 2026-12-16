@@ -143,12 +143,6 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopSh
     desktopShell()
   }).observe(player, { attributes: true, attributeFilter: ['class'] })
 
-  const mini = $('#mini-seek')
-  mini.oninput = () => {
-    mini.style.setProperty('--played', mini.value / mini.max * 100 + '%')
-    mini.previousElementSibling.textContent = durationText(+mini.value)
-  }
-  mini.onchange = () => jumpTo(+mini.value)
   const seek = $('#seek'), hint = $('#seek-hint')
   function preview(fraction) {
     hint.hidden = false

@@ -35,7 +35,7 @@ export function watchBuffer({ audio, video, player, app }, state, pictureVisible
   const stage = player.querySelector('#stage')
   const indicator = player.querySelector('#buffering')
   const resolution = player.querySelector('#resolution')
-  const mini = app.querySelector('#mini')
+  const seek = stage.querySelector('#seek')
   let pending, frame, lastTrack, lastGradient
   function pictureFor(now) {
     return now?.visual && pictureVisible() ? video : null
@@ -53,7 +53,7 @@ export function watchBuffer({ audio, video, player, app }, state, pictureVisible
     })
     const gradient = stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none'
     if (gradient !== lastGradient) {
-      for (const el of [stage, mini]) el.style.setProperty('--buffered', gradient)
+      seek.style.setProperty('--buffered', gradient)
       lastGradient = gradient
     }
     const quality = picture?.videoHeight ? picture.videoHeight + 'p' : ''

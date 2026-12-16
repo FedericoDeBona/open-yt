@@ -1347,11 +1347,11 @@ document.addEventListener('keydown', event => {
 let drag = null
 ui.player.addEventListener('touchstart', event => {
   if (drag) finishDrag(false)
-  if (!state.expanded || dismissal || event.touches.length !== 1 ||
+  if (!state.expanded || dismissal || event.touches.length !== 1 || $('dialog:modal') ||
       event.target.closest('#queue-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = event.touches[0]
-  drag = { x: touch.clientX, y: touch.clientY, distance: 0, reduced: reducedMotion.matches }
+  drag = { x: touch.clientX, y: touch.clientY, distance: 0, time: event.timeStamp, reduced: reducedMotion.matches }
 }, { passive: true, capture: true })
 
 function finishPlayerEntry() {
@@ -1361,7 +1361,9 @@ function finishPlayerEntry() {
 }
 
 function resetPlayerDrag() {
+  const wasPulling = ui.player.classList.contains('pulling')
   floating.resetPull()
+  if (wasPulling) updateTimeline()
   ui.player.style.removeProperty('transform')
   ui.player.style.removeProperty('border-radius')
 }
@@ -1378,11 +1380,12 @@ function playerFrame(distance) {
   }
 }
 
-function finishDrag(dismiss) {
+function finishDrag(dismiss, time) {
   if (!drag) return
-  const { distance, folding, reduced } = drag
+  const { distance, folding, reduced, progress, velocity } = drag
+  const flick = velocity > .65 && time - drag.time < 90
+  const close = dismiss && distance >= 52 && (progress == null || progress >= 1 / 3 || flick)
   drag = null
-  const close = dismiss && distance >= 52
   if (close && folding) {
     // Always land as a compact card so an open list cannot push the picture
     // back up. Keep the queue itself and the watch page's fold state intact.
@@ -1422,7 +1425,7 @@ ui.player.addEventListener('touchmove', event => {
   const rotated = ui.player.classList.contains('rotated')
   const dy = rotated ? drag.x - touch.clientX : touch.clientY - drag.y
   const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
-  if (event.touches.length !== 1 || !event.cancelable || $('dialog:modal') || dy < -6 ||
+  if (event.touches.length !== 1 || !event.cancelable || dy < -6 ||
       (!drag.folding && Math.abs(dx) > Math.max(12, dy))) return finishDrag(false)
   if (dy < 14 && !drag.distance) return
   event.preventDefault()
@@ -1430,14 +1433,16 @@ ui.player.addEventListener('touchmove', event => {
     finishPlayerEntry()
     drag.folding = canFoldVideo()
   }
+  drag.velocity = (dy - drag.distance) / Math.max(1, event.timeStamp - drag.time)
+  drag.time = event.timeStamp
   drag.distance = Math.max(0, dy)
   if (drag.reduced || reducedMotion.matches) return
-  if (drag.folding) floating.pull(drag.distance, dx)
+  if (drag.folding) drag.progress = floating.pull(drag.distance, dx)
   else Object.assign(ui.player.style, playerFrame(drag.distance))
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchend', event => {
   if (drag?.distance && event.cancelable) event.preventDefault()
-  finishDrag(true)
+  finishDrag(true, event.timeStamp)
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
 $('#stop').addEventListener('click', () => {
@@ -1524,6 +1529,7 @@ $$('[data-toggle]').forEach(button => button.addEventListener('click', () => {
 }))
 
 const seek = $('#seek')
+const miniProgress = $('#mini-progress')
 let scrubbing = false
 
 function jumpTo(seconds) {
@@ -1556,20 +1562,13 @@ function updateTimeline() {
   if (!scrubbing) seek.value = time
   const progress = duration ? Math.min(1, time / duration) : 0
   updateBuffer()
-  const mini = $('#mini-seek')
-  if (!mini.matches(':active')) {
-    mini.disabled = seek.disabled
-    mini.max = seek.max
-    mini.value = seek.value
-    mini.style.setProperty('--played', progress * 100 + '%')
-    mini.previousElementSibling.textContent = durationText(time)
-    mini.nextElementSibling.textContent = durationText(duration)
-  }
+  miniProgress.firstElementChild.style.transform = 'translateX(' + (progress - 1) * 100 + '%)'
+  miniProgress.setAttribute('aria-valuenow', Math.round(progress * 100))
   seek.style.setProperty('--played', progress * 100 + '%')
-  mini.setAttribute('aria-valuetext', durationText(time) + ' / ' + durationText(duration))
-  $('#elapsed').textContent = durationText(time)
-  $('#duration').textContent = durationText(duration)
-  seek.setAttribute('aria-valuetext', durationText(time) + ' / ' + durationText(duration))
+  const elapsed = durationText(time), total = durationText(duration)
+  if ($('#elapsed').textContent !== elapsed) $('#elapsed').textContent = elapsed
+  if ($('#duration').textContent !== total) $('#duration').textContent = total
+  seek.setAttribute('aria-valuetext', elapsed + ' / ' + total)
 }
 seek.addEventListener('input', () => {
   scrubbing = true
@@ -2065,7 +2064,8 @@ window.addEventListener('online', () => {
       registerTransport()
     }
     if (now.mediaAttempts && now.mediaStarted && performance.now() - now.mediaStarted > 10_000) now.mediaAttempts = 0
-    updateTimeline()
+    // The full timeline is hidden throughout a pull. Refresh it once on release.
+    if (!ui.player.classList.contains('pulling')) updateTimeline()
     handoff.tick()
     const elapsed = media.currentTime - now.previousTime
     if (elapsed > 0 && elapsed <= 2 && !media.seeking) state.playableSeconds += elapsed
@@ -2231,7 +2231,8 @@ function desktopShell() {
   const toolbarActive = desktop.matches && !ui.player.classList.contains('theater')
   for (const el of [...ui.app.children, ...ui.browse.children]) {
     const shared = toolbarActive && el.matches('#browse-page, .toolbar, .desktop-nav, #suggestions')
-    el.inert = el === ui.player ? !state.now : state.expanded && !shared && el.id !== 'toast'
+    const inert = el === ui.player ? !state.now : state.expanded && !shared && el.id !== 'toast'
+    if (el.inert !== inert) el.inert = inert
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
