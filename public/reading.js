@@ -40,7 +40,7 @@ export function createReading(api, desktop, audio, seek) {
 
   function place() {
     if (desktop.matches) rail.prepend(panel)
-    else $('#comment-preview').before(panel)
+    else $('#description-panel').before(panel)
   }
   desktop.addEventListener('change', place)
   place()

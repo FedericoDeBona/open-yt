@@ -95,32 +95,33 @@ export function createDetails(api, seek, notify) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
-  const descriptionSheet = $('#description-sheet')
+  const descriptionPanel = $('#description-panel')
+  const toggle = $('#more-details')
+  function showDescription(expanded) {
+    descriptionPanel.hidden = !expanded
+    toggle.setAttribute('aria-expanded', String(expanded))
+    toggle.setAttribute('aria-label', expanded ? 'Nascondi descrizione' : 'Mostra descrizione')
+    if (expanded) $('#description-title').scrollIntoView({ block: 'nearest' })
+  }
+  toggle.onclick = () => showDescription(descriptionPanel.hidden)
+
   const commentsSheet = $('#comments-sheet')
   // On phones leave the pinned video and its transport controls interactive.
   const docked = matchMedia('(max-width: 640px) and (orientation: portrait) and (min-height: 540px)')
-  const closeSheets = () => {
-    descriptionSheet.close()
-    commentsSheet.close()
-  }
-  docked.addEventListener('change', closeSheets)
-  $('#fullscreen').addEventListener('click', closeSheets)
-  function openSheet(sheet) {
-    const wide = matchMedia('(min-width: 1000px), (min-width: 800px) and (pointer: fine)').matches
-    if (wide) closeSheets()
-    const pin = wide || (docked.matches && !video.hidden)
-    sheet.classList.toggle('docked', pin)
-    if (pin) sheet.show()
-    else sheet.showModal()
-    sheet.scrollTop = 0
-  }
-  $('#now-title').onclick = $('#more-details').onclick = () => openSheet(descriptionSheet)
+  const closeComments = () => commentsSheet.close()
+  docked.addEventListener('change', closeComments)
+  $('#fullscreen').addEventListener('click', closeComments)
   $('#comment-preview').onclick = () => {
-    openSheet(commentsSheet)
+    const wide = matchMedia('(min-width: 1000px), (min-width: 800px) and (pointer: fine)').matches
+    const pin = wide || (docked.matches && !video.hidden)
+    commentsSheet.classList.toggle('docked', pin)
+    if (pin) commentsSheet.show()
+    else commentsSheet.showModal()
+    commentsSheet.scrollTop = 0
     if (!list.childElementCount && !more.hidden) loadComments()
   }
   function jump(seconds) {
-    closeSheets()
+    closeComments()
     seek(seconds)
   }
 
@@ -170,7 +171,7 @@ export function createDetails(api, seek, notify) {
       const views = viewCount(data.views)
       $('#watch-stats').textContent = [views && views + (views === '1' ? ' visualizzazione' : ' visualizzazioni'), publication(data.published)].filter(Boolean).join(' · ')
       $('#like-total').textContent = viewCount(data.likes) || 'Mi piace'
-      description.replaceChildren(richText(data.description?.trim() || 'Nessuna descrizione.', jump))
+      description.replaceChildren(richText(data.description?.trim() || 'Nessuna descrizione.', seek))
     } catch {
       if (signal.aborted) return
       description.textContent = 'Descrizione non disponibile.'
@@ -226,7 +227,8 @@ export function createDetails(api, seek, notify) {
     list.replaceChildren()
     description.replaceChildren()
     ratingRequest = null
-    closeSheets()
+    showDescription(false)
+    closeComments()
     count.textContent = $('#preview-count').textContent = ''
     $('#watch-stats').textContent = ''
     $('#like-total').textContent = 'Mi piace'

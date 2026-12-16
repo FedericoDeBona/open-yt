@@ -582,15 +582,16 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #watch-channel { grid-row: span 2; }
 #watch-channel .channel-link { align-items: center; padding: 0; }
 #watch-channel .channel-avatar { width: 40px; height: 40px; }
-#now-author, #more-details {
+#now-author, .watch-publication {
   min-height: 22px; max-width: 100%; justify-self: start;
   text-align: left; font-size: 14px; font-weight: 670;
 }
 #now-author { display: block; }
-#more-details { color: var(--muted); font-size: 12.5px; font-weight: 500; gap: 4px; }
+.watch-publication { display: flex; align-items: center; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 #watch-stats:empty::after { content: 'Descrizione'; }
-#more-details span[data-icon] { display: flex; }
-#more-details .glyph { width: 16px; height: 16px; color: var(--rose); }
+#more-details { flex: none; width: 30px; min-height: 30px; color: var(--rose); border-radius: 12px; }
+#more-details .glyph { width: 16px; height: 16px; }
+#more-details[aria-expanded=true] .glyph { transform: rotate(180deg); }
 #watch-stats { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .watch-actions {
   display: flex; padding: 5px; gap: 2px; border-radius: 30px; align-items: stretch;
@@ -619,12 +620,15 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 }
 @media (hover: hover) {
   .watch-actions > button:enabled:hover { background-color: #ffffff10; color: var(--accent-text); }
-  #now-author:hover, #more-details:hover { color: var(--rose); }
+  #now-author:hover { color: var(--rose); }
+  #more-details:hover { color: var(--bright); }
 }
 #player:has(#video:not([hidden])) #glow { opacity: .14; }
+#description-panel, #comment-preview {
+  border-radius: 22px; padding: 14px 16px 16px; margin-bottom: 16px;
+}
 #comment-preview {
   width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; text-align: left;
-  border-radius: 22px; padding: 14px 16px 16px; margin-bottom: 16px;
 }
 .preview-heading, #preview-body { display: flex; gap: 6px; align-items: center; }
 .preview-heading { font-size: 15px; font-weight: 680; }
@@ -713,7 +717,7 @@ dialog.watch-sheet {
   background: #142429f7; padding: 0 7px 0 18px; border-bottom: 1px solid var(--line);
 }
 .watch-sheet h2 { font-size: 18px; }
-#description-title { font-size: 17px; margin: 0 0 6px; overflow-wrap: anywhere; }
+#description-title { font-size: 17px; margin: 0 0 6px; overflow-wrap: anywhere; scroll-margin-bottom: 90px; }
 .initial img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 @media (max-width: 640px) and (orientation: portrait) and (min-height: 540px) {
   .watch-sheet.docked {
