@@ -83,7 +83,7 @@ function commentRow(comment, seek) {
   return row
 }
 
-export function createDetails(api, seek, notify) {
+export function createDetails(api, seek, notify, desktop) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
@@ -110,14 +110,22 @@ export function createDetails(api, seek, notify) {
   toggle.onclick = () => showDescription(descriptionPanel.hidden)
 
   const commentsSheet = $('#comments-sheet')
+  const comments = $('#comments')
+  const commentPreview = $('#comment-preview')
+  function placeComments() {
+    commentsSheet.close()
+    if (desktop.matches) commentPreview.after(comments)
+    else commentsSheet.prepend(comments)
+  }
+  desktop.addEventListener('change', placeComments)
+  placeComments()
   // On phones leave the pinned video and its transport controls interactive.
   const docked = matchMedia('(max-width: 640px) and (orientation: portrait) and (min-height: 540px)')
   const closeComments = () => commentsSheet.close()
   docked.addEventListener('change', closeComments)
   $('#fullscreen').addEventListener('click', closeComments)
-  $('#comment-preview').onclick = () => {
-    const wide = matchMedia('(min-width: 1000px), (min-width: 800px) and (pointer: fine)').matches
-    const pin = wide || (docked.matches && !video.hidden)
+  commentPreview.onclick = () => {
+    const pin = docked.matches && !video.hidden
     commentsSheet.classList.toggle('docked', pin)
     if (pin) commentsSheet.show()
     else commentsSheet.showModal()

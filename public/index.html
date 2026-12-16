@@ -189,6 +189,7 @@
                 <span id="elapsed">0:00</span><span id="duration"></span>
                 <span id="resolution" title="Risoluzione del video"></span>
                 <button class="icon-button" id="pip" data-icon="pip" aria-label="Picture in Picture" aria-pressed="false" hidden></button>
+                <button class="icon-button desktop-only" id="cinema" data-icon="cinema" aria-label="Modalità cinema" title="Modalità cinema (T)" aria-keyshortcuts="T" aria-pressed="false"></button>
                 <button class="icon-button" id="fullscreen" data-icon="fullscreen" aria-label="Schermo intero"></button>
               </div>
               <div id="seek-wrap"><output id="seek-hint" hidden></output>
@@ -308,17 +309,19 @@
     <input id="pip-link" aria-label="Link da copiare in Safari" readonly hidden>
   </dialog>
   <dialog class="watch-sheet" id="comments-sheet" aria-labelledby="comments-heading">
-    <div class="dialog-heading">
-      <h2 id="comments-heading" data-icon="comments">Commenti <span id="comment-count"></span></h2>
-      <button class="icon-button" data-close="comments-sheet" data-icon="close" aria-label="Chiudi"></button>
-    </div>
-    <select id="comment-sort" aria-label="Ordina commenti">
-      <option value="top">Più popolari</option>
-      <option value="new">Più recenti</option>
-    </select>
-    <div id="comment-list"></div>
-    <p id="comment-status" class="status" role="status"></p>
-    <button id="comment-more" class="text-button" hidden>Altri commenti</button>
+    <section id="comments" aria-labelledby="comments-heading">
+      <div class="dialog-heading">
+        <h2 id="comments-heading" data-icon="comments">Commenti <span id="comment-count"></span></h2>
+        <button class="icon-button" data-close="comments-sheet" data-icon="close" aria-label="Chiudi"></button>
+      </div>
+      <select id="comment-sort" aria-label="Ordina commenti">
+        <option value="top">Più popolari</option>
+        <option value="new">Più recenti</option>
+      </select>
+      <div id="comment-list"></div>
+      <p id="comment-status" class="status" role="status"></p>
+      <button id="comment-more" class="text-button" hidden>Altri commenti</button>
+    </section>
   </dialog>
   <dialog id="item-actions" aria-label="Opzioni di riproduzione">
     <div class="dialog-heading">

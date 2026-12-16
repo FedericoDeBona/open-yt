@@ -45,7 +45,8 @@ function setup(t, pip) {
   }
   const media = { currentTime: 30, readyState: 4, paused: false }
   const jump = time => { media.currentTime = time; return true }
-  const controls = playerControls(get('#player'), () => media, jump, pip)
+  const desktop = Object.assign(new EventTarget(), { matches: false })
+  const controls = playerControls(get('#player'), () => media, jump, pip, desktop)
   controls.setMode('video')
   function tap(x, y) {
     get('#surface').dispatchEvent(Object.assign(new Event('click'), { clientX: x, clientY: y, detail: 1 }))
@@ -60,8 +61,53 @@ function setup(t, pip) {
     surface.dispatchEvent(up)
     if (!up.defaultPrevented) tap(x, y + dy)
   }
-  return { get, controls, media, tap, finger, rotate, touch, reduced, transitions, hidden: () => get('#stage').classList.contains('quiet') }
+  return { get, controls, media, tap, finger, rotate, touch, desktop, reduced, transitions, hidden: () => get('#stage').classList.contains('quiet') }
 }
+
+test('resume hides controls quickly even after Tab, but respects pause and open settings', t => {
+  const { get, controls, hidden, media } = setup(t)
+  get('#player').dispatchEvent(Object.assign(new Event('keydown'), { key: 'Tab' }))
+  controls.resumed()
+  t.mock.timers.tick(500)
+  assert.ok(hidden())
+  controls.reveal()
+  t.mock.timers.tick(600)
+  assert.ok(!hidden())
+  controls.resumed()
+  media.paused = true
+  t.mock.timers.tick(600)
+  assert.ok(!hidden())
+  media.paused = false
+  get('#player-settings').click()
+  controls.resumed()
+  t.mock.timers.tick(600)
+  assert.ok(!hidden())
+})
+
+test('desktop cinema survives fullscreen and exits on audio, minimize and narrow layouts', t => {
+  const { get, desktop, controls } = setup(t)
+  const cinema = get('#cinema')
+  const player = get('#player')
+  desktop.matches = true
+  cinema.click()
+  assert.equal(cinema['aria-pressed'], 'true')
+  assert.ok(!player.classList.contains('theater'))
+  get('#fullscreen').click()
+  assert.ok(controls.exitFullscreen())
+  assert.ok(player.classList.contains('cinema'))
+  controls.setMode('audio')
+  assert.equal(cinema['aria-pressed'], 'false')
+  controls.setMode('video')
+  cinema.click()
+  player.classList.add('floating')
+  controls.reset()
+  assert.ok(!player.classList.contains('cinema'))
+  player.classList.remove('floating')
+  cinema.click()
+  desktop.matches = false
+  desktop.dispatchEvent(new Event('change'))
+  assert.equal(cinema['aria-pressed'], 'false')
+})
 
 test('fullscreen animates in both directions, replaces unfinished motion and respects reduced motion', t => {
   const { get, rotate, reduced, transitions } = setup(t)

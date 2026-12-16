@@ -90,7 +90,7 @@ export function setupVolume(audio, group, isIOS) {
   group.hidden = false
 }
 
-export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopShell, expandPlayer, closeSuggestions, pagination }) {
+export function setupDesktop(ui, state, { isIOS, skip, durationText, desktopShell, expandPlayer, closeSuggestions, pagination }) {
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
@@ -131,12 +131,8 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopSh
     window.scrollTo(0, 0)
   }
 
-  const panels = new MutationObserver(() => {
-    $('#watch-rail').inert = !!$('.watch-sheet[open].docked')
-  })
-  for (const panel of $$('.watch-sheet')) panels.observe(panel, { attributes: true, attributeFilter: ['open'] })
   new MutationObserver(() => {
-    if (player.classList.contains('theater')) {
+    if (player.matches('.theater, .cinema')) {
       $('dialog.docked[open]')?.close()
       closeSuggestions()
     }
@@ -180,17 +176,25 @@ export function setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopSh
     if (desktop.matches && e.pointerType !== 'touch' && state.now?.visual) $('#fullscreen').click()
   })
   document.addEventListener('keydown', e => {
-    if (!desktop.matches || !state.now || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey ||
-        e.target.closest('input:not([type=range]),textarea,select,dialog') || $('dialog:modal')) return
+    if (!desktop.matches || !state.now || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey ||
+        e.target.isContentEditable || e.target.closest('input:not([type=range]),textarea,select,dialog') || $('dialog:modal')) return
     const key = e.key.toLowerCase()
-    if (key === 'j' || key === 'l') jumpTo(audio.currentTime + (key === 'j' ? -10 : 10))
-    else if (key === 'm' && !volume.hidden) {
+    if (key === 'arrowleft' || key === 'j') skip(-10)
+    else if (key === 'arrowright' || key === 'l') skip(10)
+    else if ((key === 'arrowup' || key === 'arrowdown') && !volume.hidden) {
+      const slider = $('#volume')
+      slider.valueAsNumber += key === 'arrowup' ? 5 : -5
+      slider.dispatchEvent(new Event('input'))
+      slider.dispatchEvent(new Event('change'))
+    } else if (key === 'm' && !volume.hidden) {
       if (!e.repeat) $('#mute').click()
-    } else if (key === 'k' || (key === ' ' && !e.target.closest('button'))) {
+    } else if (key === 'k' || key === ' ') {
       if (!e.repeat) $('.transport [data-toggle]').click()
-    } else if (key === 'f' && state.now.visual && state.expanded) $('#fullscreen').click()
-    else if (key === 'i') expandPlayer(!state.expanded)
-    else return
+    } else if ((key === 'f' || key === 't') && state.now.visual && state.expanded) {
+      if (!e.repeat) $(key === 't' ? '#cinema' : '#fullscreen').click()
+    } else if (key === 'i') {
+      if (!e.repeat) expandPlayer(!state.expanded)
+    } else return
     e.preventDefault()
   })
 }

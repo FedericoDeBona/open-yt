@@ -252,12 +252,12 @@ footer .back-top { bottom: calc(100% + 20px); }
 }
 #player:not(.theater) #glow { height: 65svh; }
 #player:not(.theater) #audio-panel { width: min(34svh, 380px); }
-#player:not(.theater,.floating) #watch-rail, dialog.docked[open] {
+#player:not(.theater,.floating) #watch-rail {
   position: fixed; inset: calc(var(--header) + 22px) var(--outer) 0 auto; width: var(--rail);
-  padding: 0 4px 20px 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 0 4px 20px 0; overflow-y: auto; overscroll-behavior-y: contain;
   scrollbar-width: thin; scrollbar-color: #44444c transparent;
 }
-#watch-rail[inert] { visibility: hidden; }
+#player, #player #queue-scroll { overscroll-behavior-x: auto; }
 #watch-rail #related { display: flex; flex-direction: column; gap: 15px; }
 #related .result.tile { display: grid; grid-template-columns: 42% minmax(0,1fr) 28px; align-items: start; gap: 10px; }
 #related .tile .item-main { grid-column: 1; }
@@ -273,8 +273,11 @@ footer .back-top { bottom: calc(100% + 20px); }
 #app #related .result.tile .icon-button:has(.add) .glyph { width: 14px; }
 #related .result.tile .more-options { right: 0; height: 28px; min-height: 28px; width: 28px; }
 #player:not(.theater) .player-details { margin: 17px 0; }
-#comment-preview { padding: 17px 19px; }
-#preview-body { font-size: 15px; }
+#comment-preview, #comments [data-close] { display: none; }
+#comments { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 18px; }
+#comments .dialog-heading { display: inline-flex; vertical-align: middle; margin: 0 18px 0 0; }
+#comments h2 { font-size: 18px; }
+#comment-sort { vertical-align: middle; padding: 8px 12px; }
 #player #minimize { visibility: hidden; }
 #player.theater { z-index: 20; }
 #player #stage:not(.audio) .player-top { inset-inline: 16px; top: 9px; }
@@ -314,19 +317,29 @@ footer .back-top { bottom: calc(100% + 20px); }
   #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #duration { display: none; }
   #volume-control:is(:hover,:has(:focus-visible),:has(:active)) ~ #elapsed { margin-right: auto; }
 }
-#stage:not(.audio) :is(#pip,#fullscreen) { min-height: 40px; }
+@container (max-width: 345px) {
+  #volume-control:is(:hover,:has(:focus-visible),:has(:active)) #volume { width: 60px; }
+  #stage:not(.audio) :is(#pip,#cinema,#fullscreen) { width: 36px; }
+}
+#stage:not(.audio) :is(#pip,#cinema,#fullscreen) { min-height: 40px; }
 #stage:not(.audio) #seek { height: 24px; }
-dialog.docked[open] {
-  display: block; margin: 0; height: auto; max-height: none; z-index: 8; border: none;
-  border-radius: 0; background: var(--bg); box-shadow: none; animation: none; padding: 0 6px 24px 0;
+#app #stage.audio #cinema, #app .theater #cinema { display: none; }
+#cinema[aria-pressed=true] .glyph { stroke-width: 3.5; }
+#player.cinema:not(.theater) {
+  inset: 0; z-index: 19; padding: 0; scroll-padding: 0;
+  background: linear-gradient(black 100dvh, var(--bg) 100dvh);
 }
-dialog.watch-sheet.docked[open] {
-  inset-block: calc(var(--header) + 22px) 20px; border-radius: 22px; background: #112024;
-  padding: 0 16px 24px; box-shadow: var(--rim);
+#player.cinema:not(.theater) .deck { width: 100%; }
+#player.cinema #glow { display: none; }
+#player.cinema:not(.theater) #stage {
+  height: 100dvh; max-height: none; width: min(calc(100% - 2 * var(--edge)), 100dvh * 16 / 9);
+  margin: auto; border-radius: 0;
 }
-.watch-sheet.docked .dialog-heading {
-  background: #112024; padding: 8px 0; margin: 0 0 12px; min-height: 44px; border-bottom: 1px solid var(--stroke);
+#player.cinema:not(.theater) #watch-body {
+  display: flow-root; position: relative; margin-inline: var(--outer);
+  padding-right: calc(var(--rail) + 27px); min-height: 100dvh; padding-bottom: 40px;
 }
+#player.cinema:not(.theater) #watch-rail { position: absolute; inset: 18px 0 0 auto; }
 #queue-dialog:not(.docked) { width: 430px; margin: auto; }
 dialog:not(.docked) { background: #132327f7; border-radius: 25px; }
 dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }

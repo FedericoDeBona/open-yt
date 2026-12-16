@@ -2,11 +2,12 @@ import { glyph } from './icons.js'
 
 // The stage drives the audible clock, including when a muted video follows
 // a separate audio element on iPhone.
-export function playerControls(player, activeMedia, jump, pip) {
+export function playerControls(player, activeMedia, jump, pip, desktop) {
   const stage = player.querySelector('#stage')
   const surface = stage.querySelector('#surface')
   const toggle = stage.querySelector('[data-toggle]')
   const fullscreen = stage.querySelector('#fullscreen')
+  const cinema = stage.querySelector('#cinema')
   const feedback = stage.querySelector('#skip-feedback')
   const settings = stage.querySelector('#playback-settings')
   const gear = stage.querySelector('#player-settings')
@@ -16,7 +17,7 @@ export function playerControls(player, activeMedia, jump, pip) {
   let keyboard = false
   let hiddenAt
 
-  function reveal() {
+  function reveal(delay = 3000) {
     clearTimeout(idleTimer)
     hiddenAt = null
     stage.classList.remove('quiet')
@@ -24,7 +25,12 @@ export function playerControls(player, activeMedia, jump, pip) {
     if (player.hidden || stage.classList.contains('audio') || media.paused || media.ended || media.readyState < 2 || keyboard || !settings.hidden) return
     idleTimer = setTimeout(() => {
       if (!media.paused && !media.ended && !media.seeking) stage.classList.add('quiet')
-    }, 3000)
+    }, delay)
+  }
+
+  function resumed() {
+    keyboard = false
+    reveal(500)
   }
 
   function setSettings(open) {
@@ -147,7 +153,7 @@ export function playerControls(player, activeMedia, jump, pip) {
   stage.addEventListener('pointerup', event => {
     if (event.target !== surface) reveal()
   })
-  stage.addEventListener('pointercancel', reveal)
+  stage.addEventListener('pointercancel', () => reveal())
   stage.addEventListener('focusin', event => {
     if (event.target !== surface) reveal()
   })
@@ -199,6 +205,18 @@ export function playerControls(player, activeMedia, jump, pip) {
     player.classList.toggle('rotated', player.classList.contains('theater') && !landscape.matches && touch.matches)
     cancelTap()
   }
+  function setCinema(on) {
+    if (player.classList.contains('cinema') === on) return
+    player.classList.toggle('cinema', on)
+    cinema.setAttribute('aria-pressed', String(on))
+    cinema.title = on ? 'Esci dalla modalità cinema (T)' : 'Modalità cinema (T)'
+    player.scrollTop = 0
+    reveal()
+  }
+  cinema.addEventListener('click', () => {
+    if (desktop?.matches && !player.classList.contains('theater')) setCinema(!player.classList.contains('cinema'))
+  })
+  desktop?.addEventListener('change', () => setCinema(false))
   function theater(on, automatic = false) {
     autoFullscreen = on && automatic
     resizeStage(() => {
@@ -249,7 +267,8 @@ export function playerControls(player, activeMedia, jump, pip) {
       reveal()
       return
     }
-    if (!stage.contains(event.target) || event.target.matches('input, select')) return
+    // On desktop the document handles these keys, including outside the stage.
+    if (desktop?.matches || !stage.contains(event.target) || event.target.matches('input, select')) return
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') skip(event.key === 'ArrowLeft' ? -10 : 10)
     else if (event.key === 'k' || (event.key === ' ' && event.target === surface)) toggle.click()
     else if (event.key === 'f' && !player.classList.contains('floating') && !stage.classList.contains('audio')) fullscreen.click()
@@ -264,6 +283,7 @@ export function playerControls(player, activeMedia, jump, pip) {
     if (player.hidden || player.classList.contains('floating')) {
       transition?.cancel()
       exitFullscreen()
+      setCinema(false)
       keyboard = false
     }
     reveal()
@@ -272,9 +292,12 @@ export function playerControls(player, activeMedia, jump, pip) {
   function setMode(mode) {
     stage.classList.toggle('audio', mode === 'audio')
     for (const button of stage.querySelectorAll('[data-mode]')) button.hidden = button.dataset.mode === mode
-    if (mode === 'audio') exitFullscreen()
+    if (mode === 'audio') {
+      exitFullscreen()
+      setCinema(false)
+    }
     reset()
   }
 
-  return { setMode, reveal, reset, exitFullscreen, closeSettings }
+  return { setMode, reveal, resumed, skip, reset, exitFullscreen, setCinema, closeSettings }
 }

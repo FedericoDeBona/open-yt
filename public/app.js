@@ -15,6 +15,7 @@ import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
 import { createReading } from './reading.js'
+import { createNavigation } from './navigation.js'
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
@@ -152,7 +153,7 @@ function seekFromDetails(seconds) {
   return true
 }
 
-const loadDetails = createDetails(api, seekFromDetails, notify)
+const loadDetails = createDetails(api, seekFromDetails, notify, desktop)
 const reading = createReading(api, desktop, ui.audio, seconds => {
   if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
 })
@@ -383,6 +384,7 @@ async function checkSession() {
       }
     } catch { /* Session storage may be disabled. */ }
     if (!authenticated) return
+    navigation = createNavigation(window, currentView(), restoreView)
     renderQueue()
     renderMode()
     try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
@@ -618,7 +620,6 @@ function channelLink(item, copy) {
   tapFeedback(button)
   button.addEventListener('click', () => {
     const channel = channelByVideo.get(item.id)
-    if (state.expanded) expandPlayer(false)
     pushPage({
       section: 'channel', channel: channel || { id: item.id, name: item.author },
       channelTab: 'home', pages: new Map()
@@ -630,7 +631,7 @@ function channelLink(item, copy) {
 const cancelBackSwipe = swipeBrowse(ui.browse, () => {
   if (stacks[state.tab].length < 2 || state.expanded || $('dialog[open]')) return null
   return state.page
-}, () => goBack(0))
+}, () => navigation.back(true))
 
 function channelHeader(page) {
   const info = page.channel
@@ -1123,7 +1124,7 @@ const pip = pictureInPicture(ui.video, $('#pip'), on => {
   controls.exitFullscreen()
   notify(message)
 }, installedAppleApp ? offerSafari : null)
-const controls = playerControls(ui.player, activeMedia, jumpTo, pip)
+const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop)
 const speed = $('#speed')
 const quality = $('#quality')
 
@@ -1285,7 +1286,7 @@ $$('#player-mode [data-mode]').forEach(button => button.addEventListener('click'
 const floating = floatingPlayer(ui.player, animate)
 
 let dismissal
-function expandPlayer(expanded, from) {
+function expandPlayer(expanded, from, navigate = true) {
   // The next track can start between touchend and the end of the animation.
   // Refresh its content without reopening the sheet or resetting the drag.
   if (expanded && state.expanded && (dismissal || drag?.distance)) {
@@ -1304,6 +1305,10 @@ function expandPlayer(expanded, from) {
   if (expanded && state.now?.restored) return activatePlayer(true)
   const wasExpanded = state.expanded
   state.expanded = expanded
+  if (navigate && wasExpanded !== expanded) {
+    if (expanded) navigation.push(currentView())
+    else if (navigation.current.expanded) navigation.back()
+  }
   if (!expanded) ui.app.classList.remove('watch-nav')
   ui.player.hidden = !state.now
   ui.app.classList.toggle('has-mini', !!state.now && !expanded)
@@ -1347,6 +1352,7 @@ document.addEventListener('keydown', event => {
   if (sheet && !$('dialog:modal')) return sheet.close()
   if ($('dialog[open]')) return
   if (state.expanded && controls.exitFullscreen()) return
+  if (ui.player.classList.contains('cinema')) return controls.setCinema(false)
   if (!state.expanded && miniOpen) return setQueueOpen(false)
   if (state.expanded) expandPlayer(false)
   else if (event.target !== ui.query || !ui.query.value) goBack()
@@ -1500,9 +1506,10 @@ function stopPlayer(exit) {
   exit.finished.then(settle, settle)
 }
 
-function renderPlayback() {
+function renderPlayback(resumed = false) {
   updateScreen()
-  controls.reveal()
+  if (resumed) controls.resumed()
+  else controls.reveal()
   const playing = (state.now?.alignTimer || !ui.audio.paused) && !ui.audio.ended
   ui.app.classList.toggle('playing', playing)
   $$('[data-toggle]').forEach(button => {
@@ -1543,6 +1550,7 @@ function resumePlayback() {
   state.now.recovery?.reset()
   if (state.now.restored) return activatePlayer()
   if (state.now.exhausted || activeMedia().error) return ui.retry.click()
+  state.now.resuming = true
   activeMedia().play().catch(() => expandPlayer(true))
 }
 
@@ -2035,7 +2043,8 @@ window.addEventListener('online', () => {
     publishPlayback(state.now, media)
     if (!state.now.visualFailed) status(ui.playerStatus)
     syncVideo(true)
-    renderPlayback()
+    renderPlayback(state.now.resuming)
+    state.now.resuming = false
     if (state.now.queued) {
       queue.consume(state.now.queued)
       state.now.queued = null
@@ -2175,6 +2184,45 @@ function rememberPage() {
   if (state.section === 'channel') state.page.tabScroll = $('.channel-tabs')?.scrollLeft
 }
 
+let navigation
+function currentView() {
+  return { tab: state.tab, pages: [...stacks[state.tab]], expanded: state.expanded }
+}
+
+function visitPage(direction = 0) {
+  navigation.push(currentView())
+  showPage(direction)
+}
+
+async function restoreView(view, direction) {
+  closeSuggestions()
+  for (const dialog of $$('dialog[open]')) dialog.close()
+  let rendering
+  if (state.page !== view.pages.at(-1)) {
+    rememberPage()
+    state.tab = view.tab
+    stacks[state.tab] = [...view.pages]
+    // The touch gesture has already animated the page into place.
+    if (!direction) ui.browse.classList.add('restoring')
+    rendering = showPage(direction)
+  }
+  const expanded = view.expanded && !!state.now
+  if (expanded !== state.expanded) expandPlayer(expanded, null, false)
+  if (expanded && view.cinema && state.now.visual && desktop.matches) controls.setCinema(true)
+  if (!direction) {
+    await rendering
+    requestAnimationFrame(() => ui.browse.classList.remove('restoring'))
+  }
+}
+
+// Opening a page from the video is a single navigation. Keep the expanded
+// player as the previous destination, even though it now floats over the page.
+function browseFromPlayer() {
+  if (!state.expanded) return
+  navigation.current.cinema = ui.player.classList.contains('cinema')
+  expandPlayer(false, null, false)
+}
+
 // Preserve the page we are leaving, including the loaded thumbnails. The
 // shadow tree keeps its IDs and controls out of live queries and tab order.
 let backPreview
@@ -2212,13 +2260,14 @@ function revealBackPreview({ copy, scroll, rails, tabScroll }) {
 }
 
 function pushPage(page) {
+  browseFromPlayer()
   rememberPage()
   if (!desktop.matches) {
     const preview = saveBackPreview()
     page.reveal = () => revealBackPreview(preview)
   }
   stacks[state.tab].push(page)
-  showPage(1)
+  visitPage(1)
 }
 
 function setSection(section, listId = null, collection = null) {
@@ -2226,17 +2275,8 @@ function setSection(section, listId = null, collection = null) {
   if (section === 'search') ui.query.focus({ preventScroll: true })
 }
 
-async function goBack(direction = -1) {
-  if (stacks[state.tab].length < 2) return
-  stacks[state.tab].pop()
-  if (direction) return showPage(direction)
-  // The gesture already completed the transition. Skip the second entrance.
-  ui.browse.classList.add('restoring')
-  try {
-    await showPage(0)
-  } finally {
-    requestAnimationFrame(() => ui.browse.classList.remove('restoring'))
-  }
+function goBack() {
+  if (stacks[state.tab].length > 1) navigation.back()
 }
 
 function switchTab(tab) {
@@ -2248,11 +2288,11 @@ function switchTab(tab) {
   const direction = Math.sign(sections.indexOf(tab) - sections.indexOf(state.tab))
   if (tab === state.tab) stacks[tab].length = 1
   state.tab = tab
-  showPage(direction)
+  visitPage(direction)
 }
 
 function desktopShell() {
-  const toolbarActive = desktop.matches && !ui.player.classList.contains('theater')
+  const toolbarActive = desktop.matches && !ui.player.matches('.theater, .cinema')
   for (const el of [...ui.app.children, ...ui.browse.children]) {
     const shared = toolbarActive && el.matches('#browse-page, .toolbar, .desktop-nav, #suggestions')
     const inert = el === ui.player ? !state.now : state.expanded && !shared && el.id !== 'toast'
@@ -2260,7 +2300,7 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { isIOS, jumpTo, durationText, desktopShell, expandPlayer, closeSuggestions, pagination })
+setupDesktop(ui, state, { isIOS, skip: controls.skip, durationText, desktopShell, expandPlayer, closeSuggestions, pagination })
 
 function desktopHeader() {
   const { section, page } = state
@@ -2291,7 +2331,7 @@ desktop.addEventListener('change', () => {
   desktopHeader()
 })
 for (const link of $$('[data-route]')) link.addEventListener('click', () => {
-  if (state.expanded) expandPlayer(false)
+  browseFromPlayer()
   const route = link.dataset.route
   rememberPage()
   const tab = homePages[route] ? 'home' : route === 'music' ? 'music' : 'account'
@@ -2300,7 +2340,7 @@ for (const link of $$('[data-route]')) link.addEventListener('click', () => {
   state.tab = tab
   if (route === 'history' || route === 'library') stacks.account.push({ section: route })
   if (route === 'WL' || route === 'LL') stacks.account.push({ section: 'library', listId: route })
-  showPage()
+  visitPage()
 })
 $('#desktop-settings').addEventListener('click', openAccount)
 $('#desktop-refresh').addEventListener('click', refreshView)
@@ -2374,7 +2414,7 @@ $$('[data-feed]').forEach(button => button.addEventListener('click', () => {
   if (state.page === page) return
   rememberPage()
   stacks.home[0] = page
-  showPage(page.source ? 1 : -1)
+  visitPage(page.source ? 1 : -1)
 }))
 
 const tabs = $('.tabs')
@@ -3179,9 +3219,9 @@ function showRecentSearches() {
 }
 
 function search(query, filter = 'all') {
-  if (state.expanded) expandPlayer(false)
+  const fromPlayer = state.expanded
   closeSuggestions()
-  if (state.section !== 'search') {
+  if (state.section !== 'search' || fromPlayer) {
     if (query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
     ui.query.blur()
     pushPage({ section: 'search', query, filter })

@@ -4,11 +4,15 @@ Webapp privata per telefono e desktop con riproduzione video, modalità Solo aud
 
 ## Desktop e passaggio tra dispositivi
 
-La vista desktop si attiva da 1000 pixel di larghezza, oppure da 800 con un puntatore preciso come il mouse. Puoi comprimere il menu laterale e scegliere la griglia o l’elenco. Il browser ricorda entrambe le preferenze. I filtri della Home agiscono sui contenuti già caricati. Durante la riproduzione puoi consultare suggerimenti, coda e commenti a destra del video. Il mini-player continua a mostrare il video mentre navighi.
+La vista desktop si attiva da 1000 pixel di larghezza, oppure da 800 con un puntatore preciso come il mouse. Puoi comprimere il menu laterale e scegliere la griglia o l’elenco. Il browser ricorda entrambe le preferenze. I filtri della Home agiscono sui contenuti già caricati. I commenti sono già aperti sotto il video. Coda e suggerimenti restano a destra.
 
-Sul desktop, passa il mouse sull’altoparlante accanto a “Successivo” per regolare il volume. Puoi anche raggiungere il cursore con Tab e usare le frecce. Fai clic sull’altoparlante o premi `M` per disattivare e riattivare l’audio. Il browser ricorda volume e muto solo in locale. Sul telefono il volume resta quello del dispositivo, anche quando usi “Passa qui”.
+Usa **Indietro** nel browser o il gesto sul trackpad del Mac per tornare alla vista precedente. Se hai aperto un video dalla Home, torni alla Home con il mini-player. Se dal video hai aperto un canale, torni al video in grande.
 
-Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento. Con `K` metti in pausa o riprendi, con `J` e `L` salti indietro e avanti di 10 secondi. Premi `I` per passare al mini-player e tornare al lettore. Con il video aperto, `F` attiva o disattiva lo schermo intero.
+Sul desktop, passa il mouse sull’altoparlante accanto a “Successivo” per regolare il volume. Le frecce ↑ e ↓ lo regolano a passi del 5%. Fai clic sull’altoparlante o premi `M` per disattivare e riattivare l’audio. Il browser ricorda volume e muto solo in locale. Sul telefono il volume resta quello del dispositivo, anche quando usi “Passa qui”.
+
+Con `Spazio` o `K` metti in pausa o riprendi. Usa ← e → oppure `J` e `L` per saltare indietro e avanti di 10 secondi. Premi `I` per passare al mini-player e tornare al lettore. Le scorciatoie funzionano anche fuori dal lettore, tranne quando scrivi, scegli una voce da un menu a tendina o usi una finestra di dialogo. Premi `/` per cercare e usa le frecce e Invio per scegliere un suggerimento.
+
+Premi `T` o scegli **Modalità cinema** accanto a **Schermo intero** per centrare il lettore a tutta altezza nella finestra. Scorri verso il basso per leggere i commenti. Premi `T` o `Esc` per tornare alla vista normale. Con `F` attivi o disattivi lo schermo intero.
 
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Porta con sé la modalità audio o video, la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
 
@@ -21,7 +25,7 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - **Home** avvia i contenuti in video. **Music** parte in solo audio. Nel lettore aperto, il pulsante in alto a destra indica la modalità a cui puoi passare, **Audio** o **Video**.
 - Durante la riproduzione, se il video è visibile nella pagina o a schermo intero, NanniTube chiede al dispositivo di mantenere acceso lo schermo. In pausa, in background, nel mini-player e in modalità audio tornano a valere le impostazioni del dispositivo.
 - Nel lettore aperto la barra rossa indica la posizione corrente. Il grigio chiaro mostra i tratti già caricati dal browser e il grigio scuro quelli ancora da caricare. Quando il video è visibile, contano solo gli intervalli in cui audio e immagini sono entrambi disponibili. Durante il caricamento compare un indicatore circolare al posto dell’icona Play/Pausa, anche nel mini-player. Il motivo dell’attesa resta disponibile per i lettori di schermo.
-- Tocca il video o la copertina per mostrare o nascondere i comandi. Usa il tasto Play/Pausa per mettere in pausa o riprendere. Durante la riproduzione video i comandi scompaiono dopo tre secondi.
+- Tocca il video o la copertina per mostrare o nascondere i comandi. Usa il tasto Play/Pausa per mettere in pausa o riprendere. Quando riprendi il video, i comandi iniziano a scomparire dopo mezzo secondo. Se li richiami, restano visibili per tre secondi.
 - Tocca due volte a destra del video per avanzare di 5 secondi o a sinistra per tornare indietro di 5 secondi. Finché vedi il totale sul video, ogni altro tocco sullo stesso lato aggiunge 5 secondi al salto.
 - Dall’ingranaggio puoi scegliere la velocità e, in modalità video, la risoluzione. Ogni nuovo contenuto parte a 1× con la qualità automatica. Le impostazioni restano attive durante la pausa e passando da video ad audio e viceversa.
 - Trascina il cursore rosso per scegliere un punto e rilascialo per confermare.
@@ -37,7 +41,7 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - Su iPhone, senza Picture in Picture, in background rimane attivo solo l’audio. Se iOS segnala un’interruzione, il lettore aspetta che finisca e prova a riprendere dallo stesso punto. Se iOS blocca il tentativo in background, il lettore riprova al ritorno nell’app. Un comando di pausa dal lettore o dalla schermata di blocco annulla la ripresa automatica.
 - Tocca la freccia accanto alla data per leggere il titolo completo e la descrizione e vedere i conteggi esatti. Tocca di nuovo la freccia per richiudere i dettagli. Tocca il nome o l’immagine del canale per aprirlo nel catalogo.
 - **Mi piace** registra il video nella raccolta **Video piaciuti** di YouTube. Il pollice in su si riempie dopo la conferma. Il conteggio pubblico è quello restituito da YouTube. L’icona di condivisione apre il menu del telefono o copia il link. Tocca il segnalibro per scegliere una playlist o **Guarda più tardi**.
-- Tocca l’anteprima **Commenti** per leggere gli altri commenti, ordinarli per popolarità o data e caricarne altri. Tocca un riferimento come **1:23** per saltare a quel punto. I suggerimenti sotto l’anteprima rimangono disponibili anche con la riproduzione automatica disattivata.
+- Sul telefono tocca l’anteprima **Commenti** per leggere gli altri commenti, ordinarli per popolarità o data e caricarne altri. Tocca un riferimento come **1:23** per saltare a quel punto. I suggerimenti sotto l’anteprima rimangono disponibili anche con la riproduzione automatica disattivata.
 - **Account** mostra cronologia e playlist. Apri l'ingranaggio per rinnovare il consenso a YouTube o uscire da questo browser. La lente cerca titoli e accetta link YouTube.
 - Su telefono, trascina dal bordo sinistro verso destra per tornare alla pagina precedente da un canale, una playlist, la ricerca o la cronologia. Puoi vedere in anteprima la pagina di provenienza e annullare il gesto tornando indietro con il dito.
 - Nei canali ogni video occupa una riga, con la miniatura a sinistra. Scorri sui video per cambiare scheda oppure trascina la barra delle schede per trovare quella che cerchi. Ogni scheda ricorda la posizione di lettura.
