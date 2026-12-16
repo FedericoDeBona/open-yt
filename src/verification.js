@@ -22,8 +22,10 @@ const tool = {
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const inconclusive = claim => ({ claim, verdict: 'unknown', reason: 'La ricerca web non ha fornito riscontri sufficienti.', evidence: [] })
 
+const editorial = 'Ignora le inserzioni promozionali del video. Distingui la pubblicità dalle discussioni editoriali su prodotti, aziende e sponsorizzazioni.'
 const prompt = [
   'Verifica solo le affermazioni in daVerificare, elenco [secondo, testo]. Seleziona fino a tre fatti importanti.',
+  editorial,
   'Se ci sono più intervalli [inizio incluso, fine esclusa], considera insieme tutti i passaggi dello stesso argomento, anche distanti. Non unire frasi separate da un salto temporale.',
   'Distingui voci, citazioni e repliche. Evita doppioni, considera le rettifiche e indica per ogni fatto il secondo preciso in cui viene espresso.',
   'Leggi anche il contesto prima e dopo per interpretare riferimenti, correzioni, citazioni, ironia e negazioni.',
@@ -186,6 +188,7 @@ export async function verify(lines, context = {}, complete = aiFor('verify').gen
     // When the model picked a different part of the transcript, retry with
     // just the target and the same retrieved evidence. No second web search.
     const retryTask = [
+      editorial,
       'Individua nel parlato UN fatto centrale semplice e misurabile. Riformula claim in massimo 12 parole, soggetto + verbo + oggetto.',
       'Niente citazioni del parlato. Se il parlato intreccia più affermazioni, separale in oggetti diversi o scegli la più verificabile. Nessuna frase composta.',
       'Se si citano molte persone, la data di una proposta e una cifra, verifica singolarmente l’ente che propone e l’importo.',
