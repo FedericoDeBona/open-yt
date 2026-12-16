@@ -461,12 +461,15 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #surface { position: absolute; inset: 0; height: 100%; width: 100%; }
 #stage #surface:active { scale: 1; opacity: 1; }
 #stage:not(.audio)::after {
-  content: ''; pointer-events: none; position: absolute; inset: 0;
-  background: linear-gradient(#000b, #0003 37%, #0003 55%, #000d);
+  content: ''; pointer-events: none; position: absolute; inset: auto 0 0; height: min(40%, 96px);
+  background: linear-gradient(transparent, #0002 45%, #0006);
 }
 .player-top, .transport, #timeline { position: relative; z-index: 1; pointer-events: none; }
 #stage :is(button,input) { pointer-events: auto; }
 #stage .glyph { filter: drop-shadow(0 1px 3px #0006); }
+#stage:not(.audio) :is(.player-top,.transport,#timeline) .glyph {
+  filter: drop-shadow(0 0 1px #000b) drop-shadow(0 1px 2px #0009);
+}
 #stage .player-top {
   position: absolute; inset: 6px var(--right) auto var(--left); gap: 8px;
 }
@@ -509,7 +512,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage:not(.audio) .transport { position: absolute; inset: 48% 0 auto; transform: translateY(-50%); }
 #stage:not(.audio) .transport :is([data-shuffle],[data-repeat]), #stage.audio :is(#pip,#fullscreen) { display: none; }
 .transport .glyph { width: 25px; height: 25px; }
-#stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 21px; height: 21px; filter: drop-shadow(0 1px 3px #000b); }
+#stage:not(.audio) .transport :is(#previous,#next) .glyph { width: 21px; height: 21px; }
 .transport [data-toggle] {
   width: 50px; min-height: 50px; background: #0610129c;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
@@ -520,6 +523,8 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 [data-repeat][aria-pressed=true], [data-shuffle][aria-pressed=true] { color: var(--accent-text); background: var(--tint); }
 #timeline { padding-inline: calc(var(--left) + 8px) calc(var(--right) + 8px); }
 #stage:not(.audio) #timeline { position: absolute; inset: auto 0 0; }
+#stage:not(.audio) .times { text-shadow: 0 0 2px #000c, 0 1px 3px #000b; }
+#stage:not(.audio) #seek { filter: drop-shadow(0 1px 1px #0007); }
 .times {
   justify-content: start; gap: 3px; font-size: 13px; font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 5px #000a; font-weight: 610; margin: 0 -10px -8px 0;
