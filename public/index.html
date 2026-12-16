@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/desktop.css" media="(min-width: 1000px), (min-width: 800px) and (pointer: fine)">
   <link rel="stylesheet" href="/floating.css">
+  <link rel="stylesheet" href="/reading.css">
   <link rel="modulepreload" href="/buffer.js">
   <link rel="modulepreload" href="/desktop.js">
   <link rel="modulepreload" href="/queue.js">
@@ -211,6 +212,7 @@
                   <button id="more-details" aria-haspopup="dialog" aria-controls="description-sheet" aria-label="Mostra descrizione" aria-describedby="watch-stats">
                     <span id="watch-stats"></span><span data-icon="down"></span>
                   </button>
+                  <button id="verify-recent" class="glass" data-icon="verify" aria-controls="reading" disabled><span>Verifica ultimi 60 s</span></button>
                 </div>
                 <div class="watch-actions glass" role="group" aria-label="Azioni video">
                   <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total">Mi piace</span></button>
@@ -222,6 +224,18 @@
             <p id="player-status" class="status" role="status"></p>
             <button id="player-retry" class="button subtle" hidden>Riprova</button>
             <p id="history-status" class="status" role="status"></p>
+            <section id="spoken" aria-label="Dal video" hidden>
+              <strong data-icon="speaking">Dal video <span></span></strong>
+              <p></p>
+            </section>
+            <section id="reading" aria-label="Lettura del video">
+              <div class="reading-tabs">
+                <button id="in-brief" data-icon="sparkle" aria-expanded="false" aria-controls="reading-content">In breve</button>
+                <button id="ask-video" data-icon="comments" aria-expanded="false" aria-controls="reading-content">Chiedi</button>
+                <button id="close-reading" data-icon="close" aria-label="Chiudi pannello" hidden></button>
+              </div>
+              <div id="reading-content" hidden></div>
+            </section>
             <button id="comment-preview" class="glass" aria-haspopup="dialog" aria-controls="comments-sheet">
               <span class="preview-heading" data-icon="comments">Commenti <span id="preview-count"></span><span data-icon="right"></span></span>
               <span id="preview-body"></span>

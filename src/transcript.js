@@ -1,0 +1,50 @@
+import { AppError } from './state.js'
+
+function rank(track) {
+  const language = track.language_code?.split('-')[0]
+  if (language === 'it') return track.kind === 'asr' ? 1 : 0
+  if (language === 'en') return track.kind === 'asr' ? 3 : 2
+  return track.kind === 'asr' ? 4 : 5
+}
+
+// json3 also carries window positions and newline-only events.
+export function parseCaptions(events) {
+  const cues = []
+  for (const event of events) {
+    if (!Array.isArray(event.segs) || !Number.isFinite(event.tStartMs) || event.tStartMs < 0) continue
+    const text = event.segs.map(seg => seg.utf8 || '').join('').replace(/\s+/g, ' ').trim()
+    if (!text) continue
+    const start = Math.floor(event.tStartMs / 1000)
+    const end = Math.max(start + 1, Math.ceil((event.tStartMs + (Number(event.dDurationMs) || 0)) / 1000))
+    const last = cues.at(-1)
+    if (last?.start === start) {
+      if (text !== last.text) last.text += ' ' + text
+      last.end = Math.max(last.end, end)
+    } else if (!last || start > last.start) cues.push({ start, end, text })
+  }
+  return cues
+}
+
+export async function getCaptions(id, info, request = fetch) {
+  const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
+  if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
+  for (const track of tracks.slice(0, 3)) {
+    const url = URL.parse(track.base_url)
+    if (url?.origin !== 'https://www.youtube.com' || url.username || url.password ||
+        url.pathname !== '/api/timedtext' || url.searchParams.get('v') !== id) continue
+    url.searchParams.set('fmt', 'json3')
+    try {
+      // The signed caption URL needs no Google token, cookie or player headers.
+      const res = await request(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
+      if (!res.ok) continue
+      const { events } = await res.json()
+      const cues = parseCaptions(events)
+      if (!cues.length) continue
+      return {
+        cues, duration: Math.max(cues.at(-1).end, Number(info.basic_info?.duration) || 0),
+        language: track.language_code, automatic: track.kind === 'asr'
+      }
+    } catch { /* Try the next available language. */ }
+  }
+  throw new AppError(502, 'YouTube non ha restituito il testo dei sottotitoli. Riprova tra poco.', 'caption_fetch')
+}

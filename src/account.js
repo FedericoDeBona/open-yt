@@ -9,6 +9,7 @@ import { accountFile, currentAccount, renewTokens, webClient } from './google.js
 import { videoId, youtubeThumb } from './media.js'
 import { createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
+import { getCaptions } from './transcript.js'
 import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
@@ -677,6 +678,12 @@ export function activeMediaAccount() {
   if (!account) return undefined
   return {
     version: account.version,
+    async transcript(id) {
+      const { info } = await streamInfo(account, id)
+      const result = await getCaptions(id, info)
+      if (account.version !== currentAccount()?.version) throw authError()
+      return result
+    },
     async getStream(id, mode, profile, height) {
       const { client, info } = await streamInfo(account, id)
       const { format, qualities } = streamSelection(info, mode, profile, height)

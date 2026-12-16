@@ -76,6 +76,18 @@ Per escludere i video già visti, NanniTube consulta fino a 20 pagine della cron
 
 I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e possono variare tra app e dispositivi. L'app usa le sezioni della versione TV di YouTube per i consigli e la cronologia. Il browser conserva la coda, le opzioni casuale e ripetizione e le posizioni di riproduzione.
 
+## Punti chiave, chat e verifica
+
+Nel lettore, apri **In breve** per leggere i punti chiave e tocca un orario o un titolo per riprodurre quel passaggio. Il capitolo corrente è evidenziato. Sul desktop il pannello si apre nella colonna a destra e sotto al video compare il testo del momento. Sul telefono lo trovi prima dei commenti.
+
+**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Gli orari nelle risposte riportano al punto del video. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
+
+**Verifica** analizza il capitolo scelto. **Verifica ultimi 60 s** considera il minuto che precede la pressione del pulsante, oppure il parlato dall’inizio se il video è appena partito. Il modello richiede una ricerca web all’app, che invia parole chiave a DuckDuckGo e Wikipedia in italiano e inglese. La disponibilità degli estratti varia. NanniTube mostra il link e il testo di riscontro solo se la citazione si trova nell’estratto recuperato. Controlla il contesto nella fonte originale, perché anche una citazione autentica può essere interpretata male.
+
+Le funzioni partono su richiesta e richiedono sottotitoli YouTube, anche automatici. Il server privilegia l’italiano, conserva in memoria fino a 16 trascrizioni e riassunti con validità di un’ora e manda a NVIDIA Build il testo necessario alla funzione scelta. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
+
+Per abilitare queste funzioni, imposta `NVIDIA_API_KEY` nel file privato `.env` nella radice del progetto, già ignorato da Git. Assegna al file permessi `600` e come proprietario l’utente del servizio. Il server legge la chiave al momento della richiesta e usa [Laguna XS 2.1 su NVIDIA Build](https://build.nvidia.com/poolside/laguna-xs-2.1/build) direttamente tramite Chat Completions. La variabile d’ambiente omonima ha precedenza sul file.
+
 ## Avvio
 
 Servono Node.js 22 o successivo e un binario yt-dlp aggiornato con supporto EJS. Metti il binario in `.runtime/yt-dlp` o imposta `OPEN_YT_YTDLP` al suo percorso. Il processo ascolta su loopback.

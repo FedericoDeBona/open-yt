@@ -1,6 +1,7 @@
 import express from 'express'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
+import { createReader } from './reading.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
@@ -162,6 +163,16 @@ app.use('/api/videos/:id', (req, res, next) => {
   next()
 })
 app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
+const readVideo = createReader()
+app.post('/api/videos/:id/reading', async (req, res) => {
+  allow('reading', req.sessionId, 15, 60_000)
+  const account = activeMediaAccount()
+  const result = await readVideo(account, req.params.id, req.body)
+  if (!browserSession(req) || account.version !== currentAccount()?.version) {
+    throw new AppError(401, 'Accedi di nuovo per continuare.', 'login_required')
+  }
+  res.json(result)
+})
 app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req.params.id)))
 app.post('/api/videos/:id/like', async (req, res) => {
   allow('like-write', req.sessionId, 20, 60_000)

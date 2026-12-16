@@ -14,6 +14,7 @@ import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
+import { createReading } from './reading.js'
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
@@ -140,14 +141,24 @@ transferButton.addEventListener('click', () => {
   start(item, { mode, expand: true, keepPosition: playhead(source) })
 })
 
-const loadDetails = createDetails(api, seconds => {
+function seekFromDetails(seconds) {
   const media = activeMedia()
-  if (!Number.isFinite(media.duration) || seconds >= media.duration) return notify('Posizione non disponibile.')
+  if (!Number.isFinite(media.duration) || seconds >= media.duration) {
+    notify('Posizione non disponibile.')
+    return false
+  }
   jumpTo(seconds)
   ui.player.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
-}, notify)
+  return true
+}
+
+const loadDetails = createDetails(api, seekFromDetails, notify)
+const reading = createReading(api, desktop, ui.audio, seconds => {
+  if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
+})
 
 function showDetails(id) {
+  reading.setVideo(id)
   loadDetails(id)
   const related = $('#related')
   if (!id) {
@@ -1000,6 +1011,7 @@ $$('[data-queue]').forEach(button => button.addEventListener('click', () => {
   }
   $('.watch-sheet[open]')?.close()
   const rail = $('#watch-rail')
+  if (desktop.matches) reading.close()
   const open = queueFold.inert || (state.expanded && rail.scrollTop > 0)
   if (state.expanded) rail.scrollTop = 0
   setQueueOpen(open)
@@ -1324,6 +1336,7 @@ $('#minimize').addEventListener('click', () => {
 })
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return
+  if (event.target.closest('#reading') && !$('#reading-content').hidden) return reading.close()
   if (controls.closeSettings()) return
   if (!$('#suggestions').hidden) return closeSuggestions()
   if (ui.app.classList.contains('watch-nav') && !$('dialog:modal')) {
@@ -1345,7 +1358,7 @@ let drag = null
 ui.player.addEventListener('touchstart', event => {
   if (drag) finishDrag(false)
   if (!state.expanded || dismissal || event.touches.length !== 1 || $('dialog:modal') ||
-      event.target.closest('#queue-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
+      event.target.closest('#queue-panel, #reading, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = event.touches[0]
   drag = { x: touch.clientX, y: touch.clientY, distance: 0, time: event.timeStamp, reduced: reducedMotion.matches }
