@@ -125,7 +125,7 @@ function mockKey(t) {
   })
 }
 
-test('Laguna calls the web tool before checking claims and only sees retrieved passages', async t => {
+test('Qwen calls the web tool before checking claims and only sees retrieved passages', async t => {
   mockKey(t)
   const source = { title: 'Prova', text: 'Una fonte di prova.', url: 'https://example.org/' }
   let steps = 0
@@ -134,7 +134,7 @@ test('Laguna calls the web tool before checking claims and only sees retrieved p
     assert.equal(options.headers.Authorization, 'Bearer test-secret')
     assert.equal(options.redirect, 'error')
     const body = JSON.parse(options.body)
-    assert.equal(body.model, 'poolside/laguna-xs-2.1')
+    assert.equal(body.model, 'qwen/qwen4-35b-a3b')
     if (steps++ === 0) {
       assert.equal(body.tool_choice, 'required')
       return Response.json({ choices: [{ message: { tool_calls: [
