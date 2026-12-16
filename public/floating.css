@@ -147,20 +147,27 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   touch-action: none; z-index: 2;
 }
 #app #player.floating #audio-panel { height: 100%; width: auto; margin: auto; border-radius: 0; }
-#mini {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  cursor: grab; background: linear-gradient(#0008, #0002 38%, #0002 60%, #0009);
-}
+#mini { position: absolute; inset: 0; cursor: grab; }
 /* The entire picture is a native button behind the independent controls. */
 #mini-surface { position: absolute; inset: 0; width: 100%; height: 100%; cursor: inherit; outline-offset: -4px; }
-#mini #stop { position: absolute; top: 7px; right: 8px; width: 33px; min-height: 33px; }
-#mini #stop .glyph { width: 18px; height: 18px; }
-#mini [data-toggle] {
-  position: relative;
-  width: 46px; min-height: 46px; background: #0c202496; box-shadow: var(--rim);
+#mini .icon-button {
+  position: absolute; top: 2px; width: 44px; height: 44px;
+  isolation: isolate; background: none;
+}
+#mini [data-toggle] { left: 3px; }
+#mini #stop { right: 3px; }
+#mini .icon-button .glyph { width: 20px; height: 20px; }
+#mini #stop .glyph { width: 22px; height: 22px; stroke-width: 2.4; }
+/* Fade only the disc, keeping the full touch area and a close shadow on the glyph. */
+#mini .icon-button::before {
+  content: ''; position: absolute; inset: 5px; z-index: -1; border-radius: 50%;
+  background: #0614188c; box-shadow: var(--rim); pointer-events: none;
   -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
-#mini [data-toggle] .glyph { width: 27px; height: 27px; }
+.playing:not(.buffering) #stage.quiet #mini .icon-button::before { opacity: 0; }
+.playing:not(.buffering) #stage.quiet #mini .glyph {
+  opacity: .9; filter: drop-shadow(0 0 1px #000) drop-shadow(0 1px 2px #000b);
+}
 #mini-progress {
   position: absolute; inset: auto 16px 10px; height: 3px; border-radius: 3px; overflow: hidden;
   pointer-events: none; background: #ffffff47; box-shadow: 0 1px 4px #0009;
@@ -192,25 +199,16 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   }
   #player.floating #queue-heading { padding-inline: 16px; font-size: 12.5px; }
   #player.floating #mini-title { font-size: 14px; margin-bottom: 6px; }
-  #mini [data-toggle] .glyph { width: 26px; height: 26px; }
-}
-@media (hover: hover) and (pointer: fine) {
-  #mini { background: none; }
-  #mini::before { content: ''; position: absolute; inset: 0; background: #0007; pointer-events: none; }
-  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active))::before,
-  .playing:not(.buffering) #mini:not(:hover,:has(:focus-visible,:active)) .icon-button { opacity: 0; }
+  #mini .icon-button .glyph { width: 22px; height: 22px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   #queue-fold { transition: grid-template-rows .27s cubic-bezier(.2,.8,.25,1); }
   #queue-heading [data-icon] { transition: rotate .23s ease; }
   #player.floating .deck:not(.moving) { transition: width .27s cubic-bezier(.2,.8,.25,1); }
-  #mini::before, #mini .icon-button { transition: opacity .16s; }
+  #mini .icon-button::before { transition: opacity .24s ease; }
+  #mini .icon-button .glyph { transition: opacity .24s ease, filter .24s ease; }
 }
 
-@media (hover: none) {
-  .playing:not(.buffering) .floating #stage.quiet #mini { background: none; }
-  .playing:not(.buffering) .floating #stage.quiet #mini .icon-button { opacity: .7; }
-}
 /* In a short landscape window, put the list beside the picture. */
 @container (height < 390px) and (width >= 520px) {
   #app #player.floating .deck:has(#queue-heading[aria-expanded=true]) {
@@ -218,7 +216,6 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
     background: var(--bg); --summary: 54px;
   }
   #player.floating #queue-content { max-height: min(240px, 100cqh - var(--summary) - 6px); }
-  #mini [data-toggle] .glyph { width: 25px; height: 25px; }
 }
 
 /* Move the sheet as a single layer. Only the content below the picture

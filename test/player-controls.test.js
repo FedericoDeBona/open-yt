@@ -273,7 +273,7 @@ test('rotation expands only an open touch video and preserves manual fullscreen'
   assert.ok(full() && !rotated())
 })
 
-test('the overlay fades only during playback and stays visible on pause and in audio mode', t => {
+test('the overlay fades only during playback and stays visible on pause and in expanded audio mode', t => {
   const { hidden, controls, media, tap } = setup(t)
   t.mock.timers.tick(3000)
   assert.ok(hidden())
@@ -286,6 +286,24 @@ test('the overlay fades only during playback and stays visible on pause and in a
   media.paused = false
   controls.setMode('audio')
   t.mock.timers.tick(4000)
+  assert.ok(!hidden())
+})
+
+test('mini-player backgrounds fade after inactivity for both video and audio', t => {
+  const { get, controls, hidden } = setup(t)
+  get('#player').classList.add('floating')
+  for (const mode of ['video', 'audio']) {
+    controls.setMode(mode)
+    t.mock.timers.tick(2900)
+    assert.ok(!hidden())
+    t.mock.timers.tick(100)
+    assert.ok(hidden())
+    controls.reveal()
+    assert.ok(!hidden())
+  }
+  get('#player').classList.remove('floating')
+  controls.reset()
+  t.mock.timers.tick(3000)
   assert.ok(!hidden())
 })
 

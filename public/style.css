@@ -1162,11 +1162,11 @@ noscript { display: block; padding: 22px; }
 }
 
 /* Buttons on top of artwork keep a dark base even on a white frame. */
-#stage.audio :is(#player-settings,#minimize), #mini #stop {
+#stage.audio :is(#player-settings,#minimize) {
+  width: 36px; min-height: 36px;
   background: #0614188c; box-shadow: var(--rim);
   -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px);
 }
-#stage.audio :is(#player-settings,#minimize) { width: 36px; min-height: 36px; }
 #player-settings .glyph, #minimize .glyph { width: 22px; height: 22px; }
 #stage #resolution { border-radius: 12px; background: #061418a6; padding: 4px 8px; }
 #stage #playback-settings { border-radius: 22px; border: 0; box-shadow: var(--rim), 0 10px 24px #0005; }

@@ -22,7 +22,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     hiddenAt = null
     stage.classList.remove('quiet')
     const media = activeMedia()
-    if (player.hidden || stage.classList.contains('audio') || media.paused || media.ended || media.readyState < 2 || keyboard || !settings.hidden) return
+    const expandedAudio = stage.classList.contains('audio') && !player.classList.contains('floating')
+    if (player.hidden || expandedAudio || media.paused || media.ended || media.readyState < 2 || keyboard || !settings.hidden) return
     idleTimer = setTimeout(() => {
       if (!media.paused && !media.ended && !media.seeking) stage.classList.add('quiet')
     }, delay)
