@@ -37,6 +37,7 @@ const summarize = [
   'Describe WHAT IS SAID in that specific block. Never add your own account of what happened or information from other blocks.',
   'Use present-tense reporting verbs such as «Si discute di», «Viene chiesto», «Il relatore contesta», «Il relatore cita», «Secondo chi parla».',
   'Report the dispute fairly, especially if >> marks a debate. Respect requests, corrections, reported speech and negative statements.',
+  'In an exchange marked by >>, describe the issue impersonally. Never identify a speaker using a name from another block.',
   'Never infer outcomes, names, dates, motives or causes. Stick to the original nouns and actions in each block.',
   'Preserve the specific amount or date when given. Never mix numbers or people across blocks. Distinguish a proposal from its adoption.',
   'Where the speaker rebuts a claim, use «Il relatore contesta…» and state the claim being disputed. Where the speaker criticizes a person, use «Il relatore critica…». Keep the central point, skip incidental details.',

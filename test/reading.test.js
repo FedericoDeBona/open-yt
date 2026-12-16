@@ -125,6 +125,19 @@ function mockKey(t) {
   })
 }
 
+test('Qwen disables thinking for summaries and chat and uses the requested output budget', async t => {
+  mockKey(t)
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    requests.push(JSON.parse(options.body))
+    return Response.json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] })
+  })
+  await generate('Riassumi', { blocchi: [] }, 3200)
+  await generate('Rispondi', { question: 'Perché?' })
+  assert.deepEqual(requests.map(r => r.max_tokens), [3200, 1300])
+  for (const body of requests) assert.equal(body.chat_template_kwargs.enable_thinking, false)
+})
+
 test('Qwen calls the web tool before checking claims and only sees retrieved passages', async t => {
   mockKey(t)
   const source = { title: 'Prova', text: 'Una fonte di prova.', url: 'https://example.org/' }
@@ -135,6 +148,7 @@ test('Qwen calls the web tool before checking claims and only sees retrieved pas
     assert.equal(options.redirect, 'error')
     const body = JSON.parse(options.body)
     assert.equal(body.model, 'qwen/qwen4-35b-a3b')
+    assert.equal(body.chat_template_kwargs.enable_thinking, false)
     if (steps++ === 0) {
       assert.equal(body.tool_choice, 'required')
       return Response.json({ choices: [{ message: { tool_calls: [

@@ -26,6 +26,7 @@ const prompt = [
   'Verifica solo le affermazioni in daVerificare, elenco [secondo, testo]. Seleziona fino a tre fatti importanti.',
   'Leggi anche il contesto prima e dopo per interpretare riferimenti, correzioni, citazioni, ironia e negazioni.',
   'Riformula ogni claim in massimo 12 parole, soggetto + verbo + oggetto. Niente citazioni del parlato. Una sola affermazione semplice per oggetto. Separa cifre, date, partecipanti e giudizi.',
+  'Se il passaggio cita un importo, crea un primo claim con solo il nome del progetto e la cifra. Verifica date e persone in claim separati. In claim usa solo numeri presenti in daVerificare, senza aggiungere anni ricavati dal contesto.',
   'Preferisci atti e criteri specifici alla tesi generale. Non trarre alcun fatto da una domanda o da una richiesta.',
   'Il merito politico, il valore di una proposta e il peso decisivo di una persona sono giudizi. Assegna opinion oppure verifica solo la specifica azione documentabile.',
   'Non confondere una proposta con la sua adozione, una stima con il pagamento, un fondo con uno dei piani finanziati. Una cifra non dimostra chi ne abbia il merito.',

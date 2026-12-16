@@ -24,7 +24,8 @@ async function completion(messages, maxTokens, tool) {
     const response = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
       method: 'POST', redirect: 'error', signal, headers,
       body: JSON.stringify({
-        model, temperature: 0.15, max_tokens: maxTokens + 3000,
+        model, temperature: 0.15, max_tokens: maxTokens,
+        chat_template_kwargs: { enable_thinking: false },
         ...(tool ? { tools: [tool], tool_choice: 'required' } : { response_format: { type: 'json_object' } }),
         messages
       })

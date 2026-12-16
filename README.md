@@ -92,7 +92,7 @@ Il modello sceglie i passaggi per numero e NanniTube mostra il testo recuperato 
 
 Le funzioni partono su richiesta e richiedono sottotitoli YouTube, anche automatici. Il server privilegia l’italiano, conserva in memoria fino a 16 trascrizioni e riassunti con validità di un’ora e manda a NVIDIA Build il testo necessario alla funzione scelta. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
-Per abilitare queste funzioni, imposta `NVIDIA_API_KEY` nel file privato `.env` nella radice del progetto, già ignorato da Git. Assegna al file permessi `600` e come proprietario l’utente del servizio. Il server legge la chiave al momento della richiesta e usa [Qwen4 35B A3B su NVIDIA Build](https://build.nvidia.com/qwen/qwen4-35b-a3b/build) direttamente tramite Chat Completions. La variabile d’ambiente omonima ha precedenza sul file.
+Per abilitare queste funzioni, imposta `NVIDIA_API_KEY` nel file privato `.env` nella radice del progetto, già ignorato da Git. Assegna al file permessi `600` e come proprietario l’utente del servizio. Il server legge la chiave al momento della richiesta e usa [Qwen4 35B A3B su NVIDIA Build](https://build.nvidia.com/qwen/qwen4-35b-a3b/build) tramite Chat Completions con `enable_thinking` disattivato per ridurre i tempi di risposta. La variabile d’ambiente omonima ha precedenza sul file.
 
 ## Avvio
 
