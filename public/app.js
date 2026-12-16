@@ -803,7 +803,6 @@ const queueDialog = $('#queue-dialog')
 const queuePanel = $('#queue-panel')
 const queueFeedback = $('#queue-feedback')
 const playbackOptions = $('#playback-options')
-const repeatMode = $('#repeat-mode')
 let undoTimer
 let undoQueue = null
 
@@ -908,6 +907,7 @@ function renderQueue() {
   const total = position + items.length
   const single = !!state.now && total === 1
   if (queuePanel.hidden !== single) {
+    if (!single) controls.closeSettings()
     queuePanel.hidden = single
     if (single) $('#playback-settings').append(playbackOptions)
     else ui.clear.before(playbackOptions)
@@ -939,7 +939,7 @@ function renderQueue() {
   }
   renderNext()
   $$('[data-shuffle]').forEach(button => button.setAttribute('aria-pressed', String(queue.shuffle)))
-  repeatMode.value = queue.repeat
+  updateRepeat(queue.repeat)
   $$('[data-repeat]').forEach(button => {
     button.setAttribute('aria-pressed', String(queue.repeat !== 'off'))
     button.setAttribute('aria-label', repeatLabels[queue.repeat])
@@ -1031,10 +1031,6 @@ $$('[data-shuffle]').forEach(button => button.addEventListener('click', () => {
   renderQueue()
   if (!$('#queue-dialog').open) notify(queue.shuffle ? 'Ordine casuale attivo' : 'Ordine originale')
 }))
-repeatMode.addEventListener('change', () => {
-  queue.repeat = repeatMode.value
-  renderQueue()
-})
 $$('[data-repeat]').forEach(button => button.addEventListener('click', () => {
   queue.repeat = { off: 'all', all: 'one', one: 'off' }[queue.repeat]
   renderQueue()
@@ -1139,23 +1135,31 @@ const pip = pictureInPicture(ui.video, $('#pip'), on => {
   notify(message)
 }, installedAppleApp ? offerSafari : null)
 const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop, phoneOrientation())
-const speed = $('#speed')
+const updateRepeat = controls.setting($('#repeat-mode'), [
+  ['off', 'No', 'Non ripetere'], ['all', 'Tutti', 'Ripeti tutti'], ['one', 'Uno', 'Ripeti uno']
+], mode => {
+  queue.repeat = mode
+  renderQueue()
+})
+const updateSpeed = controls.setting($('#speed'), [
+  [1, '1×', '1× · Normale'], [.5, '0,5×'], [.75, '0,75×'], [1.25, '1,25×'],
+  [1.5, '1,5×'], [1.75, '1,75×'], [2, '2×']
+], setSpeed)
 const quality = $('#quality')
+const updateQuality = controls.setting(quality, [], selectQuality)
 
 function setSpeed(rate) {
-  speed.value = String(rate)
+  updateSpeed(rate)
   for (const media of [ui.audio, ui.video]) {
     media.defaultPlaybackRate = rate
     media.playbackRate = rate
   }
 }
-speed.addEventListener('change', () => setSpeed(Number(speed.value)))
 
 function setQualities(heights, selected = 0) {
-  const options = directQuality ? [new Option('Auto', '0'), new Option('Massima', 'direct')] : [new Option('Massima', '0')]
-  quality.replaceChildren(...options, ...heights.map(h => new Option(h + 'p', String(h))))
-  quality.value = String(selected)
+  const options = directQuality ? [[0, 'Auto'], ['direct', 'Massima']] : [[0, 'Massima']]
   quality.disabled = !directQuality && heights.length < 2 && !selected
+  updateQuality(selected, [...options, ...heights.map(h => [h, h + 'p'])])
 }
 
 async function loadQualities(now, ticket) {
@@ -1169,11 +1173,11 @@ async function loadQualities(now, ticket) {
   } catch { /* Playback is independent of the optional quality list. */ }
 }
 
-quality.addEventListener('change', () => {
+function selectQuality(selected) {
   const now = state.now
-  const selected = quality.value === 'direct' ? 'direct' : Number(quality.value)
   if (!now?.visual || now.quality === selected) return
   now.quality = selected
+  updateQuality(selected)
   clearVisualTimers(now)
   now.visualPause = null
   now.visualRetry = null
@@ -1184,7 +1188,7 @@ quality.addEventListener('change', () => {
     status(ui.playerStatus)
   }
   loadVisual(now)
-})
+}
 
 function renderMode() {
   $('.watch-sheet[open]')?.close()

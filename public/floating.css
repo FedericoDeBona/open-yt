@@ -37,7 +37,7 @@
 #queue-clear { color: var(--muted); }
 #queue-clear:hover { color: var(--error); }
 #playback-options { display: contents; }
-.queue-tools #playback-options :is(label,span) { display: none; }
+.queue-tools #playback-options :is(.setting,span) { display: none; }
 #playback-settings #autoplay span { order: -1; margin-right: auto; }
 #playback-settings #autoplay::before { width: 36px; height: 21px; }
 #playback-settings #autoplay::after {

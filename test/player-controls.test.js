@@ -15,7 +15,9 @@ function setup(t, pip, orientPhone) {
       },
       setAttribute(name, value) { this[name] = value },
       before(el) { this.previous = el }, after(el) { this.next = el },
-      append() {}, replaceChildren() {}, querySelectorAll: () => [], querySelector: get,
+      dataset: {}, append() {}, replaceChildren(...children) { this.children = children },
+      querySelectorAll: () => [], querySelector: get,
+      focus() { document.activeElement = this },
       click() { this.dispatchEvent(new Event('click')) },
       getBoundingClientRect: () => ({ left: 10, width: 400, top: 20, height: 800 })
     })
@@ -24,7 +26,7 @@ function setup(t, pip, orientPhone) {
     if (!elements.has(name)) elements.set(name, element())
     return elements.get(name)
   }
-  globalThis.document = Object.assign(new EventTarget(), { createElementNS: element, querySelector: get })
+  globalThis.document = Object.assign(new EventTarget(), { createElement: element, createElementNS: element, querySelector: get })
   get('meta[name="theme-color"]').content = '#091215'
   const orientation = new EventTarget()
   const touch = { matches: true }
@@ -476,7 +478,7 @@ test('surface taps only toggle the controls for video, mouse and audio, even whe
   assert.equal(toggles, 0)
 })
 
-test('settings stay open during playback and dismiss on outside tap, change or reset', t => {
+test('settings stay open during playback and dismiss on outside tap or reset', t => {
   const { get, controls, tap, hidden } = setup(t)
   const gear = get('#player-settings')
   const panel = get('#playback-settings')
@@ -486,12 +488,34 @@ test('settings stay open during playback and dismiss on outside tap, change or r
   tap(210)
   assert.ok(!hidden() && panel.hidden)
   gear.click()
-  panel.dispatchEvent(new Event('change'))
-  assert.ok(panel.hidden)
-  gear.click()
   controls.reset()
   assert.equal(gear['aria-expanded'], 'false')
   assert.ok(panel.hidden)
+})
+
+test('playback choices highlight the current value and only apply on confirmation', t => {
+  const { get, controls } = setup(t)
+  const gear = get('#player-settings')
+  const menu = get('#playback-settings')
+  const choices = get('#setting-choices')
+  const speed = get('#speed')
+  let rate = 1
+  const update = controls.setting(speed, [[1, '1×', '1× · Normale'], [1.25, '1,25×']], value => { rate = value })
+  update(rate)
+  gear.click()
+  speed.click()
+  assert.equal(choices.children[0].textContent, '1× · Normale')
+  assert.equal(choices.children[0]['aria-pressed'], 'true')
+  get('#settings-back').click()
+  assert.equal(document.activeElement, speed)
+  assert.equal(rate, 1)
+  assert.equal(menu.hidden, false)
+  speed.click()
+  choices.children[1].click()
+  assert.equal(rate, 1.25)
+  assert.equal(menu.hidden, true)
+  assert.equal(document.activeElement, gear)
+  assert.ok(!menu.classList.contains('choosing'))
 })
 
 test('rotating a visible floating video leaves it in the chosen corner', t => {

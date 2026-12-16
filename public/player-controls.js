@@ -11,6 +11,9 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const feedback = stage.querySelector('#skip-feedback')
   const settings = stage.querySelector('#playback-settings')
   const gear = stage.querySelector('#player-settings')
+  const back = settings.querySelector('#settings-back')
+  const choices = settings.querySelector('#setting-choices')
+  let currentSetting
   let idleTimer, tapTimer
   let pendingSide = 0, tapSeconds = 0, seekTarget
   let contact, lastTouch = -Infinity
@@ -34,7 +37,14 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     reveal(500)
   }
 
+  function showMain() {
+    settings.classList.remove('choosing')
+    choices.replaceChildren()
+    currentSetting = null
+    settings.scrollTop = 0
+  }
   function setSettings(open) {
+    if (!open) showMain()
     settings.hidden = !open
     gear.setAttribute('aria-expanded', String(open))
     cancelTap()
@@ -57,8 +67,84 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   }
   if (desktop?.matches) placeSettings()
   desktop?.addEventListener('change', placeSettings)
-  gear.addEventListener('click', () => setSettings(settings.hidden))
-  settings.addEventListener('change', closeSettings)
+  // Each option has a value, a compact label and an optional longer menu label.
+  function setting(trigger, options, apply) {
+    let selected
+    function show() {
+      currentSetting = trigger
+      settings.classList.add('choosing')
+      settings.querySelector('#setting-title').textContent = trigger.querySelector('span').textContent
+      choices.dataset.setting = trigger.id
+      choices.replaceChildren(...options.map(([value, label, title]) => {
+        const button = document.createElement('button')
+        button.textContent = title || label
+        button.setAttribute('aria-pressed', String(value === selected))
+        button.addEventListener('click', () => {
+          closeSettings()
+          gear.focus({ preventScroll: true })
+          apply(value)
+        })
+        return button
+      }))
+      const active = choices.querySelector('[aria-pressed=true]') || choices.firstElementChild
+      active.focus({ preventScroll: true })
+      choices.scrollTop = Math.max(0, active.offsetTop - (choices.clientHeight - active.offsetHeight) / 2)
+    }
+    trigger.addEventListener('click', show)
+    return (value, updated) => {
+      if (updated) options = updated
+      selected = value
+      trigger.querySelector('strong').textContent = options.find(([key]) => key === value)?.[1] || options[0][1]
+      if (currentSetting === trigger && updated) show()
+    }
+  }
+  function goBack() {
+    const target = currentSetting
+    showMain()
+    target?.focus({ preventScroll: true })
+  }
+  function visibleButtons() {
+    return [...settings.querySelectorAll('button:enabled')].filter(button => button.offsetHeight)
+  }
+  gear.addEventListener('click', () => {
+    setSettings(settings.hidden)
+    if (!settings.hidden) visibleButtons()[0]?.focus({ preventScroll: true })
+  })
+  back.addEventListener('click', goBack)
+  settings.addEventListener('keydown', event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    const key = event.key
+    if (key === 'Escape') {
+      if (currentSetting) goBack()
+      else {
+        closeSettings()
+        gear.focus({ preventScroll: true })
+      }
+    } else if (['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) {
+      const buttons = visibleButtons()
+      const index = buttons.indexOf(event.target)
+      const step = key === 'ArrowUp' || key === 'ArrowLeft' ? -1 : 1
+      let next = buttons[(index + step + buttons.length) % buttons.length]
+      if (key === 'Home') next = buttons[0]
+      if (key === 'End') next = buttons.at(-1)
+      if (currentSetting && (key === 'ArrowUp' || key === 'ArrowDown')) {
+        // Move vertically through the grid, including its full-width rows.
+        const from = event.target.getBoundingClientRect()
+        const x = from.left + from.width / 2
+        if (step < 0) buttons.reverse()
+        next = buttons.find(button => {
+          const box = button.getBoundingClientRect()
+          return (box.top - from.top) * step > 0 && box.left <= x && box.right >= x
+        }) || next
+      }
+      next?.focus()
+    } else {
+      if (key === ' ') event.stopPropagation()
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+  })
   document.addEventListener('click', event => {
     if (!settings.hidden && !gear.contains(event.target) && !settings.contains(event.target)) closeSettings()
   })
@@ -366,6 +452,6 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     reset()
   }
 
-  return { setMode, reveal, resumed, skip, reset, exitFullscreen, restoreFullscreen, completeFullscreen,
+  return { setMode, reveal, resumed, skip, reset, setting, exitFullscreen, restoreFullscreen, completeFullscreen,
     setCinema, closeSettings, updateOrientation }
 }

@@ -164,16 +164,10 @@
               <button id="player-settings" class="icon-button" data-icon="settings" aria-label="Impostazioni di riproduzione" title="Impostazioni" aria-expanded="false" aria-controls="playback-settings"></button>
             </div>
             <div id="playback-settings" role="group" aria-label="Impostazioni di riproduzione" hidden>
-              <label id="quality-row" data-icon="video">Qualità
-                <select id="quality" aria-label="Qualità video" autocomplete="off" disabled>
-                  <option value="0">Massima</option>
-                </select>
-              </label>
-              <label data-icon="speed">Velocità
-                <select id="speed" autocomplete="off" aria-label="Velocità di riproduzione" title="Velocità di riproduzione">
-                  <option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1" selected>1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="1.75">1,75×</option><option value="2">2×</option>
-                </select>
-              </label>
+              <button id="quality" class="setting" data-icon="video" disabled><span>Qualità</span><strong>Massima</strong></button>
+              <button id="speed" class="setting" data-icon="speed"><span>Velocità</span><strong>1×</strong></button>
+              <button id="settings-back" data-icon="back" aria-label="Torna alle impostazioni"><span id="setting-title"></span></button>
+              <div id="setting-choices" role="group" aria-labelledby="setting-title"></div>
             </div>
             <div class="transport">
               <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
@@ -261,13 +255,7 @@
                       <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
                       <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
                       <div id="playback-options">
-                        <label data-icon="all">Ripeti
-                          <select id="repeat-mode" autocomplete="off" aria-label="Ripetizione">
-                            <option value="off">No</option>
-                            <option value="all">Tutti</option>
-                            <option value="one">Uno</option>
-                          </select>
-                        </label>
+                        <button id="repeat-mode" class="setting" data-icon="all"><span>Ripeti</span><strong>No</strong></button>
                         <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica">
                           <span data-icon="autoplay">Autoplay</span>
                         </button>

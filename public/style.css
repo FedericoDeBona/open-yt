@@ -494,29 +494,40 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
 }
 #player.theater #playback-settings { top: calc(52px + env(safe-area-inset-top)); }
-#playback-settings :is(label,#autoplay) {
+#playback-settings :is(.setting,#autoplay,#settings-back) {
   display: flex; position: relative; align-items: center; flex: 0 1 46px; min-height: 36px;
   width: 100%; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 560;
+  justify-content: start; gap: 12px;
 }
-#playback-settings label, #playback-settings #autoplay span {
-  display: flex; align-items: center; gap: 12px;
-}
+#playback-settings #autoplay span { display: flex; align-items: center; gap: 12px; }
 #stage #playback-settings .glyph { width: 19px; height: 19px; color: #c4d2d5; filter: none; }
-#stage.audio :is(#quality-row,#playback-options label) { display: none; }
-#playback-settings label::after {
-  content: ''; margin: 0 3px 4px auto; width: 6px; height: 6px;
-  border: solid var(--muted); border-width: 0 1.6px 1.6px 0; rotate: 45deg;
+#stage.audio :is(#quality,#repeat-mode), #playback-settings.choosing :is(.setting,#playback-options),
+#playback-settings:not(.choosing) :is(#settings-back,#setting-choices) { display: none; }
+#playback-settings .setting strong { margin-left: auto; font-weight: inherit; color: #c4d2d5; }
+#playback-settings .setting::after {
+  content: ''; margin-right: 4px; width: 6px; height: 6px;
+  border: solid var(--muted); border-width: 0 1.6px 1.6px 0; rotate: -45deg;
 }
-#playback-settings label:has(:disabled)::after { visibility: hidden; }
-#playback-settings select {
-  -webkit-appearance: none; appearance: none; position: absolute; inset: 0; width: 100%; height: 100%;
-  min-height: 0; padding: 0 34px 0 46%; text-align: right; text-align-last: right;
-  font: inherit; letter-spacing: inherit; color: #c4d2d5; background: none; border: 0; border-radius: inherit;
-  color-scheme: dark; cursor: pointer;
+#playback-settings .setting:disabled::after { visibility: hidden; }
+#playback-settings #settings-back { flex: 0 0 40px; font-weight: 650; }
+#setting-choices {
+  position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: grid; grid-auto-rows: minmax(31px, 38px); gap: 5px; padding: 4px; scrollbar-width: thin;
 }
-#playback-settings select:disabled { cursor: default; opacity: .7; }
+#setting-choices button {
+  min-height: 0; padding: 0 6px; border-radius: 10px; background: #ffffff0b;
+  font-size: 14px; font-weight: 550; font-variant-numeric: tabular-nums;
+}
+#setting-choices[data-setting=speed] { grid-template-columns: repeat(3, 1fr); }
+#setting-choices[data-setting=speed] button:first-child { grid-column: 1 / -1; }
+#setting-choices[data-setting=quality] { grid-template-columns: repeat(2, 1fr); }
+#setting-choices[data-setting=quality] button:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+#setting-choices button[aria-pressed=true] {
+  background: #ff536421; color: #ff8994; box-shadow: inset 0 0 0 1px #ff68734a; font-weight: 680;
+}
+#playback-settings button:focus-visible { outline: 2px solid var(--rose); outline-offset: -2px; }
 @media (hover: hover) {
-  #playback-settings :is(label:has(select:enabled),#autoplay):hover { background: #ffffff10; }
+  #playback-settings button:enabled:not([aria-pressed=true]):hover { background: #ffffff16; }
 }
 @media (max-width: 460px) {
   #player:not(.theater) #stage:not(.audio) #playback-settings {
@@ -524,7 +535,6 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   }
   #player:not(.theater) #stage:not(.audio):has(#playback-settings:not([hidden])) #player-mode { visibility: hidden; }
 }
-#playback-settings option { background: var(--panel); }
 #playback-settings:not([hidden]) ~ :is(.transport,#timeline) { opacity: 0; }
 #playback-settings:not([hidden]) ~ :is(.transport,#timeline) :is(button,input) { pointer-events: none; }
 #stage .transport { justify-content: center; gap: clamp(12px,5vw,24px); }
