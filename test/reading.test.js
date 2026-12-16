@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { getCaptions, parseCaptions } from '../src/transcript.js'
 import { createReader, makeSummary, verificationContext } from '../src/reading.js'
-import { generate } from '../src/nvidia.js'
+import { aiFor } from '../src/ai.js'
 import { groundedCheck, verify } from '../src/verification.js'
 import { parseResults, publisherUrl, search } from '../src/sources.js'
 
@@ -178,17 +178,9 @@ test('unsupported conclusions and fabricated quotes become inconclusive', () => 
   }
 })
 
-function mockKey(t) {
-  const previous = process.env.NVIDIA_API_KEY
-  process.env.NVIDIA_API_KEY = 'test-secret'
-  t.after(() => {
-    if (previous === undefined) delete process.env.NVIDIA_API_KEY
-    else process.env.NVIDIA_API_KEY = previous
-  })
-}
+const { generate } = aiFor('chat', { OPEN_YT_AI: 'nvidia:qwen/qwen4-35b-a3b', NVIDIA_API_KEY: 'test-secret' })
 
 test('Qwen disables thinking for chat and uses the requested output budget', async t => {
-  mockKey(t)
   const requests = []
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     requests.push(JSON.parse(options.body))
@@ -201,7 +193,6 @@ test('Qwen disables thinking for chat and uses the requested output budget', asy
 })
 
 test('Qwen calls the web tool before checking claims and only sees retrieved passages', async t => {
-  mockKey(t)
   const source = { title: 'Prova', text: 'Una fonte di prova.', url: 'https://example.org/' }
   let steps = 0
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -257,7 +248,6 @@ test('a genuine quote that does not support the claim cannot pass final review',
 })
 
 test('a model that answers instead of requesting the tool must still search before a verdict', async t => {
-  mockKey(t)
   let searched = false
   let calls = 0
   t.mock.method(globalThis, 'fetch', async (_, options) => {

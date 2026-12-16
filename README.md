@@ -84,13 +84,11 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 Apri **In breve** nel lettore. In alto trovi il livello di clickbait e una frase sul rapporto tra titolo e contenuto. Ogni tema riunisce anche passaggi distanti nel video. Tocca il titolo per aprire il sunto e gli orari, poi scegli un passaggio per riprodurlo. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 
-Il server invia titolo, metadati e trascrizione a GPT-6 Luna tramite Codex CLI in un’unica richiesta con ragionamento basso. La ricerca web e i comandi di shell sono disattivati. Il server accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
-
-Per **In breve** serve Codex CLI con accesso a `gpt-6-luna` per l’utente del servizio. Controlla l’accesso con `codex login status`. Il percorso predefinito è `~/.local/bin/codex`, personalizzabile con `OPEN_YT_CODEX`. Ogni esecuzione usa una directory temporanea privata e si collega al file di autenticazione di Codex in `$CODEX_HOME` (di norma `~/.codex`). La directory viene rimossa al termine della richiesta.
+Il server invia titolo, metadati e trascrizione al modello selezionato per generare la guida in un’unica fase. Accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
 
 **Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Gli orari nelle risposte riportano al punto del video. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
 
-Apri un tema e tocca **Verifica argomento**. Il server raccoglie il testo originale di ogni passaggio del tema, dal suo orario fino al passaggio successivo in ordine cronologico o alla fine della traccia. NVIDIA riceve questi brani, gli intervalli e la data di pubblicazione, con il resto della trascrizione separato per interpretare citazioni, repliche e correzioni. Il sunto e le etichette generati da Luna restano fuori dalla verifica. I risultati riguardano fino a tre affermazioni dell’intero tema. Tocca gli orari per riascoltare i passaggi.
+Apri un tema e tocca **Verifica argomento**. Il server raccoglie il testo originale di ogni passaggio del tema, dal suo orario fino al passaggio successivo in ordine cronologico o alla fine della traccia. Il modello scelto per la verifica riceve questi brani, gli intervalli e la data di pubblicazione, con il resto della trascrizione separato per interpretare citazioni, repliche e correzioni. Il sunto e le etichette della guida restano fuori dalla verifica. I risultati riguardano fino a tre affermazioni dell’intero tema. Tocca gli orari per riascoltare i passaggi.
 
 Il modello formula le parole chiave per la ricerca web. Il server cerca pagine di istituzioni, università e testate selezionate usando DuckDuckGo, i riferimenti esterni di Wikipedia e i feed ANSA. Legge i passaggi pertinenti direttamente dalle pagine raggiungibili. Interroga OpenAlex e Crossref per gli abstract e, secondo l’argomento, anche PubMed, Banca Mondiale, data.europa.eu, ISTAT, il portale del Governo italiano e NASA. Per il PNRR e il debito comune può consultare anche un elenco di documenti della Camera, della Commissione europea e dell’Eliseo. Legge il contenuto online al momento della verifica.
 
@@ -98,7 +96,28 @@ Il modello sceglie i passaggi per numero e NanniTube mostra il testo recuperato 
 
 Le funzioni si attivano su richiesta e usano i sottotitoli YouTube, anche automatici. Il server privilegia l’italiano e conserva solo in memoria fino a 16 trascrizioni e riassunti per un’ora. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
-Per la chat e la verifica, imposta `NVIDIA_API_KEY` nel file privato `.env` nella radice del progetto, già ignorato da Git. Assegna al file permessi `600` e come proprietario l’utente del servizio. Il server legge la chiave al momento della richiesta e usa [Qwen4 35B A3B su NVIDIA Build](https://build.nvidia.com/qwen/qwen4-35b-a3b/build) tramite Chat Completions con `enable_thinking` disattivato per ridurre i tempi di risposta. La variabile d’ambiente omonima ha precedenza sul file.
+### Scelta dei modelli sul server
+
+Modifica il file privato `.env` nella radice del progetto, già ignorato da Git. Assegna al file permessi `600` e come proprietario l’utente del servizio. Ogni valore ha la forma `nvidia:autore/modello` oppure `cli:modello`. Il browser non può scegliere il modello.
+
+Per usare [Nemotron 3.5 Super VL 120B](https://build.nvidia.com/nvidia/nemotron-3.5-super-vl-120b-a12b/modelcard) per **In breve** e mantenere Qwen per le altre funzioni, basta questa riga accanto a `NVIDIA_API_KEY`.
+
+```dotenv
+OPEN_YT_AI_SUMMARY=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
+```
+
+Per usare Codex CLI ovunque, rimuovi le scelte specifiche e imposta `OPEN_YT_AI=cli:gpt-6-luna`. Puoi anche impostare `OPEN_YT_AI` a un modello NVIDIA e sostituirlo solo per alcune funzioni.
+
+| Variabile | Funzione | Valore se mancano sia la scelta specifica sia `OPEN_YT_AI` |
+| --- | --- | --- |
+| `OPEN_YT_AI_SUMMARY` | In breve e clickbait | `cli:gpt-6-luna` |
+| `OPEN_YT_AI_CHAT` | Chiedi | `nvidia:qwen/qwen4-35b-a3b` |
+| `OPEN_YT_AI_VERIFY` | Ricerca, verifica e controllo finale | `nvidia:qwen/qwen4-35b-a3b` |
+
+La scelta specifica prevale su quella generale. A parità di nome, la variabile di processo prevale sul file. Il server rilegge il file per ogni nuova richiesta, senza riavvio. Le operazioni già in corso mantengono il proprio modello. Se cambi modello o livello di ragionamento della guida, il server rigenera la sintesi alla richiesta successiva. Ricarica la pagina per sostituire una guida già aperta. In caso di errore il server non passa automaticamente all’altro fornitore.
+
+- **NVIDIA Build** richiede `NVIDIA_API_KEY` e un modello Chat Completions che gestisca la lunghezza del testo e produca JSON. Il server richiede `enable_thinking=false`. Se il modello rifiuta il formato strutturato, riprova con il formato indicato nel prompt sullo stesso endpoint.
+- **Codex CLI** richiede l’accesso al modello per l’utente del servizio. Controlla con `codex login status`. Il programma gira sul server e invia i dati al servizio di Codex. Il percorso predefinito è `~/.local/bin/codex`, personalizzabile con `OPEN_YT_CODEX`. Il livello di ragionamento predefinito è `OPEN_YT_CODEX_EFFORT=low`. Ogni esecuzione usa una directory temporanea privata con un collegamento ad `auth.json` in `$CODEX_HOME` (di norma `~/.codex`). La directory viene rimossa al termine. Shell e ricerca web diretta della CLI sono disattivate. Per entrambi i fornitori la ricerca delle fonti è eseguita dal server.
 
 ## Avvio
 

@@ -1,10 +1,9 @@
 import { AppError } from './state.js'
-import { generateGuide } from './luna.js'
-import { generate } from './nvidia.js'
+import { aiFor } from './ai.js'
 import { verify } from './verification.js'
 
 const invalid = () => new AppError(400, 'Richiesta di lettura non valida.')
-const badOutput = () => new AppError(502, 'Risposta incompleta di NVIDIA. Riprova.')
+const badOutput = () => new AppError(502, 'Risposta incompleta del modello. Riprova.')
 const string = (s, max) => typeof s === 'string' ? s.trim().slice(0, max) : ''
 const at = n => Number.isSafeInteger(n) && n >= 0 && n <= 604800
 
@@ -40,7 +39,7 @@ export function sections(cues) {
 const levels = ['assente', 'basso', 'moderato', 'alto', 'estremo']
 const invalidGuide = () => new AppError(502, 'Sintesi incompleta. Riprova.', 'invalid_guide')
 
-export async function makeSummary(video, summarize = generateGuide) {
+export async function makeSummary(video, summarize = aiFor('summary').guide) {
   const { title, author, published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const guide = await summarize({ title, author, published, language, duration, captionsUntil, lines })
@@ -158,7 +157,7 @@ async function checkTopic(video, ranges, check) {
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
-export function createReader(complete = generate, check = verify, summarize = generateGuide) {
+export function createReader(complete, check = verify, summarize) {
   const cache = new Map()
   let busy = 0
   return async (account, id, body) => {
@@ -181,13 +180,17 @@ export function createReader(complete = generate, check = verify, summarize = ge
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
       })
       if (body.action === 'summary') {
-        entry.summary ??= makeSummary(video, summarize).catch(error => {
-          delete entry.summary
-          throw error
-        })
-        return await entry.summary
+        const { id, guide } = summarize ? { id: 'custom', guide: summarize } : aiFor('summary')
+        if (entry.summary?.id !== id) {
+          const result = makeSummary(video, guide).catch(error => {
+            if (entry.summary?.result === result) delete entry.summary
+            throw error
+          })
+          entry.summary = { id, result }
+        }
+        return await entry.summary.result
       }
-      if (body.action === 'chat') return await chat(video, body, complete)
+      if (body.action === 'chat') return await chat(video, body, complete ?? aiFor('chat').generate)
       if (body.action === 'topic') return await checkTopic(video, body.ranges, check)
       const recent = body.action === 'recent'
       const end = recent ? body.time : body.end

@@ -1,4 +1,4 @@
-import { generate } from './nvidia.js'
+import { aiFor } from './ai.js'
 import { AppError } from './state.js'
 import { search } from './sources.js'
 
@@ -152,7 +152,7 @@ function relatedPassage(check, sources) {
     evidence: [{ title: best.title, url: best.url, quote: best.text }] }
 }
 
-export async function verify(lines, context = {}, complete = generate, lookup = search) {
+export async function verify(lines, context = {}, complete = aiFor('verify').generate, lookup = search) {
   let sources = []
   const excerpts = () => sources.map(({ title, text, kind }, id) => ({ id, title, kind, text }))
   const data = { oggi: new Date().toISOString().slice(0, 10), ...context, daVerificare: lines }
