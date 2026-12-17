@@ -197,3 +197,15 @@ test('Excluded topics cannot return through general headlines, related videos, l
   assert.deepEqual(await reviewEdition(all, prefs, rules, ai), all.slice(5, 7))
   await assert.rejects(reviewEdition(all, prefs, rules, { generate: async () => ({}) }), { status: 502 })
 })
+
+test('A busy local edition leaves room for other interests without removing news from Locali', () => {
+  const local = Array.from({ length: 10 }, (_, i) => story(i, { local: true, interest: 95 }))
+  const other = Array.from({ length: 7 }, (_, i) => story(i + 10, { category: 'AI e tech', interest: 0 }))
+  const prefs = { ...settings, interests: 'Seguo la tecnologia e le mie città' }
+  const view = newsView([...local, ...other], prefs, [])
+  assert.equal(newsFilter(view, 'Locali').length, 10)
+  assert.equal(newsFilter(view, 'Per te').filter(a => a.local).length, 4)
+  assert.equal(newsView(local, prefs, []).forYou.length, 10)
+  const mix = newsView([story(20), story(21, { category: 'AI e tech' })], prefs, [])
+  assert.equal(mix.forYou[0], 's21')
+})
