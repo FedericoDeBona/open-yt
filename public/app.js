@@ -323,10 +323,8 @@ function showLoading(target, compact = false, rows = false) {
 
 function warmCovers(data, path) {
   const items = data.shelves?.flatMap(row => row.items) || data.items || []
-  const picks = path === '/feeds/music' ? discoveryPicks(data) : []
-  const hero = picks[0]
-  const visible = picks.length > 1 ? picks.slice(1) : items.filter(item => item !== hero)
-  for (const item of [hero, ...visible.slice(0, 4)].filter(Boolean)) {
+  const visible = path === '/feeds/music' && data.highlights?.length ? data.highlights : items.slice(0, 4)
+  for (const item of visible) {
     const image = new Image()
     image.fetchPriority = 'low'
     if (path === '/feeds/music') musicArtwork(image, item)
@@ -3062,9 +3060,19 @@ function musicStations(items) {
   const grid = node('div', 'station-grid')
   for (const item of items) {
     const collection = { ...item, source: 'music' }
+    if (item.selection) {
+      const played = new Set(recentMusic('played'))
+      const fresh = item.selection.filter(track => !played.has(track.id) && !positions.local.has(track.id) && !positions.remote.has(track.id))
+      if (fresh.length) collection.selection = fresh
+    }
     const card = node('article', 'station')
     const open = node('button', 'station-open')
-    const type = item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist'
+    const label = { similar: 'Nuovi per te', explore: 'Esplora' }[item.discovery]
+    const type = label || (item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist')
+    if (label) {
+      card.dataset.discovery = item.discovery
+      open.title = item.discovery === 'similar' ? 'Scoperte vicine ai tuoi ascolti' : 'Artisti fuori dai tuoi ascolti abituali'
+    }
     open.setAttribute('aria-label', 'Apri ' + type + ' · ' + item.title)
     const cover = collectionPoster(collection)
     const image = cover.querySelector('img')
@@ -3081,7 +3089,10 @@ function musicStations(items) {
     enableItemActions(open, () => collection)
     tapFeedback(open)
     open.addEventListener('click', () => setSection('library', item.id, collection))
-    const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => playQuickPlaylist(collection, false, play))
+    const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => {
+      if (!collection.selection?.length) return playQuickPlaylist(collection, false, play)
+      playSelection(false, collection.selection.map(forCurrentView), { id: item.id, title: item.title })
+    })
     card.append(open, play)
     grid.append(card)
   }
@@ -3293,6 +3304,11 @@ async function drawView(cursor = null, restore = false) {
     return
   }
   const display = feed || searchResults ? showFeed : section === 'channel' ? displayChannel : displayPage
+  if (page.collection?.selection?.length) {
+    displayPage({ items: page.collection.selection }, false)
+    pagination()
+    return
+  }
   if (restore && page.responses) {
     page.responses.forEach((response, i) => display(response, i > 0))
     pagination(page.responses.at(-1)?.next)

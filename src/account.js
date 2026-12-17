@@ -1,6 +1,7 @@
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
+import { discoveryRadios, explorationMixes } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, replays, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
@@ -455,11 +456,22 @@ async function firstMusicPage(client, account, remember) {
     page.more = extra.more
   }
   const history = await recent
-  if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0 }
-  const sources = musicSources(page.shelves, history, musicRound.index++)
-  const stations = await Promise.all(sources.map(seed => discovery(client, seed).catch(() => [])))
-  page.highlights = musicHighlights(page.shelves, sources, stations)
-  const tracks = discoveryTracks(page.shelves, history, sources, stations)
+  if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0, artists: [] }
+  const rotation = musicRound
+  const round = rotation.index++
+  const sources = musicSources(page.shelves, history, round)
+  const mixes = explorationMixes(page.shelves, sources, round)
+  const [stations, extra] = await Promise.all([
+    Promise.all(sources.map(seed => discovery(client, seed).catch(() => []))),
+    Promise.all(mixes.map(mix => mix ? discovery(client, { id: mix.seed, radio: mix.id }).catch(() => []) : []))
+  ])
+  const radios = await discoveryRadios({
+    shelves: page.shelves, history, sources, stations, extra, round, previous: rotation.artists
+  }, id => discovery(client, { id, radio: 'RD' + id }))
+  rotation.artists = [...radios.map(item => item.title.toLowerCase()), ...rotation.artists].slice(0, 12)
+  page.highlights = musicHighlights(page.shelves, sources, stations, radios)
+  const featured = new Set(radios.map(item => item.seed))
+  const tracks = discoveryTracks(page.shelves, history, sources, stations).filter(item => !featured.has(item.id))
   if (tracks.length) page.discovery = { items: tracks }
   function priority(row) {
     if (/classifiche|charts/i.test(row.title)) return 4

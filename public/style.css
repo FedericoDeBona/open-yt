@@ -240,6 +240,12 @@ html:has(#app[data-section=channel]) { scroll-padding-top: calc(114px + var(--to
   display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .12em;
   font-weight: 750; color: #ffffffc9; margin-bottom: 4px;
 }
+.station[data-discovery] .station-type { display: flex; align-items: center; gap: 5px; color: #ffccac; }
+.station[data-discovery=explore] .station-type { color: #97f1df; }
+.station[data-discovery] .station-type::before {
+  content: ''; width: 11px; height: 11px; background: currentColor;
+  clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
+}
 .station .item-title { color: white; font-size: 16px; letter-spacing: -.025em; overflow-wrap: normal; }
 .station .item-subtitle { color: #ffffffba; }
 .station .icon-button {

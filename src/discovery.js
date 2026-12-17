@@ -124,19 +124,23 @@ export function discoveryTracks(shelves, history, sources, stations) {
   return picks
 }
 
+export function musicRadio(seed) {
+  const parts = seed.title.split(/\s+[-–—]\s+/)
+  const name = parts.length > 1 ? parts.shift() : seed.author.replace(/(?:\s*-\s*topic|vevo)$/i, '')
+  return {
+    kind: 'playlist', id: 'RD' + seed.id, seed: seed.id, title: name.trim() || seed.author,
+    author: parts.join(' - '), thumbnail: seed.thumbnail, station: true
+  }
+}
+
 // Feature real collections, not a row of variations on the same station.
 // The radios reuse the verified stations already fetched for discovery.
-export function musicHighlights(shelves, sources, stations) {
+export function musicHighlights(shelves, sources, stations, discoveries = []) {
   const radios = []
   for (const [index, seed] of sources.entries()) {
     const tracks = stations[index].filter(song)
     if (new Set(tracks.map(track => identity(track).key)).size < 3) continue
-    const artist = seed.title.split(/\s+[-–—]\s+/)
-    const name = artist.length > 1 ? artist.shift() : seed.author.replace(/(?:\s*-\s*topic|vevo)$/i, '')
-    radios.push({
-      kind: 'playlist', id: seed.radio, seed: seed.id, title: name.trim() || seed.author,
-      author: artist.join(' - '), thumbnail: seed.thumbnail, station: true
-    })
+    radios.push(musicRadio(seed))
   }
   const personal = [], artists = [], playlists = [], genres = [], charts = []
   for (const row of shelves) {
@@ -150,22 +154,24 @@ export function musicHighlights(shelves, sources, stations) {
     }
   }
   const highlights = []
-  const seen = new Set()
-  const names = new Set()
+  const slots = 6 - discoveries.length
+  const seen = new Set(discoveries.map(item => item.id))
+  const names = new Set(discoveries.map(item => item.title.toLowerCase()))
   const groups = [personal, radios, artists, playlists, genres]
   function take(group) {
-    while (group.length && highlights.length < 6) {
+    while (group.length && highlights.length < slots) {
       const item = group.shift()
       const name = item.title.trim().toLowerCase()
-      if (seen.has(item.id) || names.has(name)) continue
+      if (seen.has(item.id) || names.has(name) || discoveries.some(radio => radio.seed === item.seed)) continue
       highlights.push(item)
       seen.add(item.id)
       names.add(name)
       break
     }
   }
-  while (highlights.length < 6 && groups.some(group => group.length)) groups.forEach(take)
+  while (highlights.length < slots && groups.some(group => group.length)) groups.forEach(take)
   // Only surface charts when there is nothing personalised to play.
   if (!highlights.length) for (const item of charts.slice(0, 6)) take([item])
+  for (const radio of discoveries) highlights.splice(radio.discovery === 'similar' ? 2 : 5, 0, radio)
   return highlights
 }
