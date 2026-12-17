@@ -123,8 +123,6 @@
   .news-opening:not(:has(.news-briefs)) .news-feature:has(.news-cover) { display: grid; grid-template-columns: 45% 1fr; }
   .news-opening:has(.news-feature:only-child) .news-cover { aspect-ratio: auto; min-height: 260px; }
   .news-opening:has(.news-feature:only-child) .news-cover + .news-copy { margin: 0; background: none; align-self: center; }
-  .news-group .news-briefs { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 24px var(--gap); }
-  .news-group .news-brief:nth-child(2) { border-top: 0; padding-top: 0; }
 }
 
 /* Raccolte */
@@ -267,7 +265,6 @@
 }
 
 /* Weekly tag recap */
-.news-grid > .news-tag-title + * { margin-top: 12px; }
 .news-recap { max-width: 1100px; }
 .news-recap-head { justify-content: space-between; font-size: 13px; color: var(--muted); }
 .news-recap-row {

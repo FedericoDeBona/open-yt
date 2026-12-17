@@ -49,6 +49,15 @@ export function taggedStories(articles, tag) {
   })
 }
 
+export function tagFeed(edition, tag) {
+  if (!tag) return []
+  if (edition.draft?.tag === tag.name) return [edition.draft]
+  const stories = taggedStories(edition.articles, tag)
+  const recaps = stories.filter(story => story.clips?.length)
+  // Only installations without configured tags still generate standalone articles.
+  return edition.settings.tags || recaps.length ? recaps : stories
+}
+
 export function clipGroups(clips) {
   const groups = new Map()
   for (const clip of clips) {
@@ -497,12 +506,9 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function sectionHeading(title, icon, story) {
     const header = node('header', 'news-section-head')
     const h = node('h2')
-    h.append(glyph(icon))
-    if (story) {
-      const link = button('news-title', title, null, () => openStory(story))
-      link.append(glyph('right'))
-      h.append(link, node('span', 'news-count', story.clips.length))
-    } else h.append(title)
+    const link = button('news-title', title, null, () => openStory(story))
+    link.append(glyph('right'))
+    h.append(glyph(icon), link, node('span', 'news-count', story.clips.length))
     header.append(h)
     return header
   }
@@ -543,14 +549,11 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     return card
   }
 
-  function headlines(items, title, icon) {
-    const section = node('section', title ? 'news-group' : 'news-opening')
-    if (title) section.append(sectionHeading(title, icon))
+  function headlines(items) {
+    const section = node('section', 'news-opening')
     const rows = node('div', 'news-briefs')
-    for (const [i, story] of items.entries()) {
-      if (!title && !i) section.append(article(story, true))
-      else rows.append(article(story))
-    }
+    section.append(article(items[0], true))
+    for (const story of items.slice(1)) rows.append(article(story))
     if (rows.childElementCount) section.append(rows)
     return section
   }
@@ -633,8 +636,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function options() {
     const tags = newsTags(edition)
     const tag = tags.find(t => t.name === category)
-    const story = tag && edition.draft?.tag !== category &&
-      taggedStories(edition.articles, tag).find(s => s.clips?.length && !s.listing)
+    const story = tagFeed(edition, tag).find(s => s.clips?.length && !s.listing && !s.provisional)
     dialog(tag?.name || 'News')
     if (tag) content.append(button('news-source news-edit-tag', 'Modifica tag', 'sliders', () => editTag(tag, tags)))
     if (story) {
@@ -704,8 +706,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const add = button('news-add-tag', 'Aggiungi tag', null, () => editTag(null, tags), true)
     filters.replaceChildren(...tabs, add)
     cards.replaceChildren()
-    const current = edition.draft?.tag === category && edition.draft
-    const stories = savedView ? [...saved.values()].reverse() : current ? [current] : tag ? taggedStories(edition.articles, tag) : []
+    const stories = savedView ? [...saved.values()].reverse() : tagFeed(edition, tag)
     cards.setAttribute('aria-label', category || 'News')
     cards.append(activity)
     if (savedView) cards.append(node('h2', '', 'Notizie salvate'))
@@ -713,7 +714,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const { roundups, releases } = newsSections(stories)
     for (const story of [...roundups, ...releases]) cards.append(collection(story))
     const regular = stories.filter(s => !s.clips?.length)
-    if (regular.length) cards.append(headlines(regular, roundups.length ? 'Altre notizie' : '', 'news'))
+    if (regular.length) cards.append(headlines(regular))
     if (!stories.length && (!edition.updating || savedView || edition.activeTag && edition.activeTag !== category)) {
       const message = savedView ? 'Le notizie salvate su questo dispositivo appariranno qui.'
         : tag ? 'Nessun recap disponibile per questo tag.' : 'Aggiungi il primo tag per iniziare.'

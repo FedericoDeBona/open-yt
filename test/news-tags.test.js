@@ -1,11 +1,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createNews, makeTagRecap, normalizeTags } from '../src/news.js'
-import { newsTags, taggedStories } from '../public/news.js'
+import { newsTags, taggedStories, tagFeed } from '../public/news.js'
 
 const tags = normalizeTags([{ name: ' Ricerca ', queries: 'spazio, ricerca, spazio', scope: 'Scoperte recenti' },
   { name: 'Città', theme: 'Locali' }])
 const settings = { mode: 'manual', times: ['09:00'], hours: 2, engine: 'default', tags }
+
+test('Configured tags show recaps without appending or falling back to old standalone articles', () => {
+  const [tag, other] = tags
+  const old = { tag: tag.name, title: 'Articolo precedente' }
+  const recap = { tag: tag.name, clips: [{ model: 'Aurora' }] }
+  const listing = { tag: other.name, listing: true, clips: [{ model: 'Orbite' }] }
+  const edition = { settings, articles: [old, recap, listing] }
+  assert.deepEqual(tagFeed(edition, tag), [recap])
+  assert.deepEqual(tagFeed(edition, other), [listing])
+  const draft = { ...recap, provisional: true }
+  assert.deepEqual(tagFeed({ ...edition, draft }, tag), [draft])
+  assert.deepEqual(tagFeed({ ...edition, articles: [old] }, tag), [])
+  assert.deepEqual(tagFeed({ settings: {}, articles: [old] }, tag), [old])
+  assert.deepEqual(edition.articles, [old, recap, listing])
+})
 
 test('The News bar uses the saved tags in order, even when a topic has no recap yet', () => {
   assert.deepEqual(newsTags({ settings, articles: [] }).map(t => t.name), ['Ricerca', 'Città'])
