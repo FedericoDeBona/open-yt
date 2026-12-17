@@ -88,27 +88,42 @@ export function createDetails(api, seek, notify, desktop) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
-  const descriptionPanel = $('#description-panel')
+  const description = $('#description')
   const toggle = $('#more-details')
   let details
   function renderStats() {
     const { views, published, likes } = details || {}
-    const expanded = !descriptionPanel.hidden
-    const formatCount = value => expanded && Number.isFinite(value) ? number.format(value) : viewCount(value)
+    const exact = toggle.hidden || toggle.getAttribute('aria-expanded') === 'true'
+    const formatCount = value => exact && Number.isFinite(value) ? number.format(value) : viewCount(value)
     const total = formatCount(views)
     const label = total && total + (total === '1' ? ' visualizzazione' : ' visualizzazioni')
     $('#watch-stats').textContent = [label, publication(published)].filter(Boolean).join(' · ')
     $('#like-total').textContent = formatCount(likes)
   }
 
-  function showDescription(expanded) {
-    descriptionPanel.hidden = !expanded
-    toggle.setAttribute('aria-expanded', String(expanded))
-    toggle.setAttribute('aria-label', expanded ? 'Nascondi descrizione' : 'Mostra descrizione')
+  function measureDescription() {
+    if (!description.clientHeight) return
+    const expanded = toggle.getAttribute('aria-expanded') === 'true'
+    toggle.hidden = !expanded && description.scrollHeight <= description.clientHeight
+    // Keep links and timestamps below the preview out of the tab order.
+    const bottom = description.getBoundingClientRect().bottom
+    for (const control of description.querySelectorAll('a, button')) {
+      control.inert = !expanded && control.getBoundingClientRect().top >= bottom
+    }
     renderStats()
-    if (expanded) $('#description-title').scrollIntoView({ block: 'nearest' })
   }
-  toggle.onclick = () => showDescription(descriptionPanel.hidden)
+  const resize = new ResizeObserver(measureDescription)
+
+  function showDescription(expanded) {
+    toggle.setAttribute('aria-expanded', String(expanded))
+    toggle.firstElementChild.textContent = expanded ? 'Mostra meno' : 'Mostra altro'
+  }
+  toggle.onclick = () => {
+    const collapse = toggle.getAttribute('aria-expanded') === 'true'
+    showDescription(!collapse)
+    measureDescription()
+    if (collapse) $('#description-panel').scrollIntoView({ block: 'nearest' })
+  }
 
   const commentsSheet = $('#comments-sheet')
   const comments = $('#comments')
@@ -139,7 +154,6 @@ export function createDetails(api, seek, notify, desktop) {
     seek(seconds)
   }
 
-  const description = $('#description')
   const retry = $('#description-retry')
   const list = $('#comment-list')
   const count = $('#comment-count')
@@ -181,7 +195,16 @@ export function createDetails(api, seek, notify, desktop) {
       if (signal.aborted) return
       details = data
       renderStats()
-      description.replaceChildren(richText(data.description?.trim() || 'Nessuna descrizione.', seek))
+      if (!data.description?.trim()) {
+        description.replaceChildren()
+        return
+      }
+      const text = richText(data.description, seek)
+      // Trim after rendering so link offsets still refer to the original text.
+      text.firstChild.textContent = text.firstChild.textContent.trimStart()
+      text.lastChild.textContent = text.lastChild.textContent.trimEnd()
+      description.replaceChildren(text)
+      resize.observe(text)
     } catch {
       if (signal.aborted) return
       description.textContent = 'Descrizione non disponibile.'
@@ -235,10 +258,13 @@ export function createDetails(api, seek, notify, desktop) {
     detailsRequest?.abort()
     commentsRequest?.abort()
     list.replaceChildren()
+    resize.disconnect()
     description.replaceChildren()
+    toggle.hidden = retry.hidden = true
     ratingRequest = null
     details = null
     showDescription(false)
+    renderStats()
     closeComments()
     count.textContent = $('#preview-count').textContent = ''
     like.setAttribute('aria-pressed', 'false')

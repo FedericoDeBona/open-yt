@@ -220,7 +220,7 @@ html:has(#app[data-section=channel]) { scroll-padding-top: calc(114px + var(--to
   letter-spacing: -.046em; text-shadow: 0 2px 14px #0008;
 }
 #feature-author { color: #eeeef1; font-size: 14px; margin: 10px 0 20px; }
-#feature-author, .item-subtitle, #now-author {
+#feature-author, .item-subtitle {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .actions, .segmented, #list-actions { display: flex; align-items: center; gap: 10px; }
@@ -244,7 +244,7 @@ html:has(#app[data-section=channel]) { scroll-padding-top: calc(114px + var(--to
 [data-section=music] #art::after { display: none; }
 [data-section=music] #feature-title { font-size: clamp(24px, 6.7vw, 36px); }
 [data-section=music] .caption { margin: auto; max-width: 400px; }
-#feature-title, .item-title, #now-title {
+#feature-title, .item-title {
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere;
 }
 #library-view, #search-panel { padding: 0 var(--edge); }
@@ -601,30 +601,23 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 .audio .times { justify-content: space-between; margin: 15px 0 0; }
 .audio #duration { margin: 0; }
 .audio #duration::before { display: none; }
-/* Keep the expanded description next to its toggle, below the title. */
+/* Watch page */
 #watch-body { display: contents; }
-.player-details { margin: 15px 0 4px; container-type: inline-size; }
+.player-details { margin: 15px 0 12px; container-type: inline-size; }
 #now-title {
-  width: 100%; font-size: clamp(17px,4.55vw,23px); line-height: 1.28;
-  letter-spacing: -.028em; font-weight: 690; text-align: left; -webkit-line-clamp: 3; text-wrap: pretty;
+  overflow-wrap: anywhere; font-size: clamp(17px,4.55vw,23px); line-height: 1.28;
+  letter-spacing: -.028em; font-weight: 690; text-align: left; text-wrap: pretty;
 }
-.player-details:has(#more-details[aria-expanded=true]) #now-title { display: block; }
-.watch-publication { display: flex; align-items: center; margin: -4px 0 1px; }
-#watch-stats { color: var(--muted); font-size: 13px; font-weight: 480; overflow-wrap: anywhere; text-wrap: balance; }
-#watch-stats:empty::after { content: 'Descrizione'; }
-#more-details { flex: 0 0 44px; margin-left: -4px; color: var(--muted); border-radius: 50%; }
-#more-details .glyph { width: 18px; height: 18px; stroke-width: 2.4; }
-#more-details[aria-expanded=true] .glyph { transform: rotate(180deg); color: var(--accent-text); }
+.watch-row { margin: 10px 0 12px; }
 .watch-row, .watch-meta { display: flex; align-items: center; gap: 9px; }
 .watch-meta { min-width: 0; margin-right: auto; }
-.player-details:has(#more-details[aria-expanded=true]) .watch-row { flex-wrap: wrap; }
 #watch-channel { flex: none; }
 #watch-channel .channel-link { align-items: center; padding: 0; }
 #watch-channel .channel-avatar { width: 37px; height: 37px; border-radius: 50%; }
 #now-author {
   display: block; min-width: 0; text-align: left; font-size: 15px; font-weight: 660;
+  overflow-wrap: anywhere;
 }
-.player-details:has(#more-details[aria-expanded=true]) #now-author { white-space: normal; overflow-wrap: anywhere; }
 .watch-actions { display: flex; flex: none; gap: 4px; }
 .watch-actions > button {
   min-width: 44px; gap: 6px; border: 3px solid transparent; background: #dfedff12 padding-box;
@@ -637,9 +630,13 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #video-like[aria-pressed=true] .glyph { color: var(--accent); fill: currentColor; }
 @container (min-width: 655px) {
   #now-title { text-wrap: balance; }
-  .watch-actions { gap: 8px; }
+  .watch-actions { gap: 6px; }
+  #share-video, #save-playlist { padding-inline: 14px; }
 }
-@container (max-width: 335px) {
+@container (width < 655px) {
+  #share-video span, #save-playlist span { display: none; }
+}
+@container (max-width: 370px) {
   .watch-row, .watch-meta { gap: 6px; }
   #watch-channel .channel-avatar { width: 32px; height: 32px; }
   #now-author { font-size: 13.5px; }
@@ -651,12 +648,25 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   #now-author:hover, #more-details:hover { color: var(--rose); }
 }
 #player:has(#video:not([hidden])) #glow { opacity: .14; }
-#description-panel { padding: 2px 0 14px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
-#description-title {
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 15px; margin: 0 0 8px; scroll-margin-bottom: 90px;
+#description-panel {
+  background: #d3f8ff0e; border-radius: 16px; padding: 13px 16px;
 }
-#description-quality { color: var(--muted); font-size: 12px; font-weight: 550; }
+#watch-stats { color: #c1d0d1; font-size: 13px; font-weight: 580; overflow-wrap: anywhere; }
+#description-panel:has(#watch-stats:empty + #description:empty) { display: none; }
+#watch-stats:not(:empty) + #description:not(:empty) { margin-top: 7px; }
+#description-panel:has(#more-details[aria-expanded=false]) #description {
+  max-height: 3lh; overflow: clip;
+}
+#description-panel #description, #description .video-text { font-size: 14px; }
+#more-details, #description-retry {
+  display: flex; gap: 4px; font-size: 13.5px; font-weight: 650; margin: 0 0 -11px;
+}
+#more-details .glyph { width: 16px; height: 16px; stroke-width: 2.4; }
+#more-details[aria-expanded=true] .glyph { transform: rotate(180deg); }
+@container (max-width: 400px) {
+  #description-panel { padding-inline: 13px; }
+  #watch-stats { font-size: 12px; }
+}
 #comment-preview {
   width: 100%; display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; text-align: left;
   border-radius: 16px; padding: 13px 15px; margin-bottom: 14px; background: #d3f8ff0e;

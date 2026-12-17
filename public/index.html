@@ -201,15 +201,6 @@
           <div id="watch-body">
             <div class="player-details">
               <h2 id="now-title"></h2>
-              <div class="watch-publication">
-                <span id="watch-stats"></span>
-                <button id="more-details" data-icon="down" aria-expanded="false" aria-controls="description-panel" aria-label="Mostra descrizione"></button>
-              </div>
-              <section id="description-panel" aria-label="Descrizione" hidden>
-                <h3 id="description-title">Descrizione <span id="description-quality"></span></h3>
-                <div id="description"></div>
-                <button id="description-retry" class="text-button" hidden>Riprova</button>
-              </section>
               <div class="watch-row">
                 <div class="watch-meta">
                   <div id="watch-channel"></div>
@@ -217,10 +208,18 @@
                 </div>
                 <div class="watch-actions" role="group" aria-label="Azioni video">
                   <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total"></span></button>
-                  <button id="share-video" data-icon="share" aria-label="Condividi" title="Condividi"></button>
-                  <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" title="Salva" aria-haspopup="dialog"></button>
+                  <button id="share-video" data-icon="share" aria-label="Condividi" title="Condividi"><span>Condividi</span></button>
+                  <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" title="Salva" aria-haspopup="dialog"><span>Salva</span></button>
                 </div>
               </div>
+              <section id="description-panel" aria-label="Descrizione">
+                <div id="watch-stats"></div>
+                <div id="description"></div>
+                <button id="more-details" aria-expanded="false" aria-controls="description" hidden>
+                  <span>Mostra altro</span><span data-icon="down"></span>
+                </button>
+                <button id="description-retry" class="text-button" hidden>Riprova</button>
+              </section>
             </div>
             <p id="player-status" class="status" role="status"></p>
             <button id="player-retry" class="button subtle" hidden>Riprova</button>

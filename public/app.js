@@ -1704,8 +1704,6 @@ function updateNow(item, ticket) {
   nowButton.replaceChildren(bars, ...itemContent(state.now.item))
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
-  const height = ui.video.videoHeight
-  $('#description-quality').textContent = state.mode === 'video' && height ? height + 'p' : ''
   ui.nowAuthor.textContent = item.author || 'YouTube'
   const channel = $('#watch-channel')
   if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
