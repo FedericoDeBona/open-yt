@@ -141,19 +141,14 @@
 }
 #news-settings textarea::placeholder { color: var(--muted); }
 #news-settings textarea:focus { border-color: var(--rose); }
-#news-settings #news-personal { width: 100%; margin: 2px 0; accent-color: var(--rose); }
-.news-scale, .news-rule-row, #news-settings label[for=news-personal] {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-#news-percent { color: var(--accent-text); font-variant-numeric: tabular-nums; }
-.news-scale { margin-top: -5px; font-size: 12px; }
+.news-rule-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .news-world { display: flex; gap: 10px; align-items: center; min-height: 36px; }
 #news-settings #news-world { min-height: 20px; width: 20px; height: 20px; margin: 0; accent-color: var(--rose); }
 .news-privacy { font-size: 12px; line-height: 1.45; }
 #news-settings details { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 0; margin: 0; }
 #news-settings .button[type=submit] { position: sticky; bottom: 0; flex: none; }
 #news-settings summary { padding: 12px 0; cursor: pointer; font-weight: 640; }
-.news-schedule :is(label, select) { display: block; width: 100%; margin-bottom: 8px; }
+.news-schedule :is(label:not(.news-world), select) { display: block; width: 100%; margin-bottom: 8px; }
 .news-rule-row { margin: 4px 0 10px; overflow-wrap: anywhere; }
 .news-rule-row small { display: block; }
 @container (max-width: 360px) {

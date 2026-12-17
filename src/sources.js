@@ -21,6 +21,7 @@ const publishers = new Set((
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
   'www.ansa.it www.rainews.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
+  'www.bellunopress.it www.amicodelpopolo.it www.friulioggi.it multiplayer.it blog.playstation.com news.xbox.com ' +
   'www.wired.it openai.com www.anthropic.com blog.google www.apple.com blogs.nvidia.com www.nvidia.com blogs.microsoft.com ' +
   'www.nist.gov www.w3.org developer.mozilla.org developer.nvidia.com research.google www.ibm.com ' +
   'news.mit.edu news.stanford.edu www.britannica.com www.energy.gov www.bls.gov www.gov.uk ' +
@@ -216,11 +217,13 @@ export function newsMatch(titles, source) {
 
 const newsFeeds = [
   'https://www.rainews.it/rss/tutti', 'https://www.ansa.it/sito/ansait_rss.xml',
-  ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia', 'scienza', 'sport', 'cultura'].map(section =>
+  ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia', 'scienza', 'cultura'].map(section =>
     'https://www.ansa.it/sito/notizie/' + section + '/' + section + '_rss.xml'),
+  'https://www.ansa.it/sito/notizie/cultura/cinema/cinema_rss.xml', 'https://multiplayer.it/feed/atom/news/',
   'https://www.tgcom24.mediaset.it/rss/cronaca.xml', 'https://www.wired.it/feed/rss'
 ]
 const internationalFeeds = [
+  'https://blog.playstation.com/feed/', 'https://news.xbox.com/en-us/feed/', 'https://www.theguardian.com/uk/film/rss',
   'https://feeds.bbci.co.uk/news/world/rss.xml', 'https://feeds.bbci.co.uk/news/technology/rss.xml',
   'https://www.theguardian.com/world/rss', 'https://openai.com/news/rss.xml', 'https://blogs.nvidia.com/feed/',
   'https://blog.google/rss/', 'https://www.apple.com/newsroom/rss-feed.rss', 'https://www.nasa.gov/feed/'
@@ -256,16 +259,28 @@ async function recentPages(query, international, now) {
   return pages.flat().filter(page => recent(page.time, now))
 }
 
-export async function newsIndex({ international = true, location = '', region = '', queries = [] } = {}) {
+export function localFeeds(location, region) {
+  if (!location) return []
+  const area = (location + ' ' + region).toLowerCase().replace(/[^a-z]/g, '')
+  const selected = new Set(regions.filter(r => area.includes(r)))
+  if (/udine|trieste|pordenone|gorizia|fvg/.test(area)) selected.add('friuliveneziagiulia')
+  if (/belluno|padova|treviso|venezia|rovigo|verona|vicenza/.test(area.replaceAll('friuliveneziagiulia', ''))) selected.add('veneto')
+  const urls = [...selected].slice(0, 5).map(regionFeed)
+  if (selected.has('friuliveneziagiulia')) urls.push('https://www.friulioggi.it/feed/')
+  if (/belluno/.test(area)) urls.push('https://www.bellunopress.it/feed/', 'https://www.amicodelpopolo.it/feed/')
+  return urls
+}
+
+export async function newsIndex({ international = true, location = '', region = '', queries = [], sport = true } = {}) {
   const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
-  const area = (location ? location + ' ' + region : '').toLowerCase().replace(/[^a-z]/g, '')
-  const local = regions.find(r => area.includes(r)) || (/udine|trieste|pordenone|gorizia|fvg/.test(area) && 'friuliveneziagiulia')
-  if (local) feeds.push(regionFeed(local))
+  if (sport) feeds.push('https://www.ansa.it/sito/notizie/sport/sport_rss.xml')
+  const locals = localFeeds(location, region)
+  feeds.push(...locals)
   const now = Date.now()
   const indexed = new Map()
   const jobs = feeds.map(async feed => {
     const entries = newsEntries(await request(feed), now)
-    return entries.map(item => ({ ...item, regional: feed === regionFeed(local) }))
+    return entries.map(item => ({ ...item, regional: locals.includes(feed) }))
   })
   for (const q of queries.slice(0, 7)) jobs.push(recentPages(q, international, now))
   const results = await Promise.allSettled(jobs)

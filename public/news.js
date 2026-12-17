@@ -406,8 +406,6 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     if (next && used.length < 24) addTime(next)
   }
   let initialSettings
-  const personal = $('#news-personal')
-  personal.oninput = () => { $('#news-percent').textContent = personal.value + '%' }
   function showRules(rules = []) {
     const panel = $('#news-rules')
     panel.hidden = !rules.length
@@ -432,8 +430,6 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       const { settings: s, rules } = await api('/news')
       initialSettings = s
       for (const key of ['interests', 'exclude', 'location']) $('#news-' + key).value = s[key] || ''
-      personal.value = s.personal ?? 60
-      personal.oninput()
       $('#news-world').checked = s.international !== false
       showRules(rules)
       form.querySelector('details.news-schedule').open = false
@@ -452,7 +448,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   form.onsubmit = async event => {
     event.preventDefault()
     const body = { interests: $('#news-interests').value, exclude: $('#news-exclude').value, location: $('#news-location').value,
-      personal: Number(personal.value), international: $('#news-world').checked, mode: mode.value, engine: engine.value, hours: Number(hours.value),
+      international: $('#news-world').checked, mode: mode.value, engine: engine.value, hours: Number(hours.value),
       times: [...times.querySelectorAll('input')].map(i => i.value) }
     try {
       const changed = ['interests', 'exclude', 'location', 'international'].some(key => initialSettings[key] !== body[key])

@@ -347,22 +347,18 @@
     </div>
     <form>
       <label for="news-interests">I tuoi interessi</label>
-      <textarea id="news-interests" maxlength="800" rows="3" placeholder="Es. Seguo i nuovi modelli di IA e le prove su strada delle auto elettriche"></textarea>
+      <textarea id="news-interests" maxlength="800" rows="5" placeholder="Quali notizie vuoi leggere?"></textarea>
       <label for="news-exclude">Da escludere</label>
-      <input id="news-exclude" maxlength="400" placeholder="Es. calcio, gossip">
+      <input id="news-exclude" maxlength="400" placeholder="Argomenti separati da virgole">
       <label for="news-location">Notizie locali</label>
-      <input id="news-location" maxlength="90" placeholder="Città o regione">
-      <label for="news-personal">Personalizzazione <output id="news-percent" for="news-personal"></output></label>
-      <input id="news-personal" type="range" min="0" max="100" step="5">
-      <div class="news-scale muted"><span>Generale</span><span>Personale</span></div>
-      <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
+      <input id="news-location" maxlength="90" placeholder="Città o regioni, separate da virgole">
       <details id="news-rules" hidden>
         <summary>Argomenti e preferenze</summary>
         <div></div>
       </details>
-      <p class="muted news-privacy">Il motore AI riceve le preferenze. Le parole chiave e la località servono per le ricerche sul web e su YouTube.</p>
       <details class="news-schedule">
-        <summary>Orari e motore AI</summary>
+        <summary>Fonti, orari e motore AI</summary>
+        <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
         <label for="news-mode">Quando aggiornare</label>
         <select id="news-mode">
           <option value="manual">Solo a richiesta</option>
@@ -382,6 +378,7 @@
           <option value="nvidia">NVIDIA</option>
         </select>
       </details>
+      <p class="muted news-privacy">L’AI riceve le preferenze. Le ricerche web e YouTube usano parole chiave e località.</p>
       <p class="status" role="status"></p>
       <button type="submit" class="button accent">Salva</button>
     </form>

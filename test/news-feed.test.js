@@ -1,8 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createNews, makeEdition, newsArticle, newsSettings } from '../src/news.js'
-import { collectNews, identify, newsView, profileDefaults, sameEvent, selectGroups } from '../src/news-feed.js'
-import { newsEntries } from '../src/sources.js'
+import { collectNews, identify, newsView, profileDefaults, reviewEdition, sameEvent, selectGroups } from '../src/news-feed.js'
+import { localFeeds, newsEntries } from '../src/sources.js'
 import { newsFilter, newsSuggestions } from '../public/news.js'
 
 const settings = { mode: 'daily', hours: 2, times: ['09:00'], engine: 'default', ...profileDefaults }
@@ -33,17 +33,17 @@ test('Personal mix fills 6/3/1 slots, stays unique and keeps independent subject
   assert.deepEqual(newsFilter(view, 'Locali'), [all[2]])
   assert.deepEqual(newsFilter(view, '#Tema 3'), [all[3]])
   assert.equal(newsFilter(view, 'Tutte').length, 16)
-  assert.equal(newsFilter(newsView(all, { ...settings, personal: 100 }, []), 'Per te').filter(a => a.interest).length, 8)
-  assert.equal(newsFilter(newsView(all, { ...settings, personal: 0 }, []), 'Per te')[0].id, 's0')
+  assert.deepEqual(newsView(all, { ...settings, personal: 100 }, []), view)
+  assert.deepEqual(newsView(all, { ...settings, personal: 0 }, []), view)
 })
 
 test('Profile limits, old settings, feedback and undo persist without accepting invented topics', () => {
   const legacy = { mode: 'manual', hours: 2, times: ['09:00'], engine: 'default' }
-  let disk = { settings: legacy, articles: [story(1), story(2), story(3, { title: 'Calcio e sport' })] }
+  let disk = { settings: { ...legacy, personal: 25 }, articles: [story(1), story(2), story(3, { title: 'Calcio e sport' })] }
   const opts = { load: () => structuredClone(disk), persist: (_, state) => { disk = structuredClone(state) }, engine: () => ({}) }
   const news = createNews(opts)
-  assert.equal(news.view().settings.personal, 60)
-  for (const bad of [{ personal: 101 }, { personal: -1 }, { interests: {} }, { exclude: 'a'.repeat(401) },
+  assert.equal('personal' in news.view().settings, false)
+  for (const bad of [{ international: 1 }, { interests: {} }, { exclude: 'a'.repeat(401) },
     { location: 'a'.repeat(91) }, { international: 'no' }]) assert.throws(() => newsSettings({ ...settings, ...bad }), { status: 400 })
   news.configure({ ...settings, interests: '  Spazio ', exclude: 'gossip, CALCIO' })
   news.configure(legacy)
@@ -152,4 +152,48 @@ test('Saving new interests during an automatic refresh reruns once with the late
   await pending
   assert.deepEqual(calls, ['', 'Scienza'])
   assert.equal(news.view().updating, false)
+})
+
+test('Multiple cities have independent searches and regional feeds, even when the planner only recognizes one region', async () => {
+  const calls = []
+  const args = {
+    ai: { generate: async () => ({ region: 'Veneto' }) },
+    feed: async () => [], parseFeed: data => data,
+    index: async ({ location, region, sport }) => {
+      const links = localFeeds(location, region)
+      assert.ok(links.some(link => link.includes('/veneto/')))
+      assert.ok(links.some(link => link.includes('/friuliveneziagiulia/')))
+      assert.equal(sport, false)
+      return async () => []
+    },
+    search: async q => { calls.push(q); return [] },
+    settings: { ...settings, location: 'Trieste, Verona', exclude: 'Sport' },
+    rules: [], previous: [], now
+  }
+  await collectNews(args)
+  assert.deepEqual(calls, ['Trieste notizie', 'Verona notizie'])
+  assert.deepEqual(localFeeds('', 'Veneto'), [])
+})
+
+test('Excluded topics cannot return through general headlines, related videos, local news or a followed topic', async () => {
+  const all = [
+    story(1, { category: 'Sport' }), story(2, { title: 'Torneo di tennis', local: true }),
+    story(3, { summary: 'Nuovo record alle Paralimpiadi' }),
+    story(4, { videos: [{ title: 'Grand Prix F1 highlights' }] }),
+    story(5, { title: 'La nuova fiamma di un attore' }),
+    story(6, { title: 'Il trailer del nuovo film' }),
+    story(7, { title: 'Tecnologie per il trasporto pubblico' }),
+    story(8, { title: 'La guida al livello finale' })
+  ]
+  const prefs = { ...settings, interests: 'Solo nuovi titoli', exclude: 'Sport, gossip' }
+  const rules = [{ topic: 'tennis', action: 'follow' }]
+  const view = newsView(all, prefs, rules)
+  assert.deepEqual(view.main, ['s6', 's7', 's8'])
+  const ai = { generate: async (_, data) => {
+    assert.equal(data.items.length, 3)
+    assert.equal(data.exclude, prefs.exclude)
+    return { keep: [0, 1, 200] }
+  } }
+  assert.deepEqual(await reviewEdition(all, prefs, rules, ai), all.slice(5, 7))
+  await assert.rejects(reviewEdition(all, prefs, rules, { generate: async () => ({}) }), { status: 502 })
 })

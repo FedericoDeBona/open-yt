@@ -124,9 +124,9 @@ Il modello seleziona i passaggi tramite codici distinti dagli orari del video. N
 
 ### News
 
-In Esplora, dopo Music, trovi le News. Su telefono e tablet la voce è disponibile anche nella barra inferiore. La rotella in News e **Impostazioni News** nell’account permettono di scrivere gli interessi in linguaggio naturale, indicare temi da escludere e scegliere una città o regione. Questi campi partono vuoti. Le fonti internazionali sono inizialmente attive.
+In Esplora, dopo Music, trovi le News. Su telefono e tablet la voce è disponibile anche nella barra inferiore. La rotella in News e **Impostazioni News** nell’account permettono di scrivere gli interessi in linguaggio naturale, indicare temi da escludere e indicare più città o regioni separate da virgole. Questi campi partono vuoti. Le fonti internazionali sono inizialmente attive.
 
-**Per te** propone fino a dieci storie. L’obiettivo iniziale è sei notizie personali, tre principali e una scoperta. Il cursore modifica la quota personale. Quando una sezione ha pochi risultati, le altre completano la rassegna. **Principali** ordina per importanza generale. **Tutte**, le categorie, **Locali** e gli argomenti ricorrenti consentono di esplorare il resto dell’edizione. Dal menu **…** puoi chiedere più o meno notizie simili, seguire o nascondere il tema indicato. Puoi annullare queste scelte in **Argomenti e preferenze**. I segnalibri delle News restano sul dispositivo.
+**Per te** propone fino a dieci storie. La selezione bilancia automaticamente interessi, notizie principali e scoperte. Le esclusioni hanno la precedenza sugli interessi e sugli argomenti seguiti. Quando una sezione ha pochi risultati, le altre completano la rassegna. **Principali** ordina per importanza generale. **Tutte**, le categorie, **Locali** e gli argomenti ricorrenti consentono di esplorare il resto dell’edizione. Dal menu **…** puoi chiedere più o meno notizie simili, seguire o nascondere il tema indicato. Puoi annullare queste scelte in **Argomenti e preferenze**. I segnalibri delle News restano sul dispositivo.
 
 La ricerca usa YouTube News Italia e, se abilitato, il feed statunitense, ricerche pubbliche di video recenti, feed giornalistici e ufficiali e ricerca web limitata a editori ammessi. La selezione è indipendente dalle iscrizioni. Il motore AI riceve preferenze, titoli e testi e propone le parole chiave da cercare. Le ricerche esterne possono includere la località. Il servizio conserva l’ultima edizione e le preferenze in `news.json` nella directory privata dei dati.
 
@@ -134,7 +134,7 @@ Per ogni edizione il modello seleziona fino a 16 eventi. Confronta titoli, descr
 
 Premi **Play** sulla copertina statica per aprire il mini player dal punto suggerito dal testo. Il minuto è indicativo. Nessun fotogramma viene inviato al modello. Alla fine del video il lettore si ferma. Tocca la scheda per leggere la notizia completa con video, testate e riscontri. Le altre notizie compaiono a sinistra o sotto l’articolo sugli schermi stretti. **Chiedi** usa la notizia e i riscontri disponibili.
 
-In **Orari e motore AI** scegli tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). In modalità manuale premi Aggiorna per avviare le nuove ricerche. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.
+In **Fonti, orari e motore AI** scegli tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). In modalità manuale premi Aggiorna per avviare le nuove ricerche. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.
 
 ### Scelta del modello sul server
 

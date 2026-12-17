@@ -5,7 +5,7 @@ import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
-import { blocked, changePreference, collectNews, identify, newsView, profile, profileDefaults, sameEvent, storyId, topicOf } from './news-feed.js'
+import { blocked, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
 import { isShort } from './shorts.js'
 
 const hour = 3600000
@@ -85,6 +85,7 @@ const schema = object({ articles: { type: 'array', items: object({
 }) } })
 const task = [
   'Redigi in italiano la rassegna di notizie da YouTube e dal web. Ogni gruppo è un evento. Una sola scheda per gruppo, escludi duplicati.',
+  'Rispetta le restrizioni tematiche in interests ed exclude. Ometti i gruppi vietati anche se locali o di grande rilevanza.',
   'Sintetizza i sottotitoli [secondo,testo] dei video pertinenti e confrontali con titolo, descrizione e fonti esterne dello stesso gruppo.',
   'Se il gruppo è solo web o non ha un video pertinente usa video vuoto e start -1. Scrivi la notizia dalle fonti, includendo almeno una citazione esatta nella lingua originale. Non citare il sito come conferma indipendente di se stesso.',
   'Se presente previous, indica in change solo uno sviluppo nuovo documentato rispetto alla sintesi precedente. Se non ci sono novità concrete usa stringa vuota. Non considerare differenze di stile o informazioni mancanti come sviluppi.',
@@ -158,7 +159,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
     feed, ai, index, search: search || (async () => []), settings: prefs, rules, previous, now, parseFeed: newsGroups
   })
   if (!groups.length && !companions.size) throw new AppError(502, 'Nessuna notizia disponibile per questi filtri. Riprova più tardi.')
-  progress(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
+  if (!prefs.exclude) progress(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   let cursor = 0
   async function enrich() {
     while (cursor < groups.length) {
@@ -189,7 +190,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
     }))
     let rows = []
     try {
-      const result = await ai.generate(task, { today: italian.format(now), groups: input }, 4400, { schema })
+      const result = await ai.generate(task, { today: italian.format(now), interests: prefs.interests, exclude: prefs.exclude, groups: input }, 4400, { schema })
       if (Array.isArray(result?.articles)) rows = result.articles
     } catch (error) {
       warning = error instanceof AppError ? error.message : 'Sintesi IA non disponibile.'
@@ -230,14 +231,16 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       Object.assign(current, { videos: [video], change: 'Ora è disponibile anche il video.', changedAt: now })
     }
   }
-  return { articles, warning }
+  const accepted = await reviewEdition(articles, prefs, rules, ai)
+  if (!accepted.length) throw new AppError(502, 'Nessuna nuova storia rispetta i filtri impostati.')
+  return { articles: accepted, warning }
 }
 
 export function createNews({ load = read, persist = write, account = activeMediaAccount, build = makeEdition,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
-  state.settings = { ...profileDefaults, ...state.settings }
+  state.settings = newsSettings({ ...profileDefaults, ...state.settings })
   state.rules ||= []
   let pending, preview, retrySettings
   const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), updating: !!pending })
@@ -271,6 +274,7 @@ export function createNews({ load = read, persist = write, account = activeMedia
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {
       if (owner.version !== account()?.version) throw new Error('Account changed')
+      if (retrySettings) return
       if (articles.every(a => a.original) && state.articles.some(a => !a.original)) {
         state.error = warning || 'Sintesi non disponibile. Resta visibile la rassegna precedente.'
       } else {
