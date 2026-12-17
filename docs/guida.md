@@ -156,7 +156,7 @@ Il modello seleziona i passaggi tramite codici distinti dagli orari del video. N
 
 ## News
 
-In Esplora, dopo Music, trovi le News. I tag sono in alto, subito sotto il titolo. Scegline uno per leggere il suo recap. Con **Aggiungi tag** puoi indicare un nome, fino a quattro ricerche pubbliche separate da virgole e cosa includere. **Modifica tag** consente anche di rimuoverlo. Nelle impostazioni puoi gestire le esclusioni comuni, gli orari e il motore.
+In Esplora, dopo Music, trovi le News. Scegli un tag in alto per leggere il suo recap. Con **+** puoi aggiungere un tag indicando un nome, fino a quattro ricerche pubbliche separate da virgole e cosa includere. Nel menu **⋯** accanto ad Aggiorna trovi **Modifica tag**, le notizie salvate e le impostazioni. Per rimuovere un tag, apri **Modifica tag**. Nelle impostazioni puoi gestire le esclusioni comuni, gli orari e il motore.
 
 **Aggiorna** cerca su YouTube i video dell’ultima settimana per il tag aperto. Gli aggiornamenti programmati elaborano i tag in sequenza. Per ogni ricerca il servizio considera fino a 12 risultati compatibili, scarta i doppioni e i contenuti esclusi, poi cerca la trascrizione di tutti i video rimasti. Se la ricerca fallisce o non produce novità, resta disponibile il recap precedente. Le edizioni precedenti alla configurazione dei tag possono contenere anche articoli e trailer.
 

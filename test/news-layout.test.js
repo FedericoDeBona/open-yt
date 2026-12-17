@@ -1,7 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clipRange, newsPlayer } from '../public/news-player.js'
-import { clipGroups, clipVideo, newsFilter, newsSections, newsTheme } from '../public/news.js'
+import { clipGroups, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
+
+test('News keeps update messages with the selected tag and out of saved stories', () => {
+  const settings = { tags: [{ name: 'Arte' }, { name: 'Cultura' }, { name: 'Viaggi' }] }
+  const edition = { settings, warning: 'Arte · Video mancante. Viaggi · Analisi parziale. Riprova.' }
+  assert.equal(newsStatus(edition, 'Arte'), 'Video mancante.')
+  assert.equal(newsStatus(edition, 'Viaggi'), 'Analisi parziale. Riprova.')
+  assert.equal(newsStatus(edition, 'Cultura'), '')
+  assert.equal(newsStatus(edition, 'Salvate'), '')
+  assert.equal(newsStatus({ ...edition, error: 'Errore' }, 'Arte'), 'Errore')
+  assert.equal(newsStatus({ ...edition, updating: true, activeTag: 'Arte' }, 'Arte'), '')
+  assert.equal(newsStatus({ settings: {}, warning: 'Riprova.' }, 'Arte'), 'Riprova.')
+})
 
 test('News separates the opening, topics, new releases and local reports in edition order', () => {
   const games = { id: 'games', listing: true, clips: [{}] }

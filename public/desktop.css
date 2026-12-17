@@ -48,7 +48,7 @@ html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-
   transform-origin: 0 44px;
   transform: translateX(calc(10px + 6px * var(--pull))) scale(calc(.8 + .2 * var(--pull)));
 }
-#page-title, #home-switch, #account-open, #refresh, #search-open, footer .tabs, #app #no-matches { display: none; }
+#page-title, #home-switch, #account-open, #refresh, .top .news-menu, #search-open, footer .tabs, #app #no-matches { display: none; }
 #app button:active { scale: 1; }
 #app .toolbar {
   display: flex; align-items: center; position: fixed; inset: 0 0 auto; height: var(--header);
