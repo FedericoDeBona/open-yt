@@ -20,6 +20,9 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #app .desktop-only, #app #desktop-profile { display: flex; }
 /* Let the viewport track horizontal gestures without moving the content. */
 html.history-pan, .history-pan body { overscroll-behavior-x: none; }
+/* WebKit can suppress wheel scrolling on an axis locked at the root.
+   The trackpad handler already guards both ends of the history. */
+html.webkit-trackpad { overscroll-behavior: auto; }
 /* WebKit bug 336120 also affects nested snap containers, including News galleries. */
 html.webkit-trackpad .rail { scroll-snap-type: none; }
 /* Set the horizontal size on the scrollbar itself. :horizontal alone can
