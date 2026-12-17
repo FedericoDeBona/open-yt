@@ -163,7 +163,7 @@ const reading = createReading(api, desktop, ui.audio, seconds => {
 })
 
 function showDetails(id) {
-  reading.setVideo(id)
+  reading.setVideo(id, id && positions.isMusic(state.now.item))
   loadDetails(id)
   const related = $('#related')
   if (!id) {

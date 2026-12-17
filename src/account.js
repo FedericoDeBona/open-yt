@@ -694,13 +694,17 @@ export function activeMediaAccount() {
     async transcript(id) {
       const { info } = await streamInfo(account, id)
       const result = await getCaptions(id, info)
-      // TV playback metadata can omit the publication date. Keep captions
-      // usable even when the optional Data API request is unavailable.
-      if (!result.published) {
+      // TV playback often omits both fields. Share the metadata lookup and
+      // keep manual reading available even if the category stays unknown.
+      const category = info.basic_info?.category
+      if (category) result.isMusic = /^(music|musica|10)$/i.test(category)
+      if (!result.published || result.isMusic === undefined) {
         const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
-          id, part: 'snippet', fields: 'items(snippet(publishedAt))'
+          id, part: 'snippet', fields: 'items(snippet(publishedAt,categoryId))'
         })).catch(() => null)
-        result.published = metadata?.items?.[0]?.snippet?.publishedAt
+        const snippet = metadata?.items?.[0]?.snippet
+        result.published ||= snippet?.publishedAt
+        if (snippet?.categoryId) result.isMusic = result.isMusic || snippet.categoryId === '10'
       }
       if (account.version !== currentAccount()?.version) throw authError()
       return result

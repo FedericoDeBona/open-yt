@@ -60,15 +60,19 @@ export function createReading(api, desktop, audio, seek) {
     else panel.scrollIntoView({ block: 'nearest' })
   }
 
-  function show(next) {
-    request?.abort()
-    request = null
+  function display(next) {
     mode = next
-    active = null
-    timeline = []
     summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'topic'))
     chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
+  }
+
+  function show(next) {
+    request?.abort()
+    request = null
+    active = null
+    timeline = []
+    display(next)
     content.replaceChildren()
     if (next) {
       $('.watch-sheet[open]')?.close()
@@ -77,18 +81,19 @@ export function createReading(api, desktop, audio, seek) {
   }
 
   function close() {
-    if (!mode) return
-    if (panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
+    if (!mode && !request) return
+    if (mode && panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
     show(null)
   }
 
-  function setVideo(id) {
+  function setVideo(id, isMusic) {
     if (id === video) return
     close()
     video = id
     data = null
     history = []
     draft = ''
+    if (id && !isMusic) brief(null, true)
   }
 
   function jump(seconds) {
@@ -106,17 +111,25 @@ export function createReading(api, desktop, audio, seek) {
     status.setAttribute('role', 'status')
     status.prepend(glyph('loading'))
     target.append(status)
-    reveal()
+    if (!body.automatic) reveal()
     try {
       const onUpdate = progress && (event => {
         if (!controller.signal.aborted) progress(event, status)
       })
       const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal, onUpdate })
       if (controller.signal.aborted) return
+      if (body.automatic && result?.skipped) {
+        target.replaceChildren()
+        return
+      }
       done(result)
       status.remove()
     } catch (error) {
       if (controller.signal.aborted) return
+      if (body.automatic && !mode) {
+        content.replaceChildren()
+        return
+      }
       status.hidden = false
       status.className = 'reading-note'
       status.removeAttribute('aria-label')
@@ -174,8 +187,10 @@ export function createReading(api, desktop, audio, seek) {
     return section
   }
 
-  function brief(reopen) {
-    show('summary')
+  function brief(reopen, automatic = false) {
+    // Keep the panel collapsed until the server has usable non-music captions.
+    // A background response must not scroll the player or close an open sheet.
+    if (!automatic) show('summary')
     const rating = node('details', 'reading-rating')
     const toggle = node('summary', '')
     const levelText = node('strong', '')
@@ -198,6 +213,10 @@ export function createReading(api, desktop, audio, seek) {
     }
     function progress(event, status) {
       if (event.type === 'clickbait') showRating(event.clickbait)
+      if (event.type === 'ready') {
+        display('summary')
+        return
+      }
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
         const section = chapter(event.topic)
@@ -212,6 +231,7 @@ export function createReading(api, desktop, audio, seek) {
     }
     function finish(result) {
       data = result
+      if (automatic) display('summary')
       showRating(data.clickbait)
       showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.
@@ -249,8 +269,8 @@ export function createReading(api, desktop, audio, seek) {
       sync()
     }
     if (data) finish(data)
-    else load({ action: 'summary' }, content, finish, () => brief(), progress)
-    reveal()
+    else load({ action: 'summary', automatic }, content, finish, () => brief(), progress)
+    if (!automatic) reveal()
   }
 
   function verify(topic) {

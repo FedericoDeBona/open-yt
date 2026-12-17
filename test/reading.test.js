@@ -71,6 +71,37 @@ test('one guide per account groups distant cues and derives playback ranges acro
   assert.equal(calls, 2)
 })
 
+test('automatic summaries require readable captions and a known non-music category', async () => {
+  const auto = { action: 'summary', automatic: true }
+  const read = createReader(assert.fail, assert.fail, assert.fail)
+  for (const metadata of [{}, { isMusic: true }, { isMusic: false, cues: [] }]) {
+    const account = { version: 'a', transcript: async () => ({ ...video, ...metadata }) }
+    assert.deepEqual(await read(account, JSON.stringify(metadata), auto, assert.fail), { skipped: true })
+  }
+  for (const code of ['no_transcript', 'caption_fetch']) {
+    const account = { version: 'a', transcript: async () => { throw Object.assign(new Error(), { code }) } }
+    assert.deepEqual(await read(account, code, auto, assert.fail), { skipped: true })
+  }
+})
+
+test('leaving during the automatic caption check does not start AI or prevent a later manual summary', async () => {
+  const controller = new AbortController()
+  const pending = Promise.withResolvers()
+  let calls = 0
+  const read = createReader(assert.fail, assert.fail, async () => {
+    calls++
+    return { clickbait, overview, topics: [topic('Tema', 4)] }
+  })
+  const account = { version: 'a', transcript: () => pending.promise }
+  const auto = read(account, id, { action: 'summary', automatic: true }, assert.fail, controller.signal)
+  controller.abort()
+  pending.resolve({ ...video, isMusic: false })
+  assert.deepEqual(await auto, { skipped: true })
+  assert.equal(calls, 0)
+  assert.equal((await read(account, id, { action: 'summary' })).overview, overview)
+  assert.equal(calls, 1)
+})
+
 test('long transcripts reach the last cue in a single request', async () => {
   const long = { ...video, cues: cues.map(cue => ({ ...cue, text: 'a'.repeat(14000) })) }
   let calls = 0

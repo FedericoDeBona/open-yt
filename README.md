@@ -85,7 +85,9 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 ## Punti chiave, chat e verifica
 
-Apri **In breve** nel lettore. Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
+Quando apri un video nel lettore, **In breve** parte automaticamente se il video ha sottotitoli leggibili e YouTube lo identifica come non musicale. Per i contenuti di Music o se manca la categoria puoi avviarlo a mano. Se chiudi il pannello, rimane chiuso per quel video anche quando torni dal mini-player.
+
+Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
 
 Alla fine dell’analisi **Verifica argomento** compare solo nei temi con almeno un’affermazione da controllare. Una linea verticale unisce gli orari consecutivi dello stesso tema. Quando la linea si interrompe, nel video si passa ad altri argomenti prima di tornare al tema. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 
@@ -105,7 +107,7 @@ Per la pressione fiscale e l’occupazione in Italia il server cerca anche le ta
 
 Il modello seleziona i passaggi tramite codici distinti dagli orari del video. NanniTube mostra il testo della fonte o i dati elaborati dalle tavole. Se la spiegazione ripete una cifra contestata o confonde un dato con la sua causa, il server può chiedere una precisazione sulle stesse prove. Il server scarta gli orari esterni al passaggio e le cifre assenti dal parlato selezionato. Il modello associa i verdetti alle affermazioni originali tramite il loro numero. Quando ci sono prove, il server chiede allo stesso modello di ricontrollare conclusione e spiegazione. Se le prove sono insufficienti, può comunque mostrare un passaggio sullo stesso tema per il controllo manuale. I risultati dipendono dalle fonti accessibili e possono contenere errori. Apri i link per controllare i documenti originali.
 
-Le funzioni si attivano su richiesta e usano i sottotitoli YouTube, anche automatici. Il server privilegia l’italiano e conserva solo in memoria fino a 16 trascrizioni e riassunti per un’ora. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
+**Chiedi** e **Verifica argomento** si attivano solo su richiesta. Tutte le funzioni usano i sottotitoli YouTube, anche automatici. Il server privilegia l’italiano e conserva solo in memoria fino a 16 trascrizioni e riassunti per un’ora. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
 ### Scelta del modello sul server
 

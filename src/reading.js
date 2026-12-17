@@ -224,12 +224,18 @@ export function createReader(complete, check = verify, summarize) {
         entry = { until: Date.now() + 3600000, video: account.transcript(id) }
         cache.set(key, entry)
       }
+      const automatic = body.action === 'summary' && body.automatic === true
       const video = await entry.video.catch(error => {
         if (entry === cache.get(key)) cache.delete(key)
+        if (automatic && ['no_transcript', 'caption_fetch'].includes(error?.code)) return null
         if (error instanceof AppError) throw error
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
       })
       if (body.action === 'summary') {
+        if (automatic) {
+          if (signal?.aborted || video?.isMusic !== false || !video.cues?.length) return { skipped: true }
+          emit?.({ type: 'ready' })
+        }
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
           const plans = new Map()
