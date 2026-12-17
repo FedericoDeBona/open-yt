@@ -31,15 +31,8 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 .brand-icon { width: 33px; height: 33px; border-radius: 9px; filter: none; }
 #nav-toggle { width: 38px; min-height: 38px; color: #d7d7de; }
 #nav-toggle .glyph { width: 20px; }
-.top [data-queue] {
-  width: auto; min-height: 36px; font-weight: 570; font-size: 14px;
-  padding: 0 13px; background: var(--surface); box-shadow: var(--rim); border-radius: 22px; gap: 8px;
-}
-.top [data-queue][data-count]::after {
-  position: static; background: var(--tint); color: var(--accent-text); padding-inline: 5px; font-size: 11px; height: 20px;
-}
 #app #handoff {
-  width: var(--handoff-width); min-height: 42px; margin: 0; padding: 4px 14px 4px 40px;
+  width: clamp(184px, 16vw, 240px); min-height: 42px; margin: 0; padding: 4px 14px 4px 40px;
   background: var(--surface); box-shadow: var(--rim); border-radius: 16px;
 }
 .handoff-art, .handoff-info, .handoff-action { display: none; }
@@ -54,15 +47,6 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 }
 #search-panel, #suggestions {
   position: absolute; width: min(45vw,690px); left: 50%; transform: translateX(-50%); padding: 0;
-}
-/* Keep the search field and its dropdown aligned between the logo and the playback controls. */
-#app:has(#handoff:not([hidden])) {
-  --handoff-width: clamp(184px, 16vw, 240px);
-  --toolbar-actions: 240px;
-}
-#app:has(#handoff:not([hidden])) :is(#search-panel, #suggestions) {
-  left: 240px; right: calc(var(--toolbar-actions) + var(--handoff-width)); transform: none;
-  width: auto; max-width: 690px; margin-inline: auto;
 }
 #search { padding: 0; gap: 0; display: flex; align-items: center; }
 #query { text-overflow: ellipsis; background: #ffffff09; border: 1px solid var(--line); border-radius: 25px; font-size: 14px; padding: 0 54px 0 46px; min-height: 42px; }
@@ -341,12 +325,10 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 @media (max-width: 1199px) {
   #app { --edge: 19px; }
   #app .toolbar { padding-inline: 16px; }
-  #app:has(#handoff:not([hidden])) { --toolbar-actions: 150px; }
   #player:not(.theater) .deck { width: calc(100% - var(--rail) - 19px); }
   #app #search-panel, #app #suggestions { width: 39vw; }
+  #app:has(#handoff:not([hidden])) :is(#search-panel, #suggestions) { max-width: calc(100% - 520px); }
   #app .top { gap: 8px; }
-  #app .top [data-queue] { padding: 0 5px; }
-  #app .top [data-queue] span { display: none; }
   #feed-types { margin-left: 4px; }
   #feed-types button { padding: 0 11px; }
 }
@@ -361,7 +343,7 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 
 @media (hover: hover) and (pointer: fine) {
   #nav-toggle:hover, .icon-button:not([data-close]):hover { background-color: #ffffff10; }
-  .top [data-queue]:hover, #app #handoff:hover { background: #ffffff10; }
+  #app #handoff:hover { background: #ffffff10; }
   #search .accent:hover { color: white; }
   #suggestions .result:hover { background: #ffffff10; }
   .desktop-nav nav button:hover:not([aria-current]), #desktop-settings:hover { background: #ffffff0d; color: white; }
@@ -379,7 +361,6 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 .quick-controls { bottom: 10px; }
 .quick-controls .icon-button { width: 50px; min-height: 36px; }
 
-#app .top [data-queue] .glyph { width: 19px; color: var(--rose); }
 #app .desktop-nav button[aria-current] .glyph { stroke-width: 2.2; }
 #watch-rail > .related-title { margin-block: 21px 16px; }
 #stage:not(.audio) .transport [data-toggle] { color: var(--rose); }
