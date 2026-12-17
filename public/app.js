@@ -2341,7 +2341,8 @@ function saveBackPreview() {
     backPreview.id = 'back-preview'
     backPreview.inert = true
     backPreview.hidden = true
-    backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode())
+    backPreview.attachShadow({ mode: 'open' }).append(
+      $('link[href="/style.css"]').cloneNode(), $('link[href="/news.css"]').cloneNode())
     ui.app.before(backPreview)
   }
   const { scroll, rails, tabScroll } = state.page
@@ -2520,7 +2521,8 @@ async function showPage(direction = 0) {
     button.setAttribute('aria-pressed', String(button.dataset.feed === (page.source || 'home')))
   }
   ui.back.hidden = stacks[state.tab].length === 1
-  ui.refresh.hidden = !['history', 'library', 'news'].includes(section)
+  ui.refresh.hidden = !!page.story || !['history', 'library', 'news'].includes(section)
+  $('#desktop-refresh').hidden = !!page.story
   ui.accountOpen.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
@@ -2631,7 +2633,7 @@ for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 ui.refresh.addEventListener('click', refreshView)
 
 async function refreshView() {
-  if (ui.pullRefresh.dataset.state === 'loading') return
+  if (state.page.story || ui.pullRefresh.dataset.state === 'loading') return
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
@@ -2663,7 +2665,7 @@ for (const type of ['gesturestart', 'gesturechange']) {
 }
 document.addEventListener('touchstart', event => {
   cancelPull()
-  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden ||
+  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden || state.page.story ||
       ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
       event.target.closest(`footer, #player, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
@@ -3236,11 +3238,13 @@ function pagination(next, manual = false) {
 
 const news = createNewsView({
   api, node, notify, list: ui.list,
-  active: () => state.section === 'news' && !state.expanded,
+  openStory: story => pushPage({ section: 'news', story }),
+  showFeed: () => switchTab('news'),
+  active: id => state.section === 'news' && !state.expanded && state.now?.item.id !== id,
   stream: id => sourcePath(randomTicket(), id, 'visual', nativeHls, 0, codecs.visual, 360),
-  play(item, keepPosition) {
+  play(item, keepPosition, expand) {
     if (state.now?.item.id !== item.id) rememberCurrent()
-    start(item, { mode: 'video', expand: true, keepPosition })
+    start(item, { mode: 'video', expand, keepPosition })
   }
 })
 
@@ -3294,7 +3298,7 @@ async function drawView(cursor = null, restore = false) {
     ui.title.textContent = ''
   }
   status(ui.status)
-  if (section === 'news') return news.enter()
+  if (section === 'news') return news.enter(page.story)
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {
