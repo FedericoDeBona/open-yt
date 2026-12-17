@@ -44,15 +44,6 @@ function collectionInfo(story) {
   return { title, icon: 'grid' }
 }
 
-export function newsSuggestions(story, articles) {
-  const others = articles.filter(a => storyId(a) !== storyId(story))
-  const related = a => !!story.category && a.category === story.category
-  return [
-    { title: 'Dalla stessa categoria', items: others.filter(related) },
-    { title: 'Altre notizie', items: others.filter(a => !related(a)) }
-  ].filter(group => group.items.length)
-}
-
 export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
   const settings = $('#news-settings')
   const sheet = $('#news-sheet')
@@ -171,11 +162,6 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
 
   function poster(item, large = false) {
-    if (!item) {
-      const icon = node('span', 'news-poster news-paper')
-      icon.append(glyph('news'))
-      return icon
-    }
     const image = node('img', 'news-poster')
     image.alt = ''
     image.loading = 'lazy'
@@ -452,21 +438,8 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     body.prepend(metadata(story))
     if (story.clip && !story.clips) article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(story.clip.start)))
     article.append(body)
-    layout.append(article)
-    const rail = node('aside', 'news-rail')
-    for (const group of newsSuggestions(story, edition.articles)) {
-      rail.append(node('h3', '', group.title))
-      for (const other of group.items) {
-        const title = other.clips ? collectionInfo(other).title : other.title
-        const link = button('news-related', title, null, () => openStory(other), true)
-        const text = node('span')
-        text.append(metadata(other), node('strong', '', title))
-        link.append(poster(other.videos[0]), text)
-        rail.append(link)
-      }
-    }
-    if (rail.childElementCount) layout.append(rail)
-    list.replaceChildren(actionsFor(story, true), layout)
+    layout.append(actionsFor(story, true), article)
+    list.replaceChildren(layout)
     if (selectedMoment) {
       selectedMoment = null
       body.querySelector('.news-selected')?.scrollIntoView({ block: 'center' })

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { createNews, due, makeEdition, newsArticle, newsGroups, newsSettings } from '../src/news.js'
 import { newsMatch } from '../src/sources.js'
 import { createAI } from '../src/ai.js'
-import { newsSuggestions } from '../public/news.js'
 
 const settings = { mode: 'daily', hours: 3, times: ['08:00', '19:00'], engine: 'default' }
 const id = 'aBC34567890'
@@ -19,19 +18,6 @@ const quote = 'La dimostrazione inizia con una mappa interattiva'
 const source = { title: 'Il simulatore nella demo', url: 'https://www.ansa.it/articolo', text: quote + ' del simulatore.' }
 const row = { group: 0, title: 'Il simulatore', summary: 'Una nuova mappa.', detail: 'Il test.', video: id,
   start: 17, seconds: 40, label: 'La mappa', category: 'AI e tech', sources: [{ id: 0, quote }], check: 'La mappa è interattiva.' }
-
-test('News reader groups the existing edition by category and skips the open story even from bookmarks', () => {
-  const story = (id, category) => ({ videos: [{ id }], category })
-  const current = story('first', 'Italia')
-  const other = story('second', 'Mondo')
-  const related = story('third', 'Italia')
-  const edition = [other, current, related]
-  const groups = newsSuggestions(structuredClone(current), edition)
-  assert.deepEqual(groups.map(g => g.items), [[related], [other]])
-  assert.deepEqual(newsSuggestions(other, edition).map(g => g.items), [[current, related]])
-  assert.deepEqual(newsSuggestions(current, [current]), [])
-  assert.deepEqual(edition, [other, current, related])
-})
 
 test('News uses the public topic groups, ignores live, shorts and repeated videos', () => {
   const groups = newsGroups(feed({ ...video, lengthText: undefined }, { ...video, navigationEndpoint: { reelWatchEndpoint: {} } },

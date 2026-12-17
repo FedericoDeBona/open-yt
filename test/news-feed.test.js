@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createNews, makeEdition, newsArticle, newsSettings } from '../src/news.js'
 import { collectNews, identify, newsView, profileDefaults, reviewEdition, sameEvent, selectGroups } from '../src/news-feed.js'
 import { localFeeds, newsEntries } from '../src/sources.js'
-import { newsFilter, newsSuggestions } from '../public/news.js'
+import { newsFilter } from '../public/news.js'
 
 const settings = { mode: 'daily', hours: 2, times: ['09:00'], engine: 'default', ...profileDefaults }
 const now = Date.parse('2026-03-21T11:30Z')
@@ -119,7 +119,7 @@ test('A web-only edition survives YouTube failure, rejects fabricated sources an
   assert.equal(newsArticle({ videos: [], sources: [source] }, { title, summary: quote, sources: [{ id: 0, quote: 'Una frase mai comparsa nella fonte' }] }), null)
   const service = createNews({ load: () => ({ ...edition, settings }), engine: () => ai })
   assert.deepEqual(await service.ask({ id: article.id, question: 'Quando?' }), { answer: 'Sabato' })
-  assert.equal(newsSuggestions(article, [article, story(1)])[0].items.length, 1)
+  assert.deepEqual(newsFilter({ articles: [article, story(1)], main: [article.id] }, 'Principali'), [article])
 })
 
 test('A later video attaches to the same web story, with no false update for a rewrite', async () => {
