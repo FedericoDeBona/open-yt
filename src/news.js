@@ -6,7 +6,7 @@ import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
 import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
-import { collectLists } from './news-lists.js'
+import { collectLists, reconcileLists } from './news-lists.js'
 import { buildHighlights } from './news-highlights.js'
 import { isShort } from './shorts.js'
 
@@ -260,7 +260,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
   }
   const organized = await collectLists({ lists, plan, roundup, articles, prefs, rules, search, ai, now })
     .catch(() => articles)
-  const accepted = await reviewEdition(organized, prefs, rules, ai)
+  const accepted = await reviewEdition(reconcileLists(organized), prefs, rules, ai)
   if (!accepted.length) throw new AppError(502, 'Nessuna nuova storia rispetta i filtri impostati.')
   return { articles: accepted, warning }
 }
@@ -270,6 +270,7 @@ export function createNews({ load = read, persist = write, account = activeMedia
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
+  state.articles = reconcileLists(state.articles || [])
   state.rules ||= []
   let pending, preview, retrySettings
   const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), updating: !!pending })

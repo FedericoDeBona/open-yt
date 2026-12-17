@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { collectLists } from '../src/news-lists.js'
+import { collectLists, reconcileLists } from '../src/news-lists.js'
 import { searchPlan } from '../src/news-feed.js'
 import { getCaptions, transcriptQueue } from '../src/transcript.js'
 
@@ -84,4 +84,18 @@ test('A release selected while writing an article stays in its collection and ga
   assert.equal(cards[0].clips.length, 1)
   assert.equal(cards[0].clips[0].videoId, trailer.id)
   assert.equal(cards[0].clips[0].source.url, film.sources[0].url)
+})
+
+test('A series presented at a games event moves to the audiovisual list with its trailer', () => {
+  const games = { listing: true, topic: 'Videogiochi', clips: [
+    { model: 'Terra', label: 'Nuovo gioco', videoIds: ['a'] },
+    { model: 'Luna', label: 'Nuova serie animata', videoIds: ['b'] }
+  ], videos: [{ id: 'a', title: 'Terra Trailer' }, { id: 'b', title: 'Luna reveal' }], sources: [] }
+  const cinema = { listing: true, topic: 'Film, serie TV e corti', clips: [
+    { model: 'Aria', label: 'Cortometraggio', videoIds: ['c', 'd'] }
+  ], videos: [{ id: 'c', title: 'My thoughts on the Aria trailer' }, { id: 'd', title: 'Aria trailer' }], sources: [] }
+  const [first, second] = reconcileLists([games, cinema])
+  assert.deepEqual(first.videos.map(v => v.id), ['a'])
+  assert.deepEqual(second.clips.map(c => c.videoId), ['b', 'd'])
+  assert.deepEqual(reconcileLists([first, second]), [first, second])
 })
