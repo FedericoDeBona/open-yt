@@ -3,6 +3,7 @@ import { extractedSelection } from './formats.js'
 import { isShort } from './shorts.js'
 import { execFile } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { AppError } from './state.js'
 import { extractor } from './config.js'
@@ -136,14 +137,95 @@ async function fetchMedia({ url, headers }, range, signal) {
   }
 }
 
-// The header timeout must not interrupt long-running playback.
+// YouTube can list a second CDN node (mn) and its server number (fvip)
+// on the signed URL. Only use a listed sibling of the original media host.
+function alternateNode(url) {
+  const host = /^rr\d{1,3}---(sn-[a-z0-9-]+)\.googlevideo\.com$/.exec(url.hostname)
+  const nodes = url.searchParams.get('mn')?.split(',')
+  const server = url.searchParams.get('fvip')
+  if (!host || nodes?.[0] !== host[1] || !/^[1-9]\d{0,2}$/.test(server) ||
+      !/^sn-[a-z0-9-]{1,48}$/.test(nodes[1]) || nodes[1] === host[1]) return
+  const alternate = new URL(url)
+  alternate.hostname = 'rr' + server + '---' + nodes[1] + '.googlevideo.com'
+  return alternate
+}
+
+function matchesRange(response, range) {
+  const part = mediaRange(response)
+  if (!part) return false
+  if (!range) return part.start === 0 && part.end === part.total - 1
+  if (response.status !== 206) return false
+  const [start, end] = range.slice(6).split('-')
+  if (!start) return part.start === Math.max(0, part.total - Number(end)) && part.end === part.total - 1
+  return part.start === Number(start) && part.end === Math.min(end ? Number(end) : Infinity, part.total - 1)
+}
+
+// Fast headers can hide a stalled body. Compare the first 32 KiB before
+// committing to one response, then stream it with normal backpressure.
+async function readStart(response) {
+  const reader = response.body.getReader()
+  const prefix = []
+  const part = mediaRange(response)
+  const minimum = part ? Math.min(32768, part.end - part.start + 1) : 32768
+  for (let size = 0; size < minimum;) {
+    const { done, value } = await reader.read()
+    if (done && part) throw new TypeError('Stream incompleto.')
+    if (done) break
+    prefix.push(value)
+    size += value.byteLength
+  }
+  const body = new ReadableStream({
+    start(controller) {
+      for (const chunk of prefix) controller.enqueue(chunk)
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read()
+      if (done) controller.close()
+      else controller.enqueue(value)
+    },
+    cancel(reason) { return reader.cancel(reason) }
+  })
+  return new Response(body, { status: response.status, headers: response.headers })
+}
+
+// Keep the winning route only for this signed representation. A healthy
+// node serves the request alone. Never combine bytes from competing bodies.
+async function routedMedia(stream, range, signal) {
+  const alternate = alternateNode(stream.url)
+  if (!alternate) return fetchMedia(stream, range, signal)
+  const routes = [stream.url, alternate]
+  const controllers = routes.map(() => new AbortController())
+  const preferred = stream.preferAlternate ? 1 : 0
+  const requests = routes.map(async (url, index) => {
+    const attempt = AbortSignal.any([signal, controllers[index].signal])
+    if (index !== preferred) await delay(250, undefined, { signal: attempt })
+    const response = await fetchMedia({ ...stream, url }, range, attempt)
+    if (index === 1 && (!response.body || !matchesRange(response, range))) {
+      await response.body?.cancel()
+      throw new AppError(502, 'Stream alternativo non disponibile.', 'media_alternate')
+    }
+    const result = response.ok && response.body ? await readStart(response) : response
+    return { index, result }
+  })
+  try {
+    const { index, result } = await Promise.any(requests)
+    controllers[1 - index].abort()
+    if (result.ok) stream.preferAlternate = !!index
+    return result
+  } catch (error) {
+    signal.throwIfAborted()
+    throw error.errors[0]
+  }
+}
+
+// The startup timeout must not interrupt long-running playback.
 async function openMedia(stream, range, signal) {
   for (const retry of [false, true]) {
     signal.throwIfAborted()
     const timeout = new AbortController()
     const timer = setTimeout(() => timeout.abort(), retry ? 9_000 : 6_000)
     try {
-      const response = await fetchMedia(stream, range, AbortSignal.any([signal, timeout.signal]))
+      const response = await routedMedia(stream, range, AbortSignal.any([signal, timeout.signal]))
       if (retry || ![502, 503, 504].includes(response.status)) return response
       await response.body?.cancel()
     } catch (error) {

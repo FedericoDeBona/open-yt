@@ -12,13 +12,13 @@ const partial = () => new Response('ab', {
   status: 206, headers: { 'content-range': 'bytes 10-11/1234', 'content-length': '2' }
 })
 
-async function setup(t, respond) {
+async function setup(t, respond, url = origin + '/file') {
   resetStreams()
   const upstream = t.mock.method(globalThis, 'fetch', respond)
   const log = t.mock.method(console, 'warn', () => {})
   const account = {
     preferAccount: true,
-    getStream: t.mock.fn(async () => ({ url: origin + '/file', headers: { 'user-agent': 'Test' } }))
+    getStream: t.mock.fn(async () => ({ url, headers: { 'user-agent': 'Test' } }))
   }
   const app = express()
   app.get(['/:mode', '/:mode/:segment.m4s'], async (req, res) => {
@@ -36,6 +36,70 @@ async function setup(t, respond) {
   })
   return { play, upstream, account, log }
 }
+
+const primary = 'https://rr3---sn-first.googlevideo.com/file?mn=sn-first%2Csn-next-5a&fvip=4&sig=test%2Babc'
+const secondary = primary.replace('rr3---sn-first', 'rr4---sn-next-5a')
+
+test('a responsive CDN streams the prefix and remaining chunks once without a second request', async t => {
+  const { play, upstream } = await setup(t, () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.alloc(32768, 1))
+      controller.enqueue(Buffer.alloc(4096, 2))
+      controller.close()
+    }
+  }), { status: 206, headers: { 'content-range': 'bytes 0-36863/40000' } }), primary)
+  const response = await play('visual/0-36863.m4s')
+  assert.equal(response.status, 200)
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), Buffer.concat([Buffer.alloc(32768, 1), Buffer.alloc(4096, 2)]))
+  assert.equal(upstream.mock.callCount(), 1)
+})
+
+test('a stalled body loses to the listed CDN without mixing bytes and the next segment reuses the winner', async t => {
+  let slow
+  const { play, upstream, log } = await setup(t, (url, { signal }) => {
+    if (url.href === primary) {
+      slow = signal
+      return interruptedResponse(signal)
+    }
+    return url.href === secondary ? redirect(next) : partial()
+  }, primary)
+  assert.equal(await (await play('audio/10-11.m4s')).text(), 'ab')
+  assert.ok(slow.aborted)
+  assert.equal(await (await play('audio/10-11.m4s')).text(), 'ab')
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0].href), [primary, secondary, next, secondary, next])
+  for (const { arguments: [, options] } of upstream.mock.calls) {
+    assert.equal(options.headers.range, 'bytes=10-11')
+    assert.equal(options.redirect, 'manual')
+  }
+  assert.equal(log.mock.callCount(), 0)
+})
+
+test('a wrong range or an unsafe redirect on the alternate cannot displace the original response', async t => {
+  let pending
+  const invalid = [
+    new Response('xx', { status: 206, headers: { 'content-range': 'bytes 11-12/1234' } }),
+    redirect('https://invalid.example/file')
+  ]
+  const { play, upstream } = await setup(t, url => {
+    if (url.href === primary) {
+      pending = Promise.withResolvers()
+      return pending.promise
+    }
+    setTimeout(() => pending.resolve(partial()), 20)
+    return invalid.shift()
+  }, primary)
+  for (let i = 0; i < 2; i++) assert.equal(await (await play()).text(), 'ab')
+  assert.deepEqual(upstream.mock.calls.map(call => call.arguments[0].href), [primary, secondary, primary, secondary])
+})
+
+test('an untrusted node name cannot create an alternate destination', async t => {
+  const { play, upstream } = await setup(t, async () => {
+    await new Promise(resolve => setTimeout(resolve, 300))
+    return partial()
+  }, primary.replace('sn-next-5a', 'sn-next.example%2F'))
+  assert.equal(await (await play()).text(), 'ab')
+  assert.equal(upstream.mock.callCount(), 1)
+})
 
 test('one HLS fragment maps to exactly one validated range on the CDN', async t => {
   const { play, upstream } = await setup(t, partial)
