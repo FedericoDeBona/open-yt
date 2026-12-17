@@ -89,6 +89,14 @@ export function pictureReady(video) {
   return !video.error && !video.seeking && video.readyState >= 3
 }
 
+// After a reload the browser may allow the first audio play but refuse a
+// second one. Keep that clock running until the user restarts it manually,
+// even if the picture needs another seek after the first frame.
+export function shouldWaitForPicture(now, video, audio) {
+  return !now.autoResumed && !now.rejoining && !pictureReady(video) &&
+    !!now.mediaStarted && !now.alignTimer && !audio.paused && now.wantsPlayback
+}
+
 // canplay may arrive before seeking clears, or not fire for a buffered seek.
 export function watchPictureReady(video, ready) {
   const check = () => {

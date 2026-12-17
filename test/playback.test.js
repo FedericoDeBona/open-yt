@@ -1,7 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
+import { AudioRecovery, PlaybackClock, shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
+
+test('a reload never pauses autoplay for a video seek, including after the first frame', () => {
+  const now = { autoResumed: true, wantsPlayback: true, mediaStarted: 10 }
+  const audio = { paused: false }
+  const video = { readyState: 1, seeking: true }
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+  now.visualStarted = 100
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+
+  // A manual restart restores normal buffering for slow keyframes.
+  now.autoResumed = false
+  assert.equal(shouldWaitForPicture(now, video, audio), true)
+  now.rejoining = true
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+  now.rejoining = false
+  video.readyState = 4
+  video.seeking = false
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+})
 
 test('a late seeked or playing event releases audio when canplay was early or missing', () => {
   for (const event of ['seeked', 'playing', 'timeupdate', 'canplaythrough']) {

@@ -5,7 +5,7 @@ import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
-import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
+import { AudioRecovery, PlaybackClock, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicPicks } from './music.js'
 import { floatingPlayer } from './floating.js'
@@ -409,7 +409,7 @@ async function checkSession() {
       state.now.fromPip = true
     } else if (visibleItem(reload?.item) && !state.now) {
       start(reload.item, { mode: 'video', expand: true, paused: reload.paused, keepPosition: reload.keepPosition })
-      if (!reload.paused) state.now.reload = 'starting'
+      state.now.autoResumed = !reload.paused
       if (reload.cinema && desktop.matches) controls.setCinema(true)
       if (reload.fullscreen) controls.restoreFullscreen()
     } else if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
@@ -1584,7 +1584,7 @@ function renderPlayback(resumed = false) {
   if (resumed) controls.resumed()
   else controls.reveal()
   const playing = (state.now?.alignTimer || !ui.audio.paused) && !ui.audio.ended
-  $('#resume-reload').hidden = state.now?.reload !== 'blocked' || playing
+  $('#resume-reload').hidden = !state.now?.blocked || playing
   ui.app.classList.toggle('playing', playing)
   $$('[data-toggle]').forEach(button => {
     if (button.querySelector(playing ? '.pause' : '.play')) return
@@ -1624,6 +1624,7 @@ function resumePlayback() {
   state.now.recovery?.reset()
   if (state.now.restored) return activatePlayer()
   if (state.now.exhausted || activeMedia().error) return ui.retry.click()
+  state.now.autoResumed = false
   state.now.resuming = true
   activeMedia().play().catch(() => expandPlayer(true))
   controls.completeFullscreen()
@@ -1869,8 +1870,7 @@ function updateVisual() {
 // Decoding the first UHD keyframe can take longer than the sync tolerance.
 // Hold the clock briefly instead of continually seeking past that frame.
 function alignAudio(now) {
-  if (!pictureVisible() || now.rejoining || pictureReady(ui.video)) return
-  if (!now.mediaStarted || now.alignTimer || ui.audio.paused || !now.wantsPlayback) return
+  if (!pictureVisible() || !shouldWaitForPicture(now, ui.video, ui.audio)) return
   waitForPicture(now)
   ui.audio.pause()
   handoff.changed()
@@ -1892,8 +1892,12 @@ function releaseAudio(now) {
   updateBuffer()
   if (!now.wantsPlayback || ui.audio.error || audioSession?.state === 'interrupted') return
   now.clock.reset(ui.audio.currentTime, performance.now())
-  ui.audio.play().catch(() => {
-    if (state.now === now && ui.audio.paused && now.wantsPlayback && !now.alignTimer) {
+  ui.audio.play().catch(error => {
+    if (state.now === now && ui.audio.paused && now.wantsPlayback && !now.alignTimer && !now.mediaRetry && !ui.audio.error) {
+      // The audio pause event was ignored while aligning. Don't leave the
+      // muted picture running on its own if the browser refuses the restart.
+      if (error.name === 'NotAllowedError') return playbackBlocked(now)
+      ui.video.pause()
       status(ui.playerStatus, 'Tocca Play per continuare.')
       renderPlayback()
     }
@@ -1918,7 +1922,7 @@ function syncVideo(resume = false) {
   if (pictureReady(video) && !audio.seeking && !now.initialPosition) {
     const target = Math.min(audio.currentTime, video.duration || Infinity)
     const lag = target - video.currentTime
-    if (now.rejoining) {
+    if (now.rejoining || (now.autoResumed && lag > 0.4)) {
       rate = catchUpRate(lag, rate)
       now.rejoining = rate !== audio.playbackRate
     }
@@ -2000,6 +2004,16 @@ function reportPlayback(now, media, event) {
   } }).catch(() => {})
 }
 
+function playbackBlocked(now) {
+  if (now.visual) ui.video.pause()
+  pausePlayback()
+  if (!now.autoResumed) reportPlayback(now, ui.audio, 'denied')
+  now.blocked = now.visual && (now.autoResumed || !!now.mediaStarted)
+  status(ui.playerStatus, now.blocked && desktop.matches ? '' : 'Tocca Play per continuare.')
+  if (!state.expanded) notify('Tocca Play per continuare.')
+  renderPlayback()
+}
+
 function openPrimary(now, media) {
   now.recovery?.cancel()
   if (now.mediaAttempts) now.ticket = randomTicket()
@@ -2012,14 +2026,8 @@ function openPrimary(now, media) {
   media.play().catch(error => {
     if (state.now !== now || now.ticket !== ticket || media.error || now.mediaRetry) return
     if (now.recovery?.pending) return
-    if (error.name === 'NotAllowedError') {
-      now.wantsPlayback = false
-      if (now.reload) now.reload = 'blocked'
-      else reportPlayback(now, media, 'denied')
-      status(ui.playerStatus, now.reload && desktop.matches ? '' : 'Tocca Play per continuare.')
-      if (!state.expanded) notify('Tocca Play per continuare.')
-      renderPlayback()
-    } else if (now.wantsPlayback && error.name !== 'AbortError') recoverMedia(now, media)
+    if (error.name === 'NotAllowedError') return playbackBlocked(now)
+    if (now.wantsPlayback && error.name !== 'AbortError') recoverMedia(now, media)
   })
 }
 
@@ -2120,7 +2128,7 @@ window.addEventListener('online', () => {
       rememberMusic('played', [state.now.item.id], 100)
     }
     const firstPlay = !state.now.mediaStarted
-    state.now.reload = null
+    state.now.blocked = false
     state.now.mediaStarted = performance.now()
     rememberPlayer()
     publishPlayback(state.now, media)
