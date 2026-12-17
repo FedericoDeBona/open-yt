@@ -524,12 +524,22 @@ function videoPoster(item, size, progress) {
   return poster
 }
 
+const releaseDate = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+
+function addReleaseDate(copy, item) {
+  if (!item.released) return
+  const date = node('time', 'release-date', releaseDate.format(new Date(item.released)))
+  date.dateTime = item.released
+  copy.append(date)
+}
+
 function itemContent(item, duration = true, size) {
   const poster = videoPoster(item, size, duration)
   if (duration && item.duration) poster.append(node('span', 'duration', durationText(item.duration)))
   const copy = node('span', 'item-copy')
   const subtitle = node('span', 'item-subtitle', item.author)
   copy.append(node('span', 'item-title', item.title || 'Video YouTube'), subtitle)
+  if (state.section === 'music') addReleaseDate(copy, item)
   if (duration && (state.tab !== 'music' || state.section === 'search' || state.section === 'channel')) {
     const views = viewCount(item.views)
     const published = publication(item.published)
@@ -2916,6 +2926,8 @@ function collectionContent(item) {
   const copy = node('span', 'item-copy')
   copy.append(node('span', 'item-title', item.title || label))
   if (item.author) copy.append(node('span', 'item-subtitle', item.author))
+  addReleaseDate(copy, item)
+  if (item.matches) copy.append(node('span', 'playlist-artists', 'Con ' + item.matches.join(', ')))
   return [cover, copy]
 }
 
@@ -2927,7 +2939,13 @@ function collectionTile(item) {
   button.append(...collectionContent(collection))
   enableItemActions(button, () => collection)
   tapFeedback(button)
-  button.addEventListener('click', () => setSection('library', item.id, collection))
+  button.addEventListener('click', event => {
+    if (item.tracks?.length && (item.released || event.target.closest('.poster'))) {
+      const tracks = item.tracks.slice(0, limit).map(forCurrentView)
+      return playSelection(false, tracks, { id: item.id, title: item.title })
+    }
+    setSection('library', item.id, collection)
+  })
   return button
 }
 
@@ -3094,7 +3112,8 @@ function musicStations(items) {
       if (!fresh) notify('Hai già ascoltato questa selezione. Aggiorna Music per altre scoperte.')
       return fresh
     }
-    open.addEventListener('click', () => {
+    open.addEventListener('click', event => {
+      if (cover.contains(event.target)) return play.click()
       const fresh = current()
       if (fresh) setSection('library', fresh.id, fresh)
     })
@@ -3157,7 +3176,7 @@ function showFeed(data) {
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
   if (music && data.highlights) musicStations(entriesForTab(data.highlights))
   const shelves = (data.shelves || [data]).map(row => {
-    // When YouTube has no album shelf the server can supply dated tracks.
+    // A feed without matching albums can still include dated tracks.
     if (music && row.items.some(item => item.kind === 'video') && !row.picks) {
       row.picks = musicPicks(row.items, new Set(recentMusic('played')), recentMusic('shown'), positions)
       rememberMusic('shown', row.picks.map(item => item.id), 39)

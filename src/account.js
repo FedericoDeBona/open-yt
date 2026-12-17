@@ -1,7 +1,8 @@
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
-import { datedTracks, musicCatalog, musicShelvesForYou } from './music-shelves.js'
+import { musicCatalog } from './music-shelves.js'
+import { createMusicCatalog } from './music-catalog.js'
 import { musicArtists } from '../public/music.js'
 import { discoveryRadios } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, seedCandidates } from './discovery.js'
@@ -22,6 +23,7 @@ Log.setLevel(Log.Level.NONE)
 const libraryPages = new Map()
 const feeds = createFeedCache()
 const musicHistory = createMusicHistory()
+const musicRows = createMusicCatalog()
 let musicRound
 const feedback = createFeedback()
 const commentPages = new Map()
@@ -485,11 +487,23 @@ async function firstMusicPage(client, account, remember) {
   const rotation = musicRound
   const round = rotation.index++
   const sources = musicSources(page.shelves, history, round)
-  const stations = await Promise.all(sources.map(seed => discovery(client, seed).catch(() => [])))
+  const publicMusic = await publicClient().catch(() => null)
+  const [stations, queues] = await Promise.all([
+    Promise.all(sources.map(seed => discovery(client, seed).catch(() => []))),
+    Promise.all(sources.slice(0, 3).map(async seed => {
+      if (!publicMusic) return []
+      const queue = await publicMusic.music.getUpNext(seed.id).catch(() => null)
+      const songs = queue?.contents || []
+      return songs.length && musicItem(songs[0])?.id === seed.id ? songs : []
+    }))
+  ])
+  const rows = musicRows({ account, sources, stations, queues, native: catalog, client: publicMusic,
+    tracks: discoveryTracks(page.shelves, history, sources, stations) })
+  const direct = new Map(queues.map((queue, index) => [sources[index].id, queue.map(musicItem).filter(Boolean)]))
   const radios = await discoveryRadios({
     shelves: page.shelves, history, liked: await liked, sources, stations, round,
     previous: new Set(rotation.artists)
-  }, async id => discovery(await publicClient(), { id }), async ids => {
+  }, async id => direct.get(id) || discovery(publicMusic, { id }), async ids => {
     const data = await youtubeData(account, 'videos', {
       part: 'statistics', id: ids.join(','), fields: 'items(id,statistics(viewCount))'
     })
@@ -497,26 +511,9 @@ async function firstMusicPage(client, account, remember) {
   })
   rotation.artists = [...radios.flatMap(item => item.selection.flatMap(musicArtists)), ...rotation.artists].slice(0, 80)
   const highlights = musicHighlights(page.shelves, sources, stations, radios)
-  let [albums, playlists] = await catalog
-  if (!albums.length) {
-    const tracks = discoveryTracks(page.shelves, history, sources, stations)
-    if (tracks.length) {
-      const details = await youtubeData(account, 'videos', {
-        part: 'snippet', id: tracks.map(track => track.id).join(','),
-        fields: 'items(id,snippet(description,categoryId))'
-      }).catch(() => null)
-      albums = datedTracks(tracks, details?.items || [])
-    }
-  }
-  if (!playlists.length && sources.length) {
-    const artist = musicHighlights([], sources, stations)[0]?.title
-    if (artist) {
-      const results = await publicClient().then(yt => yt.music.search(artist, { type: 'playlist' })).catch(() => null)
-      playlists = (results?.contents || []).flatMap(row => row.contents || [])
-        .filter(node => node.item_type === 'playlist').map(musicItem).filter(Boolean)
-    }
-  }
-  return { highlights, shelves: musicShelvesForYou({ albums, playlists, sources, stations, highlights }) }
+  const shelves = (await rows).map(row => ({ ...row,
+    items: row.items.filter(item => !highlights.some(highlight => highlight.id === item.id)) }))
+  return { highlights, shelves }
 }
 
 export function personalFeed(source, sessionId, cursor, refresh = false) {

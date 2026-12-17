@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { musicCatalog, datedTracks, musicShelvesForYou } from '../src/music-shelves.js'
+import { musicCatalog, musicShelvesForYou } from '../src/music-shelves.js'
 import { musicRail, parseTvFeed } from '../src/feeds.js'
 import { tvTile } from '../src/youtube-library.js'
 import { shortcut } from '../public/quick.js'
@@ -29,25 +29,53 @@ test('collect only native releases and community, including late pages and horiz
   assert.equal(calls, 5)
 })
 
-test('prioritize familiar artists and their radios, keep distinct community curators and omit featured lists', () => {
-  const shelves = musicShelvesForYou({
-    albums: [album('OLAK1', 'Explore'), album('OLAK2', 'Similar'), album('OLAK3', 'Known'), album('OLAK4', 'Known')],
-    highlights: [album('PLtop', 'Creator')],
-    playlists: [album('PLtop', 'Creator'), album('RDE', 'DJ'), album('PL1', 'YouTube Music'),
-      album('PL2', 'Creator'), album('PL2', 'Other'), album('PL3', 'Creator'), album('PL4', 'Second')],
-    sources: [track('seed', 'Known - Topic')], stations: [[track('new', 'Similar')]]
-  })
+const now = Date.parse('2026-03-15')
+const artist = track('seed', 'Known - Topic')
+const input = { sources: [artist], stations: [[track('new', 'Similar')]], playlists: [] }
+const detail = (id, date) => ({ id, snippet: {
+  categoryId: '10', publishedAt: '2026-03-15', description: 'Provided to YouTube\nReleased on: ' + date
+} })
+
+test('dated releases must fit the listener, sort newest first and include a playable queue', () => {
+  const release = (id, author) => ({ ...album(id, author), tracks: [track(id + 'a', ''), track(id, '')] })
+  const albums = [release('OLAK1', 'Explore'), release('OLAK2', 'Similar'), release('OLAK3', 'Known'),
+    release('OLAK4', 'Known'), release('OLAK5', 'Related')]
+  const details = [detail('OLAK1', '2026-03-15'), detail('OLAK2', '2026-03-14'), detail('OLAK3', '2026-03-01'),
+    detail('OLAK4', '2026-02-20'), detail('OLAK2a', '2026-02-01'), detail('OLAK5', '2026-03-05')]
+  const shelves = musicShelvesForYou({ ...input, albums, details, related: [track('other', 'Related')] }, now)
   assert.deepEqual(shelves.map(row => row.title), ['Novità', 'Playlist della community'])
-  assert.deepEqual(shelves.map(row => row.items.map(i => i.id)), [['OLAK3', 'OLAK2', 'OLAK1'], ['PL2', 'PL4']])
+  const releases = shelves[0].items
+  assert.deepEqual(releases.map(item => item.id), ['OLAK2', 'OLAK5', 'OLAK3'])
+  assert.equal(releases[0].released, '2026-03-14')
+  assert.deepEqual(releases[0].tracks.map(item => item.id), ['OLAK2a', 'OLAK2'])
+  assert.equal(releases[0].tracks[0].author, 'Similar')
 })
 
-test('an upload date cannot turn an old recording or a future release into a new song', () => {
-  const tracks = ['old', 'unknown', 'future', 'wrong', 'fresh'].map(id => track(id, id))
-  const details = tracks.map(({ id }, index) => ({ id, snippet: {
-    categoryId: id === 'wrong' ? '22' : '10', publishedAt: '2026-03-15',
-    description: 'Provided to YouTube\nReleased on: ' + ['2020-03-14', '', '2026-03-16', '2026-03-12', '2026-03-14'][index]
-  } }))
-  assert.deepEqual(datedTracks(tracks, details, Date.parse('2026-03-15')), [tracks.at(-1)])
+test('old, invalid, future or unknown dates cannot be replaced by upload dates', () => {
+  const tracks = ['old', 'unknown', 'future', 'wrong', 'fresh', 'invalid', 'unrelated'].map(id =>
+    track(id, id === 'unrelated' ? 'Other' : 'Known'))
+  const details = tracks.map(({ id }, index) => detail(id,
+    ['2025-11-30', '', '2026-03-16', '2026-03-12', '2026-03-14', '2026-02-31', '2026-03-15'][index]))
+  details[3].snippet.categoryId = '22'
+  assert.deepEqual(musicShelvesForYou({ ...input, tracks, details }, now)[0].items,
+    [{ ...tracks[4], released: '2026-03-14' }])
+})
+
+test('recommend varied user playlists by their tracks, never by title or a single familiar artist', () => {
+  const list = (id, curator, artists) => ({ ...album(id, curator), title: 'Known Similar',
+    tracks: artists.map((name, i) => track(id + i, name)) })
+  const fit = ['Known', 'Similar', 'Third', 'Fourth', 'Fifth']
+  const first = list('PLgood', 'Fan', fit)
+  const playlists = [
+    list('PLunrelated', 'First', Array(6).fill('Other')), list('PLsolo', 'Second', Array(10).fill('Known')),
+    list('PLdiluted', 'Third', [...fit, ...Array(25).fill('Other')]), list('RDauto', 'Auto', fit),
+    list('PLstaff', 'YouTube Music', fit), first, list('PLsame', 'Fan', fit),
+    { ...first, id: 'PLclone', author: 'Copy' }, list('PLanother', 'Curator', fit)
+  ]
+  const lists = musicShelvesForYou({ ...input, playlists }, now)[1].items
+  assert.deepEqual(lists.map(item => item.id), ['PLgood', 'PLanother'])
+  assert.deepEqual(lists[0].matches, ['Known', 'Similar'])
+  assert.deepEqual(lists[0].tracks, first.tracks)
 })
 
 test('Music albums retain artwork, format and track titles and open as albums even with a video seed', () => {

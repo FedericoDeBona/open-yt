@@ -80,11 +80,13 @@ In **Home** scegli **Per te** per i video, i mix e le playlist consigliati da Yo
 
 In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. Tocca una proposta per cercarla oppure la freccia per completare il testo. Con **Tutti** vedi sia video sia playlist. Usa **Video** o **Playlist** per limitare la ricerca. Quando ti avvicini al fondo di un elenco, le pagine successive si caricano automaticamente.
 
-**Music** si apre con **Da ascoltare ora**, fino a sei mix, radio e playlist. Tocca la copertina per aprire la raccolta o ▶ per avviarla in ordine. La selezione alterna mix personali, radio degli artisti che ascolti, playlist e generi.
+**Music** si apre con **Da ascoltare ora**, fino a sei mix, radio e playlist. Tocca la copertina o ▶ per avviare subito la raccolta in ordine. Il titolo apre la lista dei brani. La selezione alterna mix personali, radio degli artisti che ascolti, playlist e generi.
 
 Due posti sono riservati alla scoperta. **Nuovi per te** privilegia i brani con meno visualizzazioni e gli artisti suggeriti da più radio legate ai tuoi ascolti. **Esplora** cerca artisti meno ricorrenti nelle stesse radio o in due radio affini che li consigliano entrambe. Ogni artista compare una sola volta tra le due selezioni. L’app esclude anche gli artisti riconosciuti nella cronologia disponibile, nei 50 video più recenti a cui hai dato Mi piace, nei riascolti e nelle radio abituali. Se mancano candidati adatti, restano disponibili i mix abituali.
 
-Subito sotto trovi **Novità**, con album e singoli dalle nuove uscite suggerite da YouTube Music. Hanno la precedenza gli artisti dei tuoi ascolti e delle tue radio. Se la selezione manca, l’app cerca nelle radio brani con una data di uscita esplicita negli ultimi 45 giorni. Chiude la pagina **Playlist della community**, con il nome di chi ha creato ogni raccolta.
+**Novità** mostra solo uscite degli ultimi 90 giorni di artisti che ascolti o che compaiono nelle tue radio. Ogni copertina riporta la data indicata dal distributore. Tocca il singolo o l’album per riprodurlo subito dal primo brano. Quando mancano date verificabili, la sezione può avere meno proposte o restare vuota.
+
+**Playlist della community** confronta i brani delle playlist pubbliche degli utenti con gli artisti dei tuoi ascolti e delle tue radio. Sotto il nome del curatore vedi alcuni artisti in comune. Tocca la copertina per avviare la playlist o il titolo per sfogliarla.
 
 Le radio partono da brani riconosciuti come musica e ascoltati per almeno metà o per 90 secondi. Se gli ascolti non bastano, l’app cerca altri brani di partenza tra i riascolti di YouTube Music. L’autoplay segue la stessa radio, salta i doppioni riconoscibili e al termine cerca una nuova radio dall’ultimo brano. Se YouTube non offre altre proposte musicali, la riproduzione si ferma.
 

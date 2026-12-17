@@ -338,6 +338,12 @@ input::placeholder { color: var(--muted); }
 .tile .glyph { width: 18px; }
 .music-row { margin: 15px 0 23px; }
 .music-row .section-heading { gap: 6px; }
+.music-row .release-date, .music-row .playlist-artists {
+  display: block; margin-top: 6px; color: var(--accent-text); font-size: 12px; font-weight: 600; line-height: 1.35;
+}
+.music-row .playlist-artists {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 .music-row .icon-button { background: var(--surface); box-shadow: var(--rim); }
 .music-row .tile .icon-button { background: #081519af; }
 .music-row .section-heading button:has(.play) { color: var(--accent-text); }
