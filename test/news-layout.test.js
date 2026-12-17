@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clipRange, newsPlayer } from '../public/news-player.js'
-import { clipGroups, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
+import { clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
 
 test('News keeps update messages with the selected tag and out of saved stories', () => {
   const settings = { tags: [{ name: 'Arte' }, { name: 'Cultura' }, { name: 'Viaggi' }] }
@@ -66,13 +66,28 @@ test('Theme tabs separate local, international, technology and release stories e
   assert.deepEqual(newsFilter(edition, 'Locali'), [articles[1]])
 })
 
-test('Model chapters retain separate timestamps and group non-adjacent features without merging versions', () => {
-  const clips = [{ model: 'Prodotto 1 · Voce', start: 17 }, { model: 'Prodotto 2', start: 32 },
-    { model: 'Prodotto 1 · Immagini', start: 41 }]
-  assert.deepEqual(clipGroups(clips), [
-    { model: 'Prodotto 1', items: [{ feature: 'Voce', clip: clips[0] }, { feature: 'Immagini', clip: clips[2] }] },
-    { model: 'Prodotto 2', items: [{ feature: '', clip: clips[1] }] }
-  ])
+test('Topics group non-adjacent developments while preserving distinct headlines and playback targets', () => {
+  const clips = [
+    { model: 'Scambio · Nuovo scambio di prigionieri', section: 'Conflitto tra due Paesi', start: 17 },
+    { model: 'Accordo commerciale', start: 32 },
+    { model: 'Negoziati · La delegazione riparte', section: 'conflitto tra due paesi', start: 41 },
+    { model: 'Scambio · Conferenza', section: 'Politica interna', start: 51 }
+  ]
+  const grouped = clipGroups(clips)
+  assert.deepEqual(grouped.map(g => g.items), [[clips[0], clips[2]], [clips[1]], [clips[3]]])
+  assert.equal(grouped[0].section, 'Conflitto tra due Paesi')
+  assert.equal(grouped[0].items[1], clips[2])
+  assert.deepEqual(clips.map(c => clipTitle({ clips, weekly: true }, c)),
+    ['Nuovo scambio di prigionieri', 'Accordo commerciale', 'La delegazione riparte', 'Conferenza'])
+  assert.equal(clipTitle({ clips }, { ...clips[1], headline: 'Un titolo autonomo' }), 'Un titolo autonomo')
+})
+
+test('Isolated legacy products keep their names and never form implicit groups', () => {
+  const clips = [{ model: 'Prodotto 1 · Voce' }, { model: 'Prodotto 1 · Immagini' }]
+  assert.equal(clipGroups(clips).length, 2)
+  assert.equal(clipTitle({ clips }, clips[0]), 'Prodotto 1 · Voce')
+  for (const clip of clips) clip.section = 'Prodotto 1'
+  assert.equal(clipTitle({ clips }, clips[0]), 'Voce')
 })
 
 test('Inline news playback requires an actual interval within the selected video', () => {

@@ -61,12 +61,22 @@ export function tagFeed(edition, tag) {
 export function clipGroups(clips) {
   const groups = new Map()
   for (const clip of clips) {
-    const [model, ...features] = clip.model.split(' · ')
-    const key = model.toLowerCase().trim()
-    if (!groups.has(key)) groups.set(key, { model, items: [] })
-    groups.get(key).items.push({ clip, feature: features.join(' · ') })
+    const section = clip.section?.trim() || ''
+    const key = section.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim() || clip
+    if (!groups.has(key)) groups.set(key, { key, section, items: [] })
+    groups.get(key).items.push(clip)
   }
   return [...groups.values()]
+}
+
+export function clipTitle(story, clip) {
+  // Legacy recaps combined the subject and headline in one field. Keep product
+  // names on isolated releases, but avoid repeating the section above every row.
+  const [subject, ...rest] = clip.model.split(' · ')
+  const repeated = subject === clip.section && story.clips.some(other => other !== clip && other.section === clip.section)
+  const legacy = (story.weekly || story.provisional || repeated) && rest.join(' · ')
+  const title = clip.headline || legacy || clip.model
+  return title.charAt(0).toUpperCase() + title.slice(1)
 }
 
 export function newsFilter(edition, category) {
@@ -231,7 +241,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const timed = Number.isInteger(clip?.start)
     const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(clip.start) : ''
     const range = clipRange(item, clip)
-    const label = (range ? 'Riproduci spezzone · ' : 'Riproduci nel mini player · ') + (clip?.model || item.title) + (time ? ' · ' + time : '')
+    const label = (range ? 'Riproduci spezzone · ' : 'Riproduci nel mini player · ') + (clip?.headline || clip?.model || item.title) + (time ? ' · ' + time : '')
     const cover = node('div', 'news-cover')
     const open = button('news-open', label, 'play', () => {
       if (range) {
@@ -345,7 +355,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const copy = node('div', 'news-item-copy')
     entry.append(copy)
     if (!full) {
-      copy.append(button('news-title', clip.model, null, () => openMoment(story, clip)))
+      copy.append(button('news-title', clipTitle(story, clip), null, () => openMoment(story, clip)))
       entry.onclick = event => {
         event.stopPropagation()
         if (!event.target.closest('button, a, .news-inline') && window.getSelection()?.isCollapsed) openMoment(story, clip)
@@ -354,7 +364,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     }
 
     if (selectedMoment === clip) entry.classList.add('news-selected')
-    copy.append(node('strong', '', clip.model), node('span', 'news-novelty', clip.label))
+    copy.append(node('strong', '', clipTitle(story, clip)), node('span', 'news-novelty', clip.label))
     const links = node('div', 'news-item-links')
     if (video) {
       for (const id of clip.videoIds || []) {
@@ -378,44 +388,64 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function recap(story) {
     const card = cardFor(story, 'news-recap')
-    if (story.provisional) live = { card, story }
+    if (story.provisional) live = { card, story, sections: new Map() }
     else if (category === 'Salvate') {
       const head = node('header', 'news-recap-head')
       head.append(button('news-title', collectionInfo(story).title, null, () => openStory(story)), actionsFor(story))
       card.append(head)
     }
-    appendRows(card, story, story.clips)
+    appendGroups(card, story.clips, clip => recapRow(story, clip), story.provisional ? live.sections : undefined)
     return card
   }
 
-  function appendRows(card, story, clips) {
-    for (const { model, items } of clipGroups(clips)) {
-      for (const { clip, feature } of items) {
-        const video = clipVideo(story, clip)
-        const row = node('div', 'news-recap-row')
-        const copy = node('div', 'news-recap-copy')
-        const open = () => openMoment(story, clip)
-        const meta = node('div', 'news-recap-meta')
-        if (feature) meta.append(node('strong', '', model))
-        const age = video && metadata({ ...story, videos: [video] }).querySelector('span')
-        if (age) meta.append(age)
-        const title = feature || model
-        const heading = node('h3')
-        heading.append(button('news-title', title.charAt(0).toUpperCase() + title.slice(1), null, open))
-        const count = clip.videoIds?.length || (video ? 1 : 0)
-        const details = button('news-read-more', 'Approfondisci' + (count ? ' · ' + count + ' video' : ''), null, open)
-        details.append(glyph('right'))
-        const text = clip.label || ''
-        copy.append(meta, heading, node('p', '', text.charAt(0).toUpperCase() + text.slice(1)), details)
-        row.append(copy)
-        if (video && clipRange(video, clip)) row.append(preview(video, clip, true, true))
-        row.onclick = event => {
-          event.stopPropagation()
-          if (!event.target.closest('button, a, .news-inline') && window.getSelection()?.isCollapsed) open()
-        }
-        card.append(row)
+  // Append to existing sections during an update so a playing clip keeps its DOM node.
+  function appendGroups(container, clips, render, sections = new Map()) {
+    for (const { key, section, items } of clipGroups(clips)) {
+      if (!section) {
+        container.append(...items.map(render))
+        continue
       }
+      let group = sections.get(key)
+      if (!group) {
+        const block = node('section', 'news-cluster')
+        const heading = node(container.classList.contains('news-recap') ? 'h2' : 'h3', 'news-cluster-title', section)
+        const count = node('span')
+        heading.append(count)
+        block.append(heading)
+        container.append(block)
+        group = { block, heading, count }
+        sections.set(key, group)
+      }
+      const { block, heading, count } = group
+      block.append(...items.map(render))
+      const size = block.childElementCount - 1
+      heading.hidden = size < 2
+      count.textContent = size
     }
+  }
+
+  function recapRow(story, clip) {
+    const video = clipVideo(story, clip)
+    const row = node('div', 'news-recap-row')
+    const copy = node('div', 'news-recap-copy')
+    const open = () => openMoment(story, clip)
+    const meta = node('div', 'news-recap-meta')
+    const age = video && metadata({ ...story, videos: [video] }).querySelector('span')
+    if (age) meta.append(age)
+    const heading = node('h3')
+    heading.append(button('news-title', clipTitle(story, clip), null, open))
+    const count = clip.videoIds?.length || (video ? 1 : 0)
+    const details = button('news-read-more', 'Approfondisci' + (count ? ' · ' + count + ' video' : ''), null, open)
+    details.append(glyph('right'))
+    const text = clip.label || ''
+    copy.append(meta, heading, node('p', '', text.charAt(0).toUpperCase() + text.slice(1)), details)
+    row.append(copy)
+    if (video && clipRange(video, clip)) row.append(preview(video, clip, true, true))
+    row.onclick = event => {
+      event.stopPropagation()
+      if (!event.target.closest('button, a, .news-inline') && window.getSelection()?.isCollapsed) open()
+    }
+    return row
   }
 
   function highlights(story, full = false) {
@@ -427,7 +457,8 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
       rows.append(node('p', 'news-comparison', label + (story.transcribed ? '' : ' · Da capitoli e descrizioni')))
     }
-    for (const clip of story.clips) rows.append(moment(story, clip, full))
+    if (story.listing) for (const clip of story.clips) rows.append(moment(story, clip, full))
+    else appendGroups(rows, story.clips, clip => moment(story, clip, full))
     if (full) {
       const notes = []
       if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
@@ -640,7 +671,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const { stage, done, total } = edition.progress || {}
     const labels = {
       search: 'Cerco i video', captions: 'Recupero le trascrizioni', sources: 'Controllo le fonti',
-      extract: 'Analizzo le trascrizioni', compare: 'Confronto le notizie', review: 'Controlli finali'
+      extract: 'Analizzo le trascrizioni', compare: 'Confronto le notizie', sections: 'Raggruppo le notizie', review: 'Controlli finali'
     }
     const label = labels[stage] || 'Aggiornamento in corso'
     const count = total ? done + ' / ' + total : ''
@@ -705,7 +736,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       if (added.length) {
         clips.push(...added)
         Object.assign(live.story, draft, { clips })
-        appendRows(live.card, live.story, added)
+        appendGroups(live.card, added, clip => recapRow(live.story, clip), live.sections)
       }
     }
     if (changed) {

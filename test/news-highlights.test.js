@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chapters, buildHighlights, chooseVideos, selectClips } from '../src/news-highlights.js'
+import { chapters, buildHighlights, chooseVideos, selectClips, groupHighlights } from '../src/news-highlights.js'
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
 import { newsFilter } from '../public/news.js'
@@ -179,4 +179,46 @@ test('A long transcript spans smaller batches with overlap and a failed batch ca
   assert.equal(result.incomplete, true)
   assert.equal(result.clips[0].start, 1100)
   assert.equal(result.clips[0].demo, false)
+})
+
+test('Section assignments cannot replace, omit, duplicate or move grounded clips', async () => {
+  const original = Array.from({ length: 5 }, (_, id) => ({ model: 'Subject ' + id, label: 'News ' + id,
+    videoId: 'public_ID-' + id, start: 10 * id, end: 10 * id + 8, section: 'In corso' }))
+  const ai = { generate: async (_, data) => {
+    assert.equal(data.headlines.length, 5)
+    assert.equal(data.headlines[0].videoId, undefined)
+    return { assignments: [
+      { id: 2, section: 'Nuova missione' }, { id: 0, section: 'nuova missione', start: 99 },
+      { id: 0, section: 'Secondo titolo' }, { id: 9, section: 'Altro' },
+      { id: 1, section: 'https://example.com' }, { id: 3, section: 'Calcio' }, { id: 4, section: 'Ricerca' }
+    ] }
+  } }
+  const grouped = await groupHighlights(ai, original, 'Ricerca', prefs, [])
+  assert.deepEqual(grouped.map(c => c.section), ['Nuova missione', '', 'Nuova missione', '', ''])
+  assert.deepEqual(grouped.map(c => ({ ...c, section: 'In corso' })), original)
+  assert.equal(await groupHighlights({ generate: async () => { throw Error('offline') } }, original, 'Tag', prefs, []), original)
+})
+
+test('A distinct development mistakenly listed as related survives and joins the same model-selected section', async () => {
+  const progress = []
+  const result = await buildHighlights({
+    roundup: { ...roundup, candidates: [video, second] }, prefs, rules: [], previous: [], now: Date.now(),
+    search: async () => [], account: { transcript: async () => ({ cues: cues.map(([start, text]) => ({ start, text })) }) },
+    describe: async () => ({ text, links: [] }), documents: async () => sources, lookup: async () => [],
+    progress: status => progress.push(status.stage),
+    ai: { generate: async (_, data) => {
+      if (data.items) return { decisions: data.items.map(item => ({ id: item.id, keep: true })) }
+      if (data.findings) return { stories: [{ best: 0, related: [1] }] }
+      if (data.headlines) return { assignments: data.headlines.map(({ id }) => ({ id, section: 'Lancio congiunto' })) }
+      return { clips: [
+        { ...chapter, video: 0, feature: 'Aurora crea musica', section: 'Modelli audio' },
+        { ...chapter, start: 100, end: 120, demo, video: 1, feature: 'Aurora mostra la traccia', section: 'Demo musicali' }
+      ] }
+    } }
+  })
+  assert.ok(progress.includes('sections'))
+  assert.deepEqual(result.clips.map(c => [c.section, c.headline, c.videoId, c.start]), [
+    ['Lancio congiunto', 'Aurora crea musica', video.id, 65],
+    ['Lancio congiunto', 'Aurora mostra la traccia', second.id, 100]
+  ])
 })
