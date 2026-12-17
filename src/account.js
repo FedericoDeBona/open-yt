@@ -1,3 +1,4 @@
+import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
 import { createMusicHistory, musicSources, discoveryTracks, replays, seedCandidates } from './discovery.js'
@@ -368,11 +369,12 @@ export function videoLike(id, add = false) {
 export async function videoDetails(id) {
   const client = await publicClient()
   try {
-    const { basic_info: info, primary_info, secondary_info } = await client.getInfo(id)
+    const { basic_info: info, primary_info, secondary_info, heat_map } = await client.getInfo(id)
     return {
       description: info.short_description || labelOf(secondary_info?.description),
       published: labelOf(primary_info?.published) || info.publish_date?.slice(0, 10),
       views: info.view_count ?? (labelOf(primary_info?.view_count?.view_count) || primary_info?.view_count?.original_view_count),
+      ...replayDetails(heat_map),
       likes: info.like_count
     }
   } catch {
@@ -384,6 +386,7 @@ export async function videoDetails(id) {
     if (!secondary) throw new AppError(502, 'Dettagli non disponibili.')
     return {
       description: secondary.attributedDescription?.content || '',
+      ...replayDetails(null, data),
       published: primary?.dateText?.simpleText,
       views: primary?.viewCount?.videoViewCountRenderer?.viewCount?.simpleText
     }

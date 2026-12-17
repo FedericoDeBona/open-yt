@@ -1,3 +1,4 @@
+import { createReplayCurve } from './replay.js'
 import { viewCount, publication } from './progress.js'
 import { pullToClose } from './gestures.js'
 
@@ -88,6 +89,7 @@ export function createDetails(api, seek, notify, desktop) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
+  const setReplay = createReplayCurve($('#seek'), $('#audio'))
   const description = $('#description')
   const toggle = $('#more-details')
   let details
@@ -194,6 +196,7 @@ export function createDetails(api, seek, notify, desktop) {
       const data = await api('/videos/' + current, { signal })
       if (signal.aborted) return
       details = data
+      setReplay(data.replay)
       renderStats()
       if (!data.description?.trim()) {
         description.replaceChildren()
@@ -255,6 +258,7 @@ export function createDetails(api, seek, notify, desktop) {
   return id => {
     if (current === id) return
     current = id
+    setReplay(null)
     detailsRequest?.abort()
     commentsRequest?.abort()
     list.replaceChildren()
