@@ -12,13 +12,13 @@ export class PlaybackClock {
     this.since = stamp
   }
 
-  stalled(media, stamp) {
+  stalled(media, stamp, started = true) {
     const time = media.currentTime
     if (this.since == null || media.ended ||
         (!media.seeking && Math.abs(time - this.time) >= .08)) {
       this.reset(time, stamp)
     }
-    return stamp - this.since >= 8000
+    return stamp - this.since >= (started ? 8000 : 5000)
   }
 }
 
@@ -42,6 +42,25 @@ export function preferNativeHls(video, isIOS) {
     !!video.canPlayType('application/vnd.apple.mpegurl')
 }
 
+// A fresh start only needs a byte-range request for AAC. Keep indexed
+// playback for saved positions, where WebKit might scan a long MP4.
+export function audioPath(now, nativeHls, codecs) {
+  const attempt = now.mediaAttempts
+  if (!nativeHls) return sourcePath(now.ticket, now.item.id, 'audio', false, attempt, codecs)
+  const indexed = attempt === (now.startIndexed ? 0 : 1)
+  return sourcePath(now.ticket, now.item.id, 'audio', indexed, 0, attempt === 2 ? codecs : '')
+}
+
+// Don't download the largest representation just to display a phone-sized
+// picture. A manual selection takes precedence over automatic step-downs.
+export function videoQuality(selected, attempt, mobile, connection) {
+  if (selected) return selected
+  const slow = connection?.saveData || ['slow-2g', '2g', '3g'].includes(connection?.effectiveType)
+  const initial = slow ? 480 : mobile ? 720 : 1080
+  if (!attempt) return initial
+  return attempt === 1 && initial > 480 ? 480 : 360
+}
+
 export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', quality = 0) {
   const height = quality === 'direct' ? 0 : quality
   // The H.264 playlist can omit UHD sizes. On explicit request try the
@@ -51,7 +70,7 @@ export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', qu
   }
   // A direct URL can serve WebM too. HLS must always use the MP4 profile.
   let path = '/api/media/play/' + ticket + '/' + mode + '/' + id
-  if (nativeHls && mode !== 'video' && (attempt === 0 || (mode === 'audio' && attempt === 3))) {
+  if (nativeHls && mode !== 'video' && attempt === 0) {
     path += '/index.m3u8'
   } else if (attempt === (nativeHls ? 1 : 0) && codecs && mode !== 'video') {
     path += '?codecs=' + codecs
@@ -99,8 +118,24 @@ export function pictureReady(video) {
 // second one. Keep that clock running until the user restarts it manually,
 // even if the picture needs another seek after the first frame.
 export function shouldWaitForPicture(now, video, audio) {
-  return !now.autoResumed && !now.rejoining && !pictureReady(video) &&
+  return now.visual && !now.visualFailed && !now.visualRetry && !now.audioWaiting &&
+    !now.autoResumed && !now.rejoining && !pictureReady(video) &&
     !!now.mediaStarted && !now.alignTimer && !audio.paused && now.wantsPlayback
+}
+
+// A waiting audio element can still report paused=false. Freeze the muted
+// picture until the primary clock actually advances or emits playing.
+export function holdPicture(now, video, audio) {
+  if (!now?.visual || !now.wantsPlayback || now.alignTimer || now.audioWaiting ||
+      !now.mediaStarted || video.paused || video.ended || audio.ended) return
+  now.audioWaiting = { time: audio.currentTime }
+  now.visualWaiting = null
+  video.pause()
+}
+
+export function audioAdvanced(now, audio) {
+  return !!now.audioWaiting && !audio.paused && !audio.seeking && audio.readyState >= 3 &&
+    Math.abs(audio.currentTime - now.audioWaiting.time) >= .08
 }
 
 // canplay may arrive before seeking clears, or not fire for a buffered seek.

@@ -6,7 +6,11 @@ import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
-import { AudioRecovery, PlaybackClock, playbackMode, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
+import {
+  AudioRecovery, PlaybackClock, playbackMode, audioPath, videoQuality, holdPicture, audioAdvanced,
+  shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture,
+  catchUpRate, preferNativeHls, sourcePath, supportedCodecs
+} from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { freshStation, musicArtists, musicPicks } from './music.js'
 import { createNewsView } from './news.js'
@@ -1307,8 +1311,8 @@ function setSpeed(rate) {
 }
 
 function setQualities(heights, selected = 0) {
-  const options = directQuality ? [[0, 'Auto'], ['direct', 'Massima']] : [[0, 'Massima']]
-  quality.disabled = !directQuality && heights.length < 2 && !selected
+  const options = directQuality ? [[0, 'Auto'], ['direct', 'Massima']] : [[0, 'Auto']]
+  quality.disabled = !directQuality && !heights.length && !selected
   updateQuality(selected, [...options, ...heights.map(h => [h, h + 'p'])])
 }
 
@@ -1340,7 +1344,7 @@ function selectQuality(selected) {
     ui.retry.hidden = true
     status(ui.playerStatus)
   }
-  loadVisual(now)
+  loadVisual(now, !ui.audio.paused)
 }
 
 function renderMode() {
@@ -1351,7 +1355,7 @@ function renderMode() {
 const codecs = supportedCodecs(ui.video, ui.audio)
 const nativeHls = preferNativeHls(ui.video, isIOS)
 // Keep higher direct resolutions available on Mac without switching audio.
-const directQuality = nativeHls && !isIOS && !!codecs.visual
+const directQuality = !nativeHls || (!isIOS && !!codecs.visual)
 const retryDelays = [400, 1200, 3000]
 
 function clearPlaybackTimers(now) {
@@ -1394,13 +1398,20 @@ function loadVisual(now, rejoining = false) {
   const mode = now.visualAttempts === retryDelays.length ? 'video' : 'visual'
   now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
-  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, now.quality)
-  syncVideo(true)
+  const height = videoQuality(now.quality, now.visualAttempts, isIOS || !desktop.matches, navigator.connection)
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height)
+  if (now.alignTimer) {
+    // The first representation failed while the audio clock was held.
+    waitForPicture(now)
+    playPicture(now)
+  } else syncVideo(true)
 }
 
 function recoverVisual(now) {
-  releaseAudio(now)
-  // A failed picture can also emit "pause". Keep the independent audio running.
+  // Keep the initial hold across retries. A picture lost later, for example
+  // on a quality change, must not interrupt an established audio session.
+  if (now.visualStarted || ui.audio.error || !pictureVisible()) releaseAudio(now)
+  else clearTimeout(now.alignTimer)
   clearTimeout(now.visualPause)
   now.visualPause = null
   now.visualStarted = null
@@ -1410,7 +1421,8 @@ function recoverVisual(now) {
   if (now.visualRetry || !now.wantsPlayback || !pictureVisible() || ui.audio.error || ui.audio.ended) return
   reportPlayback(now, ui.video, ui.video.error ? 'error' : 'stall')
   if (now.visualAttempts >= retryDelays.length) {
-    status(ui.playerStatus, 'Immagine non disponibile dopo più tentativi.', true)
+    if (now.alignTimer || !now.mediaStarted) pausePlayback()
+    status(ui.playerStatus, desktop.matches ? 'Video non disponibile. Riprova.' : 'Video non disponibile. Riprova o passa ad Audio.', true)
     ui.retry.hidden = false
     return
   }
@@ -1437,6 +1449,7 @@ function switchMode(requested) {
   now.visualPause = null
   now.visualRetry = null
   now.visualAttempts = 0
+  now.audioWaiting = null
   now.visual = mode === 'video'
   now.visualFailed = false
   ui.audioPanel.hidden = now.visual
@@ -1726,6 +1739,7 @@ function pausePlayback() {
   if (!now) return
   // The lock screen can send pause when the element is already suspended.
   now.wantsPlayback = false
+  now.audioWaiting = null
   now.resumeOnReconnect = false
   updateBuffer()
   now.playingWhenHidden = false
@@ -1948,7 +1962,8 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
-    visual, quality: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
+    startIndexed: keepPosition > 0, visual, quality: 0, qualities: [], visualSeek: null,
+    visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
   // Replace the source directly to keep the system window open across tracks.
   if (visual && pip.active()) loadVisual(state.now)
@@ -1990,7 +2005,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
 ui.retry.addEventListener('click', () => {
   const now = state.now
   if (!now) return
-  if (now.visual && now.visualFailed && !ui.audio.error && !now.exhausted) {
+  if (now.visual && now.visualFailed && now.wantsPlayback && !ui.audio.error && !now.exhausted) {
     ui.retry.hidden = true
     now.visualAttempts = 0
     status(ui.playerStatus)
@@ -2015,8 +2030,8 @@ function updateVisual() {
   syncVideo(true)
 }
 
-// Decoding the first UHD keyframe can take longer than the sync tolerance.
-// Hold the clock briefly instead of continually seeking past that frame.
+// Keep the initial audio play inside the user gesture. If the picture is
+// slower, hold that clock before it runs ahead and forces an extra seek.
 function alignAudio(now) {
   if (!pictureVisible() || !shouldWaitForPicture(now, ui.video, ui.audio)) return
   waitForPicture(now)
@@ -2028,7 +2043,7 @@ function waitForPicture(now) {
   clearTimeout(now.alignTimer)
   now.alignTimer = setTimeout(() => {
     if (state.now !== now) return
-    if (pictureReady(ui.video)) releaseAudio(now)
+    if (now.visualStarted && pictureReady(ui.video) && !ui.video.paused) releaseAudio(now)
     else recoverVisual(now)
   }, now.visualStarted ? 7500 : 4000)
 }
@@ -2052,11 +2067,21 @@ function releaseAudio(now) {
   })
 }
 
+function playPicture(now) {
+  const ticket = now.visualTicket
+  ui.video.play().catch(error => {
+    if (state.now !== now || ticket !== now.visualTicket || !now.visual || !now.wantsPlayback ||
+        now.visualFailed || !pictureVisible() || error.name === 'AbortError') return
+    if (error.name === 'NotAllowedError') playbackBlocked(now)
+    else recoverVisual(now)
+  })
+}
+
 function syncVideo(resume = false) {
   const now = state.now
   const { audio, video } = ui
   if (!pictureVisible() || !now?.visual || now.visualPause || audio.paused || audioSession?.state === 'interrupted') return
-  if (!now.mediaStarted || now.mediaRetry) return
+  if (!now.mediaStarted || now.mediaRetry || now.audioWaiting || !now.wantsPlayback) return
   if (now.visualRetry) return
   if (!video.hasAttribute('src')) return loadVisual(now)
   if (now.visualFailed) {
@@ -2081,11 +2106,17 @@ function syncVideo(resume = false) {
     }
   }
   if (video.playbackRate !== rate) video.playbackRate = rate
-  if (video.paused && !video.ended) video.play().catch(() => {})
-  if (video.seeking && video.readyState < 3) alignAudio(now)
+  if (video.paused && !video.ended) playPicture(now)
+  if (!now.visualStarted || video.seeking) alignAudio(now)
 }
 
-watchPictureReady(ui.video, () => releaseAudio(state.now))
+watchPictureReady(ui.video, () => {
+  if (state.now?.visualStarted && !ui.video.paused) releaseAudio(state.now)
+})
+ui.video.addEventListener('waiting', () => {
+  const now = state.now
+  if (now?.visualStarted && !ui.video.paused && !ui.audio.seeking) alignAudio(now)
+})
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
     loadVisualMetadata(state.now, state.now.visualTicket)
@@ -2102,13 +2133,21 @@ ui.video.addEventListener('loadedmetadata', () => {
   }
 })
 ui.video.addEventListener('playing', () => {
-  if (!state.now?.visual) return
   const now = state.now
+  if (!now?.visual || ui.video.paused) return
+  // A slow frame may still arrive during the delay before a retry.
+  if (now.visualRetry && pictureReady(ui.video)) {
+    clearTimeout(now.visualRetry)
+    now.visualRetry = null
+    now.visualFailed = false
+    status(ui.playerStatus)
+  }
   if (now.visualAttempts && !now.visualStarted && !now.visualRetry && !now.visualFailed) {
     reportPlayback(now, ui.video, 'recovered')
     if (!ui.audio.error) status(ui.playerStatus)
   }
   now.visualStarted = performance.now()
+  if (pictureReady(ui.video)) releaseAudio(now)
   syncVideo()
 })
 ui.video.addEventListener('play', () => {
@@ -2128,7 +2167,7 @@ ui.video.addEventListener('seeked', () => {
 })
 ui.video.addEventListener('pause', () => {
   const now = state.now
-  if (!ui.video.paused || !pictureVisible() || !now?.visual || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
+  if (!ui.video.paused || !pictureVisible() || !now?.visual || now.audioWaiting || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
   if (pip.active()) return pausePlayback()
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
@@ -2167,8 +2206,9 @@ function openPrimary(now, media) {
   if (now.mediaAttempts) now.ticket = randomTicket()
   now.clock.reset(0, performance.now())
   now.mediaStarted = null
+  now.audioWaiting = null
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
-  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
+  media.src = audioPath(now, nativeHls, codecs.audio)
   if (!now.wantsPlayback) return
   const ticket = now.ticket
   media.play().catch(error => {
@@ -2185,9 +2225,16 @@ function waitingForAudio(now, media) {
 
 function checkPlayback(now, media) {
   if (state.now !== now || !now.wantsPlayback || now.exhausted || now.mediaRetry || media.ended) return
-  if (now.alignTimer && pictureReady(ui.video)) releaseAudio(now)
+  if (now.alignTimer && now.visualStarted && !ui.video.paused && pictureReady(ui.video)) releaseAudio(now)
   if (waitingForAudio(now, media)) return
-  if (now.clock.stalled(media, performance.now())) return recoverMedia(now, media, true)
+  const stamp = performance.now()
+  if (now.clock.stalled(media, stamp, !!now.mediaStarted)) return recoverMedia(now, media, true)
+  // Some devices stop the audio clock without dispatching waiting.
+  if (stamp - now.clock.since >= 1200) holdPicture(now, ui.video, media)
+  if (now.audioWaiting) {
+    if (audioAdvanced(now, media)) resumePictureAfterAudio(now)
+    return
+  }
   // timeupdate may be throttled or absent during a stalled startup.
   if (now.visual && now.mediaStarted && !media.paused && !media.seeking && !now.visualFailed &&
       !now.visualPause && !now.visualRetry && pictureVisible() &&
@@ -2196,6 +2243,8 @@ function checkPlayback(now, media) {
 
 function recoverMedia(now, media, stalled = false) {
   if (now.mediaRetry || now.exhausted || state.now !== now) return
+  if (media.error) releaseAudio(now)
+  holdPicture(now, ui.video, media)
   reportPlayback(now, media, stalled ? 'stall' : 'error')
   if (now.mediaAttempts >= retryDelays.length) {
     now.exhausted = true
@@ -2212,8 +2261,10 @@ function recoverMedia(now, media, stalled = false) {
   now.mediaRetry = setTimeout(() => {
     now.mediaRetry = null
     if (state.now !== now || media !== activeMedia()) return
-    if (stalled && (!now.wantsPlayback || waitingForAudio(now, media) || !now.clock.stalled(media, performance.now()))) {
+    if (stalled && (!now.wantsPlayback || waitingForAudio(now, media) ||
+        !now.clock.stalled(media, performance.now(), !!now.mediaStarted))) {
       status(ui.playerStatus)
+      syncVideo(true)
       return
     }
     now.initialPosition = now.initialPosition || media.currentTime || now.previousTime
@@ -2239,6 +2290,11 @@ window.addEventListener('online', () => {
     recoverVisual(now)
   }
 })
+
+function resumePictureAfterAudio(now) {
+  now.audioWaiting = null
+  syncVideo(true)
+}
 
 {
   const media = ui.audio
@@ -2269,6 +2325,7 @@ window.addEventListener('online', () => {
       updateNow(result.item, now.ticket)
     } catch { /* Il player può continuare anche senza metadati aggiuntivi. */ }
   })
+  media.addEventListener('waiting', () => holdPicture(state.now, ui.video, media))
   media.addEventListener('playing', () => {
     if (media !== activeMedia() || !state.now || media.paused) return
     state.now.recovery?.cancel()
@@ -2283,7 +2340,7 @@ window.addEventListener('online', () => {
     rememberPlayer()
     publishPlayback(state.now, media)
     if (!state.now.visualFailed) status(ui.playerStatus)
-    syncVideo(true)
+    resumePictureAfterAudio(state.now)
     renderPlayback(state.now.resuming)
     state.now.resuming = false
     if (state.now.queued) {
@@ -2302,6 +2359,7 @@ window.addEventListener('online', () => {
     if (media !== activeMedia() || !state.now || state.now.alignTimer || !media.paused) return
     const now = state.now
     now.visualWaiting = null
+    now.audioWaiting = null
     savePosition()
     handoff.changed()
     renderPlayback()
@@ -2348,7 +2406,8 @@ window.addEventListener('online', () => {
       now.savedAt = Math.floor(media.currentTime / 5)
       savePosition(false)
     }
-    syncVideo()
+    if (audioAdvanced(now, media)) resumePictureAfterAudio(now)
+    else syncVideo()
     if (media.duration - media.currentTime <= 45) prepareNext()
     const threshold = Math.min(20, Number.isFinite(media.duration) ? Math.max(5, media.duration / 2) : 20)
     if (state.playableSeconds >= threshold && state.playableSeconds >= (now.nextReport || 0)) sendHistory(now)

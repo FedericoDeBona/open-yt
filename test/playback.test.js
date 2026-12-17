@@ -1,6 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, playbackMode, shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
+import {
+  AudioRecovery, PlaybackClock, playbackMode, audioPath, videoQuality, holdPicture, audioAdvanced,
+  shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
+  preferNativeHls, sourcePath
+} from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
 
 test('Music uses audio in the bar and restores video on the desktop watch page', () => {
@@ -13,8 +17,77 @@ test('Music uses audio in the bar and restores video on the desktop watch page',
   assert.equal(playbackMode('video', false, song, true), 'video')
 })
 
+test('a delayed first picture holds audio without waiting for a seek', () => {
+  const now = { visual: true, wantsPlayback: true, mediaStarted: 1 }
+  const audio = { paused: false }
+  const video = { readyState: 0, seeking: false }
+  assert.equal(shouldWaitForPicture(now, video, audio), true)
+  for (const change of [{ visual: false }, { wantsPlayback: false }, { visualFailed: true },
+    { alignTimer: 1 }, { audioWaiting: { time: 0 } }, { rejoining: true }]) {
+    assert.equal(shouldWaitForPicture({ ...now, ...change }, video, audio), false)
+  }
+  video.readyState = 3
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+})
+
+test('an audio stall freezes the muted picture until sound advances, even without playing', t => {
+  const now = { visual: true, wantsPlayback: true, mediaStarted: 1, visualWaiting: 30 }
+  const video = { pause: t.mock.fn() }
+  const audio = { paused: false, readyState: 2, currentTime: 12 }
+  holdPicture(now, video, audio)
+  holdPicture(now, video, audio)
+  assert.equal(video.pause.mock.callCount(), 1)
+  assert.equal(now.visualWaiting, null)
+  audio.readyState = 4
+  assert.equal(audioAdvanced(now, audio), false)
+  audio.currentTime += .2
+  assert.equal(audioAdvanced(now, audio), true)
+  assert.equal(audioAdvanced(now, { ...audio, seeking: true }), false)
+  assert.equal(audioAdvanced(now, { ...audio, paused: true }), false)
+  assert.equal(audioAdvanced(now, { ...audio, readyState: 1 }), false)
+  for (const change of [{ visual: false }, { wantsPlayback: false }, { mediaStarted: null }, { alignTimer: 1 }]) {
+    holdPicture({ ...now, audioWaiting: null, ...change }, video, audio)
+  }
+  assert.equal(video.pause.mock.callCount(), 1)
+})
+
+test('a silent startup retries earlier than an established clock', () => {
+  const clock = new PlaybackClock()
+  clock.reset(0, 0)
+  const audio = { currentTime: 0 }
+  assert.equal(clock.stalled(audio, 4999, false), false)
+  assert.equal(clock.stalled(audio, 5000, false), true)
+  assert.equal(clock.stalled(audio, 5000, true), false)
+  audio.currentTime = .5
+  assert.equal(clock.stalled(audio, 5300, false), false)
+})
+
+test('WebKit starts AAC directly at zero and retains indexed seeking and independent fallbacks', () => {
+  const direct = '/api/media/play/t/audio/id'
+  const hls = direct + '/index.m3u8'
+  const opus = direct + '?codecs=opus'
+  const paths = (startIndexed, native = true, codecs = 'opus') => [0, 1, 2, 3].map(mediaAttempts =>
+    audioPath({ ticket: 't', item: { id: 'id' }, mediaAttempts, startIndexed }, native, codecs))
+  assert.deepEqual(paths(false), [direct, hls, opus, direct])
+  assert.deepEqual(paths(true), [hls, direct, opus, direct])
+  assert.deepEqual(paths(true, false), [opus, direct, direct, direct])
+  assert.deepEqual(paths(false, true, ''), [direct, hls, direct, direct])
+})
+
+test('Auto limits initial bandwidth and steps down on retries while explicit choices survive', () => {
+  const heights = (mobile, connection, selected = 0) => [0, 1, 2, 3].map(attempt =>
+    videoQuality(selected, attempt, mobile, connection))
+  assert.deepEqual(heights(true), [720, 480, 360, 360])
+  assert.deepEqual(heights(false), [1080, 480, 360, 360])
+  assert.deepEqual(heights(false, { saveData: true }), [480, 360, 360, 360])
+  assert.deepEqual(heights(true, { effectiveType: '3g' }), [480, 360, 360, 360])
+  for (const quality of [1080, 2160, 'direct']) {
+    assert.deepEqual(heights(true, { saveData: true }, quality), Array(4).fill(quality))
+  }
+})
+
 test('a reload never pauses autoplay for a video seek, including after the first frame', () => {
-  const now = { autoResumed: true, wantsPlayback: true, mediaStarted: 10 }
+  const now = { visual: true, autoResumed: true, wantsPlayback: true, mediaStarted: 10 }
   const audio = { paused: false }
   const video = { readyState: 1, seeking: true }
   assert.equal(shouldWaitForPicture(now, video, audio), false)
@@ -100,7 +173,7 @@ test('Safari can explicitly request maximum quality and still recover via HLS', 
   assert.equal(path(1080, 0), '/api/media/play/t/visual/id/index.m3u8?quality=1080')
 })
 
-test('iOS starts with indexed streams even when the browser advertises every extra codec', () => {
+test('iOS can use indexed streams even when the browser advertises every extra codec', () => {
   const visual = attempt => sourcePath('t', 'id', 'visual', true, attempt, 'av1,vp9,vp9mp4,hevc')
   assert.equal(visual(0), '/api/media/play/t/visual/id/index.m3u8')
   assert.equal(visual(1), '/api/media/play/t/visual/id?codecs=av1,vp9,vp9mp4,hevc')
