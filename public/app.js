@@ -82,7 +82,7 @@ const state = {
   get browseMode() { return playbackMode(this.tab === 'music' ? 'audio' : 'video') },
   mode: 'video', now: null, viewRequest: 0,
   playableSeconds: 0, libraryNext: null, saveNext: null,
-  prepared: null, items: [], featured: null, expanded: false
+  prepared: null, items: [], expanded: false
 }
 
 const updateBuffer = watchBuffer(ui, state, pictureVisible)
@@ -485,9 +485,6 @@ function musicArtwork(image, item, compact = false) {
       image.before(background)
     }
     image.classList.add('loaded')
-    if (image.parentElement?.id === 'art') {
-      $('#feature').style.setProperty('--hero-image', 'url(' + JSON.stringify(image.currentSrc) + ')')
-    }
   }
   next()
 }
@@ -1012,7 +1009,9 @@ function refreshSuggestions(now) {
 function suggestNext(now) {
   if (now.relatedRequest) return now.relatedRequest
   const path = '/videos/' + now.item.id + '/related' + (now.item.fromMusic ? '?source=music' : '')
-  now.relatedRequest = api(path).then(({ items }) => {
+  // Stay on the same station until the last track. A manual selection starts a new one.
+  const source = now.station?.length ? Promise.resolve({ items: now.station }) : api(path)
+  now.relatedRequest = source.then(({ items }) => {
     now.candidates = items
       .filter(item => visibleItem(item) && item.id !== now.item.id && item.kind !== 'playlist')
       .map(item => ({ ...item, fromMusic: !!now.item.fromMusic }))
@@ -1109,7 +1108,8 @@ async function showQueueNext(automatic = false) {
       return
     }
     rememberCurrent()
-    start(item, { autoplaySeed: now.autoplaySeed || now.item })
+    const station = item.fromMusic ? now.suggestions.filter(track => track.id !== item.id) : null
+    start(item, { autoplaySeed: now.autoplaySeed || now.item, station })
     return
   }
   if (next === current) return restartTrack()
@@ -1773,7 +1773,7 @@ function rememberPlayer() {
   if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
 }
 
-function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed } = {}) {
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station } = {}) {
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
@@ -1799,6 +1799,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
     item: positions.classified(item), ticket, progressKey: positions.key,
+    station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
     visual, quality: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
@@ -2455,7 +2456,6 @@ function desktopHeader() {
 desktop.addEventListener('change', () => {
   cancelBackSwipe()
   if (desktop.matches) switchMode('video')
-  if (state.featured) updateFeatureLabel()
   $('dialog.docked[open]')?.close()
   desktopHeader()
 })
@@ -2528,7 +2528,6 @@ async function showPage(direction = 0) {
   const rendering = drawView(null, true)
   if (direction && !desktop.matches) {
     slideIn($('#library-view'), direction)
-    if (!$('#feature').hidden) slideIn($('#feature'), direction)
   }
   await rendering
   if (state.page !== page) return
@@ -2735,7 +2734,6 @@ function refreshProgress(item) {
   for (const poster of $$('#library-view .poster[data-video], #related .poster[data-video]')) {
     if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
-  if (state.featured?.id === item.id) updateFeatureLabel()
 }
 
 function savePosition(flush = true) {
@@ -2761,11 +2759,6 @@ window.addEventListener('pagehide', () => {
   } else positions.rememberReload(null)
   savePosition()
 })
-
-function updateFeatureLabel() {
-  const label = resumePosition(state.featured) ? 'Riprendi' : state.browseMode === 'audio' ? 'Ascolta' : 'Riproduci'
-  if ($('#feature-play').textContent !== label) $('#feature-play').replaceChildren(glyph('play'), label)
-}
 
 function activePlaylist() {
   return state.currentList ? { id: state.currentList, title: ui.title.textContent || 'Playlist' } : null
@@ -2793,12 +2786,6 @@ function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(
 }
 $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
-$('#feature-add').addEventListener('click', () => {
-  if (state.featured) addToQueue(state.featured)
-})
-for (const el of [$('#art'), $('#feature-play')]) el.addEventListener('click', () => {
-  if (state.featured) playItem(state.featured)
-})
 
 function playlistRow(item) {
   const button = node('button', 'item-main playlist')
@@ -2855,17 +2842,6 @@ async function drawAccount(epoch, refresh) {
       if (!entries.length) target.textContent = path === 'history' ? 'Cronologia vuota.' : 'Nessuna playlist.'
     } catch (error) { status(target, error.message, true) }
   }))
-}
-
-function feature(item) {
-  state.featured = item
-  $('#feature').hidden = false
-  ui.app.classList.add('featured')
-  $('#feature').style.removeProperty('--hero-image')
-  $('#art').replaceChildren(thumbFor(item, 'music', true))
-  $('#feature-title').textContent = item.title
-  $('#feature-author').textContent = [item.author, durationText(item.duration)].filter(Boolean).join(' · ')
-  updateFeatureLabel()
 }
 
 // Signed playlist images can expire while a shortcut is still pinned.
@@ -3079,6 +3055,40 @@ function discoveryPicks(data) {
   return musicPicks(data.discovery?.items || [], new Set(recentMusic('played')), recentMusic('shown'), positions)
 }
 
+function musicStations(items) {
+  if (!items.length) return
+  const group = node('section', 'music-stations')
+  group.append(node('h2', '', 'Da ascoltare ora'))
+  const grid = node('div', 'station-grid')
+  for (const item of items) {
+    const collection = { ...item, source: 'music' }
+    const card = node('article', 'station')
+    const open = node('button', 'station-open')
+    const type = item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist'
+    open.setAttribute('aria-label', 'Apri ' + type + ' · ' + item.title)
+    const cover = collectionPoster(collection)
+    const image = cover.querySelector('img')
+    if (image) {
+      image.loading = 'eager'
+      image.addEventListener('load', () => {
+        card.style.setProperty('--artwork', 'url(' + JSON.stringify(image.currentSrc) + ')')
+      })
+    }
+    const copy = node('span', 'item-copy')
+    copy.append(node('span', 'station-type', type), node('strong', 'item-title', item.title))
+    if (item.author) copy.append(node('span', 'item-subtitle', item.author))
+    open.append(cover, copy)
+    enableItemActions(open, () => collection)
+    tapFeedback(open)
+    open.addEventListener('click', () => setSection('library', item.id, collection))
+    const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => playQuickPlaylist(collection, false, play))
+    card.append(open, play)
+    grid.append(card)
+  }
+  group.append(grid)
+  ui.list.append(group)
+}
+
 function musicRow(title, entries) {
   if (!entries.length) return
   const group = node('section', 'music-row')
@@ -3118,15 +3128,15 @@ function showFeed(data) {
   }
   // Copy the playback origin onto queue entries, leaving cached feeds untouched.
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
+  if (music && data.highlights) musicStations(entriesForTab(data.highlights))
+  let picks = []
   if (music && data.discovery) {
     if (!data.picks) {
       data.picks = discoveryPicks(data)
       rememberMusic('shown', data.picks.map(item => item.id), 39)
     }
-    const picks = entriesForTab(data.picks)
+    picks = entriesForTab(data.picks)
     state.items.push(...picks)
-    if (picks.length) feature(picks[0])
-    musicRow('Scopri', picks.slice(1))
   }
   const shelves = (data.shelves || [data]).map(row => ({ title: row.title, items: entriesForTab(row.items) }))
   const entries = shelves.flatMap(row => row.items)
@@ -3134,7 +3144,14 @@ function showFeed(data) {
   if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
   if (music) {
-    for (const row of shelves) musicRow(row.title || 'Consigliati per te', row.items)
+    // A small discovery pool can share a row with listening-based picks.
+    const recent = shelves.find(row => /riprodotti di recente|ascolta di nuovo|recently played|listen again/i.test(row.title)
+      && row.items.length && row.items.every(item => item.kind === 'video'))
+    if (picks.length && picks.length < 4 && recent) {
+      recent.title = 'Brani per te'
+      recent.items.unshift(...picks)
+    } else musicRow('Scopri', picks)
+    for (const row of shelves) musicRow(row.title || 'In evidenza su YouTube Music', row.items)
   } else {
     const initial = !ui.list.childElementCount
     const tiles = entries.map(feedTile)
@@ -3249,9 +3266,6 @@ async function drawView(cursor = null, restore = false) {
     }
     if (feed || searchResults) page.seen = new Set()
     state.items = []
-    state.featured = null
-    ui.app.classList.remove('featured')
-    $('#feature').hidden = true
     $('#list-actions').hidden = true
     ui.list.replaceChildren()
     $('#channel-header').hidden = section !== 'channel'
@@ -3529,9 +3543,6 @@ function enableItemActions(element, getItem, reorderable = false) {
   return open
 }
 
-tapFeedback($('#art'))
-enableItemActions($('#art'), () => state.featured)
-enableItemActions($('#feature-title'), () => state.featured)
 for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }

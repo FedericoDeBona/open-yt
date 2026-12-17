@@ -1,6 +1,6 @@
 import { musicIdentity as identity } from '../public/music.js'
 
-function song(item) {
+export function song(item) {
   return item.kind === 'video' && item.title && item.author?.trim() &&
     (!item.duration || (item.duration >= 60 && item.duration <= 900)) &&
     !/\b(podcast|intervista|interview|reaction|tutorial)\b/i.test(item.author + ' ' + item.title) &&
@@ -122,4 +122,50 @@ export function discoveryTracks(shelves, history, sources, stations) {
     if (picks.length === 40) break
   }
   return picks
+}
+
+// Feature real collections, not a row of variations on the same station.
+// The radios reuse the verified stations already fetched for discovery.
+export function musicHighlights(shelves, sources, stations) {
+  const radios = []
+  for (const [index, seed] of sources.entries()) {
+    const tracks = stations[index].filter(song)
+    if (new Set(tracks.map(track => identity(track).key)).size < 3) continue
+    const artist = seed.title.split(/\s+[-–—]\s+/)
+    const name = artist.length > 1 ? artist.shift() : seed.author.replace(/(?:\s*-\s*topic|vevo)$/i, '')
+    radios.push({
+      kind: 'playlist', id: seed.radio, seed: seed.id, title: name.trim() || seed.author,
+      author: artist.join(' - '), thumbnail: seed.thumbnail, station: true
+    })
+  }
+  const personal = [], artists = [], playlists = [], genres = [], charts = []
+  for (const row of shelves) {
+    for (const item of row.items) {
+      if (item.kind !== 'playlist' || !item.title || item.id.startsWith('OLAK')) continue
+      if (/classifiche|charts|tendenz/i.test(row.title + ' ' + item.author)) charts.push(item)
+      else if (item.id.startsWith('RDT')) personal.push(item)
+      else if (item.id.startsWith('RDE')) artists.push(item)
+      else if (item.id.startsWith('RD')) genres.push(item)
+      else playlists.push(item)
+    }
+  }
+  const highlights = []
+  const seen = new Set()
+  const names = new Set()
+  const groups = [personal, radios, artists, playlists, genres]
+  function take(group) {
+    while (group.length && highlights.length < 6) {
+      const item = group.shift()
+      const name = item.title.trim().toLowerCase()
+      if (seen.has(item.id) || names.has(name)) continue
+      highlights.push(item)
+      seen.add(item.id)
+      names.add(name)
+      break
+    }
+  }
+  while (highlights.length < 6 && groups.some(group => group.length)) groups.forEach(take)
+  // Only surface charts when there is nothing personalised to play.
+  if (!highlights.length) for (const item of charts.slice(0, 6)) take([item])
+  return highlights
 }

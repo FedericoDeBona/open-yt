@@ -55,7 +55,10 @@ export function tvTile(node) {
   const tile = node?.tileRenderer
   if (!tile) return null
   const metadata = tile.metadata?.tileMetadataRenderer
-  const title = tvText(metadata?.title)
+  // Music carousel titles and bylines can be stored in the TV focus command.
+  const carousel = !metadata && tile.onFocusCommand?.commandExecutorCommand?.commands
+    ?.find(command => command.updateCarouselHeaderCommand)?.updateCarouselHeaderCommand.spotlight?.entityMetadataRenderer
+  const title = tvText(metadata?.title || carousel?.title)
   if (isShort(tile, title)) return null
   if (tile.contentType === 'TILE_CONTENT_TYPE_PLAYLIST') {
     const id = (tile.onSelectCommand?.browseEndpoint?.browseId || tile.contentId || '').replace(/^VL/, '')
@@ -65,8 +68,8 @@ export function tvTile(node) {
   const watched = tile.onSelectCommand?.watchEndpoint
   const id = videoId(watched?.videoId || tile.contentId)
   if (!id) return null
-  const [author = '', ...parts] = (metadata?.lines || []).flatMap(line =>
-    (line.lineRenderer?.items || []).map(item => tvText(item.lineItemRenderer?.text).trim()))
+  const [author = '', ...parts] = (metadata?.lines || carousel?.bylines || []).flatMap(line =>
+    (line.lineRenderer?.items || []).map(item => tvText(item.lineItemRenderer?.text).trim()).filter(Boolean))
   const overlays = tile.header?.tileHeaderRenderer?.thumbnailOverlays
   const duration = overlays?.find(item => item.thumbnailOverlayTimeStatusRenderer)?.thumbnailOverlayTimeStatusRenderer?.text
   const progress = overlays?.find(item => item.thumbnailOverlayResumePlaybackRenderer)?.thumbnailOverlayResumePlaybackRenderer

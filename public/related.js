@@ -1,3 +1,4 @@
+import { musicIdentity } from './music.js'
 import { similarItem } from './queue.js'
 
 // Common words, dates and episode numbers are poor evidence of a shared topic.
@@ -36,7 +37,20 @@ function affinity(candidate, reference) {
 
 export function selectSuggestions(items, current, seed, history) {
   let suggestions = items
-  if (!current.fromMusic) {
+  if (current.fromMusic) {
+    // Official audio and music videos often have different IDs for the same recording.
+    const played = [current, ...history]
+    const ids = new Set(played.map(item => item.id))
+    const songs = new Set(played.filter(item => item.title).map(item => musicIdentity(item).key))
+    suggestions = items.filter(item => {
+      if (ids.has(item.id) || item.kind === 'playlist') return false
+      const { key } = musicIdentity(item)
+      if (item.title && songs.has(key)) return false
+      ids.add(item.id)
+      songs.add(key)
+      return true
+    })
+  } else {
     const playing = topic(current)
     const original = seed && topic(seed)
     const seen = new Set(history.map(item => item.id))

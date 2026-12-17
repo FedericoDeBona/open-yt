@@ -44,9 +44,9 @@ test('dates, boilerplate and format alone leave the original YouTube order intac
   assert.equal(selectSuggestions([], current, null, []).related, null)
 })
 
-test('Music keeps the radio order and skips recent tracks only for automatic playback', () => {
+test('Music preserves the order of the remaining radio tracks after recent plays', () => {
   const items = [other, programme, match]
   const result = selectSuggestions(items, { ...start, fromMusic: true }, null, [other])
-  assert.deepEqual(result.suggestions, items)
+  assert.deepEqual(result.suggestions, [programme, match])
   assert.deepEqual(result.related, { ...programme, fromMusic: true })
 })

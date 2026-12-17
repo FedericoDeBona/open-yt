@@ -1,7 +1,7 @@
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
-import { createMusicHistory, musicSources, discoveryTracks, replays, seedCandidates } from './discovery.js'
+import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, replays, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -174,15 +174,15 @@ export async function relatedVideos(id, music) {
   let matches = []
   if (currentAccount()) {
     matches = await withAccount(async (client, account) => {
-      if (music) return (await tvMix(client, 'RD' + id, id)).items
+      if (music) return (await discovery(client, { id, radio: 'RD' + id })).filter(song)
       const { data } = await client.actions.execute('/next', { videoId: id })
       return tvRelated(data, feedback.remember.bind(null, account.version))
     }).catch(() => [])
   }
   if (!matches.some(item => item.id !== id)) {
     const client = await publicClient()
-    if (music) matches = await discovery(client, { id }).catch(() => [])
-    if (!matches.some(item => item.id !== id)) matches = await webRelated(client, id)
+    if (music) matches = await discovery(client, { id }).then(items => items.filter(song)).catch(() => [])
+    else matches = await webRelated(client, id)
   }
   const seen = new Set([id])
   return matches.filter(item => {
@@ -458,9 +458,16 @@ async function firstMusicPage(client, account, remember) {
   if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0 }
   const sources = musicSources(page.shelves, history, musicRound.index++)
   const stations = await Promise.all(sources.map(seed => discovery(client, seed).catch(() => [])))
+  page.highlights = musicHighlights(page.shelves, sources, stations)
   const tracks = discoveryTracks(page.shelves, history, sources, stations)
   if (tracks.length) page.discovery = { items: tracks }
-  page.shelves.sort((a, b) => Number(replays(a)) - Number(replays(b)))
+  function priority(row) {
+    if (/classifiche|charts/i.test(row.title)) return 4
+    if (replays(row)) return 1
+    if (row.items.some(item => item.kind === 'playlist')) return /per te|for you/i.test(row.title) ? 0 : 2
+    return 3
+  }
+  page.shelves.sort((a, b) => priority(a) - priority(b))
   return page
 }
 
@@ -493,7 +500,7 @@ export function feedCollection(source, id, seed, sessionId, cursor) {
     })
   }
   return libraryPage(source + ':' + id + ':' + (seed || ''), sessionId, cursor,
-    client => seed ? tvMix(client, id, seed) : tvPlaylist(client, id))
+    client => seed ? tvMix(client, id, seed, { requireMatch: source === 'music' && id.startsWith('RD') }) : tvPlaylist(client, id))
 }
 
 async function tvPage(client, browseId, cursor) {
