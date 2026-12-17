@@ -191,7 +191,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
 
   function metadata(story) {
     const item = story.videos[0]
-    const meta = node('span', 'news-meta')
+    const meta = node('div', 'news-meta')
     let published = item?.published?.replace(/^(?:Streamed|Premiered|Trasmesso in streaming|Trasmesso in diretta) /i, '')
     const relative = published?.match(/^(\d+) (minut[oi]|ora|ore|giorn[oi]|minutes?|hours?|days?) (?:fa|ago)$/)
     const ageMinutes = relative && story.fetched
@@ -233,15 +233,13 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     content.append(node('p', 'muted', 'Le preferenze orientano anche le prossime ricerche. Puoi rimuoverle nelle impostazioni News.'))
   }
 
-  function actionsFor(story, reading = false, compact = false) {
+  function actionsFor(story, reading = false) {
     const id = storyId(story)
     const actions = node('div', 'news-actions')
     const count = story.sources.length
     const refs = (story.videos.length ? story.videos.length + ' video · ' : '') + count + (count === 1 ? ' fonte' : ' fonti')
     if (reading) {
       actions.append(button('news-references', 'Tutte le news', 'back', showFeed))
-    } else if (!compact) {
-      actions.append(button('news-references', refs, count ? 'link' : 'info', () => sources(story)))
     }
     const mark = button('icon-button news-save', 'Salva notizia', 'save', () => {
       if (saved.has(id)) saved.delete(id)
@@ -258,7 +256,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const current = edition.articles.find(a => storyId(a) === id)
     const canTune = current && (!current.original || edition.updated)
     const canAsk = current && !current.original
-    if (compact) {
+    if (!reading) {
       actions.classList.add('news-compact')
       actions.append(button('icon-button news-more', 'Altre opzioni per ' + story.title, 'more', () => {
         dialog('Opzioni')
@@ -281,31 +279,31 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   function moment(story, clip, full) {
     const video = clipVideo(story, clip)
     const entry = node('div', 'news-moment')
-    if (full && selectedMoment === clip) entry.classList.add('news-selected')
-    if (!full) entry.onclick = event => {
-      event.stopPropagation()
-      if (!event.target.closest('button, a') && window.getSelection()?.isCollapsed) openMoment(story, clip)
-    }
+    if (video) entry.append(preview(video, clip))
     const copy = node('div', 'news-item-copy')
-    const title = full ? node('strong', '', clip.model)
-      : button('news-title', clip.model, null, () => openMoment(story, clip))
-    copy.append(title, node('span', 'news-novelty', clip.label))
+    entry.append(copy)
+    if (!full) {
+      copy.append(button('news-title', clip.model, null, () => openMoment(story, clip)))
+      entry.onclick = event => {
+        event.stopPropagation()
+        if (!event.target.closest('button, a') && window.getSelection()?.isCollapsed) openMoment(story, clip)
+      }
+      return entry
+    }
+
+    if (selectedMoment === clip) entry.classList.add('news-selected')
+    copy.append(node('strong', '', clip.model), node('span', 'news-novelty', clip.label))
     const links = node('div', 'news-item-links')
     if (video) {
-      entry.append(preview(video, clip))
-      if (full) {
-        for (const id of clip.videoIds || []) {
-          const other = story.videos.find(v => v.id === id)
-          if (other && other !== video) links.append(button('news-item-video', other.author, 'play', () => play(other, 0, false)))
-        }
-        if (!clip.source && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
-      } else if (clip.videoIds?.length > 1) {
-        links.append(node('small', '', clip.videoIds.length + ' video'))
+      for (const id of clip.videoIds || []) {
+        const other = story.videos.find(v => v.id === id)
+        if (other && other !== video) links.append(button('news-item-video', other.author, 'play', () => play(other, 0, false)))
       }
+      if (!clip.source && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
     }
     const source = clip.source && story.sources.find(s => s.url === clip.source.url)
     if (source && URL.parse(source.url)?.protocol === 'https:') {
-      const a = node('a', 'news-item-source', full ? new URL(source.url).hostname.replace(/^www\./, '') : 'Fonte')
+      const a = node('a', 'news-item-source', new URL(source.url).hostname.replace(/^www\./, ''))
       a.href = source.url
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
@@ -313,7 +311,6 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       links.append(a)
     }
     if (links.childElementCount) copy.append(links)
-    entry.append(copy)
     return entry
   }
 
@@ -353,12 +350,14 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     title.append(button('news-title', story.title, null, () => openStory(story)))
     const meta = metadata(story)
     if (story.change) meta.append(node('span', 'news-updated', 'Aggiornata'))
-    if (feature) body.append(meta)
-    else card.append(meta)
+    const actions = actionsFor(story)
+    if (feature) {
+      meta.append(actions)
+      body.append(meta)
+    } else card.append(meta, actions)
     body.append(title)
-    if (story.category !== 'Mondo' && story.summary) body.append(node('p', '', story.summary))
     if (story.videos.length) card.append(preview(story.videos[0], story.clip, feature))
-    card.append(body, feature ? actionsFor(story) : actionsFor(story, false, true))
+    card.append(body)
     return card
   }
 
@@ -404,7 +403,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const rows = highlights(story)
     const age = metadata(story).querySelector('span')
     if (age) header.append(age)
-    header.append(actionsFor(story, false, true))
+    header.append(actionsFor(story))
     if (story.listing && story.clips.length > 1) header.append(galleryControls(rows))
     card.append(header, rows)
     return card
