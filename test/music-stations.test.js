@@ -25,7 +25,7 @@ test('empty or repetitive stations and individual videos cannot become featured 
   const songs = [{ title: 'Consigliati', items: station }]
   assert.deepEqual(musicHighlights(songs, [source], [[]]), [])
   assert.deepEqual(musicHighlights(songs, [source], [[source, source, source]]), [])
-  assert.deepEqual(musicHighlights([{ title: 'Classifiche', items: [list('PLtop')] }], [], []), [list('PLtop')])
+  assert.deepEqual(musicHighlights([{ title: 'Classifiche', items: [list('PLtop')] }], [], []), [])
 })
 
 test('Music autoplay skips matched recordings across uploads and keeps the remaining station order', () => {

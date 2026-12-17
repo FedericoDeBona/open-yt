@@ -1,7 +1,7 @@
 // Shared by the browser and server. Strip all fields unrelated to reopening an item.
 const videoId = /^[\w-]{11}$/
 const playlistId = /^[\w-]{2,100}$/
-const cover = /^https:\/\/(?:i\.ytimg\.com|(?:yt3|lh3)\.googleusercontent\.com|music\.youtube\.com\/image)\//
+const cover = /^https:\/\/(?:i9\.ytimg\.com\/s_p|i\.ytimg\.com|(?:yt3|lh3)\.googleusercontent\.com|music\.youtube\.com\/image)\//
 
 export function shortcut(item) {
   const playlist = item?.kind === 'playlist'

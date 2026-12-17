@@ -25,12 +25,17 @@ function tvFeedItem(row, source, remember) {
     const id = (tile.onSelectCommand?.browseEndpoint?.browseId || watch?.playlistId || tile.contentId || '').replace(/^VL/, '')
     if (!validPlaylistId(id)) return null
     const metadata = tile.metadata?.tileMetadataRenderer
+    const album = source === 'music' && id.startsWith('OLAK')
+    const format = album && tvText(metadata?.lines?.[1]?.lineRenderer?.items?.[0]?.lineItemRenderer?.text)
+    const artwork = album && thumbnails?.find(t => t.width >= 300 && t.width === t.height &&
+      t.url?.startsWith('https://i9.ytimg.com/s_p/' + id + '/'))?.url
     if (isShort(tile, tvText(metadata?.title))) return null
     const seed = videoId(watch?.videoId)
     return {
       kind: 'playlist', id, title: tvText(metadata?.title) || 'Playlist YouTube',
       author: tvText(metadata?.lines?.[0]?.lineRenderer?.items?.[0]?.lineItemRenderer?.text),
-      seed, thumbnail: cover(thumbnails, source === 'music') || (seed ? youtubeThumb(seed) : undefined)
+      ...(format && { format }),
+      seed: album ? undefined : seed, thumbnail: artwork || cover(thumbnails, source === 'music') || (seed ? youtubeThumb(seed) : undefined)
     }
   }
   if (tile.contentType !== 'TILE_CONTENT_TYPE_VIDEO') return null
@@ -54,9 +59,18 @@ function tvShelves(list, source, remember) {
     const title = shelfTitle(shelf)
     if (shortsLabel(title)) continue
     const items = (rail.items || []).map(item => tvFeedItem(item, source, remember)).filter(Boolean)
-    if (items.length) shelves.push({ title, items })
+    const cursor = source === 'music' && rail.continuations?.[0]?.nextContinuationData?.continuation
+    if (items.length) shelves.push({ title, items, ...(cursor && { cursor }) })
   }
   return shelves
+}
+
+export function musicRail(data) {
+  const rail = data.continuationContents?.horizontalListContinuation
+  return {
+    items: (rail?.items || []).map(row => tvFeedItem(row, 'music')).filter(Boolean),
+    cursor: rail?.continuations?.[0]?.nextContinuationData?.continuation
+  }
 }
 
 export function parseTvFeed(data, source = 'home', remember) {

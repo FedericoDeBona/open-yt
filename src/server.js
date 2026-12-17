@@ -26,7 +26,7 @@ app.disable('x-powered-by')
 app.set('trust proxy', 'loopback')
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' https://i.ytimg.com https://yt3.googleusercontent.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://music.youtube.com/image/; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' https://i.ytimg.com https://i9.ytimg.com/s_p/ https://yt3.googleusercontent.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://music.youtube.com/image/; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff'
   })

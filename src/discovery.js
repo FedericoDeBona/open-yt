@@ -142,11 +142,11 @@ export function musicHighlights(shelves, sources, stations, discoveries = []) {
     if (new Set(tracks.map(track => identity(track).key)).size < 3) continue
     radios.push(musicRadio(seed))
   }
-  const personal = [], artists = [], playlists = [], genres = [], charts = []
+  const personal = [], artists = [], playlists = [], genres = []
   for (const row of shelves) {
     for (const item of row.items) {
       if (item.kind !== 'playlist' || !item.title || item.id.startsWith('OLAK')) continue
-      if (/classifiche|charts|tendenz/i.test(row.title + ' ' + item.author)) charts.push(item)
+      if (/classifiche|charts|tendenz/i.test(row.title + ' ' + item.author)) continue
       else if (item.id.startsWith('RDT')) personal.push(item)
       else if (item.id.startsWith('RDE')) artists.push(item)
       else if (item.id.startsWith('RD')) genres.push(item)
@@ -170,8 +170,6 @@ export function musicHighlights(shelves, sources, stations, discoveries = []) {
     }
   }
   while (highlights.length < slots && groups.some(group => group.length)) groups.forEach(take)
-  // Only surface charts when there is nothing personalised to play.
-  if (!highlights.length) for (const item of charts.slice(0, 6)) take([item])
   for (const radio of discoveries) highlights.splice(radio.discovery === 'similar' ? 2 : 5, 0, radio)
   return highlights
 }

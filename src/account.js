@@ -1,15 +1,16 @@
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
+import { datedTracks, musicCatalog, musicShelvesForYou } from './music-shelves.js'
 import { discoveryRadios, explorationMixes } from './music-discovery.js'
-import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, replays, seedCandidates } from './discovery.js'
+import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AppError, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
-import { cover, createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
+import { cover, createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions } from './transcript.js'
 import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
@@ -462,6 +463,10 @@ async function firstMusicPage(client, account, remember) {
     page.shelves.push(...extra.shelves)
     page.more = extra.more
   }
+  const catalog = musicCatalog(page, client, async continuation => {
+    const { data } = await client.actions.execute('/browse', { continuation })
+    return musicRail(data)
+  })
   const history = await recent
   if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0, artists: [] }
   const rotation = musicRound
@@ -476,18 +481,27 @@ async function firstMusicPage(client, account, remember) {
     shelves: page.shelves, history, sources, stations, extra, round, previous: rotation.artists
   }, id => discovery(client, { id, radio: 'RD' + id }))
   rotation.artists = [...radios.map(item => item.title.toLowerCase()), ...rotation.artists].slice(0, 12)
-  page.highlights = musicHighlights(page.shelves, sources, stations, radios)
-  const featured = new Set(radios.map(item => item.seed))
-  const tracks = discoveryTracks(page.shelves, history, sources, stations).filter(item => !featured.has(item.id))
-  if (tracks.length) page.discovery = { items: tracks }
-  function priority(row) {
-    if (/classifiche|charts/i.test(row.title)) return 4
-    if (replays(row)) return 1
-    if (row.items.some(item => item.kind === 'playlist')) return /per te|for you/i.test(row.title) ? 0 : 2
-    return 3
+  const highlights = musicHighlights(page.shelves, sources, stations, radios)
+  let [albums, playlists] = await catalog
+  if (!albums.length) {
+    const tracks = discoveryTracks(page.shelves, history, sources, stations)
+    if (tracks.length) {
+      const details = await youtubeData(account, 'videos', {
+        part: 'snippet', id: tracks.map(track => track.id).join(','),
+        fields: 'items(id,snippet(description,categoryId))'
+      }).catch(() => null)
+      albums = datedTracks(tracks, details?.items || [])
+    }
   }
-  page.shelves.sort((a, b) => priority(a) - priority(b))
-  return page
+  if (!playlists.length && sources.length) {
+    const artist = musicHighlights([], sources, stations)[0]?.title
+    if (artist) {
+      const results = await publicClient().then(yt => yt.music.search(artist, { type: 'playlist' })).catch(() => null)
+      playlists = (results?.contents || []).flatMap(row => row.contents || [])
+        .filter(node => node.item_type === 'playlist').map(musicItem).filter(Boolean)
+    }
+  }
+  return { highlights, shelves: musicShelvesForYou({ albums, playlists, sources, stations, highlights }) }
 }
 
 export function personalFeed(source, sessionId, cursor, refresh = false) {

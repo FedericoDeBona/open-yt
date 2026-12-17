@@ -58,7 +58,8 @@ export function tvTile(node) {
   // Music carousel titles and bylines can be stored in the TV focus command.
   const carousel = !metadata && tile.onFocusCommand?.commandExecutorCommand?.commands
     ?.find(command => command.updateCarouselHeaderCommand)?.updateCarouselHeaderCommand.spotlight?.entityMetadataRenderer
-  const title = tvText(metadata?.title || carousel?.title)
+  const track = tile.header?.trackTileHeaderRenderer
+  const title = tvText(metadata?.title || carousel?.title || track?.title)
   if (isShort(tile, title)) return null
   if (tile.contentType === 'TILE_CONTENT_TYPE_PLAYLIST') {
     const id = (tile.onSelectCommand?.browseEndpoint?.browseId || tile.contentId || '').replace(/^VL/, '')
@@ -77,7 +78,8 @@ export function tvTile(node) {
     kind: 'video', id, title: title || 'Video YouTube', author,
     ...(musicEndpoint(watched) && { isMusic: true }),
     ...videoLabels(parts, watched?.startTimeSeconds, progress?.percentDurationWatched),
-    duration: durationSeconds(tvText(duration)), thumbnail: youtubeThumb(id)
+    duration: durationSeconds(tvText(duration || track?.duration)),
+    thumbnail: track?.thumbnail?.thumbnails?.find(t => t.width >= 300 && t.url?.startsWith('https://yt3.googleusercontent.com/'))?.url || youtubeThumb(id)
   }
 }
 

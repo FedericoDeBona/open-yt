@@ -2905,7 +2905,7 @@ function collectionContent(item) {
   const cover = collectionPoster(item)
   const label = state.page.channelTab === 'podcasts' ? 'Podcast'
     : item.id.startsWith('RD') ? 'Mix' : /^(OLAK|MPR)/.test(item.id) ? 'Album' : 'Playlist'
-  const badge = node('span', 'collection-type', label)
+  const badge = node('span', 'collection-type', item.format || label)
   if (state.tab === 'home' || state.section === 'search') badge.append(glyph(label === 'Mix' ? 'music' : 'queue'))
   cover.append(badge)
   const copy = node('span', 'item-copy')
@@ -3049,13 +3049,6 @@ function rememberMusic(key, ids, limit) {
   try { localStorage.setItem('openyt-music-' + key + '-' + state.progressKey, JSON.stringify(recent)) } catch {}
 }
 
-// A cached server page has enough candidates for several visits. Keep this
-// browser's selection fixed while navigating away and back to the same page.
-function discoveryPicks(data) {
-  if (data.picks) return data.picks
-  return musicPicks(data.discovery?.items || [], new Set(recentMusic('played')), recentMusic('shown'), positions)
-}
-
 function musicStations(items) {
   if (!items.length) return
   const group = node('section', 'music-stations')
@@ -3104,12 +3097,17 @@ function musicStations(items) {
 }
 
 function musicRow(title, entries) {
-  if (!entries.length) return
   const group = node('section', 'music-row')
   const header = node('div', 'section-heading')
   const caption = node('div', 'item-copy')
   caption.append(node('h2', '', title))
   header.append(caption)
+  if (!entries.length) {
+    group.append(header, node('p', 'item-subtitle', title === 'Novità'
+      ? 'Nessuna nuova uscita per i tuoi ascolti al momento.' : 'Nessuna playlist disponibile al momento.'))
+    ui.list.append(group)
+    return
+  }
   const tracks = entries.filter(item => item.kind !== 'playlist')
   if (tracks.length > 1) {
     header.append(icon('play', 'Riproduci ' + title, () => playSelection(false, tracks)),
@@ -3125,6 +3123,7 @@ function musicRow(title, entries) {
 // Keep Music context on queued items and on collections reopened via Rapidi.
 function forCurrentView(item) {
   const collection = state.page.collection
+  if (collection?.id.startsWith('OLAK') && !item.author) item = { ...item, author: collection.author }
   return state.tab === 'music' || collection?.source === 'music' || collection?.fromMusic
     ? { ...item, fromMusic: true } : item
 }
@@ -3143,29 +3142,20 @@ function showFeed(data) {
   // Copy the playback origin onto queue entries, leaving cached feeds untouched.
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
   if (music && data.highlights) musicStations(entriesForTab(data.highlights))
-  let picks = []
-  if (music && data.discovery) {
-    if (!data.picks) {
-      data.picks = discoveryPicks(data)
-      rememberMusic('shown', data.picks.map(item => item.id), 39)
+  const shelves = (data.shelves || [data]).map(row => {
+    // When YouTube has no album shelf the server can supply dated tracks.
+    if (music && row.items.some(item => item.kind === 'video') && !row.picks) {
+      row.picks = musicPicks(row.items, new Set(recentMusic('played')), recentMusic('shown'), positions)
+      rememberMusic('shown', row.picks.map(item => item.id), 39)
     }
-    picks = entriesForTab(data.picks)
-    state.items.push(...picks)
-  }
-  const shelves = (data.shelves || [data]).map(row => ({ title: row.title, items: entriesForTab(row.items) }))
+    return { title: row.title, items: entriesForTab(row.picks || row.items) }
+  })
   const entries = shelves.flatMap(row => row.items)
   const videos = entries.filter(item => item.kind !== 'playlist')
   if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
   if (music) {
-    // A small discovery pool can share a row with listening-based picks.
-    const recent = shelves.find(row => /riprodotti di recente|ascolta di nuovo|recently played|listen again/i.test(row.title)
-      && row.items.length && row.items.every(item => item.kind === 'video'))
-    if (picks.length && picks.length < 4 && recent) {
-      recent.title = 'Brani per te'
-      recent.items.unshift(...picks)
-    } else musicRow('Scopri', picks)
-    for (const row of shelves) musicRow(row.title || 'In evidenza su YouTube Music', row.items)
+    for (const row of shelves) musicRow(row.title, row.items)
   } else {
     const initial = !ui.list.childElementCount
     const tiles = entries.map(feedTile)
@@ -3617,9 +3607,10 @@ async function dismissSuggestion({ id }) {
   const keep = item => item.id !== id
   for (const page of [homePages.home, stacks.music[0]]) {
     for (const response of page.responses || []) {
-      for (const shelf of response.shelves || []) shelf.items = shelf.items.filter(keep)
-      if (response.picks) response.picks = response.picks.filter(keep)
-      if (response.discovery) response.discovery.items = response.discovery.items.filter(keep)
+      for (const shelf of response.shelves || []) {
+        shelf.items = shelf.items.filter(keep)
+        if (shelf.picks) shelf.picks = shelf.picks.filter(keep)
+      }
     }
     previews.delete(pagePath(page))
   }
