@@ -1,10 +1,13 @@
 import { glyph } from './icons.js'
 
+const contextSeconds = 5
+
 export function clipRange(video, clip) {
   const { start, end } = clip || {}
   if (!video || !Number.isInteger(start) || start < 0 || !Number.isFinite(end) || end <= start ||
       (video.duration && end > video.duration)) return
-  return { start, end }
+  // Keep the original timestamps for citations and full-video links.
+  return { start: Math.max(0, start - contextSeconds), end: Math.min(video.duration || Infinity, end + contextSeconds) }
 }
 
 export const timecode = time => [Math.floor(time / 60), Math.floor(time % 60)].map(n => String(n).padStart(2, '0')).join(':')
@@ -20,8 +23,9 @@ export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
     const range = clipRange(video, clip)
     if (!range) return
     close()
-    const { start, end } = range
-    const length = end - start
+    const { start } = range
+    let end = range.end
+    let length = end - start
     const player = node('div', 'news-inline')
     const media = node('video')
     media.playsInline = true
@@ -130,6 +134,11 @@ export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
     media.onclick = message.onclick = togglePlay
     media.onloadedmetadata = () => {
       if (start >= media.duration) return failed()
+      if (media.duration < end) {
+        end = media.duration
+        seek.max = length = end - start
+        paint(0)
+      }
       media.currentTime = start
     }
     media.onplaying = () => {

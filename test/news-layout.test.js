@@ -96,6 +96,10 @@ test('Inline news playback requires an actual interval within the selected video
     assert.equal(clipRange(video, clip), undefined)
   }
   assert.deepEqual(clipRange(video, { start: 0, end: 35 }), { start: 0, end: 35 })
+  assert.deepEqual(clipRange(video, { start: 2, end: 14 }), { start: 0, end: 19 })
+  assert.deepEqual(clipRange(video, { start: 10, end: 33 }), { start: 5, end: 35 })
+  const saved = Object.freeze({ start: 10, end: 24 })
+  assert.deepEqual(clipRange(video, saved), { start: 5, end: 29 })
 })
 
 test('An inline preview plays only on request, replays its own interval and releases the previous player', t => {
@@ -118,25 +122,32 @@ test('An inline preview plays only on request, replays its own interval and rele
   assert.equal(elements.some(e => e.tag === 'video'), false)
   player.open(cover, { id: 'one' }, clip)
   const media = elements.find(e => e.tag === 'video')
-  assert.equal(media.src, '/one#t=20,30')
+  assert.equal(media.src, '/one#t=15,35')
   media.duration = 90
   media.readyState = 4
   media.onloadedmetadata()
-  assert.equal(media.currentTime, 20)
+  assert.equal(media.currentTime, 15)
   assert.equal(media.paused, false)
   const seek = elements.find(e => e.tag === 'input')
-  assert.equal(seek.max, 10)
+  assert.equal(seek.max, 20)
   seek.value = '4'
   seek.oninput()
-  assert.equal(media.currentTime, 24)
+  assert.equal(media.currentTime, 19)
   media.currentTime = 30
+  media.ontimeupdate()
+  assert.equal(media.paused, false)
+  media.currentTime = 35
   media.ontimeupdate()
   assert.equal(media.paused, true)
   elements.find(e => e.title === 'Rivedi spezzone').onclick()
-  assert.equal(media.currentTime, 20)
+  assert.equal(media.currentTime, 15)
   player.open(cover, { id: 'two' }, clip)
   assert.equal(media.paused, true)
   assert.equal(media.src, undefined)
+  const second = elements.findLast(e => e.tag === 'video')
+  second.duration = 32
+  second.onloadedmetadata()
+  assert.equal(elements.findLast(e => e.tag === 'input').max, 17)
   player.close()
   assert.ok(elements.filter(e => e.tag === 'video').every(e => !e.src && e.paused))
 })

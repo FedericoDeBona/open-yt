@@ -239,8 +239,8 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function preview(item, clip, large = false, chapter = false) {
     const timed = Number.isInteger(clip?.start)
-    const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(clip.start) : ''
     const range = clipRange(item, clip)
+    const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(range?.start ?? clip.start) : ''
     const label = (range ? 'Riproduci spezzone · ' : 'Riproduci nel mini player · ') + (clip?.headline || clip?.model || item.title) + (time ? ' · ' + time : '')
     const cover = node('div', 'news-cover')
     const open = button('news-open', label, 'play', () => {
@@ -462,7 +462,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (full) {
       const notes = []
       if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
-      if (story.clips.some(c => !c.demo && Number.isInteger(c.start))) notes.push('I minutaggi indicano l’inizio dei passaggi nel video.')
+      if (story.clips.some(c => Number.isInteger(c.start))) notes.push('Gli spezzoni includono fino a 5 secondi di contesto prima e dopo il passaggio.')
       if (story.incomplete) notes.push('Il modello ha analizzato solo una parte delle trascrizioni.')
       if (story.captionLimited) notes.push('YouTube ha limitato l’accesso ai sottotitoli.')
       if (story.compared) notes.push('Trascrizioni disponibili per ' + story.transcribed + ' video su ' + story.compared + ' selezionati.')
@@ -567,7 +567,10 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     references(body, story)
     if (story.videos.length && !story.clips) article.append(preview(story.videos[0], story.clip, true))
     body.prepend(metadata(story))
-    if (story.clip && !story.clips) article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(story.clip.start)))
+    if (story.clip && !story.clips) {
+      const start = clipRange(story.videos[0], story.clip)?.start ?? story.clip.start
+      article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(start)))
+    }
     article.append(body)
     layout.append(actionsFor(story, true), article)
     list.replaceChildren(layout)
