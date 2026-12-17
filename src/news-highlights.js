@@ -1,4 +1,4 @@
-import { blocked } from './news-feed.js'
+import { blocked, reviewEdition } from './news-feed.js'
 import { createHash } from 'node:crypto'
 import { roundupSources } from './sources.js'
 
@@ -205,11 +205,12 @@ async function consolidate(ai, rows, previous) {
 }
 
 export async function buildHighlights({ roundup, prefs, rules, search, describe, account, ai, previous, now,
-  documents = roundupSources, lookup }) {
+  documents = roundupSources, lookup, progress }) {
   if (!roundup || !search) return
   const chosen = roundup.candidates || await chooseVideos({ roundup, prefs, rules, search, ai })
   const instructions = roundup.candidates ? tagTask : task
   const records = []
+  progress?.({ stage: 'captions', done: 0, total: chosen.length })
   // Bound simultaneous requests to the caption and metadata services.
   for (let i = 0; i < chosen.length; i += 2) {
     const pair = await Promise.all(chosen.slice(i, i + 2).map(async (video, j) => {
@@ -220,8 +221,10 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
       return { video, id: i + j, text, links, cues, chapters: chapters(text, video.duration) }
     }))
     records.push(...pair.filter(Boolean))
+    progress?.({ stage: 'captions', done: Math.min(i + 2, chosen.length), total: chosen.length })
   }
   if (!records.length) return
+  progress?.({ stage: 'sources' })
   const linked = documents(records.flatMap(r => r.links), prefs.international).catch(() => [])
   const external = await Promise.all(records.map(({ video }) =>
     lookup(roundup.topic, video.title).catch(() => [])))
@@ -229,36 +232,68 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
   const recent = previous.flatMap(a => a.clips?.map(c => c.model) || []).slice(0, 20)
   const rows = []
   const pending = batches(records)
+  const total = pending.length
+  let done = 0
+  progress?.({ stage: 'extract', done, total })
   let incomplete = false
+  const preview = new Map()
+  const fresh = c => !preview.has(norm(c.model)) && ![...preview.values()].some(p =>
+    p.videoId === c.videoId && p.start < c.end && c.start < p.end)
+  async function publish(batch) {
+    // Preview only grounded passages that have also passed the user's exclusions.
+    // Keep comparison independent of preview timing and of transient review failures.
+    if (batch.length && preview.size < 16) {
+      const candidates = batch.filter(fresh).map(c => ({ title: c.model, summary: c.label, category: roundup.category,
+        videos: [chosen.find(v => v.id === c.videoId)], clips: [c] }))
+      const checked = await reviewEdition(candidates, prefs, rules, ai).catch(() => [])
+      for (const { clips: [c] } of checked) {
+        if (preview.size >= 16) break
+        if (fresh(c)) preview.set(norm(c.model), { ...c, videoIds: [c.videoId] })
+      }
+    }
+    const clips = [...preview.values()]
+    progress({ stage: 'extract', done: ++done, total }, clips.length ? article(clips) : undefined)
+  }
   async function extract() {
     while (pending.length) {
       const videos = pending.shift()
       const data = { topic: roundup.topic, interests: prefs.interests, exclude: prefs.exclude, previous: recent,
         videos, sources: sources.map(({ title, text }, id) => ({ id, title, text: text.slice(0, 1400) })) }
       const result = await ai.generate(instructions, data, 5600, { schema }).catch(() => null)
-      if (!Array.isArray(result?.clips)) { incomplete = true; continue }
+      const batch = []
+      if (!Array.isArray(result?.clips)) {
+        incomplete = true
+        if (progress) await publish(batch)
+        continue
+      }
       for (const record of records) {
         if (!videos.some(v => v.video === record.id)) continue
         const clips = selectClips(result.clips.filter(c => c?.video === record.id),
           { ...record, ...record.video, sources }, prefs, rules)
-        for (const clip of clips) rows.push({ ...clip, videoId: record.video.id })
+        for (const clip of clips) batch.push({ ...clip, videoId: record.video.id })
       }
+      rows.push(...batch)
+      if (progress) await publish(batch)
     }
   }
   await Promise.all([extract(), extract()])
   // Keep the model's shortlist order independent of request completion order.
   rows.sort((a, b) => chosen.findIndex(v => v.id === a.videoId) - chosen.findIndex(v => v.id === b.videoId) ||
     (a.start ?? Infinity) - (b.start ?? Infinity))
+  progress?.({ stage: 'compare' })
   const clips = await consolidate(ai, rows, recent)
-  if (!clips.length) return
-  const clip = clips.find(c => c.start !== undefined)
-  const ids = new Set([clip?.videoId, ...clips.flatMap(c => c.videoIds)])
-  const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean)
-  const references = new Map(clips.filter(c => c.source).map(c => [c.source.url, c.source]))
-  const names = clips.slice(0, 2).map(c => c.model).join(clips.length > 2 ? ', ' : ' e ')
-  const id = 'web-' + createHash('sha256').update(JSON.stringify(clips.map(c => norm(c.model)).sort())).digest('hex').slice(0, 20)
-  return { id, videos, title: clips.length > 2 ? names + ' e altre novità' : 'Novità · ' + names,
-    summary: clips[0].label, category: roundup.category, topic: roundup.topic, firstSeen: previous.find(a => a.id === id)?.firstSeen || now,
-    importance: 83, interest: 100, clip, clips, sources: [...references.values()],
-    compared: chosen.length, transcribed: records.length, incomplete }
+  if (clips.length) return article(clips)
+
+  function article(clips) {
+    const clip = clips.find(c => c.start !== undefined)
+    const ids = new Set([clip?.videoId, ...clips.flatMap(c => c.videoIds)])
+    const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean)
+    const references = new Map(clips.filter(c => c.source).map(c => [c.source.url, c.source]))
+    const names = clips.slice(0, 2).map(c => c.model).join(clips.length > 2 ? ', ' : ' e ')
+    const id = 'web-' + createHash('sha256').update(JSON.stringify(clips.map(c => norm(c.model)).sort())).digest('hex').slice(0, 20)
+    return { id, videos, title: clips.length > 2 ? names + ' e altre novità' : 'Novità · ' + names,
+      summary: clips[0].label, category: roundup.category, topic: roundup.topic, firstSeen: previous.find(a => a.id === id)?.firstSeen || now,
+      importance: 83, interest: 100, clip, clips, sources: [...references.values()],
+      compared: chosen.length, transcribed: records.length, incomplete }
+  }
 }

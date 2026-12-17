@@ -10,7 +10,7 @@ export function clipRange(video, clip) {
 export const timecode = time => [Math.floor(time / 60), Math.floor(time % 60)].map(n => String(n).padStart(2, '0')).join(':')
 
 // One transient preview, independent of the queue, history and saved playback position.
-export function newsPlayer({ node, button, stream, pauseMain }) {
+export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
   let active
   function close() {
     active?.dispose()
@@ -59,6 +59,7 @@ export function newsPlayer({ node, button, stream, pauseMain }) {
       media.removeAttribute('src')
       media.load()
       player.remove()
+      if (onClose) queueMicrotask(onClose)
     } }
     active = current
 

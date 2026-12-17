@@ -19,9 +19,7 @@
 .news-tag-title, .news-recap-head, .news-recap-meta { display: flex; align-items: center; gap: 10px; }
 .news-tag-title { flex-wrap: wrap; }
 .news-tag-title h2 { font-size: clamp(26px,3cqw,38px); line-height: 1.1; letter-spacing: -.05em; overflow-wrap: anywhere; }
-.news-tag-title span, .news-edit-tag { font-size: 13px; }
-.news-tag-title span { margin-top: 5px; }
-.news-edit-tag { color: var(--muted); margin-left: auto; font-weight: 600; }
+.news-edit-tag { font-size: 13px; color: var(--muted); margin-left: auto; font-weight: 600; }
 .news-edit-tag .glyph { width: 17px; }
 .news-tag-form label { display: grid; gap: 6px; margin-bottom: 12px; }
 .news-tag-form textarea {
@@ -41,7 +39,6 @@
 @container (max-width: 580px) {
   .news-filters { gap: 6px; }
   .news-filters button { font-size: 13px; padding-inline: 8px; }
-  .news-tag-title span { display: none; }
   .news-edit-tag { min-height: 38px; }
 }
 @media (pointer: coarse) {
@@ -49,6 +46,25 @@
 }
 .news-grid { --gap: clamp(22px, 3cqw, 44px); }
 .news-grid > * + * { margin-top: var(--gap); }
+.news-tab.is-updating { position: relative; }
+.news-tab.is-updating::after {
+  content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px;
+  background: #70dcce; border-radius: 50%;
+}
+.news-activity:not([hidden]) {
+  max-width: 1100px; display: grid; grid-template-columns: 1fr auto; gap: 9px;
+  margin-top: 12px; color: #70dcce; font-size: 14px; font-weight: 600;
+}
+.news-counter { font-variant-numeric: tabular-nums; color: var(--muted); }
+.news-track { grid-column: 1 / -1; height: 3px; border-radius: 4px; background: #70dcce24; overflow: hidden; }
+.news-track div { height: 100%; background: #70dcce; border-radius: inherit; transition: width .35s ease; }
+.news-track.is-waiting div { width: 32%; animation: news-scan 1.4s ease-in-out infinite alternate; }
+@keyframes news-scan { to { transform: translateX(212%); } }
+@media (prefers-reduced-motion: reduce) {
+  .news-track div { transition: none; }
+  .news-track.is-waiting div { width: 100%; animation: none; opacity: .5; }
+}
+.news-activity:not([hidden]) + .news-recap { margin-top: 16px; }
 
 .news-card { min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
 .news-title { display: block; text-align: left; min-height: 0; text-wrap: pretty; }

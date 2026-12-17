@@ -76,3 +76,73 @@ test('Manual updates replace only one tag, failed searches retain results, and s
   news.configure({ ...settings, tags: [tags[1]] })
   assert.deepEqual(news.view().articles, [story('Città')])
 })
+
+test('A tag publishes reviewed passages while other batches are running, without saving a partial edition', async () => {
+  const spoken = 'Aurora misura le nuove orbite con grande precisione'
+  const video = { id: '01234567890', title: 'Aurora', duration: 1200 }
+  const old = { id: 'previous', tag: 'Ricerca', title: 'Precedente', sources: [], videos: [] }
+  const store = { settings: { ...settings, exclude: 'Sport' }, articles: [old] }
+  const ready = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const stages = new Set()
+  const persisted = []
+  const news = createNews({
+    account: () => ({ version: 1, transcript: async () => ({ cues: Array.from({ length: 950 }, (_, start) =>
+      ({ start, text: start === 4 ? spoken : 'Il relatore prosegue con la presentazione.' })) }) }),
+    load: () => store, persist: (_, state) => persisted.push(structuredClone(state)),
+    search: async () => [video],
+    recap: args => makeTagRecap({ ...args, index: async () => async () => [], documents: async () => [],
+      progress(status, draft) {
+        stages.add(status.stage)
+        args.progress(status, draft)
+        if (draft) ready.resolve()
+      }
+    }),
+    engine: () => ({ generate: async (_, data) => {
+      if (data.items) return { decisions: data.items.map(item => ({ id: item.id, keep: item.title !== 'Aurora · Esclusa' })) }
+      if (data.findings) return { stories: [{ best: 0 }] }
+      if (data.videos[0].cues[0][0]) {
+        await resume.promise
+        return { clips: [] }
+      }
+      const clip = { video: 0, model: 'Aurora', novelty: 'Nuove misure', start: 4, end: 15, feature: 'Orbite', evidence: spoken }
+      return { clips: [clip, { ...clip, start: -1, feature: 'Esclusa' }] }
+    } })
+  })
+  const job = news.refresh('Ricerca')
+  await ready.promise
+  const view = news.view()
+  assert.equal(view.updating, true)
+  assert.equal(view.progress.stage, 'extract')
+  assert.equal(view.progress.done, 1)
+  assert.ok(view.progress.total > 1)
+  assert.deepEqual(view.articles, [old])
+  assert.equal(view.draft.tag, 'Ricerca')
+  assert.deepEqual(view.draft.clips.map(c => c.model), ['Aurora · Orbite'])
+  assert.equal(view.draft.videos[0].id, video.id)
+  assert.equal(view.draft.videos[0].cues, undefined)
+  resume.resolve()
+  await job
+  assert.deepEqual([...stages], ['search', 'captions', 'sources', 'extract', 'compare', 'review'])
+  assert.equal(news.view().articles[0].clips[0].start, 4)
+  assert.equal(news.view().draft, undefined)
+  assert.equal(news.view().progress, undefined)
+  assert.ok(persisted.every(state => !state.draft && !state.progress && !state.articles.some(a => a.provisional)))
+})
+
+test('A failed tag update clears its preview and restores the last complete recap', async () => {
+  const story = { id: 'previous', tag: 'Ricerca', title: 'Precedente', sources: [], videos: [] }
+  const news = createNews({
+    account: () => ({ version: 1 }), engine: () => ({}), load: () => ({ settings, articles: [story] }), persist() {},
+    recap: async ({ progress }) => {
+      progress({ stage: 'compare' }, { ...story, title: 'Anteprima' })
+      throw new Error('offline')
+    }
+  })
+  const job = news.refresh('Ricerca')
+  assert.equal(news.view().draft.title, 'Anteprima')
+  await job
+  assert.equal(news.view().draft, undefined)
+  assert.equal(news.view().progress, undefined)
+  assert.deepEqual(news.view().articles, [story])
+})

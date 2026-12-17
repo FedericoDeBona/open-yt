@@ -182,24 +182,27 @@ async function newsTranscript(account, fallback, id, duration) {
 }
 
 export async function makeTagRecap({ tag, settings, rules, account, fallback, ai, search, describe,
-  previous, now, index = newsIndex, documents }) {
+  previous, now, index = newsIndex, documents, progress }) {
   const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
   const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
   const hits = new Map()
   // The weekly search endpoint already bounds each query to 12 results.
   // Read every distinct eligible result, including multiple videos by one author.
-  for (const q of queries) {
+  for (const [done, q] of queries.entries()) {
+    progress?.({ stage: 'search', done, total: queries.length })
     const videos = await search(q, false, true).catch(() => [])
     for (const video of videos) {
       if (!blocked(video, prefs, rules) && !hits.has(video.id)) hits.set(video.id, video)
     }
   }
   if (!hits.size) throw new AppError(502, 'Nessun video recente disponibile per questo tag.')
-  const lookup = await index({ international: prefs.international, queries, location: tag.theme === 'Locali' ? tag.name : '',
+  // Build the source index while fetching subtitles.
+  const lookup = index({ international: prefs.international, queries, location: tag.theme === 'Locali' ? tag.name : '',
     sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
   const story = await buildHighlights({
     roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
-    prefs, rules, search, describe, ai, previous, now, lookup, documents,
+    prefs, rules, search, describe, ai, previous, now, documents, progress,
+    lookup: async (...args) => (await lookup)(...args),
     account: { transcript: (id, duration) => newsTranscript(account, fallback, id, duration) }
   })
   if (!story) throw new AppError(502, 'Nessun nuovo passaggio pertinente con trascrizione disponibile.')
@@ -207,6 +210,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ai
   story.weekly = true
   story.tag = tag.name
   story.fetched = now
+  progress?.({ stage: 'review' })
   const [accepted] = await reviewEdition([story], prefs, rules, ai)
   if (!accepted) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
   return accepted
@@ -329,8 +333,10 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
   state.articles = reconcileLists(state.articles || [])
   state.rules ||= []
-  let pending, preview, retrySettings, activeTag
-  const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), activeTag, updating: !!pending })
+  let pending, preview, retrySettings, activeTag, progress, draft
+  const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()),
+    activeTag, progress, updating: !!pending,
+    draft: draft && !blocked(draft, state.settings, state.rules) ? draft : undefined })
   function feedback({ id, action, topic } = {}) {
     const article = state.articles.find(a => id && storyId(a) === id)
     const subject = action === 'clear' ? state.rules.find(r => r.topic === topic)?.topic : article && topicOf(article)
@@ -359,9 +365,18 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
     for (const tag of tags) {
       if (retrySettings) return
       activeTag = tag.name
+      progress = draft = undefined
       try {
         const previous = state.articles.filter(a => a.tag === tag.name)
-        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, previous, now: now() })
+        const started = now()
+        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, previous, now: started,
+          progress(status, partial) {
+            if (retrySettings || owner.version !== account()?.version || activeTag !== tag.name) return
+            progress = status
+            // Never replace a saved recap with interim results.
+            if (partial) draft = { ...partial, tag: tag.name, fetched: started, provisional: true }
+          }
+        })
         if (owner.version !== account()?.version || retrySettings) return
         state.articles = [story, ...state.articles.filter(a => a.tag !== tag.name)]
         state.updated = now()
@@ -401,6 +416,7 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
       state.error = error instanceof AppError ? error.message : 'Aggiornamento delle News non riuscito. Riprova.'
     }).finally(() => {
       pending = preview = activeTag = null
+      progress = draft = undefined
       persist(file, state)
       if (retrySettings) {
         retrySettings = false
