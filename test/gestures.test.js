@@ -214,8 +214,9 @@ function trackpad(t, { supported = true, safari = false } = {}) {
   const document = new EventTarget()
   if (supported) document.onscrollend = null
   let span = 0
+  const classes = new Set()
   document.documentElement = {
-    classList: { toggle() {} },
+    classList: { toggle(name, on) { if (on) classes.add(name); else classes.delete(name) } },
     style: { setProperty(key, value) { if (key === '--history-span') span = parseInt(value) } }
   }
   const view = Object.assign(new EventTarget(), {
@@ -243,11 +244,12 @@ function trackpad(t, { supported = true, safari = false } = {}) {
     document.dispatchEvent(new Event('scroll'))
   }
   const end = () => document.dispatchEvent(new Event('scrollend'))
-  return { view, desktop, steps, pulls, nav, wheel, scroll, end }
+  return { view, desktop, classes, steps, pulls, nav, wheel, scroll, end }
 }
 
 test('trackpad pauses and deceleration cannot commit before the browser signals release', t => {
-  const { steps, pulls, wheel, end } = trackpad(t)
+  const { classes, steps, pulls, wheel, end } = trackpad(t)
+  assert.equal(classes.has('webkit-trackpad'), false)
   for (const x of [44, 35, 29, 18, 12, 8, 3, 1]) {
     wheel(-x)
     t.mock.timers.tick(12)
@@ -323,8 +325,22 @@ test('Safari leaves vertical scrolling, rails and modified wheels alone at histo
   assert.deepEqual(steps, [])
 })
 
-test('Safari slow pulls commit on native return without waiting for inertia or scrollend', t => {
-  const { wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
+test('Safari uses an unsnapped viewport and limits the rail workaround to desktop WebKit', t => {
+  const { desktop, classes, nav } = trackpad(t, { safari: true })
+  assert.equal(classes.has('history-pan'), true)
+  assert.equal(classes.has('history-snap'), false)
+  assert.equal(classes.has('webkit-trackpad'), true)
+  desktop.matches = false
+  desktop.dispatchEvent(new Event('change'))
+  assert.equal(classes.has('webkit-trackpad'), false)
+  desktop.matches = true
+  nav.sync()
+  assert.equal(classes.has('history-snap'), false)
+  assert.equal(classes.has('webkit-trackpad'), true)
+})
+
+test('Safari slow pulls wait for scrollend even after multiple inward scroll samples', t => {
+  const { wheel, scroll, pulls, steps, end, view } = trackpad(t, { safari: true })
   for (const dir of [-1, 1]) {
     const before = steps.length
     for (let i = 0; i < 10; i++) {
@@ -333,16 +349,16 @@ test('Safari slow pulls commit on native return without waiting for inertia or s
     }
     const arrow = pulls.at(-1)
     assert.ok(arrow[1] > 0 && arrow[1] < 1)
+    scroll(-dir)
     scroll()
+    scroll(-2 * dir)
     t.mock.timers.tick(60000)
     assert.equal(steps.length, before)
-    scroll(-dir)
-    scroll() // Vertical scrolling at the same horizontal position.
-    assert.equal(steps.length, before)
-    assert.deepEqual(pulls.at(-1), arrow)
-    scroll(-2 * dir)
-    assert.equal(steps.length, before + 1)
+    assert.ok(pulls.at(-1)[1] < arrow[1])
+    assert.equal(view.scrollX, 120 + 37 * dir)
     end()
+    end()
+    assert.equal(view.scrollX, 120)
     assert.equal(steps.length, before + 1)
   }
   assert.deepEqual(steps, [-1, 1])
@@ -367,41 +383,45 @@ test('Safari slow manual reversals can cancel with either wheel/scroll event ord
 
 test('a partial manual reversal leaves a visible arrow armed for a slow release', t => {
   const { view, wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
-  wheel(-40)
+  wheel(-50)
   scroll(15)
   view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 15, deltaY: 0 }))
   assert.ok(pulls.at(-1)[1] > 0)
   assert.deepEqual(steps, [])
   scroll(2)
-  scroll(4)
-  assert.deepEqual(steps, [-1])
+  assert.deepEqual(steps, [])
   end()
   assert.deepEqual(steps, [-1])
 })
 
-test('Safari snap against continuing inertia commits before scrollend and ignores the remaining fling', t => {
-  const { view, wheel, scroll, nav, pulls, steps, end } = trackpad(t, { safari: true })
+test('Safari waits out a fast fling before traversing history once', t => {
+  const { view, wheel, scroll, steps, end } = trackpad(t, { safari: true })
   for (const dir of [-1, 1]) {
     const before = steps.length
     wheel(dir * 180)
-    wheel(dir * 48)
-    t.mock.timers.tick(10000)
-    assert.equal(steps.length, before)
-    // The browser starts snapping inward while wheel deltas still point outward.
     scroll(-dir * 7)
-    assert.deepEqual(pulls.at(-1), [dir, 1])
-    assert.equal(steps.length, before)
     wheel(dir * 32)
-    assert.equal(steps.length, before + 1)
-    nav.current = {}
-    nav.sync()
-    wheel(dir * 64)
+    wheel(dir * 64, { momentum: true })
     wheel(dir * 24)
+    assert.equal(steps.length, before)
+    assert.equal(view.scrollX, 120 + dir * 120)
+    end()
     end()
     assert.equal(view.scrollX, 120)
     assert.equal(steps.length, before + 1)
   }
   assert.deepEqual(steps, [-1, 1])
+})
+
+test('Safari cancels a pending swipe when the page changes during inertia', t => {
+  const { view, wheel, nav, pulls, steps, end } = trackpad(t, { safari: true })
+  wheel(-90)
+  nav.current = {}
+  nav.sync()
+  end()
+  assert.equal(view.scrollX, 120)
+  assert.deepEqual(pulls.at(-1), [-1, 0])
+  assert.deepEqual(steps, [])
 })
 
 test('Safari lets the user reverse even after a fast pull reaches the edge', t => {

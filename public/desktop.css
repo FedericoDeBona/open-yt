@@ -20,15 +20,8 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #app .desktop-only, #app #desktop-profile { display: flex; }
 /* Let the viewport track horizontal gestures without moving the content. */
 html.history-pan, .history-pan body { overscroll-behavior-x: none; }
-/* Snap back to the neutral position on release, even for short pulls.
-   The pinned app stays still and the vertical scroll is unconstrained. */
-html.history-snap { scroll-snap-type: x mandatory; }
-.history-snap .tile:not(.rail .tile) { scroll-snap-align: none; }
-.history-snap body {
-  scroll-snap-align: none center;
-  scroll-margin-left: calc(0px - var(--history-origin));
-  scroll-margin-right: calc(var(--history-origin) - var(--history-span));
-}
+/* WebKit bug 336120 also affects nested snap containers, including News galleries. */
+html.webkit-trackpad .rail { scroll-snap-type: none; }
 /* Set the horizontal size on the scrollbar itself. :horizontal alone can
    leave a native track, and overflow-x: hidden would disable the gesture. */
 html.history-pan::-webkit-scrollbar, .history-pan body::-webkit-scrollbar { height: 0; }

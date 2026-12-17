@@ -134,24 +134,10 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   const root = doc.documentElement
   const threshold = 24
   const travel = 120
-  // Safari doesn't expose WheelEvent.momentum. Use its native return to
-  // the neutral snap position to detect release, even without inertia.
+  // WebKit bug 336120: a snap gesture followed by a scrollbar change can
+  // crash WebContent. Keep the viewport unsnapped and wait for scrollend.
   const webkit = !!view.GestureEvent
-  const snap = webkit && !('momentum' in view.WheelEvent.prototype)
-  let origin, gesture, settling = false
-
-  function distance() {
-    return (view.scrollX - origin) * gesture.direction
-  }
-
-  function follow(offset) {
-    gesture.position = offset
-    gesture.returning = null
-    gesture.reversing = false
-    const progress = Math.max(0, Math.min(1, (offset - threshold) / (travel - threshold)))
-    if (progress !== gesture.progress) preview?.(gesture.direction, progress)
-    gesture.progress = progress
-  }
+  let origin, gesture
 
   function reset() {
     if (gesture?.progress) preview?.(gesture.direction, 0)
@@ -160,34 +146,25 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   }
 
   function sync() {
-    // Don't move the viewport under an ongoing native fling. Its remaining
-    // wheel events belong to the old page, even after popstate.
-    if (settling && desktop.matches) return
-    settling = false
     // WebKit can start its own swipe when the viewport is pinned to an
     // edge. Keep both sides scrollable even at the ends of app history.
     origin = desktop.matches && (webkit || navigation.previous) ? travel : 0
     const span = origin + (desktop.matches && (webkit || navigation.next) ? travel : 0)
     root.classList.toggle('history-pan', span > 0)
     root.style.setProperty('--history-span', span + 'px')
-    if (snap) {
-      root.classList.toggle('history-snap', span > 0)
-      root.style.setProperty('--history-origin', origin + 'px')
-    }
+    root.classList.toggle('webkit-trackpad', webkit && desktop.matches)
     reset()
   }
   navigation.onChange(sync)
   desktop.addEventListener('change', sync)
   sync()
 
-  function release(early = false) {
+  function release() {
     const pull = gesture
     if (pull?.progress && pull.entry === navigation.current && enabled() &&
         navigation.canMove(pull.direction)) {
       gesture = null
-      settling = early
       commit(pull.direction)
-      if (settling) return
     }
     reset()
   }
@@ -196,28 +173,11 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
     // A native inertia event confirms finger-up. Do not wait for the fling
     // to run out, or let its remaining deltas activate another destination.
     if (event.momentum) {
-      if (gesture) release()
+      if (gesture && !webkit) release()
       return
     }
     const { deltaX, deltaY } = event
-    if (settling || !desktop.matches || !deltaX) return
-    if (gesture) {
-      if (!snap) return
-      const offset = distance()
-      if (deltaX * gesture.direction < 0) {
-        // A real reversal has a matching wheel event. It can arrive on
-        // either side of the scroll event when scrolling is asynchronous.
-        const moved = gesture.position - offset
-        if (moved > 0) follow(offset)
-        gesture.reversing = moved < Math.abs(deltaX)
-      } else {
-        // Fast flick: the viewport is already returning while the inertial
-        // wheel stream is still moving outwards.
-        if (!gesture.reversing && gesture.position >= travel - 2 && offset < travel - 4) release(true)
-        else gesture.reversing = false
-      }
-      return
-    }
+    if (gesture || !desktop.matches || !deltaX) return
     if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.3 ||
         event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.deltaMode ||
         event.defaultPrevented || ownsHorizontalGesture(event.target)) return
@@ -229,28 +189,18 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
       return
     }
     if (!enabled()) return
-    gesture = { direction, entry: navigation.current, progress: 0, position: 0, returning: null }
+    gesture = { direction, entry: navigation.current, progress: 0 }
   }, { capture: webkit, passive: !webkit })
 
   doc.addEventListener('scroll', () => {
     if (!gesture) return
-    const offset = distance()
-    if (snap && gesture.progress && !gesture.reversing && offset < gesture.position) {
-      // A slow release may send no more wheel events. Keep the arrow in
-      // place until two distinct inward scroll samples confirm snap-back.
-      // A stationary finger and vertical scrolling cannot trigger this.
-      if (gesture.returning !== null && offset < gesture.returning && offset <= gesture.position - 2) {
-        release(true)
-      } else gesture.returning = offset
-      return
-    }
-    follow(offset)
+    const offset = (view.scrollX - origin) * gesture.direction
+    const progress = Math.max(0, Math.min(1, (offset - threshold) / (travel - threshold)))
+    if (progress !== gesture.progress) preview?.(gesture.direction, progress)
+    gesture.progress = progress
   })
   doc.addEventListener('scrollend', () => {
-    if (settling) {
-      settling = false
-      sync()
-    } else if (desktop.matches) release()
+    if (desktop.matches) release()
   })
   for (const type of ['blur', 'pointerdown', 'keydown']) {
     view.addEventListener(type, () => { if (gesture) reset() }, true)
