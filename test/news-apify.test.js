@@ -1,0 +1,84 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { newsTranscriptFallback } from '../src/news-transcripts.js'
+
+const apifyToken = 'dummy-test-only-token'
+const id = 'public_ID-1'
+const account = 'https://api.apify.com/v2/users/me'
+const free = () => Response.json({ data: { plan: { id: 'FREE', monthlyBasePriceUsd: 0 } } })
+const missing = () => new Response(null, { status: 404 })
+const rows = videoId => Response.json([{ status: 'ok', videoId, segmentCount: 1,
+  segments: [{ text: 'Una frase', start: 5, duration: 5 }] }])
+
+test('No Apify calls without a key or when an anonymous provider already delivered captions', async () => {
+  const calls = []
+  const request = async url => {
+    calls.push(url)
+    return missing()
+  }
+  await newsTranscriptFallback({ request })(id, 10)
+  assert.equal(calls.length, 5)
+  await newsTranscriptFallback({ apifyToken, request: async url => {
+    calls.push(url)
+    return Response.json({ transcript: [{ text: 'Una frase', start: 5, duration: 5 }] })
+  } })(id, 10)
+  assert.equal(calls.length, 6)
+  assert.equal(calls.some(url => url.includes('apify.com')), false)
+})
+
+test('Unconfirmed or paid plans prevent any Actor runs and logs do not include credentials', async () => {
+  for (const response of [
+    Response.json({ error: apifyToken }, { status: 401 }),
+    Response.json({ data: {} }),
+    Response.json({ data: { plan: { id: 'STARTER', monthlyBasePriceUsd: 39 } } })
+  ]) {
+    const reports = []
+    const calls = []
+    const get = newsTranscriptFallback({ apifyToken, request: async url => {
+      if (!url.startsWith('https://api.apify.com/')) return missing()
+      calls.push(url)
+      return response
+    } })
+    assert.equal(await get(id, 10, (...args) => reports.push(args)), null)
+    assert.deepEqual(calls, [account])
+    assert.deepEqual(reports.at(-1), ['Apify', response.ok ? 'free_plan_unconfirmed' : 'account_http_401'])
+    assert.equal(JSON.stringify(reports).includes(apifyToken), false)
+  }
+})
+
+test('Apify is last, capped, validates segments and never forwards credentials to anonymous sources', async () => {
+  const calls = []
+  let answer = rows
+  const request = async (url, opts) => {
+    calls.push({ url, opts })
+    if (url === account) return free()
+    if (url.startsWith('https://api.apify.com/')) return answer(new URL(JSON.parse(opts.body).videos[0]).searchParams.get('v'))
+    return missing()
+  }
+  const get = newsTranscriptFallback({ apifyToken, request })
+  const record = await get(id, 10)
+  assert.equal(record.provider, 'Apify')
+  assert.deepEqual(record.cues, [{ start: 5, end: 10, text: 'Una frase' }])
+  assert.equal(await get(id, 10), record)
+  assert.equal(calls.length, 7)
+  assert.equal(calls[5].url, account)
+  for (const { url, opts } of calls) {
+    assert.equal(url.includes(apifyToken), false)
+    assert.equal(opts.redirect, 'error')
+    assert.equal(opts.headers?.Authorization, new URL(url).hostname === 'api.apify.com' ? 'Bearer ' + apifyToken : undefined)
+  }
+  const last = calls.at(-1)
+  assert.equal(new URL(last.url).pathname, '/v2/acts/openkrill~youtube-transcripts/run-sync-get-dataset-items')
+  assert.equal(new URL(last.url).searchParams.get('maxTotalChargeUsd'), '0.003')
+  assert.equal(last.opts.method, 'POST')
+  assert.deepEqual(JSON.parse(last.opts.body), { videos: ['https://www.youtube.com/watch?v=' + id],
+    languages: ['it', 'en'], outputFormat: 'segments' })
+  answer = () => rows(id)
+  assert.equal(await get('public_ID-2', 10), null)
+  answer = () => new Response(null, { status: 402 })
+  assert.equal(await get('public_ID-3', 10), null)
+  const runCount = () => calls.filter(c => c.url.includes('apify.com')).length
+  const used = runCount()
+  await get('public_ID-4', 10)
+  assert.equal(runCount(), used)
+})

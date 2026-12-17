@@ -14,6 +14,12 @@ function transcriptCall(url, args) {
   }]
 }
 
+function openKrill(item, id) {
+  if (item?.status !== 'ok' || item.videoId !== id || !Array.isArray(item.segments) ||
+      item.segmentCount !== item.segments.length) return
+  return { transcript: item.segments }
+}
+
 // Public News videos only. Never pass account headers, signed caption URLs,
 // cookies, interests or any paid credentials to these anonymous endpoints.
 const providers = [
@@ -35,12 +41,7 @@ const providers = [
     rpc: true,
     limits: [[20, minute], [100, day]],
     request: video => transcriptCall('https://api.openkrill.app/mcp', { video, languages: ['it', 'en'] }),
-    decode(result, id) {
-      const item = result?.structuredContent?.results?.[0]
-      if (item?.status !== 'ok' || item.videoId !== id || !Array.isArray(item.segments) ||
-          item.segmentCount !== item.segments.length) return
-      return { transcript: item.segments }
-    }
+    decode: (result, id) => openKrill(result?.structuredContent?.results?.[0], id)
   },
   {
     name: 'ScriptHaul',
@@ -94,8 +95,38 @@ function normalize(data, id, duration) {
   return { cues, duration }
 }
 
-export function newsTranscriptFallback({ request = fetch, now = Date.now } = {}) {
-  const services = providers.map(provider => ({ ...provider, attempts: [], paused: 0 }))
+function apifyProvider(token, request) {
+  const api = 'https://api.apify.com/v2/'
+  const actor = api + 'acts/openkrill~youtube-transcripts/run-sync-get-dataset-items'
+  const headers = { Authorization: 'Bearer ' + token }
+  return {
+    name: 'Apify',
+    limits: [[48, minute]],
+    timeout: 45000,
+    async request(id) {
+      // Check the plan before each run. Keep both requests on the fixed API host.
+      const account = await request(api + 'users/me', { headers, redirect: 'error', signal: AbortSignal.timeout(8000) })
+      if (!account.ok) {
+        await account.body?.cancel()
+        return { skip: 'account_http_' + account.status }
+      }
+      const plan = (await readJSON(account))?.data?.plan
+      if (plan?.id !== 'FREE' || plan.monthlyBasePriceUsd !== 0 || plan.isPayingCustomer) {
+        return { skip: 'free_plan_unconfirmed' }
+      }
+      // One public video. The ceiling includes the Actor start charge.
+      return [actor + '?maxTotalChargeUsd=0.003&timeout=40&restartOnError=false&forcePermissionLevel=LIMITED_PERMISSIONS', {
+        method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videos: ['https://www.youtube.com/watch?v=' + id], languages: ['it', 'en'], outputFormat: 'segments' })
+      }]
+    },
+    decode: (rows, id) => openKrill(rows?.[0], id)
+  }
+}
+
+export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyToken } = {}) {
+  const available = apifyToken ? [...providers, apifyProvider(apifyToken, request)] : providers
+  const services = available.map(provider => ({ ...provider, attempts: [], paused: 0 }))
   const cache = new Map()
   const misses = new Map()
   const pending = new Map()
@@ -110,11 +141,19 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now } = {})
       }
       service.attempts.push(time)
       try {
-        const [url, options] = service.request(id)
-        const response = await request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(12000) })
+        const prepared = await service.request(id)
+        if (prepared.skip) {
+          report?.(service.name, prepared.skip)
+          service.paused = now() + minute
+          continue
+        }
+        const [url, options] = prepared
+        const response = await request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(service.timeout || 12000) })
         if (!response.ok) {
           report?.(service.name, 'http_' + response.status)
-          if (response.status === 402) {
+          if (service.name === 'Apify' && [400, 401, 403].includes(response.status)) {
+            service.paused = now() + hour
+          } else if (response.status === 402) {
             // End of a free allowance. Never follow a payment challenge.
             service.paused = Math.max(service.paused, now() + day)
           } else if (response.status === 429) {

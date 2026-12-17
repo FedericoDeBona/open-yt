@@ -1,9 +1,10 @@
 import express from 'express'
-import { origin, port } from './config.js'
+import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
 import { createNews } from './news.js'
+import { newsTranscriptFallback } from './news-transcripts.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
@@ -133,7 +134,8 @@ app.post('/api/session/end', (req, res) => {
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
 
-const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription })
+const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription,
+  fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) })
 app.get('/api/news', (req, res) => res.json(news.view()))
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
