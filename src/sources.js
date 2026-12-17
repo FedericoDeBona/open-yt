@@ -22,6 +22,7 @@ const publishers = new Set((
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
   'www.ansa.it www.rainews.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
   'www.bellunopress.it www.amicodelpopolo.it www.friulioggi.it multiplayer.it blog.playstation.com news.xbox.com ' +
+  'deepmind.google magenta.withgoogle.com claude.com dev.meta.ai www.minimax.io ideogram.ai ' +
   'www.wired.it openai.com www.anthropic.com blog.google www.apple.com blogs.nvidia.com www.nvidia.com blogs.microsoft.com ' +
   'www.nist.gov www.w3.org developer.mozilla.org developer.nvidia.com research.google www.ibm.com ' +
   'news.mit.edu news.stanford.edu www.britannica.com www.energy.gov www.bls.gov www.gov.uk ' +
@@ -257,6 +258,21 @@ async function recentPages(query, international, now) {
     .filter(url => url && (international || new URL(url).hostname.endsWith('.it'))).slice(0, 3)
   const pages = await Promise.all(links.map(url => readPage(url, keywords(query)).catch(() => [])))
   return pages.flat().filter(page => recent(page.time, now))
+}
+
+// Only read product documentation on known publishers. Discard tracking
+// parameters and never open YouTube redirects or arbitrary description links.
+export async function modelSources(links) {
+  const docs = new Set()
+  for (const link of links) {
+    const url = URL.parse(publisherUrl(link))
+    if (!url || !/^\/(?:index|models|blog|resources\/articles|innovation-and-ai|news|research|mrt\d+)(?:\/|$)/.test(url.pathname)) continue
+    docs.add(url.origin + url.pathname)
+    if (docs.size === 8) break
+  }
+  const pages = await Promise.all([...docs].map(url =>
+    readPage(url, newsWords(new URL(url).pathname)).catch(() => [])))
+  return pages.flat()
 }
 
 export function localFeeds(location, region) {

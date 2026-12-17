@@ -83,12 +83,12 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     if (story.videos.length) container.append(node('h3', '', 'Video della notizia'))
     for (const [i, video] of story.videos.entries()) {
       if (!/^[\w-]{11}$/.test(video.id)) continue
-      const start = i === 0 && story.clip ? story.clip.start : 0
+      const start = i === 0 && !story.clips && story.clip ? story.clip.start : 0
       const b = button('news-source', video.title, 'play', () => {
         if (sheet.open) sheet.close()
         play(video, start, true)
       })
-      const label = i === 0 && story.clip ? ' · Da ' + timecode(start) : ''
+      const label = i === 0 && !story.clips && story.clip ? ' · Da ' + timecode(start) : ''
       const text = node('span', '', video.title)
       text.append(node('small', '', video.author + ' · ' + timecode(video.duration) + label))
       b.lastChild.replaceWith(text)
@@ -172,10 +172,10 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     }
     const cover = node('div', 'news-cover')
     const open = button('news-open', 'Riproduci nel mini player', 'play',
-      () => play(item, story.clip?.start || 0, false), true)
+      () => play(item, story.clip?.start || 0, false, story.clips?.[0]?.end), true)
     cover.append(poster(item, large), metadata(story), open)
     if (story.clip && !large) {
-      const caption = node('span', 'news-clip', 'Da ' + timecode(story.clip.start))
+      const caption = node('span', 'news-clip', story.clips ? story.clips.length + ' novità' : 'Da ' + timecode(story.clip.start))
       caption.title = story.clip.label + ' · Minuto suggerito dal testo'
       cover.append(caption)
     }
@@ -256,13 +256,35 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return actions
   }
 
+  function highlights(story, full = false) {
+    const rows = node('div', 'news-highlights')
+    const clips = full ? story.clips : story.clips.slice(0, 3)
+    for (const clip of clips) {
+      const kind = clip.demo ? 'Demo' : 'Capitolo'
+      const time = timecode(clip.start)
+      const row = button('news-moment', 'Riproduci ' + clip.model + ' · ' + kind + ' da ' + time,
+        'play', () => play(story.videos[0], clip.start, false, clip.end), true)
+      const heading = node('span', 'news-moment-head')
+      heading.append(node('strong', '', clip.model), node('small', '', kind + ' · ' + time))
+      const text = node('span')
+      text.append(heading, node('span', 'news-novelty', clip.label))
+      row.append(text)
+      rows.append(row)
+    }
+    if (!full && clips.length < story.clips.length) {
+      rows.append(button('news-all-moments', 'Tutte le novità (' + story.clips.length + ')', null, () => openStory(story)))
+    }
+    if (full) rows.append(node('p', 'news-caption', 'Le demo sono individuate dal parlato. I capitoli partono dai tempi indicati dall’autore.'))
+    return rows
+  }
+
   function article(story) {
     const card = node('article', 'news-card')
     const body = node('div', 'news-copy')
     const title = node('h2')
     title.append(button('news-title', story.title, null, () => openStory(story)))
     if (story.change) body.append(node('span', 'news-updated', 'Aggiornata'))
-    body.append(title, node('p', '', story.summary))
+    body.append(title, story.clips ? highlights(story) : node('p', '', story.summary))
     card.append(coverFor(story), body, actionsFor(story))
     card.onclick = event => {
       if (event.target.closest('button, .news-actions') || !window.getSelection()?.isCollapsed) return
@@ -275,7 +297,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const layout = node('div', 'news-reader')
     const article = node('article', 'news-story')
     const body = node('div', 'news-text')
-    body.append(node('h2', '', story.title), node('p', 'news-lead', story.summary))
+    body.append(node('h2', '', story.title), story.clips ? highlights(story, true) : node('p', 'news-lead', story.summary))
     if (story.change) {
       const change = node('div', 'news-change')
       change.append(node('strong', '', 'Cosa è cambiato'), node('p', '', story.change))
@@ -284,7 +306,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     if (story.detail) body.append(node('p', '', story.detail))
     references(body, story)
     article.append(coverFor(story, true))
-    if (story.clip) article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(story.clip.start)))
+    if (story.clip && !story.clips) article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(story.clip.start)))
     article.append(body)
     layout.append(article)
     const rail = node('aside', 'news-rail')

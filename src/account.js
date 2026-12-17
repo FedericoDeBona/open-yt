@@ -145,12 +145,26 @@ async function newsClient(international) {
     .catch(error => { delete extractors.worldNews; throw error })
 }
 
-export async function newsSearch(query, international = false) {
+export async function newsSearch(query, international = false, weekly = false) {
   const client = await newsClient(international)
-  const results = await client.search(query, { type: 'video', upload_date: 'today' })
+  const results = await client.search(query, { type: 'video', upload_date: weekly ? 'week' : 'today' })
   return items(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
     .slice(0, 5).map(({ id, title, author, thumbnail, duration, published }) =>
       ({ id, title, author, thumbnail, duration, published }))
+}
+
+// Keep line breaks for chapter times and resolve the author's links locally.
+// The sources module decides which destinations can actually be read.
+export async function newsDescription(id) {
+  const client = await publicClient()
+  const info = await client.getInfo(id)
+  const description = info.secondary_info?.description
+  const links = (description?.runs || []).flatMap(run => {
+    const url = URL.parse(run.endpoint?.payload?.url)
+    if (!url) return []
+    return url.origin === 'https://www.youtube.com' ? url.searchParams.get('q') || [] : url.href
+  })
+  return { text: labelOf(description).slice(0, 6000), links }
 }
 
 export async function newsFeed(international = false) {

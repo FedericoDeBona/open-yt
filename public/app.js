@@ -1809,6 +1809,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
     item: positions.classified(item), ticket, progressKey: positions.key,
+    clipEnd: item === state.now?.item ? state.now.clipEnd : undefined,
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
@@ -2195,6 +2196,11 @@ window.addEventListener('online', () => {
   media.addEventListener('timeupdate', () => {
     const now = state.now
     if (!now || media !== activeMedia() || !media.readyState || now.initialPosition) return
+    if (now.clipEnd && !media.seeking && media.currentTime >= now.clipEnd) {
+      // The next explicit Play can continue with the full video.
+      delete now.clipEnd
+      pausePlayback()
+    }
     if (now.refreshTransport && !media.paused && !media.seeking) {
       now.refreshTransport = false
       registerTransport()
@@ -3271,9 +3277,10 @@ const news = createNewsView({
   api, node, notify, list: ui.list,
   openStory: story => pushPage({ section: 'news', story }),
   showFeed: () => switchTab('news'),
-  play(item, keepPosition, expand) {
+  play(item, keepPosition, expand, clipEnd) {
     if (state.now?.item.id !== item.id) rememberCurrent()
     start({ ...item, fromNews: true }, { mode: 'video', expand, keepPosition })
+    if (Number.isFinite(clipEnd) && clipEnd > keepPosition) state.now.clipEnd = clipEnd
   }
 })
 

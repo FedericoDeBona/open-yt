@@ -156,3 +156,20 @@
   .news-actions .icon-button { width: 34px; }
   .news-actions button { gap: 4px; font-size: 12px; }
 }
+
+.news-moment {
+  width: 100%; display: grid; grid-template-columns: 28px minmax(0,1fr); align-items: center;
+  gap: 10px; text-align: left; padding: 12px 0; border-top: 1px solid var(--line);
+}
+.news-moment > .glyph { color: var(--accent-text); background: var(--selected); padding: 7px; width: 28px; height: 28px; border-radius: 50%; }
+.news-moment-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 6px; }
+.news-moment-head strong { font-size: 15px; color: var(--bright); }
+.news-moment-head small { color: var(--accent-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.news-novelty { display: block; margin-top: 4px; font-size: 14px; font-weight: 430; color: #ccdadc; line-height: 1.4; }
+.news-all-moments { color: var(--accent-text); font-size: 14px; font-weight: 620; }
+.news-text .news-novelty { font-size: 16px; }
+.news-text .news-moment-head strong { font-size: 18px; }
+@media (hover: hover) {
+  .news-moment:hover .glyph { color: var(--bright); box-shadow: var(--rim); }
+  .news-moment:hover strong { color: var(--accent-text); }
+}
