@@ -81,7 +81,7 @@ const str = { type: 'string' }
 const int = { type: 'integer' }
 const object = properties => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties })
 const schema = object({ articles: { type: 'array', items: object({
-  group: int, title: str, category: { type: 'string', enum: categories }, summary: str, detail: str,
+  group: int, title: str, collection: str, release: str, category: { type: 'string', enum: categories }, summary: str, detail: str,
   change: str, video: str, start: int, seconds: int, label: str, check: str, sources: { type: 'array', items: object({ id: int, quote: str }) }
 }) } })
 const task = [
@@ -90,12 +90,13 @@ const task = [
   'Sintetizza i sottotitoli [secondo,testo] dei video pertinenti e confrontali con titolo, descrizione e fonti esterne dello stesso gruppo.',
   'Se il gruppo è solo web o non ha un video pertinente usa video vuoto e start -1. Scrivi la notizia dalle fonti, includendo almeno una citazione esatta nella lingua originale. Non citare il sito come conferma indipendente di se stesso.',
   'Se presente previous, indica in change solo uno sviluppo nuovo documentato rispetto alla sintesi precedente. Se non ci sono novità concrete usa stringa vuota. Non considerare differenze di stile o informazioni mancanti come sviluppi.',
+  'Per annunci di nuovi titoli, modelli e tecnologie presenti nelle raccolte richieste, copia in collection il titolo esatto da collections e in release il solo nome dell’opera o prodotto incluse le versioni. Altrimenti entrambe stringhe vuote. Per geopolitica e cronaca scrivi articoli individuali. Usa Cultura per film, serie TV, corti e videogiochi.',
   'Assegna la categoria per argomento, indipendentemente dal Paese. AI e tech per modelli, tecnologia e chip, Scienza per lo spazio, Sport per tutte le competizioni e Formula 1. Usa Mondo solo per esteri e geopolitica. Escludi dal resoconto i video che non riguardano il fatto preciso.',
   'Titolo giornalistico preciso in 90 caratteri, summary di 2-3 frasi, detail di 2-4 frasi aggiuntive. Usa Mondo per geopolitica e conflitti, Economia per finanza e pensioni. Attribuisci le affermazioni, segnala incertezze e discordanze. Niente markdown o link.',
   'In sources solo fonti esterne che documentano lo stesso evento. Per ciascuna usa {"id":0,"quote":"6-12 parole consecutive esatte dal text della fonte a sostegno del fatto"}. In check indica solo cosa documentano quegli estratti. Se mancano riscontri usa [] e check vuoto.',
   'Scegli come video principale un id del gruppo. Suggerisci una clip solo per demo, immagini o dichiarazioni originali interessanti indicate dal testo. Evita immagini cruente, vittime e semplici commenti in studio.',
   'Di norma start -1, seconds 0 e label vuota. Solo con un indizio testuale di una scena concreta usa per start un secondo esatto del parlato del video, oppure 0 per brevi filmati esplicitamente descritti dal titolo. seconds da 8 a 25. label descrittiva breve.',
-  'Formato {"articles":[{"group":0,"change":"","category":"Italia","title":"...","summary":"...","detail":"...","video":"id","start":-1,"seconds":0,"label":"","check":"","sources":[]}]}'
+  'Formato {"articles":[{"group":0,"collection":"","release":"","change":"","category":"Italia","title":"...","summary":"...","detail":"...","video":"id","start":-1,"seconds":0,"label":"","check":"","sources":[]}]}'
 ].join(' ')
 
 // The model may select a known source and a real caption cue, never a URL.
@@ -198,6 +199,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
   await Promise.all([enrich(), enrich()])
   const roundup = await highlights
   const articles = roundup ? [roundup] : []
+  const collections = [...lists.map(l => l.title), ...(plan ? [plan.topic] : [])]
   if (roundup && limitedCaptions) roundup.captionLimited = true
   let warning = limited ? 'Selezione personalizzata temporaneamente non disponibile.' : undefined
   for (let i = 0; i < groups.length; i += 4) {
@@ -210,7 +212,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
     }))
     let rows = []
     try {
-      const result = await ai.generate(task, { today: italian.format(now), interests: prefs.interests, exclude: prefs.exclude, groups: input }, 4400, { schema })
+      const result = await ai.generate(task, { today: italian.format(now), interests: prefs.interests, exclude: prefs.exclude, collections, groups: input }, 4400, { schema })
       if (Array.isArray(result?.articles)) rows = result.articles
     } catch (error) {
       warning = error instanceof AppError ? error.message : 'Sintesi IA non disponibile.'
@@ -221,6 +223,10 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       const article = newsArticle(group, row)
       if (!article || (group.searchOnly && !article.sources.length)) return
       article.topic = group.subject || group.topic || article.title.slice(0, 60)
+      if (collections.includes(row?.collection) && clean(row?.release, 100)) {
+        article.collection = row.collection
+        article.release = clean(row.release, 100)
+      }
       article.importance = group.importance
       article.interest = group.interest
       article.discovery = group.discovery

@@ -72,3 +72,16 @@ test('A release list does not suppress a separate video comparison for the remai
   assert.equal(lists.length, 1)
   assert.deepEqual(roundup.queries, [['robotica', false]])
 })
+
+test('A release selected while writing an article stays in its collection and gains the matching trailer', async () => {
+  const film = { title: 'Aurora arriva a maggio', collection: 'Cinema', release: 'Aurora', category: 'Cultura',
+    videos: [], sources: [{ title: 'Aurora', url: 'https://www.ansa.it/aurora', quote: 'È in arrivo il film Aurora' }] }
+  const trailer = { id: 'a', title: 'Aurora trailer' }
+  const cards = await collectLists({ lists: [{ title: 'Cinema', queries: [['cinema', false]] }], articles: [film],
+    prefs, rules: [], search: async () => [trailer], now: 1,
+    ai: { generate: async () => ({ entries: [{ list: 0, name: 'Aurora', label: 'Film', items: [1] }] }) } })
+  assert.equal(cards.length, 1)
+  assert.equal(cards[0].clips.length, 1)
+  assert.equal(cards[0].clips[0].videoId, trailer.id)
+  assert.equal(cards[0].clips[0].source.url, film.sources[0].url)
+})

@@ -24,7 +24,7 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
   if (plan) targets.unshift({ title: plan.topic, highlights: roundup?.clips.map(c => c.model) || [] })
   if (!targets.length) return articles
   const hits = await Promise.all(lists.flatMap(l => l.queries).map(q => search(...q, true).catch(() => [])))
-  const reports = articles.filter(a => !a.clips && !a.local && a.category !== 'Mondo' && !blocked(a, prefs, rules))
+  const reports = articles.filter(a => !a.clips && !a.local && (a.category !== 'Mondo' || a.collection) && !blocked(a, prefs, rules))
   const candidates = reports.concat(unique(hits.flat(), 'id').filter(v => !blocked(v, prefs, rules))
     .map(({ snippet, ...video }) => ({ title: video.title, summary: snippet, videos: [video], sources: [] })))
   if (!candidates.length) return articles
@@ -32,28 +32,20 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
     id, title, summary: summary?.slice(0, 200), channel: videos[0]?.author
   }))
   const result = await ai.generate(task, { lists: targets.map((t, id) => ({ id, ...t })),
-    interests: prefs.interests, exclude: prefs.exclude, candidates: candidatesText }, 2800, { schema })
-  if (!Array.isArray(result?.entries)) return articles
+    interests: prefs.interests, exclude: prefs.exclude, candidates: candidatesText }, 3400, { schema }).catch(() => null)
+  // Prefer releases already documented by an article. Keep its references
+  // even when the trailer shortlist contains only other titles.
+  const entries = reports.flatMap((report, index) => {
+    const list = targets.findIndex(t => t.title === report.collection)
+    return list < 0 ? [] : [{ list, name: report.release, label: report.title, items: [index] }]
+  })
+  if (Array.isArray(result?.entries)) entries.push(...result.entries)
   const used = new Set(), cards = []
   for (const [id, target] of targets.entries()) {
     const base = target.highlights ? roundup : null
     const clips = (base?.clips || []).map(c => ({ ...c }))
     const videos = [...(base?.videos || [])], sources = [...(base?.sources || [])]
-    // Keep reports that name an existing release attached to that item,
-    // even if the editor only returned new titles.
-    for (const clip of clips) {
-      const name = norm(clip.model)
-      if (name.length < 5) continue
-      for (const report of reports) {
-        if (used.has(report) || !(' ' + norm(report.title) + ' ').includes(' ' + name + ' ')) continue
-        videos.push(...report.videos)
-        sources.push(...report.sources)
-        clip.videoIds = [...new Set([...(clip.videoIds || []), ...report.videos.map(v => v.id)])]
-        clip.source ||= report.sources[0]
-        used.add(report)
-      }
-    }
-    for (const entry of result.entries) {
+    for (const entry of entries) {
       if (entry?.list !== id || !Array.isArray(entry.items)) continue
       const model = clean(entry.name), label = clean(entry.label)
       if (!target.highlights && /\b(?:riassunto|recap|spoiler|dlc)\b/i.test(model + ' ' + label)) continue
@@ -70,15 +62,31 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
       const refs = unique(rows.flatMap(r => r.sources), 'url')
       if (!media.length && !refs.length) continue
       const same = clips.find(c => norm(c.model) === norm(model))
-      if (!same && clips.length >= (base ? 10 : 6)) continue
+      if (!same && clips.length >= (base ? 10 : 6) && !rows.some(r => r.collection)) continue
       for (const row of rows) used.add(row)
       videos.push(...media)
       sources.push(...refs)
       if (same) {
         same.videoIds = [...new Set([...(same.videoIds || []), ...media.map(v => v.id)])]
         same.source ||= refs[0]
+        same.videoId ||= media[0]?.id
       } else {
         clips.push({ model, label, videoId: media[0]?.id, videoIds: media.map(v => v.id), source: refs[0] })
+      }
+    }
+    // Keep reports that name an existing release attached to that item,
+    // even if the editor only returned new titles.
+    for (const clip of clips) {
+      const name = norm(clip.model)
+      if (name.length < 5) continue
+      for (const report of reports) {
+        if (used.has(report) || !(' ' + norm(report.title) + ' ').includes(' ' + name + ' ')) continue
+        videos.push(...report.videos)
+        sources.push(...report.sources)
+        clip.videoIds = [...new Set([...(clip.videoIds || []), ...report.videos.map(v => v.id)])]
+        clip.source ||= report.sources[0]
+        clip.videoId ||= report.videos[0]?.id
+        used.add(report)
       }
     }
     if (!clips.length) continue
