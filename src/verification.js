@@ -105,6 +105,8 @@ const numbers = value => (value.match(numeral) || []).map(n => n.replace(',', '.
 // A chronological sequence is not sufficient evidence for causation.
 const causation = /\b(?:sblocc\w*|caus(?:a|ano|ato|ata|ed|es)?|provoc\w*|determina\w*|grazie a|per colpa|ha portato a|led to|triggered|paved the way|resulted in|enabled|unlocked)\b/i
 
+const scope = 'Valuta solo ciò che la singola tesi afferma. Distingui totale, variazione e causa. Se la tesi riguarda solo il totale e le prove lo confermano, usa confirmed. Richiedi prove di una variazione o di una causa solo se la tesi le afferma.'
+
 // A refutation can repeat the disputed number. Ask once for a narrower
 // explanation using exactly the same evidence, then apply all checks again.
 async function clarify(results, sourcesByUrl, video, complete) {
@@ -171,6 +173,7 @@ async function review(checks, lines, complete, context) {
   const task = [
     'Controllo finale rigoroso. Per ogni id verifica che la tesi sia presente nel parlato e valuta il fatto esclusivamente in base alle sue evidence.',
     'Verifica il fatto, non se qualcuno lo ha detto. Il parlato può estendersi su più righe. Usa il contesto solo per interpretare il parlato e le eventuali rettifiche, mai come prova.',
+    scope,
     'Restituisci confirmed per una tesi provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',
     'Una cifra non dimostra un merito, la cronologia non prova una causa. Verifica date, soggetti e ambito. Scarta analogie e congetture. Non usare conoscenze esterne.',
     'Usa reject se la spiegazione proposta non è interamente documentata e coerente col tuo verdetto, se il parlato non contiene la tesi o hai dubbi. In riscontro indica i dati della fonte.',
@@ -202,8 +205,12 @@ function relatedPassage(check, sources) {
   const fact = check.claim.toLowerCase()
   const series = sources.filter(s => s.kind === 'tabella ISTAT' && s.indicator && fact.includes(s.indicator))
     .sort((a, b) => fact.indexOf(a.indicator) - fact.indexOf(b.indicator))[0]
-  if (series) return { ...check, reason: 'Puoi confrontare le cifre con la serie ISTAT. Non ho potuto verificare l’intera affermazione.',
-    evidence: [{ title: series.title, url: series.url, quote: series.text }] }
+  if (series) {
+    const reason = causation.test(check.claim)
+      ? 'La serie ISTAT mostra come cambia il dato nel tempo. Da sola non dimostra il nesso di causa ed effetto.'
+      : 'Puoi confrontare le cifre con la serie ISTAT. Non ho potuto verificare l’intera affermazione.'
+    return { ...check, reason, evidence: [{ title: series.title, url: series.url, quote: series.text }] }
+  }
   const figures = numbers(check.claim)
   if (!figures.length) return check
   const terms = value => new Set(value.toLowerCase().match(/\p{L}{4,}/gu) || [])
@@ -293,7 +300,8 @@ const preparedPrompt = [
   'Controlla nel parlato al secondo indicato e nel contesto globale citazioni, repliche, correzioni, negazioni e voci. Usa discard solo per tesi assenti, attribuzioni errate, opinioni o pubblicità.',
   'Valuta la verità del fatto, non se qualcuno lo abbia detto. Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
   'Usa confirmed se la tesi è dimostrata integralmente, false se direttamente smentita, partial per limiti documentati, unknown se le prove sono insufficienti o indirette.',
-  'Per i confronti usa periodi omogenei e i dati più recenti disponibili. Specifica il periodo di confronto nella spiegazione, senza attribuirlo a chi parla se implicito. Distingui livelli, aumenti e cause. Un importo recuperato non è un incremento dello stesso importo. Un aumento documentato con cifre imprecise è partial.',
+  scope,
+  'Per i confronti usa periodi omogenei e i dati più recenti disponibili. Specifica il periodo di confronto nella spiegazione, senza attribuirlo a chi parla se implicito.',
   'Motiva in una sola frase italiana. Scrivi solo i dati delle fonti. Evita di ripetere le cifre contestate, sono già visibili nel testo della tesi. Se manca un anno finale usa l’ultimo dato disponibile entro la pubblicazione. Per unknown con dati pertinenti spiega quale parte resta incerta e cita il passaggio. In evidence usa solo codici F di search_web, mai secondi o id delle affermazioni. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
 ].join(' ')
 

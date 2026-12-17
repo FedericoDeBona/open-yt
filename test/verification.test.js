@@ -119,3 +119,22 @@ test('an empty search cannot turn the transcript into a source', async () => {
   assert.deepEqual(item.evidence, [])
   assert.match(item.reason, /fonti accessibili/)
 })
+
+test('a time series can confirm a figure without establishing a causal explanation', async () => {
+  const table = { ...source, indicator: 'occupati', kind: 'tabella ISTAT', text: 'Occupati in aumento di 1,1 milioni.' }
+  const statements = ['Gli occupati aumentano di 1,1 milioni.', 'La riforma causa un aumento di 1,1 milioni di occupati.']
+  const context = { candidates: statements.map((claim, start) => ({ claim, start, search: plan })) }
+  const complete = async (_, data) => {
+    if (data.cases) {
+      assert.deepEqual(data.cases.map(c => c.id), [1])
+      return { checks: [{ id: 1, reason: 'La variazione è documentata, la causa resta incerta.' }] }
+    }
+    if (data.claims) return { reviews: [{ id: 0, verdict: 'confirmed' }, { id: 1, verdict: 'reject' }] }
+    return { checks: statements.map((_, id) => ({ id, verdict: 'confirmed', reason: table.text, evidence: ['F0'] })) }
+  }
+  const [figure, cause] = await verify([...statements.entries()], context, complete, async () => [table])
+  assert.equal(figure.verdict, 'confirmed')
+  assert.equal(cause.verdict, 'unknown')
+  assert.match(cause.reason, /nesso di causa/)
+  assert.equal(cause.evidence[0].quote, table.text)
+})
