@@ -1,10 +1,36 @@
 import { glyph } from './icons.js'
+import { clipRange, newsPlayer, timecode } from './news-player.js'
 
 const $ = selector => document.querySelector(selector)
-const timecode = time => [Math.floor(time / 60), time % 60].map(n => String(n).padStart(2, '0')).join(':')
 
 const storyId = story => story.id || story.videos[0]?.id
 const feedbackLabels = { more: 'Più notizie come questa', less: 'Meno notizie come questa', follow: 'Segui argomento', hide: 'Nascondi argomento' }
+
+export function newsTheme(story) {
+  if (story.local) return 'Locali'
+  if (story.listing) {
+    const { icon } = collectionInfo(story)
+    if (icon === 'clapper') return 'Cinema e TV'
+    if (icon === 'gamepad') return 'Videogiochi'
+  }
+  // Existing editions and saved articles predate the separate subject labels.
+  const text = [story.topic, story.title, story.summary].join(' ')
+  if (['AI e tech', 'Mondo'].includes(story.category) && /\b(IA|ia|AI|intelligenza artificiale|Intelligenza artificiale|artificial intelligence)\b/.test(text)) return 'IA'
+  if (story.category === 'AI e tech') return 'Tech'
+  if (story.category === 'Mondo' && /\b(geopolitica|conflitt[oi]|guerra|tregua|cessate il fuoco|diploma\w+|sanzioni|negoziati|vertice|militar\w+|invasione)\b/i.test(text)) return 'Geopolitica'
+  return story.category || 'Attualità'
+}
+
+export function clipGroups(clips) {
+  const groups = new Map()
+  for (const clip of clips) {
+    const [model, ...features] = clip.model.split(' · ')
+    const key = model.toLowerCase().trim()
+    if (!groups.has(key)) groups.set(key, { model, items: [] })
+    groups.get(key).items.push({ clip, feature: features.join(' · ') })
+  }
+  return [...groups.values()]
+}
 
 export function newsFilter(edition, category) {
   const { articles, main, forYou } = edition
@@ -12,9 +38,9 @@ export function newsFilter(edition, category) {
     const ids = category === 'Per te' ? forYou : main
     return ids ? ids.map(id => articles.find(a => storyId(a) === id)).filter(Boolean) : articles
   }
-  if (category === 'Locali') return articles.filter(a => a.local)
+  if (category === 'AI e tech') return articles.filter(a => a.category === category)
   if (category.startsWith('#')) return articles.filter(a => a.topic === category.slice(1))
-  return articles.filter(a => category === 'Tutte' || a.category === category)
+  return articles.filter(a => category === 'Tutte' || newsTheme(a) === category)
 }
 
 export function newsSections(stories) {
@@ -33,7 +59,7 @@ export function clipVideo(story, clip) {
 }
 
 function collectionInfo(story) {
-  const topic = story.topic || story.title
+  const topic = story.topic || story.title || 'Raccolta'
   const title = topic.charAt(0).toUpperCase() + topic.slice(1)
   if (!story.listing) return { title, icon: 'sparkle' }
   if (/\b(videogiochi|giochi|gaming|games)\b/i.test(topic)) return { title, icon: 'gamepad' }
@@ -44,7 +70,8 @@ function collectionInfo(story) {
   return { title, icon: 'grid' }
 }
 
-export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
+export function createNewsView({ api, node, notify, list, play, stream, pauseMain, openStory, showFeed }) {
+  const player = newsPlayer({ node, button, stream, pauseMain })
   const settings = $('#news-settings')
   const sheet = $('#news-sheet')
   const content = $('#news-content')
@@ -57,6 +84,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   const controls = node('div', 'news-controls')
   const filters = node('div', 'news-filters')
   const heading = node('div', 'news-heading')
+  const config = button('icon-button', 'Impostazioni News', 'settings', preferences, true)
   const update = node('span', 'muted')
   const info = node('p', 'status')
   info.setAttribute('role', 'status')
@@ -177,14 +205,20 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return image
   }
 
-  function preview(item, clip, large = false) {
+  function preview(item, clip, large = false, chapter = false) {
     const timed = Number.isInteger(clip?.start)
     const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(clip.start) : ''
-    const label = 'Riproduci nel mini player · ' + (clip?.model || item.title) + (time ? ' · ' + time : '')
-    const open = button('news-open', label, 'play',
-      () => play(item, timed ? clip.start : 0, false, clip?.model ? clip.end : undefined), true)
-    if (time) open.append(node('span', '', time))
+    const range = clipRange(item, clip)
+    const label = (range ? 'Riproduci spezzone · ' : 'Riproduci nel mini player · ') + (clip?.model || item.title) + (time ? ' · ' + time : '')
     const cover = node('div', 'news-cover')
+    const open = button('news-open', label, 'play', () => {
+      if (range) player.open(cover, item, clip)
+      else play(item, timed ? clip.start : 0, false)
+    }, true)
+    if (chapter && range) {
+      cover.classList.add('news-playable')
+      cover.append(node('span', 'news-interval', (clip.demo ? 'Demo · ' : '') + timecode(range.start) + ' – ' + timecode(range.end)))
+    } else if (time) open.append(node('span', '', time))
     cover.append(poster(item, large), open)
     return cover
   }
@@ -201,7 +235,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       const age = Math.max(1, Math.floor(ageMinutes))
       published = age < 60 ? age + ' min fa' : age < 1440 ? Math.floor(age / 60) + ' h fa' : Math.floor(age / 1440) + ' g fa'
     }
-    meta.append(node('strong', '', story.category || 'Attualità'))
+    meta.append(node('strong', '', newsTheme(story)))
     if (published) meta.append(glyph('clock'), node('span', '', published))
     return meta
   }
@@ -279,14 +313,14 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   function moment(story, clip, full) {
     const video = clipVideo(story, clip)
     const entry = node('div', 'news-moment')
-    if (video) entry.append(preview(video, clip))
+    if (video && (story.listing || clipRange(video, clip))) entry.append(preview(video, clip))
     const copy = node('div', 'news-item-copy')
     entry.append(copy)
     if (!full) {
       copy.append(button('news-title', clip.model, null, () => openMoment(story, clip)))
       entry.onclick = event => {
         event.stopPropagation()
-        if (!event.target.closest('button, a') && window.getSelection()?.isCollapsed) openMoment(story, clip)
+        if (!event.target.closest('button, a, .news-inline') && window.getSelection()?.isCollapsed) openMoment(story, clip)
       }
       return entry
     }
@@ -314,6 +348,69 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return entry
   }
 
+  // A single screen for the roundup. Changing chapter never starts a video
+  // unless the user pressed a play button.
+  function chapters(story) {
+    const board = node('div', 'news-chapters')
+    const stage = node('div', 'news-stage')
+    const menu = node('div', 'news-program')
+    const rows = new Map()
+    const groups = clipGroups(story.clips)
+    const details = category === newsTheme(story)
+    const heading = node('div', 'news-program-heading', 'Novità')
+    heading.append(node('span', '', story.clips.length === 1 ? '1 passaggio' : story.clips.length + ' passaggi'))
+    const scroll = node('div', 'news-tracks')
+    menu.append(heading, scroll)
+    function select(clip, launch) {
+      player.close()
+      for (const [other, row] of rows) {
+        row.classList.toggle('is-current', other === clip)
+        row.querySelector('.news-pick').setAttribute('aria-pressed', String(other === clip))
+      }
+      const video = clipVideo(story, clip)
+      const cover = clipRange(video, clip) && preview(video, clip, true, true)
+      const copy = node('div', 'news-feature-copy')
+      const [model, ...features] = clip.model.split(' · ')
+      const title = button('news-title', features.join(' · ') || model, null, () => openMoment(story, clip))
+      title.append(glyph('right'))
+      if (features.length) copy.append(node('span', 'news-model', model))
+      copy.append(title)
+      if (details) {
+        const description = clip.label || ''
+        copy.append(node('span', 'news-novelty', description.charAt(0).toUpperCase() + description.slice(1)))
+      }
+      stage.replaceChildren()
+      if (cover) stage.append(cover)
+      stage.append(copy)
+      if (launch && cover) {
+        player.open(cover, video, clip)
+        if (cover.getBoundingClientRect().top < 70) cover.scrollIntoView({ block: 'center' })
+      }
+    }
+    for (const { model, items } of groups) {
+      const group = node('div', 'news-product')
+      group.append(node('strong', '', model))
+      for (const { clip, feature } of items) {
+        const row = node('div', 'news-track')
+        rows.set(clip, row)
+        const video = clipVideo(story, clip)
+        const range = clipRange(video, clip)
+        const choose = button('news-pick', feature || clip.label || model, null, () => select(clip, false))
+        row.append(choose)
+        if (range) {
+          const play = button('news-sample', 'Riproduci ' + clip.model, 'play', () => select(clip, true), true)
+          play.append(node('span', '', timecode(range.end - range.start)))
+          row.append(play)
+        }
+        group.append(row)
+      }
+      scroll.append(group)
+    }
+    select(story.clips.find(c => clipRange(clipVideo(story, c), c)) || story.clips[0], false)
+    board.append(stage, menu)
+    return board
+  }
+
   function highlights(story, full = false) {
     const rows = node('div', 'news-highlights')
     if (story.listing && !full) rows.classList.add('news-gallery', 'rail')
@@ -338,7 +435,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   function cardFor(story, style) {
     const card = node('article', 'news-card ' + style)
     card.onclick = event => {
-      if (event.target.closest('button, a, .news-actions') || !window.getSelection()?.isCollapsed) return
+      if (event.target.closest('button, a, .news-actions, .news-program, .news-inline') || !window.getSelection()?.isCollapsed) return
       openStory(story)
     }
     return card
@@ -401,7 +498,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const card = cardFor(story, 'news-collection')
     const { title, icon } = collectionInfo(story)
     const header = sectionHeading(title, icon, story)
-    const rows = highlights(story)
+    const rows = story.listing ? highlights(story) : chapters(story)
     const age = metadata(story).querySelector('span')
     if (age) header.append(age)
     header.append(actionsFor(story))
@@ -450,14 +547,12 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const topics = edition.articles.map(a => a.topic).filter(Boolean)
     const recurring = topics.filter(name => topics.indexOf(name) !== topics.lastIndexOf(name) ||
       edition.rules?.some(r => r.action === 'follow' && r.topic === name))
-    const primary = ['Per te', 'Principali', 'Tutte']
-    if (edition.settings?.location || edition.articles.some(a => a.local)) primary.push('Locali')
-    const collections = edition.articles.filter(a => a.clips?.length)
-    const labels = new Map(collections.map(a => ['#' + a.topic, collectionInfo(a).title]))
-    const extra = [...new Set([...edition.articles.map(a => a.category).filter(Boolean),
-      ...collections.filter(a => a.topic).map(a => '#' + a.topic), ...recurring.map(name => '#' + name)])]
+    player.close()
+    const themes = new Set(['Geopolitica', 'IA', 'Locali', 'Scienza', ...edition.articles.map(newsTheme)])
+    const primary = ['Per te', ...themes, 'Tutte', 'Principali']
+    const extra = [...new Set(recurring.map(name => '#' + name))]
     if (![...primary, ...extra, 'Salvate'].includes(category)) category = 'Per te'
-    const label = name => labels.get(name) || name.replace(/^#/, '')
+    const label = name => name.replace(/^#/, '')
     function filterButton(name, style, icon, compact) {
       const filter = button(style, label(name), icon, () => {
         if (sheet.open) sheet.close()
@@ -467,39 +562,52 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       filter.setAttribute('aria-pressed', String(category === name))
       return filter
     }
-    const choose = button('news-topics', 'Temi', 'sliders', () => {
-      dialog('Filtra le notizie')
+    const choose = button('icon-button news-topics', 'Tutti i temi', 'sliders', () => {
+      dialog('Temi e preferenze')
+      content.append(button('news-source', 'Impostazioni News', 'settings', () => {
+        sheet.close()
+        preferences()
+      }), filterButton('Salvate', 'news-source news-rule', 'save'))
       for (const name of [...primary, ...extra]) content.append(filterButton(name, 'news-source news-rule'))
-    })
-    choose.setAttribute('aria-pressed', String(extra.includes(category)))
-    filters.replaceChildren(...primary.map(name => filterButton(name, 'news-tab')), choose,
-      filterButton('Salvate', 'news-saved', 'save'))
+    }, true)
+    choose.setAttribute('aria-pressed', String(extra.includes(category) || category === 'Salvate'))
+    const tabs = primary.map(name => filterButton(name, 'news-tab'))
+    filters.replaceChildren(...tabs)
+    heading.replaceChildren(update, choose, filterButton('Salvate', 'icon-button news-saved', 'save', true), config)
+    const active = tabs[primary.indexOf(category)]
+    if (active) {
+      const offset = active.offsetLeft
+      if (offset < filters.scrollLeft || offset + active.offsetWidth > filters.scrollLeft + filters.clientWidth) {
+        filters.scrollLeft = Math.max(0, offset - 30)
+      }
+    }
     const stories = category === 'Salvate' ? [...saved.values()].reverse()
       : newsFilter(edition, category)
     galleries.disconnect()
     cards.replaceChildren()
-    if (!['Per te', 'Principali'].includes(category)) {
+    if (extra.includes(category) || category === 'Salvate') {
       const reset = button('news-reset', label(category), null, () => {
         category = 'Per te'
         renderCards()
       })
-      if (primary.includes(category) || category === 'Salvate') reset.classList.add('news-mobile-reset')
       reset.append(glyph('close'))
       reset.setAttribute('aria-label', 'Rimuovi filtro ' + label(category))
       cards.append(reset)
     }
     const { opening, roundups, releases, local, more } = newsSections(stories)
-    if (opening.length) cards.append(headlines(opening))
+    const focused = themes.has(category)
+    if (opening.length && !focused) cards.append(headlines(opening))
     for (const story of [...roundups, ...releases]) cards.append(collection(story))
+    if (opening.length && focused) cards.append(roundups.length ? headlines([...opening, ...more], 'Altre notizie', 'news') : headlines(opening))
     if (local.length) cards.append(headlines(local, 'Notizie locali', 'pin'))
-    if (more.length) cards.append(headlines(more, 'Altre notizie', 'news'))
+    if (more.length && !(focused && roundups.length)) cards.append(headlines(more, 'Altre notizie', 'news'))
     if (!stories.length && !edition.updating) {
       const message = category === 'Salvate' ? 'Le notizie salvate su questo dispositivo appariranno qui.'
-        : category === 'Locali' ? 'Nessuna notizia locale in questa edizione.' : 'Nessuna notizia per questi filtri.'
+        : 'Nessuna notizia per “' + label(category) + '” in questa edizione.'
       cards.append(node('p', 'muted', message))
     }
   }
-  heading.append(update, button('icon-button', 'Impostazioni News', 'settings', preferences, true))
+  heading.append(update, config)
   controls.append(filters, heading)
 
   function accept(data) {
@@ -549,6 +657,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return load()
   }
   function leave() {
+    player.close()
     request?.abort()
     galleries.disconnect()
     clearTimeout(poll)
@@ -642,5 +751,5 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       else notify(error.message)
     }
   }
-  return { enter, leave, refresh: () => load(true) }
+  return { enter, leave, pause: player.pause, refresh: () => load(true) }
 }

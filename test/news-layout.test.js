@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clipVideo, newsFilter, newsSections } from '../public/news.js'
+import { clipRange, newsPlayer } from '../public/news-player.js'
+import { clipGroups, clipVideo, newsFilter, newsSections, newsTheme } from '../public/news.js'
 
 test('News separates the opening, topics, new releases and local reports in edition order', () => {
   const games = { id: 'games', listing: true, clips: [{}] }
@@ -30,4 +31,85 @@ test('News previews never borrow another release’s trailer for a text-only ite
   assert.equal(clipVideo(legacy, { start: 0 }), first)
   assert.equal(clipVideo(legacy, { videoIds: [], start: 0 }), undefined)
   assert.equal(clipVideo(legacy, {}), undefined)
+})
+
+test('Theme tabs separate local, international, technology and release stories even outside Per te', () => {
+  const articles = [
+    { category: 'Mondo', topic: 'Negoziati per una tregua' },
+    { category: 'Mondo', topic: 'Incidente', local: true },
+    { category: 'AI e tech', topic: 'Intelligenza artificiale' },
+    { category: 'AI e tech', topic: 'Chip' },
+    { category: 'Scienza', title: 'Ritorno sulla Luna' },
+    { category: 'Cultura', listing: true, topic: 'Film, serie TV e corti' },
+    { category: 'Cultura', listing: true, topic: 'Videogiochi' },
+    { category: 'Geopolitica' }, { category: 'IA' }, { category: 'Mondo', title: 'Corteo ai cancelli' }
+  ]
+  assert.deepEqual(articles.map(newsTheme), [
+    'Geopolitica', 'Locali', 'IA', 'Tech', 'Scienza', 'Cinema e TV', 'Videogiochi', 'Geopolitica', 'IA', 'Mondo'
+  ])
+  const edition = { articles, forYou: [] }
+  assert.deepEqual(newsFilter(edition, 'IA'), [articles[2], articles[8]])
+  assert.deepEqual(newsFilter(edition, 'Geopolitica'), [articles[0], articles[7]])
+  assert.deepEqual(newsFilter(edition, 'Scienza'), [articles[4]])
+  assert.deepEqual(newsFilter(edition, 'Locali'), [articles[1]])
+})
+
+test('Model chapters retain separate timestamps and group non-adjacent features without merging versions', () => {
+  const clips = [{ model: 'Prodotto 1 · Voce', start: 17 }, { model: 'Prodotto 2', start: 32 },
+    { model: 'Prodotto 1 · Immagini', start: 41 }]
+  assert.deepEqual(clipGroups(clips), [
+    { model: 'Prodotto 1', items: [{ feature: 'Voce', clip: clips[0] }, { feature: 'Immagini', clip: clips[2] }] },
+    { model: 'Prodotto 2', items: [{ feature: '', clip: clips[1] }] }
+  ])
+})
+
+test('Inline news playback requires an actual interval within the selected video', () => {
+  const video = { duration: 35 }
+  for (const clip of [undefined, {}, { start: 8 }, { start: -1, end: 9 }, { start: 1, end: 1 }, { start: 1, end: 36 }]) {
+    assert.equal(clipRange(video, clip), undefined)
+  }
+  assert.deepEqual(clipRange(video, { start: 0, end: 35 }), { start: 0, end: 35 })
+})
+
+test('An inline preview plays only on request, replays its own interval and releases the previous player', t => {
+  const elements = []
+  function node(tag, name) {
+    const element = { tag, name, setAttribute() {}, append() {}, replaceChildren() {}, focus() {}, remove() {},
+      pause() { this.paused = true }, play() { this.paused = false; return Promise.resolve() },
+      load() {}, removeAttribute(key) { delete this[key] } }
+    elements.push(element)
+    return element
+  }
+  const doc = globalThis.document
+  globalThis.document = { createElementNS: (_, tag) => node(tag) }
+  t.after(() => { if (doc) globalThis.document = doc; else delete globalThis.document })
+  const button = (_, title, icon, onclick) => Object.assign(node('button'), { onclick, title })
+  const player = newsPlayer({ node, button, stream: id => '/' + id, pauseMain() {} })
+  t.after(player.close)
+  const cover = node('div')
+  const clip = { start: 20, end: 30 }
+  assert.equal(elements.some(e => e.tag === 'video'), false)
+  player.open(cover, { id: 'one' }, clip)
+  const media = elements.find(e => e.tag === 'video')
+  assert.equal(media.src, '/one#t=20,30')
+  media.duration = 90
+  media.readyState = 4
+  media.onloadedmetadata()
+  assert.equal(media.currentTime, 20)
+  assert.equal(media.paused, false)
+  const seek = elements.find(e => e.tag === 'input')
+  assert.equal(seek.max, 10)
+  seek.value = '4'
+  seek.oninput()
+  assert.equal(media.currentTime, 24)
+  media.currentTime = 30
+  media.ontimeupdate()
+  assert.equal(media.paused, true)
+  elements.find(e => e.title === 'Rivedi spezzone').onclick()
+  assert.equal(media.currentTime, 20)
+  player.open(cover, { id: 'two' }, clip)
+  assert.equal(media.paused, true)
+  assert.equal(media.src, undefined)
+  player.close()
+  assert.ok(elements.filter(e => e.tag === 'video').every(e => !e.src && e.paused))
 })

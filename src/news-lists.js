@@ -22,7 +22,7 @@ export async function collectLists({ lists, articles, prefs, rules, search, ai, 
   const targets = lists.map(({ title }) => ({ title }))
   if (!targets.length) return articles
   const hits = await Promise.all(lists.flatMap(l => l.queries).map(q => search(...q, true).catch(() => [])))
-  const reports = articles.filter(a => !a.clips && !a.local && (a.category !== 'Mondo' || a.collection) && !blocked(a, prefs, rules))
+  const reports = articles.filter(a => !a.clips && !a.local && (!['Geopolitica', 'Mondo'].includes(a.category) || a.collection) && !blocked(a, prefs, rules))
   const candidates = reports.concat(unique(hits.flat(), 'id').filter(v => !blocked(v, prefs, rules))
     .map(({ snippet, ...video }) => ({ title: video.title, summary: snippet, videos: [video], sources: [] })))
   if (!candidates.length) return articles
