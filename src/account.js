@@ -9,12 +9,12 @@ import { createMusicHistory, musicSources, musicHighlights, song, discoveryTrack
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
-import { AppError, write, secret } from './state.js'
+import { AppError, read, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
 import { cover, createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
-import { getCaptions } from './transcript.js'
+import { getCaptions, transcriptQueue } from './transcript.js'
 import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
@@ -148,9 +148,10 @@ async function newsClient(international) {
 export async function newsSearch(query, international = false, weekly = false) {
   const client = await newsClient(international)
   const results = await client.search(query, { type: 'video', upload_date: weekly ? 'week' : 'today' })
+  const snippets = new Map(weekly ? results.videos.map(v => [v.id, labelOf(v.description).slice(0, 360)]) : [])
   return items(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
-    .slice(0, 5).map(({ id, title, author, thumbnail, duration, published }) =>
-      ({ id, title, author, thumbnail, duration, published }))
+    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published }) =>
+      ({ id, title, author, thumbnail, duration, published, ...(weekly && { snippet: snippets.get(id) }) }))
 }
 
 // Keep line breaks for chapter times and resolve the author's links locally.
@@ -769,26 +770,34 @@ function streamInfo(account, id) {
   return opening.get(key)
 }
 
+const captions = transcriptQueue({
+  load: () => read('caption-pause.json'),
+  save: pause => write('caption-pause.json', pause)
+})
+
 export function activeMediaAccount() {
   const account = currentAccount()
   if (!account) return undefined
   return {
     version: account.version,
-    async transcript(id) {
-      const { info } = await streamInfo(account, id)
-      const result = await getCaptions(id, info)
-      // TV playback often omits both fields. Share the metadata lookup and
-      // keep manual reading available even if the category stays unknown.
-      const category = info.basic_info?.category
-      if (category) result.isMusic = /^(music|musica|10)$/i.test(category)
-      if (!result.published || result.isMusic === undefined) {
-        const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
-          id, part: 'snippet', fields: 'items(snippet(publishedAt,categoryId))'
-        })).catch(() => null)
-        const snippet = metadata?.items?.[0]?.snippet
-        result.published ||= snippet?.publishedAt
-        if (snippet?.categoryId) result.isMusic = result.isMusic || snippet.categoryId === '10'
-      }
+    async transcript(id, options = {}) {
+      const result = await captions(account.version + ':' + id, options, async onLimit => {
+        const { info } = await streamInfo(account, id)
+        const result = await getCaptions(id, info, fetch, { news: options.news, onLimit })
+        // TV playback often omits both fields. Share the metadata lookup and
+        // keep manual reading available even if the category stays unknown.
+        const category = info.basic_info?.category
+        if (category) result.isMusic = /^(music|musica|10)$/i.test(category)
+        if (!result.published || result.isMusic === undefined) {
+          const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
+            id, part: 'snippet', fields: 'items(snippet(publishedAt,categoryId))'
+          })).catch(() => null)
+          const snippet = metadata?.items?.[0]?.snippet
+          result.published ||= snippet?.publishedAt
+          if (snippet?.categoryId) result.isMusic = result.isMusic || snippet.categoryId === '10'
+        }
+        return result
+      })
       if (account.version !== currentAccount()?.version) throw authError()
       return result
     },

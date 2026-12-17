@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises'
 import { AppError } from './state.js'
 
 function rank(track) {
@@ -25,13 +26,13 @@ export function parseCaptions(events) {
   return cues
 }
 
-export async function getCaptions(id, info, request = fetch) {
+export async function getCaptions(id, info, request = fetch, { news = false, onLimit } = {}) {
   const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
   const duration = Number(info.basic_info?.duration) || 0
   let best
   let limited = false
-  for (const track of tracks.slice(0, 3)) {
+  for (const track of tracks.slice(0, news ? 1 : 3)) {
     const url = URL.parse(track.base_url)
     if (url?.origin !== 'https://www.youtube.com' || url.username || url.password ||
         url.pathname !== '/api/timedtext' || url.searchParams.get('v') !== id) continue
@@ -41,6 +42,10 @@ export async function getCaptions(id, info, request = fetch) {
       const res = await request(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
       if (res.status === 429) {
         limited = true
+        const retry = res.headers.get('retry-after')
+        const wait = retry && (/^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry) - Date.now())
+        onLimit?.(Number.isFinite(wait) && wait > 0 ? wait : 0)
+        await res.body?.cancel()
         break
       }
       if (!res.ok) continue
@@ -59,4 +64,39 @@ export async function getCaptions(id, info, request = fetch) {
   if (best) return { ...best, captionsUntil: best.cues.at(-1).end }
   if (limited) throw new AppError(503, 'YouTube limita temporaneamente l’accesso ai sottotitoli.', 'caption_limit')
   throw new AppError(502, 'YouTube non ha restituito il testo dei sottotitoli. Riprova tra poco.', 'caption_fetch')
+}
+
+// One shared queue for News, Chiedi and Riassumi. Cache only successful
+// results in memory. Persist just the cooldown, never signed URLs or text.
+export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = {}) {
+  const cache = new Map()
+  const pending = new Map()
+  let queue = Promise.resolve()
+  let nextNews = 0
+  let pause = load?.() || {}
+  function onLimit(retry) {
+    const time = now()
+    pause = { all: time + (retry || 60000), background: time + Math.max(retry, 3600000) }
+    save?.(pause)
+  }
+  return (key, { news, automatic } = {}, fetchVideo) => {
+    const entry = cache.get(key)
+    if (entry?.until > now()) return Promise.resolve(entry.video)
+    if (pending.has(key)) return pending.get(key)
+    const result = queue.then(async () => {
+      if (now() < pause.all || ((news || automatic) && now() < pause.background)) {
+        throw new AppError(503, 'YouTube limita temporaneamente l’accesso ai sottotitoli.', 'caption_limit')
+      }
+      if (news && now() < nextNews) await sleep(nextNews - now())
+      if (news) nextNews = now() + 2500
+      const video = await fetchVideo(onLimit)
+      cache.delete(key)
+      if (cache.size >= 64) cache.delete(cache.keys().next().value)
+      cache.set(key, { video, until: now() + (video.captionsUntil ? 600000 : 6 * 3600000) })
+      return video
+    }).finally(() => pending.delete(key))
+    pending.set(key, result)
+    queue = result.catch(() => {})
+    return result
+  }
 }

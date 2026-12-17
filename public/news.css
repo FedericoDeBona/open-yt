@@ -173,3 +173,18 @@
   .news-moment:hover .glyph { color: var(--bright); box-shadow: var(--rim); }
   .news-moment:hover strong { color: var(--accent-text); }
 }
+.news-moment.news-brief { display: block; }
+.news-highlights .news-comparison, .news-common { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.news-highlights .news-comparison { margin: 0 0 9px; }
+.news-common { display: block; margin-top: 5px; }
+.news-item-links { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: -7px 0 6px; }
+.news-item-links :is(button, a) {
+  font-size: 13px; font-weight: 600; color: var(--accent-text);
+  display: inline-flex; gap: 5px; align-items: center; min-height: 34px; text-decoration: none;
+}
+.news-item-links .glyph { width: 15px; height: 15px; }
+.news-moment:not(.news-brief) + .news-item-links { margin-left: 38px; }
+
+.news-card.news-headline { align-self: start; width: 100%; }
+.news-copy .news-listing .news-brief { padding-block: 9px; }
+.news-copy .news-listing .news-item-links { margin-block: -6px 2px; }

@@ -5,8 +5,9 @@ import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
-import { blocked, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
-import { modelHighlights } from './news-highlights.js'
+import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
+import { collectLists } from './news-lists.js'
+import { buildHighlights } from './news-highlights.js'
 import { isShort } from './shorts.js'
 
 const hour = 3600000
@@ -76,7 +77,6 @@ export function newsGroups(contents) {
   return groups
 }
 
-const categories = ['Italia', 'Mondo', 'AI e tech', 'Economia', 'Scienza', 'Sport', 'Cultura']
 const str = { type: 'string' }
 const int = { type: 'integer' }
 const object = properties => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties })
@@ -156,12 +156,28 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
   if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
-  const highlights = modelHighlights({ prefs, rules, search, describe, account, ai, previous, now, documents }).catch(() => null)
-  const { groups, lookup, companions, limited } = await collectNews({
+  const { groups, lookup, companions, limited, roundup: plan, lists } = await collectNews({
     feed, ai, index, search: search || (async () => []), settings: prefs, rules, previous, now, parseFeed: newsGroups
   })
-  if (!groups.length && !companions.size && !await highlights) throw new AppError(502, 'Nessuna notizia disponibile per questi filtri. Riprova più tardi.')
-  if (!prefs.exclude) progress(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
+  const captions = new Map()
+  let limitedCaptions = false, ordinary = 0
+  function transcript(id, priority = false) {
+    if (captions.has(id)) return captions.get(id)
+    // Reserve room for the selected roundup videos. Other events can
+    // use their linked reports when transcripts aren't available.
+    if (captions.size >= 10 || (!priority && ordinary >= 4)) return null
+    if (!priority) ordinary++
+    const request = account.transcript(id, { news: true }).catch(error => {
+      if (error?.code === 'caption_limit') limitedCaptions = true
+      return null
+    })
+    captions.set(id, request)
+    return request
+  }
+  const highlights = buildHighlights({ roundup: plan, prefs, rules, search, describe, account: { transcript: id => transcript(id, true) },
+    ai, previous, now, documents, lookup }).catch(() => null)
+  if (!groups.length && !companions.size && !lists.length && !await highlights) throw new AppError(502, 'Nessuna notizia disponibile per questi filtri. Riprova più tardi.')
+  if (!prefs.exclude) progress?.(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   let cursor = 0
   async function enrich() {
     while (cursor < groups.length) {
@@ -169,9 +185,9 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       const sources = lookup(group.topic, [group.topic, ...group.videos.map(v => v.title)].join(' '), group.seeds).catch(() => [])
       let count = 0
       for (const video of group.videos.slice(0, 3)) {
-        const transcript = await account.transcript(video.id).catch(() => null)
-        if (!transcript?.cues.length) continue
-        video.cues = excerpts(transcript.cues)
+        const record = await transcript(video.id)
+        if (!record?.cues.length) continue
+        video.cues = excerpts(record.cues)
         if (++count === 2) break
       }
       group.sources = await sources
@@ -182,6 +198,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
   await Promise.all([enrich(), enrich()])
   const roundup = await highlights
   const articles = roundup ? [roundup] : []
+  if (roundup && limitedCaptions) roundup.captionLimited = true
   let warning = limited ? 'Selezione personalizzata temporaneamente non disponibile.' : undefined
   for (let i = 0; i < groups.length; i += 4) {
     const batch = groups.slice(i, i + 4)
@@ -221,9 +238,9 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
     })
   }
   if (articles.some(a => a.original)) warning ||= 'Alcune sintesi non sono disponibili.'
-  if (!articles.length && !companions.size) throw new AppError(502, 'Sintesi delle notizie non disponibile.')
+  if (!articles.length && !companions.size && !lists.length) throw new AppError(502, 'Sintesi delle notizie non disponibile.')
   for (const old of previous) {
-    if (old.videos.length || now - old.firstSeen >= 48 * hour || blocked(old, prefs, rules)) continue
+    if (old.clips || old.videos.length || now - old.firstSeen >= 48 * hour || blocked(old, prefs, rules)) continue
     let current = articles.find(a => a.id === old.id || sameEvent(a, old))
     if (!current) {
       if (articles.length >= 19) continue
@@ -235,7 +252,9 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       Object.assign(current, { videos: [video], change: 'Ora è disponibile anche il video.', changedAt: now })
     }
   }
-  const accepted = await reviewEdition(articles, prefs, rules, ai)
+  const organized = await collectLists({ lists, plan, roundup, articles, prefs, rules, search, ai, now })
+    .catch(() => articles)
+  const accepted = await reviewEdition(organized, prefs, rules, ai)
   if (!accepted.length) throw new AppError(502, 'Nessuna nuova storia rispetta i filtri impostati.')
   return { articles: accepted, warning }
 }
@@ -305,7 +324,7 @@ export function createNews({ load = read, persist = write, account = activeMedia
     const { title, summary, detail, check, sources, videos, clips } = article
     const result = await engine(state.settings.engine).generate(
       'Rispondi alla domanda sulla notizia solo con i dati disponibili. Distingui resoconto e riscontri. Se manca un dato dillo. Niente link o markdown. Formato {"answer":"..."}.',
-      { title, summary, detail, check, clips: clips?.map(({ model, label, start, end, demo }) => ({ model, label, start, end, demo })), sources: sources.map(({ title, quote }) => ({ title, quote })), videos: videos.map(v => v.title), question },
+      { title, summary, detail, check, clips: clips?.map(({ model, label, start, end, demo, videoId, videoIds }) => ({ model, label, start, end, demo, videoId, videoIds })), sources: sources.map(({ title, quote }) => ({ title, quote })), videos: videos.map(({ id, title }) => ({ id, title })), question },
       900, { schema: object({ answer: str }) })
     const answer = clean(result?.answer, 2600)
     if (!answer) throw new AppError(502, 'Risposta non disponibile.')

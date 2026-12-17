@@ -260,15 +260,15 @@ async function recentPages(query, international, now) {
   return pages.flat().filter(page => recent(page.time, now))
 }
 
-// Only read product documentation on known publishers. Discard tracking
+// Only read articles on known publishers. Discard tracking
 // parameters and never open YouTube redirects or arbitrary description links.
-export async function modelSources(links) {
+export async function roundupSources(links, international) {
   const docs = new Set()
   for (const link of links) {
     const url = URL.parse(publisherUrl(link))
-    if (!url || !/^\/(?:index|models|blog|resources\/articles|innovation-and-ai|news|research|mrt\d+)(?:\/|$)/.test(url.pathname)) continue
+    if (!url || url.pathname === '/' || (!international && !url.hostname.endsWith('.it'))) continue
     docs.add(url.origin + url.pathname)
-    if (docs.size === 8) break
+    if (docs.size === 12) break
   }
   const pages = await Promise.all([...docs].map(url =>
     readPage(url, newsWords(new URL(url).pathname)).catch(() => [])))

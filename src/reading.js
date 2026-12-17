@@ -290,7 +290,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       if (body.action === 'topic' && !entry?.summary) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
-        entry = { until: Date.now() + 3600000, video: account.transcript(id) }
+        entry = { until: Date.now() + 3600000, video: account.transcript(id, { automatic: body.action === 'summary' && body.automatic === true }) }
         cache.set(key, entry)
       }
       const automatic = body.action === 'summary' && body.automatic === true

@@ -164,7 +164,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
 
   function coverFor(story, large = false) {
-    const item = story.videos[0]
+    const item = story.clips && !story.clip ? null : story.videos[0]
     if (!item) {
       const header = node('div', 'news-web')
       header.append(metadata(story), glyph('news'))
@@ -172,7 +172,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     }
     const cover = node('div', 'news-cover')
     const open = button('news-open', 'Riproduci nel mini player', 'play',
-      () => play(item, story.clip?.start || 0, false, story.clips?.[0]?.end), true)
+      () => play(item, story.clip?.start || 0, false, story.clips && story.clip?.end), true)
     cover.append(poster(item, large), metadata(story), open)
     if (story.clip && !large) {
       const caption = node('span', 'news-clip', story.clips ? story.clips.length + ' novità' : 'Da ' + timecode(story.clip.start))
@@ -258,23 +258,61 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
 
   function highlights(story, full = false) {
     const rows = node('div', 'news-highlights')
-    const clips = full ? story.clips : story.clips.slice(0, 3)
+    if (story.listing) rows.classList.add('news-listing')
+    if (story.compared) {
+      const count = story.compared
+      const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
+      rows.append(node('p', 'news-comparison', label + (story.transcribed ? '' : ' · Da capitoli e descrizioni')))
+    }
+    const clips = full ? story.clips : story.clips.slice(0, story.listing ? 4 : 3)
     for (const clip of clips) {
+      const video = clip.videoId ? story.videos.find(v => v.id === clip.videoId) : story.videos[0]
       const kind = clip.demo ? 'Demo' : 'Capitolo'
-      const time = timecode(clip.start)
-      const row = button('news-moment', 'Riproduci ' + clip.model + ' · ' + kind + ' da ' + time,
-        'play', () => play(story.videos[0], clip.start, false, clip.end), true)
+      const timed = video && Number.isInteger(clip.start)
+      const time = timed ? timecode(clip.start) : ''
+      const row = timed ? button('news-moment', 'Riproduci ' + clip.model + ' · ' + kind + ' da ' + time,
+        'play', () => play(video, clip.start, false, clip.end), true) : node('div', 'news-moment news-brief')
       const heading = node('span', 'news-moment-head')
-      heading.append(node('strong', '', clip.model), node('small', '', kind + ' · ' + time))
+      heading.append(node('strong', '', clip.model))
+      if (timed) heading.append(node('small', '', kind + ' · ' + time))
       const text = node('span')
       text.append(heading, node('span', 'news-novelty', clip.label))
+      if (clip.videoIds?.length > 1) text.append(node('small', 'news-common', 'Ne parlano ' + clip.videoIds.length + ' video'))
+      if (full && clip.videoId && !clip.source && !story.listing) text.append(node('small', 'news-common', 'Dal video · Senza riscontro esterno'))
       row.append(text)
       rows.append(row)
+      const links = node('div', 'news-item-links')
+      if (!timed && video) {
+        links.append(button('news-item-video', 'Video', 'play', () => play(video, 0, false)))
+      }
+      if (full) {
+        for (const id of clip.videoIds || []) {
+          const other = story.videos.find(v => v.id === id)
+          if (other && other !== video) links.append(button('news-item-video', other.author, 'play', () => play(other, 0, false)))
+        }
+      }
+      const source = clip.source && story.sources.find(s => s.url === clip.source.url)
+      if (source && URL.parse(source.url)?.protocol === 'https:') {
+        const a = node('a', 'news-item-source', full ? new URL(source.url).hostname.replace(/^www\./, '') : 'Fonte')
+        a.href = source.url
+        a.target = '_blank'
+        a.rel = 'noopener noreferrer'
+        a.prepend(glyph('link'))
+        links.append(a)
+      }
+      if (links.childElementCount) rows.append(links)
     }
     if (!full && clips.length < story.clips.length) {
       rows.append(button('news-all-moments', 'Tutte le novità (' + story.clips.length + ')', null, () => openStory(story)))
     }
-    if (full) rows.append(node('p', 'news-caption', 'Le demo sono individuate dal parlato. I capitoli partono dai tempi indicati dall’autore.'))
+    if (full) {
+      const notes = []
+      if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
+      if (story.clips.some(c => !c.demo && Number.isInteger(c.start))) notes.push('I capitoli partono dai tempi indicati dall’autore.')
+      if (story.captionLimited) notes.push('YouTube ha limitato l’accesso ai sottotitoli.')
+      if (story.compared) notes.push('Trascrizioni disponibili per ' + story.transcribed + ' video su ' + story.compared + '.')
+      rows.append(node('p', 'news-caption', notes.join(' ')))
+    }
     return rows
   }
 
@@ -283,11 +321,14 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const body = node('div', 'news-copy')
     const title = node('h2')
     title.append(button('news-title', story.title, null, () => openStory(story)))
+    if (!story.clips && story.category === 'Mondo') card.classList.add('news-headline')
     if (story.change) body.append(node('span', 'news-updated', 'Aggiornata'))
-    body.append(title, story.clips ? highlights(story) : node('p', '', story.summary))
+    body.append(title)
+    if (story.clips) body.append(highlights(story))
+    else if (story.category !== 'Mondo') body.append(node('p', '', story.summary))
     card.append(coverFor(story), body, actionsFor(story))
     card.onclick = event => {
-      if (event.target.closest('button, .news-actions') || !window.getSelection()?.isCollapsed) return
+      if (event.target.closest('button, a, .news-actions') || !window.getSelection()?.isCollapsed) return
       openStory(story)
     }
     return card
