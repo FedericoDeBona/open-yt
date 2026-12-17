@@ -118,6 +118,14 @@ Il modello seleziona i passaggi tramite codici distinti dagli orari del video. N
 
 **Chiedi** e **Verifica argomento** si attivano solo su richiesta. Tutte le funzioni usano i sottotitoli YouTube, anche automatici. Il server privilegia l’italiano e conserva solo in memoria fino a 16 trascrizioni e riassunti per un’ora. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
+### News
+
+In Esplora, dopo Music, trovi la rassegna del feed pubblico italiano di YouTube News. Su telefono e tablet la voce è disponibile anche nella barra inferiore. Il server raccoglie fino a otto argomenti e quattro video per argomento. Per la sintesi esamina titoli, descrizioni e passaggi dei sottotitoli disponibili di massimo due video per gruppo. Le anteprime mute usano i tempi dei sottotitoli oppure l’inizio dei filmati brevi descritti nel titolo. Il minuto è indicativo. Nessun fotogramma viene inviato al modello.
+
+Tocca il conteggio dei video e delle fonti per aprire i servizi originali e leggere gli estratti delle pagine consultate. Il server verifica che le citazioni siano presenti nelle pagine. La valutazione del contenuto resta una sintesi automatica e può contenere errori. **Chiedi** nella scheda usa la notizia e i riscontri disponibili. I segnalibri delle News restano sul dispositivo.
+
+La rotella in News e **Impostazioni News** nell’account permettono di scegliere tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). Il pulsante di aggiornamento resta sempre disponibile. Il servizio mantiene l’ultima edizione e le preferenze in `news.json` nella directory privata dei dati. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.
+
 ### Scelta del modello sul server
 
 Una sola variabile, `OPEN_YT_AI`, sceglie il fornitore e il modello per **In breve**, **Chiedi** e **Verifica argomento**, inclusi la pianificazione della ricerca e il controllo finale. Il browser non può cambiare questa impostazione. Le vecchie variabili per singola funzione vengono ignorate.

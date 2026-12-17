@@ -2,6 +2,7 @@ import express from 'express'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
+import { createNews } from './news.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
@@ -130,6 +131,22 @@ app.post('/api/session/end', (req, res) => {
   res.status(204).end()
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
+
+const news = createNews()
+app.get('/api/news', (req, res) => res.json(news.view()))
+app.post('/api/news/refresh', (req, res) => {
+  allow('news-refresh', req.sessionId, 4, 10 * 60_000)
+  news.refresh().catch(() => console.error('News: salvataggio non riuscito'))
+  res.status(202).json(news.view())
+})
+app.post('/api/news/settings', (req, res) => {
+  allow('news-settings', req.sessionId, 15, 60_000)
+  res.json(news.configure(req.body))
+})
+app.post('/api/news/ask', async (req, res) => {
+  allow('news-ask', req.sessionId, 12, 60_000)
+  res.json(await news.ask(req.body || {}))
+})
 
 app.get('/api/search/suggestions', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''
@@ -360,6 +377,9 @@ app.use((error, req, res, next) => {
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  setInterval(async () => {
+    try { await news.tick() } catch { console.error('News: aggiornamento programmato non riuscito') }
+  }, 30_000).unref()
   const port = Number(process.env.PORT || 8186)
   app.listen(port, '127.0.0.1', () => console.log('NanniTube è in ascolto sulla porta ' + port))
 }

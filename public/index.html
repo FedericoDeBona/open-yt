@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="/desktop.css" media="(min-width: 1000px), (min-width: 800px) and (pointer: fine)">
   <link rel="stylesheet" href="/floating.css">
   <link rel="stylesheet" href="/reading.css">
+  <link rel="stylesheet" href="/news.css">
   <link rel="modulepreload" href="/buffer.js">
   <link rel="modulepreload" href="/desktop.js">
   <link rel="modulepreload" href="/queue.js">
@@ -42,9 +43,11 @@
     <div id="app" hidden>
       <aside class="desktop-nav" aria-label="Navigazione" id="desktop-nav">
         <nav>
+          <h2>Esplora</h2>
           <button data-route="home" data-icon="home">Home</button>
           <button data-route="subscriptions" data-icon="subscriptions">Iscrizioni</button>
           <button data-route="music" data-icon="music">Music</button>
+          <button data-route="news" data-icon="news">News</button>
           <div class="nav-divider"></div>
           <h2>Raccolta</h2>
           <button data-route="history" data-icon="history">Cronologia</button>
@@ -272,6 +275,7 @@
           <nav class="tabs" aria-label="Sezioni">
             <button data-tab="home" data-icon="home" aria-current="page">Home</button>
             <button data-tab="music" data-icon="music">Music</button>
+            <button data-tab="news" data-icon="news">News</button>
             <button data-tab="account" data-icon="user">Account</button>
           </nav>
         </div>
@@ -331,10 +335,46 @@
     </div>
     <p id="account-status" class="status" role="status"></p>
     <p id="account-name"></p>
+    <button class="button subtle" id="news-preferences" data-icon="news">Impostazioni News</button>
     <a class="button subtle" href="/auth/google?renew=1">Rinnova accesso a YouTube</a>
     <button class="text-button exit" type="button" id="browser-logout">Esci da questo browser</button>
   </dialog>
 
+  <dialog id="news-settings" aria-labelledby="news-heading">
+    <div class="dialog-heading">
+      <h2 id="news-heading" data-icon="news">Impostazioni News</h2>
+      <button class="icon-button" data-close="news-settings" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <form>
+      <label for="news-mode">Quando aggiornare</label>
+      <select id="news-mode">
+        <option value="manual">Solo a richiesta</option>
+        <option value="interval">A intervalli</option>
+        <option value="daily">A orari fissi</option>
+      </select>
+      <select id="news-hours" aria-label="Intervallo in ore" hidden></select>
+      <div id="news-daily" hidden>
+        <div id="news-times"></div>
+        <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
+        <p class="muted">Ogni giorno, ora italiana</p>
+      </div>
+      <label for="news-engine">Motore AI</label>
+      <select id="news-engine">
+        <option value="default">Come Chiedi e In breve</option>
+        <option value="luna">Luna</option>
+        <option value="nvidia">NVIDIA</option>
+      </select>
+      <p class="status" role="status"></p>
+      <button type="submit" class="button accent">Salva</button>
+    </form>
+  </dialog>
+  <dialog id="news-sheet" aria-labelledby="news-sheet-title">
+    <div class="dialog-heading">
+      <h2 id="news-sheet-title"></h2>
+      <button class="icon-button" data-close="news-sheet" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <div id="news-content"></div>
+  </dialog>
   <dialog id="save-dialog" aria-labelledby="save-title">
     <div class="dialog-heading">
       <h2 id="save-title">Salva in playlist</h2>

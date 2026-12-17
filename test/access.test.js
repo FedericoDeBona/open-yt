@@ -42,6 +42,15 @@ test('only sessions bound to the Google owner can use private routes', async t =
   const sessionCookie = 'oyt-session=' + createSession(identity.sub)
   const startup = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookie } })
   const foreign = { method: 'POST', headers: { Origin: 'https://example.net', Cookie: sessionCookie } }
+  assert.equal((await fetch(origin + '/api/news')).status, 401)
+  for (const path of ['refresh', 'settings', 'ask']) {
+    const url = origin + '/api/news/' + path
+    assert.equal((await fetch(url, { method: 'POST' })).status, 401)
+    assert.equal((await fetch(url, foreign)).status, 403)
+  }
+  const news = await fetch(origin + '/api/news', { headers: { Cookie: sessionCookie } })
+  assert.equal(news.headers.get('cache-control'), 'no-store')
+  assert.deepEqual((await news.json()).articles, [])
   const reading = origin + '/api/videos/dQw4w9WgXcQ/reading'
   assert.equal((await fetch(reading, { method: 'POST' })).status, 401)
   assert.equal((await fetch(reading, foreign)).status, 403)

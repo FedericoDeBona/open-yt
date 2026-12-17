@@ -8,6 +8,7 @@ import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicPicks } from './music.js'
+import { createNewsView } from './news.js'
 import { floatingPlayer } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
 import { selectSuggestions } from './related.js'
@@ -68,7 +69,7 @@ const ui = {
 $$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
 $$('[data-toggle]').forEach(button => button.append(glyph('loading')))
 const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
-const sections = ['home', 'music', 'account']
+const sections = ['home', 'music', 'news', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePages = {
   home: stacks.home[0],
@@ -1375,6 +1376,7 @@ function expandPlayer(expanded, from, navigate = true) {
   if (expanded && state.now?.restored) return activatePlayer(true)
   const wasExpanded = state.expanded
   state.expanded = expanded
+  news.sync()
   if (navigate && wasExpanded !== expanded) {
     if (expanded) navigation.push(currentView())
     else if (navigation.current.expanded) navigation.back()
@@ -2440,7 +2442,7 @@ function desktopHeader() {
   else $('#page-title').before(ui.back)
   $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
   $('#desktop-heading h1').textContent = {
-    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
+    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
     history: 'Cronologia', library: 'Playlist', search: 'Cerca'
   }[route] || ''
   if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
@@ -2461,7 +2463,7 @@ for (const link of $$('[data-route]')) link.addEventListener('click', () => {
   browseFromPlayer()
   const route = link.dataset.route
   rememberPage()
-  const tab = homePages[route] ? 'home' : route === 'music' ? 'music' : 'account'
+  const tab = homePages[route] ? 'home' : sections.includes(route) ? route : 'account'
   stacks[tab].length = 1
   if (tab === 'home') stacks.home[0] = homePages[route]
   state.tab = tab
@@ -2511,14 +2513,14 @@ async function showPage(direction = 0) {
   })
   const title = $('#page-title')
   if (direction) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
-  title.textContent = { music: 'Music', account: 'Account', search: 'Cerca', history: 'Cronologia', library: 'Playlist', channel: 'Canale' }[section] || ''
+  title.textContent = { music: 'Music', news: 'News', account: 'Account', search: 'Cerca', history: 'Cronologia', library: 'Playlist', channel: 'Canale' }[section] || ''
   title.hidden = section === 'home'
   $('#home-switch').hidden = section !== 'home'
   for (const button of $$('[data-feed]')) {
     button.setAttribute('aria-pressed', String(button.dataset.feed === (page.source || 'home')))
   }
   ui.back.hidden = stacks[state.tab].length === 1
-  ui.refresh.hidden = !['history', 'library'].includes(section)
+  ui.refresh.hidden = !['history', 'library', 'news'].includes(section)
   ui.accountOpen.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
@@ -2633,7 +2635,8 @@ async function refreshView() {
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
-    await drawView()
+    if (state.section === 'news') await news.refresh()
+    else await drawView()
   } finally {
     ui.pullRefresh.hidden = true
     delete ui.pullRefresh.dataset.state
@@ -3241,6 +3244,16 @@ function pagination(next, manual = false) {
   if (!moreStatus.hidden) observer.observe(moreStatus)
 }
 
+const news = createNewsView({
+  api, node, notify, list: ui.list,
+  active: () => state.section === 'news' && !state.expanded,
+  stream: id => sourcePath(randomTicket(), id, 'visual', nativeHls, 0, codecs.visual, 360),
+  play(item, keepPosition) {
+    if (state.now?.item.id !== item.id) rememberCurrent()
+    start(item, { mode: 'video', expand: true, keepPosition })
+  }
+})
+
 async function drawView(cursor = null, restore = false) {
   const epoch = ++state.viewRequest
   const { page, section } = state
@@ -3251,6 +3264,7 @@ async function drawView(cursor = null, restore = false) {
   pagination(null)
   const searchResults = section === 'search' && !!query
   if (!cursor) {
+    news.leave()
     reorder.cancel()
     drawQuickLinks()
     page.emptyPages = 0
@@ -3290,6 +3304,7 @@ async function drawView(cursor = null, restore = false) {
     ui.title.textContent = ''
   }
   status(ui.status)
+  if (section === 'news') return news.enter()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {

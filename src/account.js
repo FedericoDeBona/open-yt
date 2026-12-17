@@ -134,6 +134,13 @@ function publicClient() {
 
 const searchPages = new Map()
 
+// YouTube's public Italian News destination, never the signed-in Home feed.
+export async function newsFeed() {
+  const client = await publicClient()
+  const { data } = await client.actions.execute('/browse', { browseId: 'UCYfdidRxbB8Qhf0Nx7ioOYw' })
+  return data.contents
+}
+
 export async function searchSuggestions(query) {
   const client = await publicClient()
   const suggestions = await client.getSearchSuggestions(query)

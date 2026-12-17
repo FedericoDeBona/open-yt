@@ -20,7 +20,7 @@ const publishers = new Set((
   'www.un.org www.oecd.org www.imf.org www.worldbank.org www.wto.org www.ipcc.ch www.iea.org ' +
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
-  'www.ansa.it www.rainews.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
+  'www.ansa.it www.rainews.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
   'www.nist.gov www.w3.org developer.mozilla.org developer.nvidia.com research.google www.ibm.com ' +
   'news.mit.edu news.stanford.edu www.britannica.com www.energy.gov www.bls.gov www.gov.uk ' +
   'www.tensorflow.org keras.io pytorch.org docs.python.org www.rfc-editor.org www.cern.ch home.cern ' +
@@ -201,6 +201,54 @@ async function istatSeries({ name, path, file, table, indicator }) {
 function keywords(query) {
   return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))].filter(w =>
     !['del', 'della', 'con', 'che', 'per', 'the', 'for', 'and', 'delle', 'dei'].includes(w))
+}
+
+const newsWords = value => keywords(value).filter(word => word.length >= 4 &&
+  !/^(?:sono|anche|dopo|solo|contro|oggi|alla|alle|dalla|nella|nello|nelle|degli|dello|sulla|sulle|anni|come|prima|dell|nell|video|notizie|diretta|news|quanto|dove|senza|dalle|sotto|tutto|ancora|questo|202\d)$/.test(word))
+
+export function newsMatch(titles, source) {
+  const words = newsWords(titles)
+  const headline = new Set(newsWords(source.title.split(' · ').slice(-1)[0]))
+  const body = new Set(newsWords(source.text))
+  return words.some(w => headline.has(w)) && words.filter(w => body.has(w)).length >= 2
+}
+
+// Build one index per edition. Only matching articles fetched from the
+// publishers themselves can be offered as evidence to the editor.
+export async function newsIndex() {
+  const feeds = [
+    'https://www.rainews.it/rss/tutti', 'https://www.ansa.it/sito/ansait_rss.xml',
+    ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia'].map(section =>
+      'https://www.ansa.it/sito/notizie/' + section + '/' + section + '_rss.xml'),
+    'https://www.tgcom24.mediaset.it/rss/cronaca.xml'
+  ]
+  const articles = new Map()
+  await Promise.all(feeds.map(async feed => {
+    const xml = await request(feed).catch(() => '')
+    for (const row of byTag(parseDocument(xml, { xmlMode: true }), 'item')) {
+      const url = publisherUrl(text(byTag(row, 'link')[0]) || text(byTag(row, 'guid')[0]))
+      if (url) articles.set(url, new Set(keywords(text(byTag(row, 'title')[0]) + ' ' + text(byTag(row, 'description')[0]))))
+    }
+  }))
+  return async (topic, titles) => {
+    const focus = newsWords(topic)
+    const words = newsWords(titles)
+    const matches = [...articles].map(([url, tags]) => ({
+      url, score: [...new Set([...focus, ...words])].filter(word => tags.has(word)).length
+    })).filter(m => m.score >= 2).sort((a, b) => b.score - a.score)
+    const hosts = new Set()
+    const links = matches.filter(({ url }) => {
+      const host = new URL(url).hostname
+      if (hosts.has(host)) return false
+      hosts.add(host)
+      return true
+    }).slice(0, 3)
+    const pages = await Promise.all(links.map(({ url }) => readPage(url, words).catch(() => [])))
+    const relevant = pages.flat().filter(source => newsMatch(titles, source))
+    if (relevant.length) return relevant
+    const query = [...new Set([...focus, ...words])].slice(0, 7).join(' ')
+    return search({ query, topic: 'other' }).then(results => results.filter(s => newsMatch(titles, s)).slice(0, 3)).catch(() => [])
+  }
 }
 
 function relevance(str, words) {

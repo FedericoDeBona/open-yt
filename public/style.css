@@ -448,12 +448,13 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 .tabs.dragging button { cursor: grabbing; opacity: 1; scale: 1; }
 .tabs::before {
   content: ''; pointer-events: none; position: absolute; z-index: -1;
-  inset: 5px auto 5px 0; width: calc(100% / 3); border-radius: 32px;
+  inset: 5px auto 5px 0; width: 25%; border-radius: 32px;
   background: var(--selected); box-shadow: var(--rim);
   transform: translateX(var(--drag-position, var(--selected-position, 0%)));
 }
 [data-tab=music] .tabs { --selected-position: 100%; }
-[data-tab=account] .tabs { --selected-position: 200%; }
+[data-tab=news] .tabs { --selected-position: 200%; }
+[data-tab=account] .tabs { --selected-position: 300%; }
 #player {
   isolation: isolate; backface-visibility: hidden; position: fixed; inset: 0;
   background: var(--canvas); z-index: 6; overflow: auto; overscroll-behavior: contain;
