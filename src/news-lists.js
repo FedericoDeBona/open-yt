@@ -8,7 +8,7 @@ const object = properties => ({ type: 'object', additionalProperties: false, req
 const schema = object({ entries: array(object({ list: int, name: str, label: str, items: array(int) })) })
 const task = [
   'Organizza solo gli argomenti richiesti in lists. Per ciascuna lista seleziona fino a 6 novità diverse. Se mancano novità pertinenti salta la lista. Non inventare titoli, date o informazioni. Rispetta interessi ed esclusioni.',
-  'Per film e videogiochi solo nuovi titoli, confermati da annunci, trailer ufficiali e date di uscita. Verifica il mezzo, non confondere giochi e film con nomi simili. Ignora fan trailer, concept, serie TV, DLC, guide, recensioni, anticipazioni non confermate, classifiche e raccolte di trailer.',
+  'Per film, serie TV, cortometraggi e videogiochi solo nuovi titoli, confermati da annunci, trailer ufficiali e date di uscita. Riunisci tutti i formati audiovisivi richiesti nella stessa lista, dando spazio a ciascun formato disponibile. Indica se è un film, una serie o un corto in label. Verifica il mezzo, non confondere giochi e film con nomi simili. Ignora fan trailer, concept, riassunti di episodi, DLC, guide, recensioni, anticipazioni non confermate, classifiche e raccolte di trailer.',
   'Se esiste una lista con highlights, includi tutte le uscite di modelli e tecnologie dello stesso tema in candidates, anche quelle già presenti in highlights per collegare le altre fonti. Lascia separati gli articoli di geopolitica, cronaca, finanza e altri argomenti.',
   'Ogni entry contiene list (id numerico della raccolta), name (titolo originale dell’opera o nome e versione), label (una breve frase in italiano sul solo annuncio, massimo 100 caratteri, includi le date documentate, ometti canali ed editori), items (indici numerici delle sole righe che documentano quel titolo preciso, incluse fonti e video, preferisci articoli e trailer originali). Accorpa i duplicati anche in lingue diverse.',
   'Formato {"entries":[{"list":0,"name":"...","label":"...","items":[1,2]}]}'
@@ -56,6 +56,7 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
     for (const entry of result.entries) {
       if (entry?.list !== id || !Array.isArray(entry.items)) continue
       const model = clean(entry.name), label = clean(entry.label)
+      if (!target.highlights && /\b(?:riassunto|recap|spoiler|dlc)\b/i.test(model + ' ' + label)) continue
       if (!model || !label || model.length > 110 || label.length > 185 || blocked({ title: model, summary: label }, prefs, rules)) continue
       const words = norm(model).split(' ').filter(w => w.length > 2 || /\d/.test(w))
       const matches = report => {
@@ -64,7 +65,7 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
       }
       const rows = entry.items.flatMap(i => Number.isInteger(i) && candidates[i] ? [candidates[i]] : [])
         .filter(row => !used.has(row) && matches(row) && (!target.highlights || reports.includes(row)))
-      if (!rows.length || rows.some(r => /\b(?:nuova serie|serie tv|tv series|new series|stagione|season|fan made|concept trailer)\b/i.test(r.title + ' ' + (r.summary || '')))) continue
+      if (!rows.length || rows.some(r => /\b(?:riassunto episodi|episode recap|fan made|concept trailer)\b/i.test(r.title + ' ' + (r.summary || '')))) continue
       const media = unique(rows.flatMap(r => r.videos), 'id')
       const refs = unique(rows.flatMap(r => r.sources), 'url')
       if (!media.length && !refs.length) continue

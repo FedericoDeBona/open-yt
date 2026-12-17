@@ -222,3 +222,25 @@ test('A partial exclusion response cannot silently replace a full edition with i
   assert.deepEqual(calls, [[0, 1, 2, 3], [2, 3]])
   await assert.rejects(reviewEdition(articles, prefs, [], { generate: async () => ({ decisions: [] }) }), { status: 502 })
 })
+
+test('A provider failure can retry selection without discarding ordinary news for filtered readers', async () => {
+  let attempts = 0
+  const args = {
+    ai: { generate: async () => {
+      if (++attempts === 1) throw Error()
+      return { events: [{ items: [0], topic: 'Museo' }] }
+    } },
+    feed: async () => [{ topic: 'Museo', videos: [video] }], parseFeed: data => data,
+    index: async () => async () => [], search: async () => [],
+    settings: { ...settings, international: false, exclude: 'Sport' },
+    rules: [], previous: [], now
+  }
+  const retried = await collectNews(args)
+  assert.equal(attempts, 2)
+  assert.equal(retried.limited, false)
+  assert.equal(retried.groups.length, 1)
+  args.ai.generate = async () => { throw Error() }
+  const fallback = await collectNews(args)
+  assert.equal(fallback.limited, true)
+  assert.equal(fallback.groups.length, 1)
+})

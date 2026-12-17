@@ -4,28 +4,32 @@ import { collectLists } from '../src/news-lists.js'
 import { searchPlan } from '../src/news-feed.js'
 import { getCaptions, transcriptQueue } from '../src/transcript.js'
 
-const prefs = { interests: 'Film, giochi e geopolitica', international: false, exclude: 'Sport', rules: [] }
+const prefs = { interests: 'Film, serie TV, corti, giochi e geopolitica', international: false, exclude: 'Sport', rules: [] }
 
 test('Separate releases into collections with their own links, preserving ordinary geopolitics', async () => {
   const film = { title: 'Aurora', summary: 'Trailer di Aurora', category: 'Cultura', videos: [],
     sources: [{ title: 'Aurora', url: 'https://www.ansa.it/aurora', quote: 'È in arrivo il film Aurora' }] }
   const world = { category: 'Mondo', title: 'Vertice', summary: 'Accordo', sources: [], videos: [] }
   const videos = [{ id: 'a', title: 'Nebula reveal' }, { id: 'b', title: 'Aurora trailer' },
-    { id: 'c', title: 'Meteora trailer', snippet: 'La nuova serie' }]
+    { id: 'c', title: 'Meteora trailer', snippet: 'La nuova serie' }, { id: 'd', title: 'Eclisse, cortometraggio' }]
   const ai = { generate: async (_, data) => data.candidates ? { entries: [
     { list: 0, name: 'Nebula', label: 'In uscita', items: [1, 2, 99] },
+    { list: 1, name: 'Aurora', label: 'Riassunto episodio', items: [2] },
     { list: 1, name: 'Aurora', label: 'Nuovo film', items: [0, 2] },
-    { list: 1, name: 'Meteora', label: 'Nuovo film', items: [3] },
+    { list: 1, name: 'Meteora', label: 'Nuova serie TV', items: [3] },
+    { list: 1, name: 'Eclisse', label: 'Cortometraggio', items: [4] },
     { list: 1, name: 'Vertice', label: 'Non è un film', items: [0] }
-  ] } : { lists: [{ title: 'Videogiochi', query: 'gioco', english: 'game' }, { title: 'Film', query: 'cinema' }],
+  ] } : { lists: [{ title: 'Videogiochi', query: 'gioco', english: 'game' }, { title: 'Film, serie e corti', query: 'cinema', extra: 'nuovi cortometraggi' }],
     roundup: { topic: 'Geopolitica', category: 'Mondo', italian: ['geopolitica'] } } }
   const { lists, roundup } = await searchPlan(ai, prefs, [])
   assert.equal(roundup, null)
   assert.deepEqual(lists[0].queries, [['gioco', false]])
+  assert.deepEqual(lists[1].queries, [['cinema', false], ['nuovi cortometraggi', false]])
   const cards = await collectLists({ lists, articles: [world, film], prefs, ai, rules: [], search: async () => videos, now: 1 })
   assert.equal(cards.length, 3)
   assert.deepEqual(cards[0].clips.map(c => c.videoId), ['a'])
-  assert.deepEqual(cards[1].clips.map(c => c.videoId), ['b'])
+  assert.deepEqual(cards[1].clips.map(c => c.videoId), ['b', 'c', 'd'])
+  assert.equal(cards[1].clips[0].label, 'Nuovo film')
   assert.equal(cards[1].clips[0].source.url, film.sources[0].url)
   assert.equal(cards[2], world)
 })
