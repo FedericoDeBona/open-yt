@@ -11,6 +11,26 @@ export function musicIdentity(track) {
   return { name, key: name + '\n' + (song || title) }
 }
 
+// Compare the individual credits of a collaboration, including channel
+// aliases such as "ArtistVEVO" and "Artist - Topic".
+export function musicArtists(track) {
+  const { name } = musicIdentity(track)
+  return name.split(/,\s+|\s+(?:feat\.?|ft\.?|featuring|e|&|x)\s+/i)
+    .map(part => part.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean)
+}
+
+export function freshStation(item, played, artists, positions) {
+  if (!item.selection) return item
+  const selection = item.selection.filter(track => !played.has(track.id) &&
+    !positions.local.has(track.id) && !positions.remote.has(track.id) &&
+    !musicArtists(track).some(name => artists.has(name)))
+  if (!selection.length) return null
+  const first = selection[0]
+  if (first.id === item.seed) return { ...item, selection }
+  return { ...item, selection, id: 'RD' + first.id, seed: first.id, title: first.author,
+    author: first.title, thumbnail: first.thumbnail }
+}
+
 // The server already ranks these tracks. Preserve that order for new picks,
 // then reuse older suggestions only when there are too few fresh artists.
 export function musicPicks(items, played, shown, positions) {

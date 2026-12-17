@@ -7,7 +7,7 @@ import { playerControls } from './player-controls.js'
 import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
 import { AudioRecovery, PlaybackClock, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
-import { musicPicks } from './music.js'
+import { freshStation, musicArtists, musicPicks } from './music.js'
 import { createNewsView } from './news.js'
 import { floatingPlayer } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
@@ -2126,7 +2126,8 @@ window.addEventListener('online', () => {
     state.now.recovery?.cancel()
     if (state.now.mediaAttempts && !state.now.mediaStarted) reportPlayback(state.now, media, 'recovered')
     if (!state.now.mediaStarted && state.now.item.fromMusic && state.now.progressKey === positions.key) {
-      rememberMusic('played', [state.now.item.id], 100)
+      rememberMusic('played', [state.now.item.id], 1000)
+      rememberMusic('artists', musicArtists(state.now.item), 500)
     }
     const firstPlay = !state.now.mediaStarted
     state.now.blocked = false
@@ -2777,7 +2778,9 @@ function playItem(item) {
     return
   }
   if (state.now?.item.id !== item.id) rememberCurrent()
-  start(item, { mode, expand: true, resume: true })
+  const station = state.page.collection?.discovery && state.items.includes(item)
+    ? state.items.slice(state.items.indexOf(item) + 1) : undefined
+  start(item, { mode, expand: true, resume: true, station })
 }
 
 function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(), mode = state.browseMode) {
@@ -3056,20 +3059,19 @@ function musicStations(items) {
   const group = node('section', 'music-stations')
   group.append(node('h2', '', 'Da ascoltare ora'))
   const grid = node('div', 'station-grid')
-  for (const item of items) {
+  const played = new Set(recentMusic('played'))
+  const artists = new Set(recentMusic('artists'))
+  for (const original of items) {
+    const item = freshStation(original, played, artists, positions)
+    if (!item) continue
     const collection = { ...item, source: 'music' }
-    if (item.selection) {
-      const played = new Set(recentMusic('played'))
-      const fresh = item.selection.filter(track => !played.has(track.id) && !positions.local.has(track.id) && !positions.remote.has(track.id))
-      if (fresh.length) collection.selection = fresh
-    }
     const card = node('article', 'station')
     const open = node('button', 'station-open')
     const label = { similar: 'Nuovi per te', explore: 'Esplora' }[item.discovery]
     const type = label || (item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist')
     if (label) {
       card.dataset.discovery = item.discovery
-      open.title = item.discovery === 'similar' ? 'Scoperte vicine ai tuoi ascolti' : 'Artisti fuori dai tuoi ascolti abituali'
+      open.title = item.discovery === 'similar' ? 'Scoperte vicine ai tuoi ascolti' : 'Artisti affini, meno frequenti nelle tue radio'
     }
     open.setAttribute('aria-label', 'Apri ' + type + ' · ' + item.title)
     const cover = collectionPoster(collection)
@@ -3086,10 +3088,20 @@ function musicStations(items) {
     open.append(cover, copy)
     enableItemActions(open, () => collection)
     tapFeedback(open)
-    open.addEventListener('click', () => setSection('library', item.id, collection))
+    function current() {
+      if (!item.selection) return collection
+      const fresh = freshStation(collection, new Set(recentMusic('played')), new Set(recentMusic('artists')), positions)
+      if (!fresh) notify('Hai già ascoltato questa selezione. Aggiorna Music per altre scoperte.')
+      return fresh
+    }
+    open.addEventListener('click', () => {
+      const fresh = current()
+      if (fresh) setSection('library', fresh.id, fresh)
+    })
     const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => {
       if (!collection.selection?.length) return playQuickPlaylist(collection, false, play)
-      playSelection(false, collection.selection.map(forCurrentView), { id: item.id, title: item.title })
+      const fresh = current()
+      if (fresh) playSelection(false, fresh.selection.map(forCurrentView), { id: fresh.id, title: fresh.title })
     })
     card.append(open, play)
     grid.append(card)

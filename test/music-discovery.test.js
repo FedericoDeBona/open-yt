@@ -1,73 +1,93 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { discoveryRadios, explorationMixes } from '../src/music-discovery.js'
+import { discoveryRadios } from '../src/music-discovery.js'
 import { musicHighlights } from '../src/discovery.js'
-import { musicIdentity } from '../public/music.js'
+import { freshStation, musicArtists } from '../public/music.js'
 
 const song = (id, author = id, title = id) => ({ kind: 'video', id, author, title, duration: 210 })
 const mix = (id, title = id) => ({ kind: 'playlist', id, title, seed: id + '-seed' })
+const seed = song('seed', 'Bandmetal')
+const canonical = song('seed', 'Band')
 const input = {
-  shelves: [], history: [song('old', 'Known - Topic', 'Hit')], sources: [], previous: [], round: 0,
-  stations: [[song('one'), song('two', 'Shared')], [song('three', 'Shared')]],
-  extra: [[], [song('four', 'Shared'), song('five', 'Elsewhere')]]
+  shelves: [], history: [song('old', 'Known - Topic', 'Hit')], liked: [], sources: [seed],
+  previous: new Set(), round: 0, stations: [[canonical, song('one'), song('two')]]
 }
-const load = async id => [song(id + 'a'), song(id + 'b'), song(id + 'c')]
+const songs = Array.from({ length: 28 }, (_, i) => song('artist' + i))
+const load = async id => id === 'seed' ? [canonical, song('one'), song('two'), ...songs]
+  : [song(id), ...songs.slice(0, 4), song('neighbour'), song('unrelated' + id)]
 
-test('two discovery slots complement four distinct regular collections without changing their order', async () => {
-  const radios = await discoveryRadios(input, load)
-  assert.deepEqual(radios.map(item => [item.discovery, item.seed]), [['similar', 'three'], ['explore', 'five']])
-  const shelves = [{ title: 'Mix', items: [mix('RDT0', 'Shared'), ...[1, 2, 3, 4, 5].map(i => mix('RDT' + i))] }]
-  const grid = musicHighlights(shelves, [], [], radios)
-  assert.deepEqual(grid.map(item => item.id), ['RDT1', 'RDT2', 'RDthree', 'RDT3', 'RDT4', 'RDfive'])
-  assert.deepEqual(radios.map(item => item.selection[0].id), ['three', 'five'])
-  assert.equal(shelves[0].items.length, 6)
-})
-
-test('heard songs, alternate uploads and duplicate recordings stay out of both queues', async () => {
-  const duplicate = song('mv', 'Label', 'Known – Hit (Official Video)')
-  const selections = await discoveryRadios({ ...input, stations: [[duplicate, song('one')]] }, async id => [
-    duplicate, input.history[0], { ...song('seen'), watchedPercent: 1 },
-    song('common'), song('alias', 'common', 'common'), song('other', 'Known'),
-    ...await load(id)
-  ])
-  assert.equal(selections.length, 2)
-  const all = selections.flatMap(row => row.selection)
-  assert.equal(new Set(all.map(item => musicIdentity(item).key)).size, all.length)
-  assert(!all.some(item => ['mv', 'old', 'seen'].includes(item.id)))
-  assert(!selections[1].selection.some(item => item.author === 'Known'))
-})
-
-test('refresh favours different artists and skips failed or too short stations', async () => {
-  const fresh = await discoveryRadios({ ...input, previous: ['elsewhere', 'shared'] }, load)
-  assert.deepEqual(fresh.map(row => row.seed), ['one', 'four'])
-  const failed = await discoveryRadios({
-    ...input, extra: [[], [...input.extra[1], song('backup')]]
-  }, async id => {
-    if (id === 'three') throw Error('unavailable')
-    return id === 'five' ? [] : load(id)
-  })
-  assert.equal(failed.length, 2)
-  assert(!failed.some(item => ['three', 'five'].includes(item.seed)))
-  assert.deepEqual(await discoveryRadios(input, async () => []), [])
-  assert.deepEqual(musicHighlights([{ title: 'Mix', items: [mix('RDT')] }], [], [], []), [mix('RDT')])
-})
-
-test('artist and genre mixes rotate outside replay shelves and charts', () => {
+test('both slots stay connected to the listener and ignore seasonal and generic shelves', async () => {
   const shelves = [
-    { title: 'Riascolta', items: [mix('RDE0')] },
-    { title: 'Classifiche', items: [mix('RDG0')] },
-    { title: 'Mix', items: [mix('RDE1', 'Known'), mix('RDE2'), mix('RDG1'), mix('RDG2'), mix('RDG3')] }
+    { title: 'Mix per mood e genere', items: [mix('RDGholiday')] },
+    { title: 'Musica', items: [{ ...song('mistletoe', 'Justin Bieber'), radio: 'RDholiday' }] },
+    { title: 'Classifiche', items: [mix('PLtop')] }
   ]
-  assert.deepEqual(explorationMixes(shelves, input.history, 0).map(item => item.id), ['RDE2', 'RDG3'])
-  assert.deepEqual(explorationMixes(shelves, input.history, 1).map(item => item.id), ['RDE2', 'RDG2'])
-  assert.deepEqual(explorationMixes([], [], 0), [null, null])
+  const requests = []
+  const radios = await discoveryRadios({ ...input, shelves }, id => { requests.push(id); return load(id) })
+  assert.deepEqual(requests, ['seed', 'one', 'two'])
+  assert.deepEqual(radios.map(row => row.discovery), ['similar', 'explore'])
+  assert.equal(radios[0].seed, 'artist0')
+  assert.equal(radios[1].seed, 'neighbour')
+  const all = radios.flatMap(row => row.selection)
+  assert.equal(all.length, 20)
+  assert.equal(new Set(all.flatMap(musicArtists)).size, 20)
+  assert(all.every(item => songs.includes(item) || item.id === 'neighbour'))
+  const grid = musicHighlights([{ title: 'Mix', items: [1, 2, 3, 4, 5].map(i => mix('RDT' + i)) }], [], [], radios)
+  assert.deepEqual(grid.map(item => item.id), ['RDT1', 'RDT2', 'RDartist0', 'RDT3', 'RDT4', 'RDneighbour'])
 })
 
-test('a sparse feed can start two verified radios from Music recommendations, never charts', async () => {
+test('both queues exclude familiar artists, other uploads, likes, aliases, collaborations and partial plays', async () => {
   const shelves = [
-    { title: 'Classifiche', items: [{ ...song('chart'), radio: 'RDchart' }] },
-    { title: 'Musica', items: ['a', 'b'].map(id => ({ ...song(id), radio: 'RD' + id })) }
+    { title: 'Ascolta di nuovo', items: [song('replay', 'Repeat')] },
+    { title: 'Mix', items: [mix('RDE123', 'Personal')] }
   ]
-  const output = await discoveryRadios({ ...input, shelves, stations: [], extra: [[], []] }, load)
-  assert.deepEqual(output.map(item => item.id), ['RDa', 'RDb'])
+  const known = [
+    song('old', 'Label'), song('mv', 'Label', 'Known – Hit (Official Video)'), song('album', 'KnownVEVO'),
+    song('feat', 'Someone, Known'), song('other', 'Band'), song('alias', 'Bandmetal'),
+    song('duet', 'Somebody e Repeat'), song('liked', 'Liked'), song('personal', 'Personal'),
+    { ...song('seen'), watchedPercent: 1 }, song('different', 'seen')
+  ]
+  const radios = await discoveryRadios({ ...input, shelves, liked: [song('like', 'Liked - Topic')] },
+    async id => id === 'seed' ? [canonical, ...known, ...songs] : [])
+  assert.equal(radios.length, 2)
+  assert(radios.flatMap(row => row.selection).every(item => songs.includes(item)))
+})
+
+test('a disconnected neighbouring radio cannot supply even a shared holiday hit', async () => {
+  const radios = await discoveryRadios(input, async id => id === 'seed' ? load(id)
+    : [song(id), song('mistletoe'), song('christmas'), song('lastChristmas')])
+  assert.equal(radios.length, 2)
+  assert(radios.flatMap(row => row.selection).every(item => songs.includes(item)))
+})
+
+test('refresh favours different artists and Nuovi per te prefers lower play counts within the radio', async () => {
+  const counts = async ids => new Map(ids.map(id => [id, id === 'artist5' ? 100 : 2000000]))
+  const radios = await discoveryRadios(input, load, counts)
+  assert.equal(radios[0].seed, 'artist5')
+  const previous = new Set(radios.map(row => row.selection[0]).flatMap(musicArtists))
+  const next = await discoveryRadios({ ...input, previous }, load, counts)
+  assert(!next.flatMap(row => row.selection).flatMap(musicArtists).some(name => previous.has(name)))
+})
+
+test('missing or mismatched radios never fall back to generic recommendations', async () => {
+  assert.deepEqual(await discoveryRadios({ ...input, sources: [] }, load), [])
+  assert.deepEqual(await discoveryRadios(input, async () => { throw Error('unavailable') }), [])
+  assert.deepEqual(await discoveryRadios(input, async () => songs), [])
+  const small = await discoveryRadios(input, async id => id === 'seed' ? [canonical, ...songs.slice(0, 4)] : [])
+  assert.equal(small.length, 1)
+  assert.equal(small[0].selection.length, 4)
+})
+
+test('a cached card never restores played songs and is retitled when the device knows the first artist', () => {
+  const positions = { local: new Set(['artist1']), remote: new Set(['artist2']) }
+  const item = { id: 'RDartist0', seed: 'artist0', selection: songs.slice(0, 5) }
+  const artists = new Set(['artist0'])
+  const played = new Set(['artist3'])
+  const fresh = freshStation(item, played, artists, positions)
+  assert.equal(fresh.seed, 'artist4')
+  assert.equal(fresh.title, 'artist4')
+  assert.deepEqual(fresh.selection, [songs[4]])
+  played.add('artist4')
+  assert.equal(freshStation(item, played, artists, positions), null)
+  assert.equal(item.selection.length, 5)
 })

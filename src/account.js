@@ -2,7 +2,8 @@ import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
 import { datedTracks, musicCatalog, musicShelvesForYou } from './music-shelves.js'
-import { discoveryRadios, explorationMixes } from './music-discovery.js'
+import { musicArtists } from '../public/music.js'
+import { discoveryRadios } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
@@ -454,7 +455,19 @@ async function musicListens(client, account) {
   return history.map(track => music.has(track.id) ? { ...track, isMusic: true } : track)
 }
 
+// A like is a reason to exclude a recording from discovery even if it
+// has already fallen out of the visible watch history.
+async function likedMusic(account) {
+  const data = await youtubeData(account, 'videos', {
+    part: 'snippet', myRating: 'like', maxResults: '50',
+    fields: 'items(id,snippet(title,channelTitle,categoryId))'
+  }).catch(() => null)
+  return (data?.items || []).filter(row => row.snippet.categoryId === '10')
+    .map(({ id, snippet }) => ({ id, title: snippet.title, author: snippet.channelTitle }))
+}
+
 async function firstMusicPage(client, account, remember) {
+  const liked = likedMusic(account)
   const recent = musicListens(client, account)
   const page = await tvFeedPage(client, 'music', remember)
   for (let i = 0; i < 2 && page.more; i++) {
@@ -472,15 +485,17 @@ async function firstMusicPage(client, account, remember) {
   const rotation = musicRound
   const round = rotation.index++
   const sources = musicSources(page.shelves, history, round)
-  const mixes = explorationMixes(page.shelves, sources, round)
-  const [stations, extra] = await Promise.all([
-    Promise.all(sources.map(seed => discovery(client, seed).catch(() => []))),
-    Promise.all(mixes.map(mix => mix ? discovery(client, { id: mix.seed, radio: mix.id }).catch(() => []) : []))
-  ])
+  const stations = await Promise.all(sources.map(seed => discovery(client, seed).catch(() => [])))
   const radios = await discoveryRadios({
-    shelves: page.shelves, history, sources, stations, extra, round, previous: rotation.artists
-  }, id => discovery(client, { id, radio: 'RD' + id }))
-  rotation.artists = [...radios.map(item => item.title.toLowerCase()), ...rotation.artists].slice(0, 12)
+    shelves: page.shelves, history, liked: await liked, sources, stations, round,
+    previous: new Set(rotation.artists)
+  }, async id => discovery(await publicClient(), { id }), async ids => {
+    const data = await youtubeData(account, 'videos', {
+      part: 'statistics', id: ids.join(','), fields: 'items(id,statistics(viewCount))'
+    })
+    return new Map(data.items.map(row => [row.id, Number(row.statistics?.viewCount)]))
+  })
+  rotation.artists = [...radios.flatMap(item => item.selection.flatMap(musicArtists)), ...rotation.artists].slice(0, 80)
   const highlights = musicHighlights(page.shelves, sources, stations, radios)
   let [albums, playlists] = await catalog
   if (!albums.length) {
