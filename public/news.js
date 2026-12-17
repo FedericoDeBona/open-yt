@@ -17,6 +17,33 @@ export function newsFilter(edition, category) {
   return articles.filter(a => category === 'Tutte' || a.category === category)
 }
 
+export function newsSections(stories) {
+  const headlines = [], local = [], roundups = [], releases = []
+  for (const story of stories) {
+    if (story.clips?.length) (story.listing ? releases : roundups).push(story)
+    else (story.local ? local : headlines).push(story)
+  }
+  return { opening: headlines.slice(0, 3), roundups, releases, local, more: headlines.slice(3) }
+}
+
+export function clipVideo(story, clip) {
+  if (clip.videoId) return story.videos.find(v => v.id === clip.videoId)
+  // Older single-video chapters had no explicit video mapping.
+  if (!clip.videoIds && Number.isInteger(clip.start) && story.videos.length === 1) return story.videos[0]
+}
+
+function collectionInfo(story) {
+  const topic = story.topic || story.title
+  const title = topic.charAt(0).toUpperCase() + topic.slice(1)
+  if (!story.listing) return { title, icon: 'sparkle' }
+  if (/\b(videogiochi|giochi|gaming|games)\b/i.test(topic)) return { title, icon: 'gamepad' }
+  if (/\b(film|cinema|serie tv|corti|cortometraggi)\b/i.test(topic)) {
+    const combined = /film/i.test(topic) && /serie/i.test(topic) && /cort/i.test(topic)
+    return { title: combined ? 'Film, serie TV e corti' : title, icon: 'clapper' }
+  }
+  return { title, icon: 'grid' }
+}
+
 export function newsSuggestions(story, articles) {
   const others = articles.filter(a => storyId(a) !== storyId(story))
   const related = a => !!story.category && a.category === story.category
@@ -44,6 +71,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   info.setAttribute('role', 'status')
   const cards = node('div', 'news-grid')
   let edition, poll, request, question, category = 'Per te'
+  let selectedMoment
   const saved = new Map()
   const storage = 'openyt-news-saved'
   try {
@@ -163,30 +191,23 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return image
   }
 
-  function coverFor(story, large = false) {
-    const item = story.clips && !story.clip ? null : story.videos[0]
-    if (!item) {
-      const header = node('div', 'news-web')
-      header.append(metadata(story), glyph('news'))
-      return header
-    }
+  function preview(item, clip, large = false) {
+    const timed = Number.isInteger(clip?.start)
+    const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(clip.start) : ''
+    const label = 'Riproduci nel mini player · ' + (clip?.model || item.title) + (time ? ' · ' + time : '')
+    const open = button('news-open', label, 'play',
+      () => play(item, timed ? clip.start : 0, false, clip?.model ? clip.end : undefined), true)
+    if (time) open.append(node('span', '', time))
     const cover = node('div', 'news-cover')
-    const open = button('news-open', 'Riproduci nel mini player', 'play',
-      () => play(item, story.clip?.start || 0, false, story.clips && story.clip?.end), true)
-    cover.append(poster(item, large), metadata(story), open)
-    if (story.clip && !large) {
-      const caption = node('span', 'news-clip', story.clips ? story.clips.length + ' novità' : 'Da ' + timecode(story.clip.start))
-      caption.title = story.clip.label + ' · Minuto suggerito dal testo'
-      cover.append(caption)
-    }
+    cover.append(poster(item, large), open)
     return cover
   }
 
   function metadata(story) {
     const item = story.videos[0]
     const meta = node('span', 'news-meta')
-    const relative = item?.published?.match(/^(\d+) (minut[oi]|ora|ore|giorn[oi]|minutes?|hours?|days?) (?:fa|ago)$/)
-    let published = item?.published
+    let published = item?.published?.replace(/^(?:Streamed|Premiered|Trasmesso in streaming|Trasmesso in diretta) /i, '')
+    const relative = published?.match(/^(\d+) (minut[oi]|ora|ore|giorn[oi]|minutes?|hours?|days?) (?:fa|ago)$/)
     const ageMinutes = relative && story.fetched
       ? (Date.now() - story.fetched) / 60000 + relative[1] * (/^min/.test(relative[2]) ? 1 : /^(or|hour)/.test(relative[2]) ? 60 : 1440)
       : story.publishedAt ? (Date.now() - story.publishedAt) / 60000 : null
@@ -226,17 +247,17 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     content.append(node('p', 'muted', 'Le preferenze orientano anche le prossime ricerche. Puoi rimuoverle nelle impostazioni News.'))
   }
 
-  function actionsFor(story, reading = false) {
+  function actionsFor(story, reading = false, compact = false) {
     const id = storyId(story)
     const actions = node('div', 'news-actions')
+    const count = story.sources.length
+    const refs = (story.videos.length ? story.videos.length + ' video · ' : '') + count + (count === 1 ? ' fonte' : ' fonti')
     if (reading) {
       actions.append(button('news-references', 'Tutte le news', 'back', showFeed))
-    } else {
-      const count = story.sources.length
-      actions.append(button('news-references', (story.videos.length ? story.videos.length + ' video · ' : '') + (count ? count + (count === 1 ? ' fonte' : ' fonti') : '0 fonti'),
-        count ? 'link' : 'info', () => sources(story)))
+    } else if (!compact) {
+      actions.append(button('news-references', refs, count ? 'link' : 'info', () => sources(story)))
     }
-    const mark = button('icon-button', 'Salva notizia', 'save', () => {
+    const mark = button('icon-button news-save', 'Salva notizia', 'save', () => {
       if (saved.has(id)) saved.delete(id)
       else {
         saved.set(id, story)
@@ -249,84 +270,89 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     mark.setAttribute('aria-pressed', String(saved.has(id)))
     actions.append(mark)
     const current = edition.articles.find(a => storyId(a) === id)
-    if (current && (!current.original || edition.updated)) {
-      actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', () => tune(story, reading), true))
-      if (!current.original) actions.append(button('news-ask', 'Chiedi', 'sparkle', () => ask(story)))
+    const canTune = current && (!current.original || edition.updated)
+    const canAsk = current && !current.original
+    if (compact) {
+      actions.classList.add('news-compact')
+      actions.append(button('icon-button news-more', 'Altre opzioni per ' + story.title, 'more', () => {
+        dialog('Opzioni')
+        content.append(node('h3', '', story.title), button('news-source', refs, 'link', () => sources(story)))
+        if (canAsk) content.append(button('news-source', 'Chiedi', 'sparkle', () => ask(story)))
+        if (canTune) content.append(button('news-source', 'Personalizza il feed', 'sliders', () => tune(story, reading)))
+      }, true))
+    } else {
+      if (canTune) actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', () => tune(story, reading), true))
+      if (canAsk) actions.append(button('news-ask', 'Chiedi', 'sparkle', () => ask(story)))
     }
     return actions
   }
 
-  function highlights(story, full = false) {
-    const rows = node('div', 'news-highlights')
-    if (story.listing) rows.classList.add('news-listing')
-    if (story.compared) {
-      const count = story.compared
-      const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
-      rows.append(node('p', 'news-comparison', label + (story.transcribed ? '' : ' · Da capitoli e descrizioni')))
+  function openMoment(story, clip) {
+    selectedMoment = clip
+    openStory(story)
+  }
+
+  function moment(story, clip, full) {
+    const video = clipVideo(story, clip)
+    const entry = node('div', 'news-moment')
+    if (full && selectedMoment === clip) entry.classList.add('news-selected')
+    if (!full) entry.onclick = event => {
+      event.stopPropagation()
+      if (!event.target.closest('button, a') && window.getSelection()?.isCollapsed) openMoment(story, clip)
     }
-    const clips = full ? story.clips : story.clips.slice(0, story.listing ? 4 : 3)
-    for (const clip of clips) {
-      const video = clip.videoId ? story.videos.find(v => v.id === clip.videoId) : story.videos[0]
-      const kind = clip.demo ? 'Demo' : 'Capitolo'
-      const timed = video && Number.isInteger(clip.start)
-      const time = timed ? timecode(clip.start) : ''
-      const row = timed ? button('news-moment', 'Riproduci ' + clip.model + ' · ' + kind + ' da ' + time,
-        'play', () => play(video, clip.start, false, clip.end), true) : node('div', 'news-moment news-brief')
-      const heading = node('span', 'news-moment-head')
-      heading.append(node('strong', '', clip.model))
-      if (timed) heading.append(node('small', '', kind + ' · ' + time))
-      const text = node('span')
-      text.append(heading, node('span', 'news-novelty', clip.label))
-      if (clip.videoIds?.length > 1) text.append(node('small', 'news-common', 'Ne parlano ' + clip.videoIds.length + ' video'))
-      if (full && clip.videoId && !clip.source && !story.listing) text.append(node('small', 'news-common', 'Dal video · Senza riscontro esterno'))
-      row.append(text)
-      rows.append(row)
-      const links = node('div', 'news-item-links')
-      if (!timed && video) {
-        links.append(button('news-item-video', 'Video', 'play', () => play(video, 0, false)))
-      }
+    const copy = node('div', 'news-item-copy')
+    const title = full ? node('strong', '', clip.model)
+      : button('news-title', clip.model, null, () => openMoment(story, clip))
+    copy.append(title, node('span', 'news-novelty', clip.label))
+    const links = node('div', 'news-item-links')
+    if (video) {
+      entry.append(preview(video, clip))
       if (full) {
         for (const id of clip.videoIds || []) {
           const other = story.videos.find(v => v.id === id)
           if (other && other !== video) links.append(button('news-item-video', other.author, 'play', () => play(other, 0, false)))
         }
+        if (!clip.source && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
+      } else if (clip.videoIds?.length > 1) {
+        links.append(node('small', '', clip.videoIds.length + ' video'))
       }
-      const source = clip.source && story.sources.find(s => s.url === clip.source.url)
-      if (source && URL.parse(source.url)?.protocol === 'https:') {
-        const a = node('a', 'news-item-source', full ? new URL(source.url).hostname.replace(/^www\./, '') : 'Fonte')
-        a.href = source.url
-        a.target = '_blank'
-        a.rel = 'noopener noreferrer'
-        a.prepend(glyph('link'))
-        links.append(a)
-      }
-      if (links.childElementCount) rows.append(links)
     }
-    if (!full && clips.length < story.clips.length) {
-      rows.append(button('news-all-moments', 'Tutte le novità (' + story.clips.length + ')', null, () => openStory(story)))
+    const source = clip.source && story.sources.find(s => s.url === clip.source.url)
+    if (source && URL.parse(source.url)?.protocol === 'https:') {
+      const a = node('a', 'news-item-source', full ? new URL(source.url).hostname.replace(/^www\./, '') : 'Fonte')
+      a.href = source.url
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      a.prepend(glyph('link'))
+      links.append(a)
     }
+    if (links.childElementCount) copy.append(links)
+    entry.append(copy)
+    return entry
+  }
+
+  function highlights(story, full = false) {
+    const rows = node('div', 'news-highlights')
+    if (story.listing && !full) rows.classList.add('news-gallery', 'rail')
+    if (full && story.compared) {
+      const count = story.compared
+      const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
+      rows.append(node('p', 'news-comparison', label + (story.transcribed ? '' : ' · Da capitoli e descrizioni')))
+    }
+    for (const clip of story.clips) rows.append(moment(story, clip, full))
     if (full) {
       const notes = []
       if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
       if (story.clips.some(c => !c.demo && Number.isInteger(c.start))) notes.push('I capitoli partono dai tempi indicati dall’autore.')
       if (story.captionLimited) notes.push('YouTube ha limitato l’accesso ai sottotitoli.')
       if (story.compared) notes.push('Trascrizioni disponibili per ' + story.transcribed + ' video su ' + story.compared + '.')
-      rows.append(node('p', 'news-caption', notes.join(' ')))
+      if (notes.length) rows.append(node('p', 'news-caption', notes.join(' ')))
     }
     return rows
   }
 
-  function article(story) {
-    const card = node('article', 'news-card')
-    const body = node('div', 'news-copy')
-    const title = node('h2')
-    title.append(button('news-title', story.title, null, () => openStory(story)))
-    if (!story.clips && story.category === 'Mondo') card.classList.add('news-headline')
-    if (story.change) body.append(node('span', 'news-updated', 'Aggiornata'))
-    body.append(title)
-    if (story.clips) body.append(highlights(story))
-    else if (story.category !== 'Mondo') body.append(node('p', '', story.summary))
-    card.append(coverFor(story), body, actionsFor(story))
+  function cardFor(story, style) {
+    const card = node('article', 'news-card ' + style)
     card.onclick = event => {
       if (event.target.closest('button, a, .news-actions') || !window.getSelection()?.isCollapsed) return
       openStory(story)
@@ -334,11 +360,87 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return card
   }
 
+  function article(story, feature = false) {
+    const card = cardFor(story, feature ? 'news-feature' : 'news-brief')
+    const body = node('div', 'news-copy')
+    const title = node('h2')
+    title.append(button('news-title', story.title, null, () => openStory(story)))
+    const meta = metadata(story)
+    if (story.change) meta.append(node('span', 'news-updated', 'Aggiornata'))
+    if (feature) body.append(meta)
+    else card.append(meta)
+    body.append(title)
+    if (story.category !== 'Mondo' && story.summary) body.append(node('p', '', story.summary))
+    if (story.videos.length) card.append(preview(story.videos[0], story.clip, feature))
+    card.append(body, feature ? actionsFor(story) : actionsFor(story, false, true))
+    return card
+  }
+
+  function sectionHeading(title, icon, story) {
+    const header = node('header', 'news-section-head')
+    const h = node('h2')
+    h.append(glyph(icon))
+    if (story) {
+      const link = button('news-title', title, null, () => openStory(story))
+      link.append(glyph('right'))
+      h.append(link, node('span', 'news-count', story.clips.length))
+    } else h.append(title)
+    header.append(h)
+    return header
+  }
+
+  const galleries = new ResizeObserver(entries => {
+    for (const { target } of entries) target.onscroll()
+  })
+
+  function galleryControls(rows) {
+    const nav = node('div', 'news-arrows')
+    function move(direction) {
+      rows.scrollBy({ left: direction * rows.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    }
+    const prev = button('icon-button', 'Scorri indietro', 'back', () => move(-1), true)
+    const next = button('icon-button', 'Scorri avanti', 'right', () => move(1), true)
+    nav.append(prev, next)
+    rows.onscroll = () => {
+      const end = rows.scrollWidth - rows.clientWidth
+      nav.hidden = end <= 1
+      prev.disabled = rows.scrollLeft < 1
+      next.disabled = rows.scrollLeft >= end - 1
+    }
+    galleries.observe(rows)
+    return nav
+  }
+
+  function collection(story) {
+    const card = cardFor(story, 'news-collection')
+    const { title, icon } = collectionInfo(story)
+    const header = sectionHeading(title, icon, story)
+    const rows = highlights(story)
+    const age = metadata(story).querySelector('span')
+    if (age) header.append(age)
+    header.append(actionsFor(story, false, true))
+    if (story.listing && story.clips.length > 1) header.append(galleryControls(rows))
+    card.append(header, rows)
+    return card
+  }
+
+  function headlines(items, title, icon) {
+    const section = node('section', title ? 'news-group' : 'news-opening')
+    if (title) section.append(sectionHeading(title, icon))
+    const rows = node('div', 'news-briefs')
+    for (const [i, story] of items.entries()) {
+      if (!title && !i) section.append(article(story, true))
+      else rows.append(article(story))
+    }
+    if (rows.childElementCount) section.append(rows)
+    return section
+  }
+
   function reader(story) {
     const layout = node('div', 'news-reader')
     const article = node('article', 'news-story')
     const body = node('div', 'news-text')
-    body.append(node('h2', '', story.title), story.clips ? highlights(story, true) : node('p', 'news-lead', story.summary))
+    body.append(node('h2', '', story.clips ? collectionInfo(story).title : story.title), story.clips ? highlights(story, true) : node('p', 'news-lead', story.summary))
     if (story.change) {
       const change = node('div', 'news-change')
       change.append(node('strong', '', 'Cosa è cambiato'), node('p', '', story.change))
@@ -346,7 +448,8 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     }
     if (story.detail) body.append(node('p', '', story.detail))
     references(body, story)
-    article.append(coverFor(story, true))
+    if (story.videos.length && !story.clips) article.append(preview(story.videos[0], story.clip, true))
+    body.prepend(metadata(story))
     if (story.clip && !story.clips) article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(story.clip.start)))
     article.append(body)
     layout.append(article)
@@ -354,37 +457,69 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     for (const group of newsSuggestions(story, edition.articles)) {
       rail.append(node('h3', '', group.title))
       for (const other of group.items) {
-        const link = button('news-related', other.title, null, () => openStory(other), true)
+        const title = other.clips ? collectionInfo(other).title : other.title
+        const link = button('news-related', title, null, () => openStory(other), true)
         const text = node('span')
-        text.append(metadata(other), node('strong', '', other.title))
+        text.append(metadata(other), node('strong', '', title))
         link.append(poster(other.videos[0]), text)
         rail.append(link)
       }
     }
     if (rail.childElementCount) layout.append(rail)
     list.replaceChildren(actionsFor(story, true), layout)
+    if (selectedMoment) {
+      selectedMoment = null
+      body.querySelector('.news-selected')?.scrollIntoView({ block: 'center' })
+    }
   }
 
   function renderCards() {
     const topics = edition.articles.map(a => a.topic).filter(Boolean)
     const recurring = topics.filter(name => topics.indexOf(name) !== topics.lastIndexOf(name) ||
       edition.rules?.some(r => r.action === 'follow' && r.topic === name))
-    const categories = [...new Set(['Per te', 'Principali', 'Tutte',
-      ...(edition.settings?.location ? ['Locali'] : []), ...edition.articles.map(a => a.category).filter(Boolean),
-      ...recurring.map(name => '#' + name), 'Salvate'])]
-    if (!categories.includes(category)) category = 'Per te'
-    filters.replaceChildren(...categories.map(name => {
-      const filter = button('', name.replace(/^#/, ''), name === 'Salvate' ? 'save' : null, () => {
+    const primary = ['Per te', 'Principali', 'Tutte']
+    if (edition.settings?.location || edition.articles.some(a => a.local)) primary.push('Locali')
+    const collections = edition.articles.filter(a => a.clips?.length)
+    const labels = new Map(collections.map(a => ['#' + a.topic, collectionInfo(a).title]))
+    const extra = [...new Set([...edition.articles.map(a => a.category).filter(Boolean),
+      ...collections.filter(a => a.topic).map(a => '#' + a.topic), ...recurring.map(name => '#' + name)])]
+    if (![...primary, ...extra, 'Salvate'].includes(category)) category = 'Per te'
+    const label = name => labels.get(name) || name.replace(/^#/, '')
+    function filterButton(name, style, icon, compact) {
+      const filter = button(style, label(name), icon, () => {
+        if (sheet.open) sheet.close()
         category = name
         renderCards()
-        filters.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' })
-      })
+      }, compact)
       filter.setAttribute('aria-pressed', String(category === name))
       return filter
-    }))
+    }
+    const choose = button('news-topics', 'Temi', 'sliders', () => {
+      dialog('Filtra le notizie')
+      for (const name of [...primary, ...extra]) content.append(filterButton(name, 'news-source news-rule'))
+    })
+    choose.setAttribute('aria-pressed', String(extra.includes(category)))
+    filters.replaceChildren(...primary.map(name => filterButton(name, 'news-tab')), choose,
+      filterButton('Salvate', 'news-saved', 'save'))
     const stories = category === 'Salvate' ? [...saved.values()].reverse()
       : newsFilter(edition, category)
-    cards.replaceChildren(...stories.map(article))
+    galleries.disconnect()
+    cards.replaceChildren()
+    if (!['Per te', 'Principali'].includes(category)) {
+      const reset = button('news-reset', label(category), null, () => {
+        category = 'Per te'
+        renderCards()
+      })
+      if (primary.includes(category) || category === 'Salvate') reset.classList.add('news-mobile-reset')
+      reset.append(glyph('close'))
+      reset.setAttribute('aria-label', 'Rimuovi filtro ' + label(category))
+      cards.append(reset)
+    }
+    const { opening, roundups, releases, local, more } = newsSections(stories)
+    if (opening.length) cards.append(headlines(opening))
+    for (const story of [...roundups, ...releases]) cards.append(collection(story))
+    if (local.length) cards.append(headlines(local, 'Notizie locali', 'pin'))
+    if (more.length) cards.append(headlines(more, 'Altre notizie', 'news'))
     if (!stories.length && !edition.updating) {
       const message = category === 'Salvate' ? 'Le notizie salvate su questo dispositivo appariranno qui.'
         : category === 'Locali' ? 'Nessuna notizia locale in questa edizione.' : 'Nessuna notizia per questi filtri.'
@@ -442,6 +577,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
   function leave() {
     request?.abort()
+    galleries.disconnect()
     clearTimeout(poll)
   }
   function scheduleMode() {
