@@ -89,6 +89,17 @@ const state = {
 const updateBuffer = watchBuffer(ui, state, pictureVisible)
 const updateScreen = watchVideoScreen(ui, state)
 const transferButton = $('#handoff')
+function placeTransfer() {
+  if (desktop.matches) {
+    transferButton.inert = false
+    $('#desktop-profile').before(transferButton)
+  } else {
+    $('#suggestions').after(transferButton)
+  }
+}
+placeTransfer()
+desktop.addEventListener('change', placeTransfer)
+
 function showTransfer(remote) {
   transferButton.hidden = !remote
   if (!remote) return
@@ -99,7 +110,9 @@ function showTransfer(remote) {
   $('.handoff-art span').style.transform = 'scaleX(' + Math.min(1, time / (item.duration || Infinity)) + ')'
   const active = isLive(remote)
   $('.handoff-device').replaceChildren(glyph('devices'), (active ? 'In corso su ' : 'Riprendi da ') + remote.device)
-  $('.handoff-copy strong').textContent = item.title
+  const title = $('.handoff-copy strong')
+  title.textContent = item.title
+  title.title = item.title
   $('.handoff-info').textContent = [durationText(time) + (item.duration ? ' / ' + durationText(item.duration) : ''),
     playlist?.title || item.author, queue.length ? queue.length + ' in coda' : ''].filter(Boolean).join(' · ')
 }
@@ -2491,7 +2504,6 @@ for (const link of $$('[data-route]')) link.addEventListener('click', () => {
 })
 $('#desktop-settings').addEventListener('click', openAccount)
 $('#desktop-refresh').addEventListener('click', refreshView)
-$('#desk-return').addEventListener('click', () => expandPlayer(false))
 document.addEventListener('pointerdown', event => {
   if (!desktop.matches) return
   if (!event.target.closest('#search, #suggestions')) closeSuggestions()
