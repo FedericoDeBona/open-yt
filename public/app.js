@@ -7,7 +7,7 @@ import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
 import {
-  AudioRecovery, PlaybackClock, playbackMode, audioPath, videoQuality, holdPicture, audioAdvanced,
+  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
   shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture,
   catchUpRate, preferNativeHls, sourcePath, supportedCodecs
 } from './playback.js'
@@ -129,7 +129,7 @@ function playbackSnapshot(full) {
   const position = now.initialPosition || media.currentTime || 0
   const frame = { id: now.item.id, position, playing: !media.paused && !media.ended && media.readyState >= 2 }
   if (full) frame.data = {
-    item: track({ ...now.item, duration: Number.isFinite(media.duration) ? media.duration : now.item.duration }),
+    item: track({ ...now.item, duration: currentDuration(now.item.duration) }),
     mode: state.mode, queue: queue.items.filter(item => item !== now.queued).map(track),
     history: queue.history.map(track), shuffle: queue.shuffle, repeat: queue.repeat, autoplay, playlist: queue.playlist
   }
@@ -167,8 +167,8 @@ transferButton.addEventListener('click', () => {
 })
 
 function seekFromDetails(seconds) {
-  const media = activeMedia()
-  if (!Number.isFinite(media.duration) || seconds >= media.duration) {
+  const duration = currentDuration()
+  if (!Number.isFinite(duration) || seconds >= duration) {
     notify('Posizione non disponibile.')
     return false
   }
@@ -600,7 +600,7 @@ function addToQueue(item, next) {
     return false
   }
   const message = next ? 'Prossimo' : 'In fondo'
-  if (!state.now || activeMedia().ended || activeMedia().error) {
+  if (!state.now || state.now.finished || activeMedia().ended || activeMedia().error) {
     const queued = queue.items[0]
     if (state.now?.item.id !== queued.id) rememberCurrent()
     start(queued, { queued, mode: state.browseMode, expand: false, resume: true })
@@ -1095,7 +1095,7 @@ function rankSuggestions(now) {
   Object.assign(now, selectSuggestions(now.candidates, now.item, now.autoplaySeed, history))
   if (canContinue(now)) {
     renderNext()
-    if (now.related && activeMedia().duration - activeMedia().currentTime <= 45) prepareNext()
+    if (now.related && currentDuration() - activeMedia().currentTime <= 45) prepareNext()
   }
 }
 
@@ -1139,7 +1139,7 @@ function prepareNext() {
   let item = queue.items.find(item => item !== now.queued)
   if (!item && canContinue(now)) {
     if (!now.relatedRequest) suggestNext(now)
-    if (activeMedia().duration - activeMedia().currentTime <= 45) item = now.related
+    if (currentDuration() - activeMedia().currentTime <= 45) item = now.related
   }
   if (!item) return
   const mode = 'audio'
@@ -1208,7 +1208,7 @@ async function showQueueNext(automatic = false) {
     }
     if (!now.related) await suggestNext(now)
     const item = now.related
-    if (!canContinue(now) || (automatic && !activeMedia().ended)) return
+    if (!canContinue(now) || (automatic && !now.finished)) return
     if (!item) {
       if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
       return
@@ -1223,6 +1223,7 @@ async function showQueueNext(automatic = false) {
 }
 
 function restartTrack() {
+  state.now.finished = false
   const media = activeMedia()
   media.currentTime = 0
   media.play().catch(() => status(ui.playerStatus, 'Tocca Play per continuare.'))
@@ -1762,6 +1763,7 @@ function resumePlayback() {
   if (state.now.exhausted || activeMedia().error) return ui.retry.click()
   state.now.autoResumed = false
   state.now.resuming = true
+  if (state.now.finished) jumpTo(0)
   activeMedia().play().catch(() => expandPlayer(true))
   controls.completeFullscreen()
 }
@@ -1786,7 +1788,7 @@ function stepFrame(direction) {
   const { video, audio } = ui
   const now = state.now
   if (!now?.visual || scrubbing || !video.readyState || !Number.isFinite(audio.duration)) return
-  const duration = Math.min(video.duration, audio.duration)
+  const duration = Math.min(video.duration, currentDuration())
   if (!Number.isFinite(duration) || duration <= 0) return
   pausePlayback()
   video.pause()
@@ -1796,8 +1798,10 @@ function stepFrame(direction) {
 function jumpTo(seconds) {
   const media = activeMedia()
   const now = state.now
-  if (!now || !Number.isFinite(seconds) || !Number.isFinite(media.duration) || !media.duration) return false
-  const time = Math.max(0, Math.min(media.duration, seconds))
+  const duration = currentDuration()
+  if (!now || !Number.isFinite(seconds) || !Number.isFinite(duration) || !duration) return false
+  const time = Math.max(0, Math.min(duration, seconds))
+  now.finished = false
   now.initialPosition = 0
   now.clock.reset(time, performance.now())
   now.visualWaiting = null
@@ -1814,10 +1818,17 @@ function jumpTo(seconds) {
   return true
 }
 
+function currentDuration(fallback = NaN) {
+  const now = state.now
+  if (!Number.isFinite(ui.audio.duration)) return fallback
+  return checkedDuration(ui.audio.duration, now?.item.duration, now?.visual && !now.visualFailed ? ui.video.duration : undefined)
+}
+
 function updateTimeline() {
   const media = activeMedia()
-  const duration = Number.isFinite(media.duration) ? media.duration : state.now?.item.duration
-  const time = scrubbing ? Number(seek.value) : state.now?.initialPosition || media.currentTime || 0
+  const duration = currentDuration(state.now?.item.duration)
+  const position = state.now?.finished ? duration : state.now?.initialPosition || media.currentTime || 0
+  const time = scrubbing ? Number(seek.value) : position
   seek.disabled = !Number.isFinite(media.duration) || !media.duration
   seek.max = duration || 1
   if (!scrubbing) seek.value = time
@@ -1826,7 +1837,8 @@ function updateTimeline() {
   miniProgress.firstElementChild.style.transform = 'translateX(' + (progress - 1) * 100 + '%)'
   miniProgress.setAttribute('aria-valuenow', Math.round(progress * 100))
   seek.style.setProperty('--played', progress * 100 + '%')
-  const elapsed = durationText(time), total = durationText(duration)
+  const total = durationText(Math.round(duration))
+  const elapsed = time >= duration ? total : durationText(time)
   if ($('#elapsed').textContent !== elapsed) $('#elapsed').textContent = elapsed
   if ($('#duration').textContent !== total) $('#duration').textContent = total
   seek.setAttribute('aria-valuetext', elapsed + ' / ' + total)
@@ -1907,10 +1919,11 @@ function clearPublishedPosition() {
 
 function publishPosition(media) {
   const session = navigator.mediaSession
-  if (!session?.setPositionState || !Number.isFinite(media.duration) || media.duration <= 0) return
+  const duration = currentDuration()
+  if (!session?.setPositionState || !Number.isFinite(duration) || duration <= 0) return
   try {
     session.setPositionState({
-      duration: media.duration, position: Math.min(media.duration, Math.max(0, media.currentTime)),
+      duration, position: Math.min(duration, Math.max(0, media.currentTime)),
       playbackRate: media.playbackRate || 1
     })
   } catch { /* Optional for browsers that only expose the transport controls. */ }
@@ -1962,7 +1975,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
-    startIndexed: keepPosition > 0, visual, quality: 0, qualities: [], visualSeek: null,
+    visual, quality: 0, qualities: [], visualSeek: null,
     visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
   // Replace the source directly to keep the system window open across tracks.
@@ -2119,6 +2132,7 @@ ui.video.addEventListener('waiting', () => {
 })
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
+    updateTimeline()
     loadVisualMetadata(state.now, state.now.visualTicket)
     updateNow(state.now.item, state.now.ticket)
     if (ui.audio.paused && state.now.visualAttempts && !ui.audio.error) status(ui.playerStatus)
@@ -2208,7 +2222,8 @@ function openPrimary(now, media) {
   now.mediaStarted = null
   now.audioWaiting = null
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
-  media.src = audioPath(now, nativeHls, codecs.audio)
+  // The indexed playlist supplies the duration on WebKit, even on a fresh start.
+  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
   if (!now.wantsPlayback) return
   const ticket = now.ticket
   media.play().catch(error => {
@@ -2228,7 +2243,9 @@ function checkPlayback(now, media) {
   if (now.alignTimer && now.visualStarted && !ui.video.paused && pictureReady(ui.video)) releaseAudio(now)
   if (waitingForAudio(now, media)) return
   const stamp = performance.now()
-  if (now.clock.stalled(media, stamp, !!now.mediaStarted)) return recoverMedia(now, media, true)
+  const stalled = now.clock.stalled(media, stamp, !!now.mediaStarted)
+  if (reachedContentEnd(now, media, ui.video, stamp - now.clock.since >= 1200)) return finishTrack(now)
+  if (stalled) return recoverMedia(now, media, true)
   // Some devices stop the audio clock without dispatching waiting.
   if (stamp - now.clock.since >= 1200) holdPicture(now, ui.video, media)
   if (now.audioWaiting) {
@@ -2291,6 +2308,18 @@ window.addEventListener('online', () => {
   }
 })
 
+function finishTrack(now) {
+  if (now.finished) return
+  now.finished = true
+  pausePlayback()
+  ui.video.pause()
+  updateTimeline()
+  savePosition()
+  renderPlayback()
+  handoff.changed()
+  if (!now.item.fromNews) showQueueNext(true)
+}
+
 function resumePictureAfterAudio(now) {
   now.audioWaiting = null
   syncVideo(true)
@@ -2300,6 +2329,7 @@ function resumePictureAfterAudio(now) {
   const media = ui.audio
   media.addEventListener('play', () => {
     if (state.now && media === activeMedia() && !media.paused) {
+      if (state.now.finished) jumpTo(0)
       news.pause()
       if (state.now.fromPip) {
         handoff.take(state.now.item.id)
@@ -2312,7 +2342,7 @@ function resumePictureAfterAudio(now) {
   media.addEventListener('loadedmetadata', async () => {
     const now = state.now
     if (!now || media !== activeMedia()) return
-    if (now.initialPosition && now.initialPosition < media.duration) media.currentTime = now.initialPosition
+    if (now.initialPosition && now.initialPosition < currentDuration()) media.currentTime = now.initialPosition
     now.initialPosition = 0
     now.resume = false
     if (media.paused && !media.error && !now.visualFailed) {
@@ -2321,9 +2351,18 @@ function resumePictureAfterAudio(now) {
     }
     updateTimeline()
     try {
-      const result = await api('/media/metadata/' + now.ticket)
-      updateNow(result.item, now.ticket)
+      const ticket = now.ticket
+      const result = await api('/media/metadata/' + ticket)
+      if (state.now !== now || now.ticket !== ticket) return
+      updateNow(result.item, ticket)
+      updateTimeline()
+      publishPosition(media)
     } catch { /* Il player può continuare anche senza metadati aggiuntivi. */ }
+  })
+  media.addEventListener('durationchange', () => {
+    if (!state.now || !media.readyState) return
+    updateTimeline()
+    publishPosition(media)
   })
   media.addEventListener('waiting', () => holdPicture(state.now, ui.video, media))
   media.addEventListener('playing', () => {
@@ -2358,6 +2397,7 @@ function resumePictureAfterAudio(now) {
   media.addEventListener('pause', () => {
     if (media !== activeMedia() || !state.now || state.now.alignTimer || !media.paused) return
     const now = state.now
+    if (reachedContentEnd(now, media, ui.video, true)) return finishTrack(now)
     now.visualWaiting = null
     now.audioWaiting = null
     savePosition()
@@ -2391,6 +2431,7 @@ function resumePictureAfterAudio(now) {
   media.addEventListener('timeupdate', () => {
     const now = state.now
     if (!now || media !== activeMedia() || !media.readyState || now.initialPosition) return
+    if (reachedContentEnd(now, media, ui.video)) return finishTrack(now)
     if (now.refreshTransport && !media.paused && !media.seeking) {
       now.refreshTransport = false
       registerTransport()
@@ -2408,18 +2449,13 @@ function resumePictureAfterAudio(now) {
     }
     if (audioAdvanced(now, media)) resumePictureAfterAudio(now)
     else syncVideo()
-    if (media.duration - media.currentTime <= 45) prepareNext()
-    const threshold = Math.min(20, Number.isFinite(media.duration) ? Math.max(5, media.duration / 2) : 20)
+    const duration = currentDuration()
+    if (duration - media.currentTime <= 45) prepareNext()
+    const threshold = Math.min(20, Number.isFinite(duration) ? Math.max(5, duration / 2) : 20)
     if (state.playableSeconds >= threshold && state.playableSeconds >= (now.nextReport || 0)) sendHistory(now)
   })
   media.addEventListener('ended', () => {
-    if (media !== activeMedia() || !state.now) return
-    state.now.recovery?.cancel()
-    state.now.wantsPlayback = false
-    savePosition()
-    renderPlayback()
-    handoff.changed()
-    if (!state.now.item.fromNews) showQueueNext(true)
+    if (state.now && media === activeMedia() && media.ended) finishTrack(state.now)
   })
 }
 
@@ -2432,7 +2468,7 @@ async function sendHistory(now, flush = false) {
     if (now.historySent) return
     now.historySent = true
   } else {
-    position = media.ended ? Math.ceil(media.duration) : Math.floor(media.currentTime)
+    position = now.finished || media.ended ? Math.ceil(currentDuration()) : Math.floor(media.currentTime)
     if (!Number.isFinite(position) || now.lastReport === position) return
     now.lastReport = position
   }
@@ -2959,9 +2995,10 @@ function savePosition(flush = true) {
   const now = state.now
   if (!now || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
   if (!media.currentTime && !now.previousTime) return
-  const time = media.ended ? Math.ceil(media.duration) : Math.floor(media.currentTime)
+  const duration = currentDuration()
+  const time = now.finished || media.ended ? Math.ceil(duration) : Math.floor(media.currentTime)
   if (!positions.isMusic(now.item)) {
-    positions.save(now.item.id, time, media.duration)
+    positions.save(now.item.id, time, duration)
     refreshProgress(now.item)
   }
   if (flush) sendHistory(now, true)
@@ -2969,7 +3006,7 @@ function savePosition(flush = true) {
 window.addEventListener('pagehide', () => {
   const now = state.now
   const media = activeMedia()
-  if (state.expanded && now?.visual && now.progressKey === positions.key && !media.ended) {
+  if (state.expanded && now?.visual && now.progressKey === positions.key && !now.finished && !media.ended) {
     positions.rememberReload(now.item, {
       time: now.initialPosition || media.currentTime, playing: now.wantsPlayback,
       fullscreen: ui.player.classList.contains('theater'), cinema: ui.player.classList.contains('cinema')

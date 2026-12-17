@@ -21,6 +21,20 @@ test('prefer a YouTube timestamp over its rounded overlay and restart completed 
   assert.deepEqual(positions.get(video), { time: 0, percent: 100 })
 })
 
+test('a previously doubled duration does not resume a finished item halfway through', () => {
+  const positions = new WatchPositions()
+  positions.open('duration')
+  const item = { id: 'abcdefghijk', duration: 126 }
+  positions.rememberPlayer(item, 'video')
+  positions.save(item.id, 126, 252.029)
+  positions.open('duration')
+  assert.deepEqual(positions.get(item), { time: 0, percent: 100 })
+  assert.equal(positions.lastPlayer().item.duration, 126)
+  assert.equal(positions.lastPlayer().keepPosition, 0)
+  positions.save(item.id, 63, 252.029)
+  assert.deepEqual(positions.get(item), { time: 63, percent: 50 })
+})
+
 test('retain multiple positions and rewinds across reloads, isolated by account', () => {
   const positions = new WatchPositions()
   localStorage.setItem('openyt-position', 'old:12')

@@ -42,13 +42,26 @@ export function preferNativeHls(video, isIOS) {
     !!video.canPlayType('application/vnd.apple.mpegurl')
 }
 
-// A fresh start only needs a byte-range request for AAC. Keep indexed
-// playback for saved positions, where WebKit might scan a long MP4.
-export function audioPath(now, nativeHls, codecs) {
-  const attempt = now.mediaAttempts
-  if (!nativeHls) return sourcePath(now.ticket, now.item.id, 'audio', false, attempt, codecs)
-  const indexed = attempt === (now.startIndexed ? 0 : 1)
-  return sourcePath(now.ticket, now.item.id, 'audio', indexed, 0, attempt === 2 ? codecs : '')
+// A fragmented audio file can report twice its real length. Only override
+// a finite duration with independent evidence, never by halving the clock.
+export function checkedDuration(reported, expected, picture) {
+  if (!Number.isFinite(reported) || reported <= 0) return reported
+  const known = Number.isFinite(expected) && expected > 0 ? expected : picture
+  if (!Number.isFinite(known) || known <= 0 || reported <= known + 2) return reported
+  const confirmed = Number.isFinite(picture) && Math.abs(picture - expected) <= 1
+  return confirmed || Math.abs(reported - 2 * known) <= 2 ? known : reported
+}
+
+// A player waiting for nonexistent samples may never fire ended. Allow
+// rounding in the source metadata only if playback has actually stopped.
+export function reachedContentEnd(now, audio, video, stalled = false) {
+  if (!now?.mediaStarted || !now.wantsPlayback || now.finished || now.initialPosition ||
+      audio.seeking || audio.error || audio.ended) return false
+  const picture = now.visual && !now.visualFailed ? video : null
+  const duration = checkedDuration(audio.duration, now.item.duration, picture?.duration)
+  if (!(duration < audio.duration)) return false
+  const remaining = duration - audio.currentTime
+  return remaining <= 0 || (remaining <= 1 && (stalled || picture?.ended))
 }
 
 // Don't download the largest representation just to display a phone-sized
@@ -70,7 +83,7 @@ export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', qu
   }
   // A direct URL can serve WebM too. HLS must always use the MP4 profile.
   let path = '/api/media/play/' + ticket + '/' + mode + '/' + id
-  if (nativeHls && mode !== 'video' && attempt === 0) {
+  if (nativeHls && mode !== 'video' && (attempt === 0 || (mode === 'audio' && attempt === 3))) {
     path += '/index.m3u8'
   } else if (attempt === (nativeHls ? 1 : 0) && codecs && mode !== 'video') {
     path += '?codecs=' + codecs

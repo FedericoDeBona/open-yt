@@ -1,3 +1,5 @@
+import { checkedDuration } from './playback.js'
+
 const date = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' })
 const number = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 })
 
@@ -81,7 +83,7 @@ export class WatchPositions {
     try {
       const { item, mode } = JSON.parse(localStorage.getItem(this.playerKey) || '{}')
       if (!['audio', 'video'].includes(mode) || typeof item?.id !== 'string' || !/^[\w-]{11}$/.test(item.id)) return null
-      item.duration = this.local.get(item.id)?.duration || item.duration
+      item.duration = checkedDuration(this.local.get(item.id)?.duration, item.duration) || item.duration
       return { item, mode, keepPosition: this.get(item).time }
     } catch { return null }
   }
@@ -112,7 +114,7 @@ export class WatchPositions {
     if (this.isMusic(item)) return { time: 0, percent: 0 }
     const saved = this.local.get(item.id)
     const remote = this.remote.get(item.id) || item
-    const duration = saved?.duration || item.duration || remote.duration
+    const duration = checkedDuration(saved?.duration, item.duration || remote.duration) || item.duration || remote.duration
     // A cached shelf can predate our last seek. Prefer recent local changes,
     // but accept a later refresh from YouTube when it includes a timestamp.
     const freshRemote = remote.resumeSeconds && remote.received >= saved?.at + 240_000

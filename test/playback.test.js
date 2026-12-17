@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AudioRecovery, PlaybackClock, playbackMode, audioPath, videoQuality, holdPicture, audioAdvanced,
+  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
   shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
   preferNativeHls, sourcePath
 } from '../public/playback.js'
@@ -62,16 +62,43 @@ test('a silent startup retries earlier than an established clock', () => {
   assert.equal(clock.stalled(audio, 5300, false), false)
 })
 
-test('WebKit starts AAC directly at zero and retains indexed seeking and independent fallbacks', () => {
+test('WebKit uses indexed audio from the start and retains independent direct fallbacks', () => {
   const direct = '/api/media/play/t/audio/id'
   const hls = direct + '/index.m3u8'
   const opus = direct + '?codecs=opus'
-  const paths = (startIndexed, native = true, codecs = 'opus') => [0, 1, 2, 3].map(mediaAttempts =>
-    audioPath({ ticket: 't', item: { id: 'id' }, mediaAttempts, startIndexed }, native, codecs))
-  assert.deepEqual(paths(false), [direct, hls, opus, direct])
-  assert.deepEqual(paths(true), [hls, direct, opus, direct])
-  assert.deepEqual(paths(true, false), [opus, direct, direct, direct])
-  assert.deepEqual(paths(false, true, ''), [direct, hls, direct, direct])
+  const paths = (native, codecs = 'opus') => [0, 1, 2, 3].map(attempt =>
+    sourcePath('t', 'id', 'audio', native, attempt, codecs))
+  assert.deepEqual(paths(true), [hls, opus, direct, hls])
+  assert.deepEqual(paths(true, ''), [hls, direct, direct, hls])
+  assert.deepEqual(paths(false), [opus, direct, direct, direct])
+})
+
+test('a doubled audio clock uses the known running time without rounding normal files or guessing', () => {
+  assert.equal(checkedDuration(252.029, 126, 125.958), 126)
+  assert.equal(checkedDuration(252.029, 126), 126)
+  assert.equal(checkedDuration(252.029, undefined, 125.958), 125.958)
+  assert.equal(checkedDuration(250, 126, 125.958), 126)
+  assert.equal(checkedDuration(126.015, 126, 125.958), 126.015)
+  assert.equal(checkedDuration(252.029), 252.029)
+  assert.equal(checkedDuration(252.029, 180), 252.029)
+  assert.equal(checkedDuration(Infinity, 126), Infinity)
+  assert.ok(Number.isNaN(checkedDuration(NaN, 126)))
+})
+
+test('the real end advances once even if the browser waits for a nonexistent second half', () => {
+  const now = { item: { duration: 126 }, visual: true, wantsPlayback: true, mediaStarted: 10 }
+  const audio = { currentTime: 125.96, duration: 252.029 }
+  const video = { duration: 125.958, ended: true }
+  assert.equal(reachedContentEnd(now, audio, video), true)
+  assert.equal(reachedContentEnd(now, audio, { ...video, ended: false }), false)
+  assert.equal(reachedContentEnd({ ...now, visual: false }, audio, null, true), true)
+  assert.equal(reachedContentEnd({ ...now, visual: false }, { ...audio, currentTime: 126 }, null), true)
+  for (const change of [{ finished: true }, { wantsPlayback: false }, { initialPosition: 60 }, { mediaStarted: null }]) {
+    assert.equal(reachedContentEnd({ ...now, ...change }, audio, video, true), false)
+  }
+  for (const change of [{ currentTime: 64 }, { seeking: true }, { duration: 126.015 }, { ended: true }, { error: {} }]) {
+    assert.equal(reachedContentEnd(now, { ...audio, ...change }, video, true), false)
+  }
 })
 
 test('Auto limits initial bandwidth and steps down on retries while explicit choices survive', () => {

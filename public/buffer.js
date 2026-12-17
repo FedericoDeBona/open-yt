@@ -1,3 +1,5 @@
+import { checkedDuration } from './playback.js'
+
 // A picture buffered past the end of the audio (or vice versa) isn't playable.
 // Preserve gaps after seeks instead of painting through to the last range.
 export function playableRanges(audio, video, duration) {
@@ -43,7 +45,7 @@ export function watchBuffer({ audio, video, player, app }, state, pictureVisible
     frame = null
     const now = state.now
     const picture = pictureFor(now)
-    const duration = audio.duration
+    const duration = checkedDuration(audio.duration, now?.item.duration, now?.visual && !now.visualFailed ? video.duration : undefined)
     const ranges = now && !now.restored && !now.initialPosition
       ? playableRanges(audio.buffered, picture?.buffered, duration) : []
     const stops = ranges.map(([a, b]) => {
