@@ -2,24 +2,28 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pictureInPicture, pipPosition } from '../public/pip.js'
 
-function setup(offerSafari, defaultView) {
+function setup(offerSafari, defaultView, desktop = false) {
   const page = { defaultView }
   const video = Object.assign(new EventTarget(), { ownerDocument: page, readyState: 0 })
-  const button = Object.assign(new EventTarget(), {
+  const makeButton = () => Object.assign(new EventTarget(), {
     setAttribute(name, value) { this[name] = value },
     click() { this.dispatchEvent(new Event('click')) }
   })
+  const button = makeButton(), mini = makeButton()
   const changes = [], messages = []
-  const pip = pictureInPicture(video, button, on => changes.push(on), text => messages.push(text), offerSafari)
+  const pip = pictureInPicture(video, [button, mini], on => changes.push(on), text => messages.push(text), {
+    desktop: { matches: desktop }, offerSafari
+  })
   function load() {
     video.readyState = 1
     video.dispatchEvent(new Event('loadedmetadata'))
   }
-  return { page, video, button, changes, messages, pip, load }
+  return { page, video, button, mini, changes, messages, pip, load }
 }
 
 test('PiP waits for metadata and an enabled API, and disappears when the source is removed', () => {
-  const { page, video, button, load } = setup()
+  const { page, video, button, mini, load } = setup()
+  assert.ok(mini.hidden)
   assert.ok(button.hidden)
   load()
   assert.ok(button.hidden)
@@ -30,9 +34,11 @@ test('PiP waits for metadata and an enabled API, and disappears when the source 
   page.pictureInPictureEnabled = true
   load()
   assert.equal(button.hidden, false)
+  assert.equal(mini.hidden, false)
   video.readyState = 0
   video.dispatchEvent(new Event('emptied'))
   assert.ok(button.hidden)
+  assert.ok(mini.hidden)
 })
 
 test('standard PiP starts in the click gesture and reflects system changes only once', async () => {
@@ -176,6 +182,62 @@ test('installed Chrome moves the existing video into a native PiP window and ret
   assert.equal(restored[1], next)
   assert.equal(video.controls, false)
   assert.deepEqual(changes, [true, false])
+})
+
+test('desktop mini-player opens a resizable Document PiP window and both buttons stay in sync', async () => {
+  const sizes = []
+  const node = () => Object.assign(new EventTarget(), {
+    children: [], append(child) { this.children.push(child) }, setAttribute() {}
+  })
+  const win = Object.assign(new EventTarget(), {
+    document: { body: Object.assign(node(), { style: {} }), createElement: node, adoptedStyleSheets: [] },
+    CSSStyleSheet: class { replaceSync() {} },
+    innerWidth: 480, innerHeight: 270,
+    resizeBy(dx, dy) {
+      this.innerWidth += dx
+      this.innerHeight += dy
+      sizes.push([this.innerWidth, this.innerHeight])
+    },
+    close() { this.dispatchEvent(new Event('pagehide')) }
+  })
+  const { page, video, button, mini, changes, load } = setup(null, {
+    documentPictureInPicture: { requestWindow: async () => win }
+  }, true)
+  page.pictureInPictureEnabled = true
+  Object.assign(video, {
+    requestPictureInPicture() { assert.fail('Expected Document PiP') },
+    style: { removeProperty() {} }, setAttribute() {}, removeAttribute() {}, parentNode: { insertBefore() {} }
+  })
+  load()
+  mini.click()
+  await Promise.resolve()
+  assert.equal(mini['aria-pressed'], 'true')
+  assert.equal(button['aria-pressed'], 'true')
+  const [shrink, grow] = win.document.body.children[1].children
+  shrink.dispatchEvent(new Event('click'))
+  grow.dispatchEvent(new Event('click'))
+  assert.deepEqual(sizes, [[384, 216], [480, 270]])
+  button.click()
+  assert.equal(mini['aria-pressed'], 'false')
+  assert.equal(button['aria-pressed'], 'false')
+  assert.deepEqual(changes, [true, false])
+})
+
+test('desktop retries standard PiP when a browser rejects Document PiP', async () => {
+  const { page, video, mini, load, messages, pip } = setup(null, {
+    documentPictureInPicture: { requestWindow: async () => { throw new Error('Unavailable') } }
+  }, true)
+  page.pictureInPictureEnabled = true
+  video.requestPictureInPicture = () => {
+    page.pictureInPictureElement = video
+    video.dispatchEvent(new Event('enterpictureinpicture'))
+  }
+  load()
+  mini.click()
+  await Promise.resolve()
+  assert.match(messages[0], /riprovare/)
+  mini.click()
+  assert.ok(pip.active())
 })
 
 test('Safari resume link accepts only a video ID and a bounded position', () => {

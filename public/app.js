@@ -1123,7 +1123,7 @@ const installedAppleApp = navigator.standalone ||
   (matchMedia('(display-mode: standalone)').matches && (isIOS || /Mac/.test(navigator.platform)))
 const safariDialog = $('#pip-dialog')
 function offerSafari() {
-  if (!state.expanded || !state.now?.visual || safariDialog.open) return
+  if ((!state.expanded && !desktop.matches) || !state.now?.visual || safariDialog.open) return
   controls.exitFullscreen()
   safariDialog.showModal()
 }
@@ -1154,7 +1154,7 @@ $('#pip-copy').addEventListener('click', async () => {
 })
 safariDialog.addEventListener('close', () => { $('#pip-link').hidden = true })
 
-const pip = pictureInPicture(ui.video, $('#pip'), on => {
+const pip = pictureInPicture(ui.video, [$('#pip'), $('#mini-pip')], on => {
   if (on && !state.now?.visual) return pip.exit()
   if (on) {
     safariDialog.close()
@@ -1167,7 +1167,7 @@ const pip = pictureInPicture(ui.video, $('#pip'), on => {
 }, message => {
   controls.exitFullscreen()
   notify(message)
-}, installedAppleApp ? offerSafari : null)
+}, { desktop, offerSafari: installedAppleApp ? offerSafari : null })
 const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop, phoneOrientation())
 const updateRepeat = controls.setting($('#repeat-mode'), [
   ['off', 'No', 'Non ripetere'], ['all', 'Tutti', 'Ripeti tutti'], ['one', 'Uno', 'Ripeti uno']

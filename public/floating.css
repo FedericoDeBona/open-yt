@@ -192,10 +192,18 @@ body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
   #app #player.floating { inset: calc(var(--header) + 12px) 16px 16px; }
   #app #player.floating .deck, #app #player.floating .deck:has(#queue-heading[aria-expanded=true]) {
     --card: min(400px, 44vw, 78cqh); --summary: 74px;
+    box-shadow: 0 0 0 2px var(--accent), 0 0 0 6px #091215ed, 0 15px 48px 6px #000b;
   }
   #player.floating #queue-heading { padding-inline: 16px; font-size: 12.5px; }
   #player.floating #mini-title { font-size: 14px; margin-bottom: 6px; }
   #mini .icon-button .glyph { width: 22px; height: 22px; }
+  #mini-pip { right: 47px; }
+  #mini-pip[aria-pressed=true] { color: var(--accent-text); }
+  #mini-pip[aria-pressed=true] .glyph { transform: rotate(180deg); }
+  #mini:has(#mini-pip[aria-pressed=true]) #mini-surface::after {
+    content: 'Video in Picture in Picture'; font-size: 13px; font-weight: 580;
+    background: var(--bg); color: var(--muted); padding: 5px 10px; border-radius: 12px;
+  }
 }
 @media (prefers-reduced-motion: no-preference) {
   #queue-fold { transition: grid-template-rows .27s cubic-bezier(.2,.8,.25,1); }

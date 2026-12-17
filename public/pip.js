@@ -6,8 +6,42 @@ export function pipPosition(hash) {
   if (match && Number(match[2]) <= 31_536_000) return { id: match[1], time: Number(match[2]) }
 }
 
+// Document PiP permits resizing only during a user gesture in its window.
+function addSizeControls(win) {
+  const doc = win.document
+  const style = new win.CSSStyleSheet()
+  style.replaceSync(`
+    .pip-size {
+      position: fixed; top: 10px; right: 10px; display: flex; padding: 2px;
+      border-radius: 20px; background: #091215d9; box-shadow: 0 1px 5px #0005;
+      opacity: 0; transition: opacity .15s;
+    }
+    body:hover .pip-size, .pip-size:has(:focus-visible) { opacity: 1; }
+    .pip-size button {
+      width: 34px; height: 34px; border: 0; border-radius: 50%; padding: 0;
+      background: transparent; color: white; font: 500 21px/1 system-ui; cursor: pointer;
+    }
+    .pip-size button:is(:hover, :focus-visible) { background: #ffffff24; }
+    .pip-size button:active { background: #df142d; }
+  `)
+  doc.adoptedStyleSheets.push(style)
+  const controls = doc.createElement('div')
+  controls.className = 'pip-size'
+  for (const [label, sign, factor] of [['Riduci finestra', '−', .8], ['Ingrandisci finestra', '+', 1.25]]) {
+    const button = doc.createElement('button')
+    button.textContent = sign
+    button.title = label
+    button.setAttribute('aria-label', label)
+    button.addEventListener('click', () => {
+      win.resizeBy(Math.round(win.innerWidth * (factor - 1)), Math.round(win.innerHeight * (factor - 1)))
+    })
+    controls.append(button)
+  }
+  doc.body.append(controls)
+}
+
 // Safari can expose both APIs and send both sets of events for one change.
-export function pictureInPicture(video, button, changed, notify, offerSafari) {
+export function pictureInPicture(video, buttons, changed, notify, { desktop, offerSafari }) {
   const page = video.ownerDocument
   const standard = () => page.pictureInPictureEnabled && typeof video.requestPictureInPicture === 'function'
   const documentPip = page.defaultView?.documentPictureInPicture
@@ -25,7 +59,7 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
       if (!video.webkitSupportsPresentationMode(mode)) return offerSafari ? 'safari' : null
       if (!retryStandard || !standard()) return 'webkit'
     }
-    if (!retryStandard && offerSafari && documentPip?.requestWindow) return 'window'
+    if (!retryStandard && (desktop.matches || offerSafari) && documentPip?.requestWindow) return 'window'
     if (standard()) return 'standard'
     if (offerSafari) return 'safari'
   }
@@ -40,17 +74,18 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
     if (event?.type === 'emptied') retryStandard = false
     if (on || event?.type === 'emptied' || event?.type === 'error') cancel()
     const action = on ? 'exit' : method()
-    button.hidden = !action
-    button.setAttribute('aria-pressed', String(on))
-    button.title = on ? 'Esci da Picture in Picture' : action === 'safari' ? 'Picture in Picture in Safari' : 'Picture in Picture'
-    button.setAttribute('aria-label', action === 'safari' ? button.title : 'Picture in Picture')
+    for (const button of buttons) {
+      button.hidden = !action
+      button.setAttribute('aria-pressed', String(on))
+      button.title = on ? 'Esci da Picture in Picture' : action === 'safari' ? 'Picture in Picture in Safari' : 'Picture in Picture'
+      button.setAttribute('aria-label', action === 'safari' ? button.title : 'Picture in Picture')
+    }
     if (previous === on) return
     previous = on
     changed(on)
   }
 
-  // Use Chrome's native PiP window with a fresh position in the installed
-  // Mac app. Moving the same video preserves its source and playback clock.
+  // Moving the same video into Document PiP preserves its source and clock.
   function attach(win) {
     const parent = video.parentNode
     const next = video.nextSibling
@@ -71,6 +106,7 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
     video.style.height = '100vh'
     video.setAttribute('controlslist', 'nodownload nofullscreen noremoteplayback')
     body.append(video)
+    if (typeof win.resizeBy === 'function') addSizeControls(win)
   }
 
   async function exit() {
@@ -84,7 +120,7 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
     }
   }
 
-  button.addEventListener('click', async () => {
+  async function toggle() {
     if (active()) return exit()
     const action = method()
     if (!action || pending) return
@@ -108,7 +144,7 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
     }
     try {
       if (action === 'window') {
-        const win = await documentPip.requestWindow({ width: 448, height: 252, preferInitialWindowPlacement: true })
+        const win = await documentPip.requestWindow({ width: 448, height: 252 })
         if (pending !== timer) return win.close()
         attach(win)
       } else if (action === 'webkit') video.webkitSetPresentationMode(mode)
@@ -117,7 +153,8 @@ export function pictureInPicture(video, button, changed, notify, offerSafari) {
     } catch (error) {
       failed(error)
     }
-  })
+  }
+  for (const button of buttons) button.addEventListener('click', toggle)
   for (const event of ['loadedmetadata', 'canplay', 'playing', 'emptied', 'error',
     'enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged']) {
     video.addEventListener(event, update)
