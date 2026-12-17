@@ -89,7 +89,7 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
       return Response.json({ choices: [{ message: { content: '{"checks":[]}' } }] })
     }
     if (body.response_format.json_schema?.schema.properties.answer) {
-      return Response.json({ choices: [{ message: { content: '{"answer":"Prima","starts":[5]}' } }] })
+      return Response.json({ choices: [{ message: { content: '{"mode":"video","answer":"Prima","starts":[5],"query":"","topic":"","area":"other"}' } }] })
     }
     const guide = {
       clickbait: { level: 'assente', reason: 'Una ragione.' },
@@ -121,7 +121,7 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
   assert.equal(body.response_format.type, 'json_schema')
   assert.deepEqual(body.response_format.json_schema.schema.required, ['clickbait', 'overview', 'topics'])
   const chat = requests[2].response_format.json_schema.schema
-  assert.deepEqual(chat.required, ['answer', 'starts'])
+  assert.deepEqual(chat.required, ['mode', 'answer', 'starts', 'query', 'topic', 'area'])
   assert.equal(chat.properties.starts.maxItems, 4)
   assert.equal(body.chat_template_kwargs.enable_thinking, false)
   const [, ...rows] = body.messages[1].content.split('\nFine dei dati.')[0].split('\n')

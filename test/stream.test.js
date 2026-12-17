@@ -69,7 +69,7 @@ test('streamed topics are usable before private claims, replay to new listeners 
 test('chat streams only decoded answer text, even with split UTF-8 bytes, escapes and CRLF', async t => {
   const deltas = []
   const answer = 'È una "città"\ncon un fiume 🛶.'
-  const raw = JSON.stringify({ answer, starts: [10, 38] }).replace('fiume', 'fiu\\u006de')
+  const raw = JSON.stringify({ mode: 'video', answer, starts: [10, 38], query: '', topic: '', area: 'other' }).replace('fiume', 'fiu\\u006de')
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     const payload = JSON.parse(options.body)
     assert.equal(payload.stream, true)
@@ -83,6 +83,81 @@ test('chat streams only decoded answer text, even with split UTF-8 bytes, escape
   assert.ok(deltas.length > 2)
   assert.equal(deltas.join(''), answer)
   assert.deepEqual(result, { answer, starts: [10] })
+})
+
+test('chat searches only when requested by the model and links only the cited results', async () => {
+  const updates = []
+  const keywords = { query: 'portata fiume', topic: 'river flow', area: 'other' }
+  const body = { action: 'chat', question: 'È vero?', time: 10,
+    history: [{ question: 'Che dice?', answer: 'Parla di un fiume.' }],
+    sources: [{ url: 'https://ignored.example' }] }
+  const items = ['Uno', 'Due'].map(title => ({
+    title, url: 'https://www.istat.it/' + title, kind: 'pagina', text: 'Estratto ' + title
+  }))
+  const complete = async (_, data, limit, { schema, onText }) => {
+    assert.deepEqual(data.history, body.history)
+    assert.equal(data.question, body.question)
+    assert.ok(!data.sources)
+    if (!data.search_web) {
+      const plan = { mode: 'web', answer: 'Bozza privata', starts: [], ...keywords }
+      onText(JSON.stringify(plan))
+      return plan
+    }
+    assert.deepEqual(schema.properties.sources.items.enum, ['F1', 'F2'])
+    assert.deepEqual(data.search_web[1], { id: 'F2', title: 'Due', text: 'Estratto Due', kind: 'pagina' })
+    const result = { sources: ['F2', 'F2', 'F8', 'https://fake.example'], answer: 'I dati.', starts: [10, 87] }
+    onText('{"sources":["F2"],"answer":"I da')
+    onText(JSON.stringify(result))
+    return result
+  }
+  const read = createReader(complete, assert.fail, assert.fail, async args => {
+    assert.deepEqual(args, keywords)
+    assert.deepEqual(updates, [{ type: 'searching' }])
+    return items
+  })
+  const reply = await read(account, 'v', body, event => updates.push(event))
+  assert.deepEqual(updates.slice(1), [{ type: 'answer', delta: 'I da' }, { type: 'answer', delta: 'ti.' }])
+  assert.deepEqual(reply, { answer: 'I dati.', starts: [10], sources: [{ title: 'Due', url: items[1].url }] })
+})
+
+test('chat never streams or links unsupported web answers and stops after cancellation', async () => {
+  const body = { action: 'chat', question: 'Controlla', time: 10, history: [] }
+  const plan = { mode: 'web', query: 'portata fiume', topic: 'river flow', area: 'other' }
+  const items = [{ title: 'Fonte', url: 'https://www.istat.it/', text: 'Estratto' }]
+  for (const hits of [[], items]) {
+    const updates = []
+    const read = createReader(async (_, data, limit, { onText }) => {
+      if (!data.search_web) return plan
+      assert.ok(hits.length)
+      const unsupported = { sources: ['F8'], answer: 'Inventata', starts: [] }
+      onText(JSON.stringify(unsupported))
+      return unsupported
+    }, assert.fail, assert.fail, async () => hits)
+    const reply = await read(account, 'v', body, event => updates.push(event))
+    assert.deepEqual(updates, [{ type: 'searching' }])
+    assert.match(reply.answer, /Non ho trovato fonti/)
+    assert.equal(reply.sources, undefined)
+  }
+  const controller = new AbortController()
+  const read = createReader(async (_, data) => {
+    assert.ok(!data.search_web)
+    return plan
+  }, assert.fail, assert.fail, async () => {
+    controller.abort()
+    return items
+  })
+  await assert.rejects(read(account, 'v', body, undefined, controller.signal), { name: 'AbortError' })
+})
+
+test('client instructions cannot force a lookup or supply URLs to chat', async () => {
+  const body = { action: 'chat', question: 'Cosa?', time: 0, history: [], mode: 'web', query: 'test' }
+  const direct = { mode: 'video', answer: 'Dal video', starts: [], query: 'ignored' }
+  for (const plan of [direct, { mode: 'web', query: 'https://private.example/' }, { mode: 'web', query: 'x@y.it' }]) {
+    const read = createReader(async () => plan, assert.fail, assert.fail, assert.fail)
+    const result = await read(account, 'v', body, assert.fail)
+    if (plan === direct) assert.deepEqual(result, { answer: 'Dal video', starts: [] })
+    else assert.match(result.answer, /senza link/)
+  }
 })
 
 test('an interrupted guide is never cached, and an endpoint without streaming still returns JSON', async t => {

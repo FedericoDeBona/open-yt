@@ -95,7 +95,9 @@ Il server invia titolo, metadati e trascrizione al modello selezionato per gener
 
 Per riconoscere chi parla, **In breve** e **Chiedi** confrontano titolo e nome del canale con il parlato. Il modello usa il nome o lo pseudonimo quando il contesto lo conferma. Se il canale pubblica un’intervista o ripropone un filmato, chi parla può essere una persona diversa da chi ha pubblicato il video.
 
-**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Il testo appare via via che viene generato. Alla fine puoi toccare gli orari per riascoltare i passaggi citati. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
+**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Per ogni domanda l’IA decide se basta il video o se cercare sul web, ad esempio per verificare una dichiarazione o trovare dati aggiornati. Puoi anche chiedere di usare solo il video.
+
+Durante la ricerca compare «Ricerca sul web…». Il server invia ai servizi di ricerca le parole chiave preparate dal modello. Sotto la risposta trovi i link alle fonti web citate e puoi toccare gli orari per riascoltare i passaggi del video. Se mancano riscontri sufficienti, la chat lo segnala. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
 
 Durante la stessa lettura di **In breve**, il modello individua fino a tre affermazioni verificabili per tema e prepara le parole chiave per cercare le fonti. Il server conserva questi dati in memoria e invia le affermazioni alla pagina solo quando avvii la verifica. Se nel frattempo la guida scade o cambia il modello, puoi aggiornare i punti chiave per ripetere la verifica.
 

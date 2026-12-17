@@ -41,10 +41,17 @@ export function guideUpdates(onRating, onOverview, onTopic) {
   }
 }
 
-export function answerUpdates(emit) {
+export function answerUpdates(emit, sourceIds) {
   let sent = ''
   return text => {
-    const value = withoutFence(text).match(/^\s*\{\s*"answer"\s*:\s*"((?:[^"\\]|\\.)*)/s)?.[1]
+    // Stream only after the model chose the video or cited a retrieved source.
+    const json = withoutFence(text)
+    const prefix = sourceIds
+      ? json.match(/^\s*\{\s*"sources"\s*:\s*(\[[^\]]*\])\s*,/)
+      : json.match(/^\s*\{\s*"mode"\s*:\s*"video"\s*,/)
+    if (!prefix) return
+    if (sourceIds && !parse(prefix[1])?.some(id => sourceIds.includes(id))) return
+    const value = json.slice(prefix[0].length).match(/^\s*"answer"\s*:\s*"((?:[^"\\]|\\.)*)/s)?.[1]
     if (!value) return
     const answer = parse('"' + value + '"')?.trimStart().slice(0, 4000)
     if (!answer || answer.length <= sent.length || !answer.startsWith(sent) || /[\uD800-\uDBFF]$/.test(answer)) return

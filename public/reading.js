@@ -26,6 +26,14 @@ function button(name, text, click, icon) {
   return el
 }
 
+function sourceLink(source) {
+  const link = node('a', 'reading-source', source.title + ' ↗')
+  link.href = source.url
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  return link
+}
+
 export function createReading(api, desktop, audio, seek) {
   const panel = $('#reading')
   const content = $('#reading-content')
@@ -301,11 +309,7 @@ export function createReading(api, desktop, audio, seek) {
         verdict.prepend(glyph('verify'))
         part.append(verdict, node('p', '', item.reason))
         for (const source of item.evidence) {
-          const link = node('a', 'reading-source', source.title + ' ↗')
-          link.href = source.url
-          link.target = '_blank'
-          link.rel = 'noopener noreferrer'
-          part.append(link, node('blockquote', '', source.quote))
+          part.append(sourceLink(source), node('blockquote', '', source.quote))
         }
       }
       for (const part of pending.values()) part.append(node('strong', 'verdict', 'Esclusa dalla verifica'))
@@ -324,9 +328,16 @@ export function createReading(api, desktop, audio, seek) {
     function answer(response, entry) {
       response.classList.remove('streaming')
       response.textContent = entry.answer
-      const refs = node('div', 'reading-refs')
-      refs.append(...entry.starts.map(jump))
-      response.append(refs)
+      if (entry.starts.length) {
+        const refs = node('div', 'reading-refs')
+        refs.append(...entry.starts.map(jump))
+        response.append(refs)
+      }
+      if (entry.sources?.length) {
+        const sources = node('div', 'reading-sources')
+        sources.append(node('strong', '', 'Fonti web'), ...entry.sources.map(sourceLink))
+        response.append(sources)
+      }
     }
     for (const entry of history) {
       const response = node('div', 'reading-answer')
@@ -371,6 +382,10 @@ export function createReading(api, desktop, audio, seek) {
           }
           if (bottom) messages.scrollTop = messages.scrollHeight
         }, ask, (event, status) => {
+          if (event.type === 'searching') {
+            status.replaceChildren(glyph('loading'), 'Ricerca sul web…')
+            return
+          }
           if (event.type !== 'answer') return
           const bottom = follow()
           status.hidden = true
