@@ -136,6 +136,8 @@ You can watch videos and manage playlists without configuring a model. **In brev
 
 Before enabling these features, consider what leaves your server. The selected provider can receive video metadata, transcripts, questions, recent chat context, source excerpts and News preferences. External searches can include keywords and configured locations. Provider usage limits and charges may apply.
 
+For public News videos, if YouTube captions are limited, incomplete or unavailable, the server requests timed subtitles from [FreeTranscriptAPI](https://freetranscriptapi.com/docs), then [TranscribeYouTube](https://transcribeyoutube.com/api-docs). These anonymous endpoints receive the public video ID or URL and the server IP. They require no account or API key. News skips videos without usable transcripts for synthesis. The external caption requests do not apply to personal playback, In breve or Chiedi.
+
 Choose a provider in `.env` or the service environment.
 
 - **NVIDIA** requires `NVIDIA_API_KEY`. The default is `OPEN_YT_AI=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b`. To switch models use `nvidia:publisher/model` with a model that supports chat completions and JSON output.

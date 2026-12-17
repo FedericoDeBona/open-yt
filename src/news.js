@@ -7,6 +7,7 @@ import { youtubeThumb } from './media.js'
 import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
 import { collectLists, reconcileLists } from './news-lists.js'
 import { buildHighlights } from './news-highlights.js'
+import { newsTranscriptFallback } from './news-transcripts.js'
 import { isShort } from './shorts.js'
 
 const hour = 3600000
@@ -152,7 +153,7 @@ function excerpts(cues) {
   return [0, Math.floor(pairs.length / 2) - 15, pairs.length - 30].flatMap(i => pairs.slice(i, i + 30))
 }
 
-export async function makeEdition({ feed, account, ai, index, progress, search, describe, documents, settings = defaults,
+export async function makeEdition({ feed, account, fallback, ai, index, progress, search, describe, documents, settings = defaults,
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
   if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
@@ -160,24 +161,29 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
     feed, ai, index, search: search || (async () => []), settings: prefs, rules, previous, now, parseFeed: newsGroups
   })
   const captions = new Map()
-  let limitedCaptions = false, ordinary = 0
-  function transcript(id, priority = false) {
+  let ordinary = 0
+  async function loadTranscript(id, duration) {
+    try {
+      const record = await account.transcript(id, { news: true })
+      if (record?.cues?.length && !record.captionsUntil) return record
+    } catch (error) {
+      if (error?.code === 'youtube_login' || error?.status === 401) return null
+    }
+    return fallback?.(id, duration) ?? null
+  }
+  function transcript(id, duration, priority = false) {
     if (captions.has(id)) return captions.get(id)
     // Reserve room for the selected roundup videos. Other events can
     // use their linked reports when transcripts aren't available.
     if (captions.size >= 10 || (!priority && ordinary >= 4)) return null
     if (!priority) ordinary++
-    const request = account.transcript(id, { news: true }).catch(error => {
-      if (error?.code === 'caption_limit') limitedCaptions = true
-      return null
-    })
+    const request = loadTranscript(id, duration).catch(() => null)
     captions.set(id, request)
     return request
   }
-  const highlights = buildHighlights({ roundup: plan, prefs, rules, search, describe, account: { transcript: id => transcript(id, true) },
+  const highlights = buildHighlights({ roundup: plan, prefs, rules, search, describe, account: { transcript: (id, duration) => transcript(id, duration, true) },
     ai, previous, now, documents, lookup }).catch(() => null)
   if (!groups.length && !companions.size && !lists.length && !await highlights) throw new AppError(502, 'Nessuna notizia disponibile per questi filtri. Riprova più tardi.')
-  if (!prefs.exclude) progress?.(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   let cursor = 0
   async function enrich() {
     while (cursor < groups.length) {
@@ -185,24 +191,26 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       const sources = lookup(group.topic, [group.topic, ...group.videos.map(v => v.title)].join(' '), group.seeds).catch(() => [])
       let count = 0
       for (const video of group.videos.slice(0, 3)) {
-        const record = await transcript(video.id)
+        const record = await transcript(video.id, video.duration)
         if (!record?.cues.length) continue
         video.cues = excerpts(record.cues)
         if (++count === 2) break
       }
+      group.videos = group.videos.filter(video => video.cues?.length)
       group.sources = await sources
       const candidate = { title: group.topic + ' ' + (group.videos[0]?.title || ''), videos: group.videos, sources: group.sources }
       group.previous = previous.find(a => sameEvent(a, candidate))
     }
   }
   await Promise.all([enrich(), enrich()])
+  const ready = groups.filter(group => group.videos.length || group.seeds?.length)
+  if (!prefs.exclude) progress?.(ready.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   const roundup = await highlights
   const articles = roundup ? [roundup] : []
-  const collections = [...lists.map(l => l.title), ...(plan ? [plan.topic] : [])]
-  if (roundup && limitedCaptions) roundup.captionLimited = true
+  const collections = lists.map(l => l.title)
   let warning = limited ? 'Selezione personalizzata temporaneamente non disponibile.' : undefined
-  for (let i = 0; i < groups.length; i += 4) {
-    const batch = groups.slice(i, i + 4)
+  for (let i = 0; i < ready.length; i += 4) {
+    const batch = ready.slice(i, i + 4)
     const input = batch.map(({ topic, videos, sources, previous }, group) => ({
       group, topic, previous: previous && { title: previous.title, summary: previous.summary },
       videos: videos.map(({ id, title, author, duration, published, description, cues }) =>
@@ -257,14 +265,14 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
       Object.assign(current, { videos: [video], change: 'Ora è disponibile anche il video.', changedAt: now })
     }
   }
-  const organized = await collectLists({ lists, plan, roundup, articles, prefs, rules, search, ai, now })
+  const organized = await collectLists({ lists, articles, prefs, rules, search, ai, now })
     .catch(() => articles)
   const accepted = await reviewEdition(reconcileLists(organized), prefs, rules, ai)
   if (!accepted.length) throw new AppError(502, 'Nessuna nuova storia rispetta i filtri impostati.')
   return { articles: accepted, warning }
 }
 
-export function createNews({ account, feed, search, describe, load = read, persist = write, build = makeEdition,
+export function createNews({ account, feed, search, describe, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
@@ -298,7 +306,7 @@ export function createNews({ account, feed, search, describe, load = read, persi
     state.since = now()
     delete state.error
     persist(file, state)
-    pending = build({ feed, search, describe, account: owner, ai, index: newsIndex,
+    pending = build({ feed, search, describe, fallback, account: owner, ai, index: newsIndex,
       settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {

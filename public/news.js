@@ -318,7 +318,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const rows = node('div', 'news-highlights')
     if (story.listing && !full) rows.classList.add('news-gallery', 'rail')
     if (full && story.compared) {
-      const count = story.compared
+      const count = story.transcribed || story.compared
       const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
       rows.append(node('p', 'news-comparison', label + (story.transcribed ? '' : ' · Da capitoli e descrizioni')))
     }
@@ -326,9 +326,10 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     if (full) {
       const notes = []
       if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
-      if (story.clips.some(c => !c.demo && Number.isInteger(c.start))) notes.push('I capitoli partono dai tempi indicati dall’autore.')
+      if (story.clips.some(c => !c.demo && Number.isInteger(c.start))) notes.push('I minutaggi indicano l’inizio dei passaggi nel video.')
+      if (story.incomplete) notes.push('Il modello ha analizzato solo una parte delle trascrizioni.')
       if (story.captionLimited) notes.push('YouTube ha limitato l’accesso ai sottotitoli.')
-      if (story.compared) notes.push('Trascrizioni disponibili per ' + story.transcribed + ' video su ' + story.compared + '.')
+      if (story.compared) notes.push('Trascrizioni disponibili per ' + story.transcribed + ' video su ' + story.compared + ' selezionati.')
       if (notes.length) rows.append(node('p', 'news-caption', notes.join(' ')))
     }
     return rows

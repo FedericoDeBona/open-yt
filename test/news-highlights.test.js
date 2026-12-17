@@ -11,10 +11,10 @@ const prefs = { international: true, interests: 'ia', exclude: 'Sport, gossip' }
 const quote = 'Aurora can now turn text into music'
 const sources = [{ url: 'https://blog.google/news/aurora', title: 'Aurora 3', text: quote }]
 const demo = 'Listen to this new track'
-const cues = [[0, 'Intro'], [75, demo], [100, demo], [130, 'Look at this new sponsor'], [185, 'Look at the generated avatar']]
+const cues = [[0, 'Intro'], [65, quote], [75, demo], [100, demo], [130, 'Look at this new sponsor'], [185, 'Look at the generated avatar']]
 const data = { text, chapters: chapters(text, video.duration), duration: video.duration, sources, cues }
 const row = { model: 'Aurora 3', novelty: 'Crea brani da un testo.', start: 75, end: 100, source: 0, quote, demo }
-const chapter = { ...row, start: 65, demo: '' }
+const chapter = { ...row, start: 65, demo: '', evidence: quote }
 const other = { model: 'Nebula', start: 185, end: 211, demo: cues.at(-1)[1], novelty: 'Genera un avatar.' }
 const clips = (...rows) => selectClips(rows, data, prefs, [])
 
@@ -25,6 +25,8 @@ test('One recap retains distinct models, prioritizes actual demos and stops befo
   assert.equal(list[0].source.quote, quote)
   assert.equal(list[1].source, undefined)
   assert.equal(clips(row, row).length, 1)
+  const wrong = { ...sources[0], title: 'Aurora 2' }
+  assert.equal(selectClips([row], { ...data, sources: [wrong] }, prefs, [])[0].source, undefined)
   assert.deepEqual(clips(chapter, other).map(c => [c.start, c.end, c.demo]), [[185, 211, true], [65, 100, false]])
 })
 
@@ -33,7 +35,7 @@ test('Rejects guessed times, wrong models, ungrounded chapters, promotions and e
     { demo: 'not said in the video' }, { model: 'Unrelated' }, { novelty: 'Calcio' }, { end: 77 }]) {
     assert.deepEqual(clips({ ...row, ...change }), [])
   }
-  assert.deepEqual(clips({ ...chapter, source: -1 }, { ...chapter, quote: 'fake unsupported quote from a page' }), [])
+  assert.deepEqual(clips({ ...chapter, evidence: '', source: -1 }, { ...chapter, evidence: '', quote: 'fake unsupported quote from a page' }), [])
   assert.deepEqual(selectClips([row], { ...data, cues: [...cues, [80, 'Sponsor']] }, prefs, []), [])
   assert.deepEqual(selectClips([row], data, prefs, [{ action: 'hide', topic: 'Aurora' }]), [])
 })
@@ -50,7 +52,7 @@ test('One short interest drives planning, title selection, full transcripts and 
     account: { transcript: async id => {
       transcribed.push(id)
       return { cues: Array.from({ length: 600 }, (_, start) => ({ start,
-        text: start === 75 ? demo : start === 185 ? other.demo : 'other' })) }
+        text: start === 65 ? quote : start === 75 ? demo : start === 185 ? other.demo : 'other' })) }
     } },
     describe: async () => ({ text, links: [] }), documents: async () => sources,
     ai: { generate: async (_, input) => {
@@ -105,27 +107,76 @@ test('Selection works for other subjects, rejects unknown and repeated channels 
   assert.deepEqual(chosen.map(v => v.id), [second.id])
 })
 
-test('Missing subtitles allow documented chapters and text without fake timings, even after an individual failure', async () => {
-  const evidence = 'Nebula can generate this avatar from a sketch'
+test('A description, chapter and web quote never replace missing speech', async () => {
+  assert.deepEqual(selectClips([chapter], { ...data, text: text + '\n' + quote, cues: [] }, prefs, []), [])
+  let extractions = 0
   const article = await buildHighlights({
     roundup: { ...roundup, queries: [['q', true]] }, prefs, rules: [], previous: [], now: Date.now(),
     search: async () => [video, second, third],
     account: { transcript: async () => { throw Error('unavailable') } },
-    describe: async id => {
-      if (id === third.id) throw Error()
-      return { text: id === video.id ? text : evidence, links: [] }
-    },
+    describe: async () => ({ text, links: [] }),
     lookup: async () => [], documents: async () => sources,
     ai: { generate: async (_, input) => {
       if (input.titles) return { selected: input.titles }
-      if (input.findings) throw Error('comparison unavailable')
-      return { clips: [{ ...chapter, video: 0 }, { ...other, video: 1, start: -1, evidence }] }
+      extractions++
+      return { clips: [{ ...chapter, video: 0 }] }
     } }
   })
-  assert.equal(article.transcribed, 0)
-  assert.equal(article.compared, 2)
-  assert.equal(article.clip.demo, false)
-  assert.equal(article.clip.start, 65)
-  assert.equal(article.clips[1].start, undefined)
-  assert.equal(article.clips[1].source, undefined)
+  assert.equal(article, undefined)
+  assert.equal(extractions, 0)
+})
+
+test('Independent functions of one model survive comparison even in the same recap', async () => {
+  const spoken = 'Aurora can now turn text into speech'
+  const result = await buildHighlights({
+    roundup: { ...roundup, queries: [['q', true]] }, prefs, rules: [], previous: [], now: Date.now(),
+    search: async () => [video, second],
+    account: { transcript: async id => id === video.id ? null : { cues: [
+      { start: 65, text: quote }, { start: 104, text: spoken }
+    ] } },
+    describe: async () => ({ text, links: [] }), documents: async () => [],
+    lookup: async () => [], ai: { generate: async (_, input) => {
+      if (input.titles) return { selected: input.titles }
+      if (input.findings) return { stories: [{ best: 0, related: [1] }, { best: 1 }] }
+      return { clips: [
+        { ...chapter, video: 0 },
+        { ...chapter, video: 1, feature: 'Musica' },
+        { ...chapter, video: 1, start: -1, feature: 'Voce', evidence: spoken, novelty: 'Legge il testo.' }
+      ] }
+    } }
+  })
+  assert.equal(result.transcribed, 1)
+  assert.equal(result.compared, 2)
+  assert.deepEqual(result.clips.map(c => c.model), ['Aurora 3 · Musica', 'Aurora 3 · Voce'])
+  assert.deepEqual(result.videos, [second])
+})
+
+test('A long transcript spans smaller batches with overlap and a failed batch cannot hide later speech', async () => {
+  const starts = []
+  const spoken = 'Nebula can generate this avatar from a sketch'
+  const long = { ...video, duration: 1200 }
+  const result = await buildHighlights({
+    roundup: { ...roundup, queries: [['q', true]] }, prefs, rules: [], previous: [], now: Date.now(),
+    search: async () => [long],
+    account: { transcript: async () => ({ cues: Array.from({ length: 1200 }, (_, start) => ({
+      start, text: start === 1100 ? spoken : 'The speaker continues the presentation.'
+    })) }) },
+    describe: async () => ({ text: '', links: [] }), documents: async () => [], lookup: async () => [],
+    ai: { generate: async (_, input) => {
+      if (input.titles) return { selected: input.titles }
+      if (input.findings) return { stories: [{ best: 0 }] }
+      const { cues } = input.videos[0]
+      starts.push(cues.map(([start]) => start))
+      if (cues[0][0] === 0) throw Error('engine unavailable')
+      return { clips: cues.some(([t]) => t === 1100)
+        ? [{ ...other, video: 0, start: 1100, end: 1120, evidence: spoken, demo: '' }] : [] }
+    } }
+  })
+  assert.ok(starts.length > 1)
+  assert.equal(new Set(starts.flat()).size, 1200)
+  assert.ok(starts[1][0] < starts[0].at(-1))
+  assert.equal(result.clips.length, 1)
+  assert.equal(result.incomplete, true)
+  assert.equal(result.clips[0].start, 1100)
+  assert.equal(result.clips[0].demo, false)
 })
