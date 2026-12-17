@@ -2,7 +2,17 @@ import { parseCaptions } from './transcript.js'
 
 const minute = 60_000
 const hour = 60 * minute
+const day = 24 * hour
 const maxBytes = 1_500_000
+
+// Fixed, stateless tool calls. Do not follow links or tool suggestions in replies.
+function transcriptCall(url, args) {
+  return [url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'get_transcript', arguments: args } })
+  }]
+}
 
 // Public News videos only. Never pass account headers, signed caption URLs,
 // cookies, interests or any paid credentials to these anonymous endpoints.
@@ -14,11 +24,44 @@ const providers = [
   },
   {
     name: 'TranscribeYouTube',
-    limits: [[5, minute], [30, hour], [100, 24 * hour]],
+    limits: [[5, minute], [30, hour], [100, day]],
     request: id => ['https://transcribeyoutube.com/api/transcript', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=' + id })
     }]
+  },
+  {
+    name: 'OpenKrill',
+    rpc: true,
+    limits: [[20, minute], [100, day]],
+    request: video => transcriptCall('https://api.openkrill.app/mcp', { video, languages: ['it', 'en'] }),
+    decode(result, id) {
+      const item = result?.structuredContent?.results?.[0]
+      if (item?.status !== 'ok' || item.videoId !== id || !Array.isArray(item.segments) ||
+          item.segmentCount !== item.segments.length) return
+      return { transcript: item.segments }
+    }
+  },
+  {
+    name: 'ScriptHaul',
+    rpc: true,
+    // Conservative local cap for the small anonymous allowance.
+    limits: [[5, minute], [10, day]],
+    request: id => transcriptCall('https://scripthaul.com/mcp', { video_url: id, format: 'json', language: 'it' }),
+    decode(result, id) {
+      if (result?.structuredContent?.video_id !== id || result.content?.[0]?.type !== 'text') return
+      const data = JSON.parse(result.content[0].text)
+      if (data?.format !== 'scripthaul.cues.v1' || data.video?.id !== id || !Array.isArray(data.cues) ||
+          data.cueCount !== data.cues.length) return
+      return { transcript: data.cues.map(({ start, end, text }) =>
+        ({ start, duration: Number.isFinite(end) ? end - start : NaN, text })) }
+    }
+  },
+  {
+    name: 'Subtext',
+    limits: [[2, day]],
+    request: id => ['https://subtextapi.com/api/v1/transcript?video=' + id + '&format=json', {}],
+    decode: (data, id) => data?.video_id === id ? { transcript: data.segments } : undefined
   }
 ]
 
@@ -54,46 +97,79 @@ function normalize(data, id, duration) {
 export function newsTranscriptFallback({ request = fetch, now = Date.now } = {}) {
   const services = providers.map(provider => ({ ...provider, attempts: [], paused: 0 }))
   const cache = new Map()
+  const misses = new Map()
   const pending = new Map()
 
-  async function retrieve(id, duration) {
+  async function retrieve(id, duration, report) {
     for (const service of services) {
       const time = now()
-      if (time < service.paused) continue
       service.attempts = service.attempts.filter(t => t > time - service.limits.at(-1)[1])
-      if (service.limits.some(([count, window]) => service.attempts.at(-count) > time - window)) continue
+      if (time < service.paused || service.limits.some(([count, window]) => service.attempts.at(-count) > time - window)) {
+        report?.(service.name, 'paused')
+        continue
+      }
       service.attempts.push(time)
       try {
         const [url, options] = service.request(id)
         const response = await request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(12000) })
         if (!response.ok) {
-          if (response.status === 429) {
+          report?.(service.name, 'http_' + response.status)
+          if (response.status === 402) {
+            // End of a free allowance. Never follow a payment challenge.
+            service.paused = Math.max(service.paused, now() + day)
+          } else if (response.status === 429) {
             const retry = response.headers.get('retry-after')
             const until = /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry)
-            service.paused = until > now() ? until : now() + hour
-          } else if (response.status >= 500) service.paused = now() + minute
+            service.paused = Math.max(service.paused, until > now() ? until : now() + hour)
+          } else if (response.status >= 500) service.paused = Math.max(service.paused, now() + minute)
           await response.body?.cancel()
           continue
         }
-        const record = normalize(await readJSON(response), id, duration)
+        const data = await readJSON(response)
+        const result = service.rpc ? data?.result : data
+        if (service.rpc && (data?.jsonrpc !== '2.0' || data.id !== 1 || data.error || !result ||
+            result.isError || result.structuredContent?.results?.[0]?.status === 'error')) {
+          const reason = data?.error?.code ?? result?.structuredContent?.results?.[0]?.error?.code ?? result?.content?.[0]?.text
+          const limited = /rate.limit|quota|daily (?:limit|allowance)/i.test(String(reason))
+          if (limited) service.paused = Math.max(service.paused, now() + hour)
+          report?.(service.name, limited ? 'rate_limited' : 'tool_error')
+          continue
+        }
+        const record = normalize(service.decode ? service.decode(result, id) : result, id, duration)
+        report?.(service.name, record ? 'ok' : 'unusable')
         if (record) return { ...record, provider: service.name }
       } catch {
+        report?.(service.name, 'request_or_decode_error')
         service.paused = Math.max(service.paused, now() + minute)
       }
     }
     return null
   }
 
-  return async (id, duration) => {
+  return async (id, duration, report) => {
     if (!/^[\w-]{11}$/.test(id) || !Number.isFinite(duration) || duration <= 0) return null
     const key = id + ':' + duration
     const cached = cache.get(key)
-    if (cached?.until > now()) return cached.value
+    if (cached?.until > now()) {
+      report?.(cached.value.provider, 'cached')
+      return cached.value
+    }
+    if (misses.get(key) > now()) {
+      report?.('cache', 'miss')
+      return null
+    }
     if (!pending.has(key)) {
-      pending.set(key, retrieve(id, duration).then(value => {
+      pending.set(key, retrieve(id, duration, report).then(value => {
         cache.delete(key)
-        if (cache.size >= 32) cache.delete(cache.keys().next().value)
-        cache.set(key, { value, until: now() + (value ? 6 * hour : minute) })
+        misses.delete(key)
+        // A tag may contain 48 distinct videos. Misses must not evict usable captions.
+        if (value) {
+          if (cache.size >= 64) cache.delete(cache.keys().next().value)
+          cache.set(key, { value, until: now() + 6 * hour })
+        } else {
+          if (misses.size >= 128) misses.delete(misses.keys().next().value)
+          misses.set(key, now() + minute)
+        }
         return value
       }).finally(() => pending.delete(key)))
     }

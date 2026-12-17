@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newsTranscriptFallback } from '../src/news-transcripts.js'
-import { makeEdition } from '../src/news.js'
+import { makeEdition, makeTagRecap } from '../src/news.js'
 
 const id = 'public_ID-1'
 const cues = [{ start: 0, end: 4, text: 'Prima frase' }, { start: 58, end: 60, text: 'Fine' }]
@@ -28,6 +28,15 @@ test('Only public video IDs reach anonymous News endpoints, sharing requests and
   now += 6 * 3600000
   assert.deepEqual((await get(id, 60)).cues, cues)
   assert.equal(calls, 2)
+})
+
+test('A full tag of misses cannot evict previously delivered timed captions', async () => {
+  const get = newsTranscriptFallback({ request: async url => url.endsWith(id)
+    ? Response.json({ transcript }) : new Response(null, { status: 404 }) })
+  const first = await get(id, 60)
+  assert.ok(first)
+  for (let i = 0; i < 48; i++) await get(String(i).padStart(11, '0'), 60)
+  assert.equal(await get(id, 60), first)
 })
 
 test('Retry-After suspends only the limited service, then restores its priority', async () => {
@@ -68,20 +77,100 @@ test('Partial, malformed, oversized, mismatched and unavailable responses fail c
 })
 
 test('Free request budgets are enforced across videos and recover as the window rolls', async () => {
-  let now = 0, primary = 0, backupCalls = 0
-  const get = newsTranscriptFallback({ now: () => now, request: async (url, options) => {
-    if (options.method === 'POST') backupCalls++
-    else primary++
+  let now = 0
+  const calls = new Map()
+  const get = newsTranscriptFallback({ now: () => now, request: async url => {
+    const host = new URL(url).hostname
+    calls.set(host, (calls.get(host) || 0) + 1)
     return new Response(null, { status: 404 })
   } })
   await Promise.all(Array.from({ length: 28 }, (_, n) => get(String(n).padStart(11, '0'), 60)))
-  assert.deepEqual([primary, backupCalls], [20, 5])
+  assert.deepEqual(Object.fromEntries(calls), {
+    'api.freetranscriptapi.com': 20, 'transcribeyoutube.com': 5, 'api.openkrill.app': 20,
+    'scripthaul.com': 5, 'subtextapi.com': 2
+  })
   now = 60000
   await get(id, 60)
-  assert.deepEqual([primary, backupCalls], [20, 6])
+  assert.deepEqual([...calls.values()], [20, 6, 21, 6, 2])
   now = 3600000
   await get(id, 60)
-  assert.deepEqual([primary, backupCalls], [21, 7])
+  assert.deepEqual([...calls.values()], [21, 7, 22, 7, 2])
+})
+
+const rpc = result => Response.json({ jsonrpc: '2.0', id: 1, result })
+const krill = (videoId = id) => rpc({ structuredContent: { results: [
+  { status: 'ok', videoId, segments: transcript, segmentCount: 2 }
+] } })
+const haul = (videoId = id) => rpc({ structuredContent: { video_id: id }, isError: false,
+  content: [{ type: 'text', text: JSON.stringify({ format: 'scripthaul.cues.v1', video: { id: videoId },
+    cueCount: 2, cues: transcript.map(({ start, duration, text }) => ({ start, end: start + duration, text })) }) }] })
+
+test('Anonymous providers accept only timed responses for the requested ID and send no credentials', async () => {
+  for (const [provider, host, answer] of [
+    ['OpenKrill', 'api.openkrill.app', krill],
+    ['ScriptHaul', 'scripthaul.com', haul],
+    ['Subtext', 'subtextapi.com', () => Response.json({ video_id: id, segments: transcript })]
+  ]) {
+    const get = newsTranscriptFallback({ request: async (url, options) => {
+      if (new URL(url).hostname !== host) return new Response(null, { status: 404 })
+      assert.equal(options.redirect, 'error')
+      if (provider === 'Subtext') {
+        assert.equal(url, 'https://subtextapi.com/api/v1/transcript?video=' + id + '&format=json')
+        assert.equal(options.headers, undefined)
+      } else {
+        assert.equal(options.method, 'POST')
+        assert.deepEqual(Object.keys(options.headers).sort(), ['Accept', 'Content-Type'])
+        const body = JSON.parse(options.body)
+        assert.equal(body.method, 'tools/call')
+        assert.equal(body.params.name, 'get_transcript')
+        assert.deepEqual(body.params.arguments, provider === 'OpenKrill'
+          ? { video: id, languages: ['it', 'en'] } : { video_url: id, format: 'json', language: 'it' })
+      }
+      return answer()
+    } })
+    const record = await get(id, 60)
+    assert.equal(record.provider, provider)
+    assert.deepEqual(record.cues, cues)
+  }
+})
+
+test('A mismatched transcript, partial delivery or paid response cannot supply a recap', async () => {
+  let payments = 0
+  const get = newsTranscriptFallback({ request: async url => {
+    switch (new URL(url).hostname) {
+      case 'api.openkrill.app': return krill('public_ID-9')
+      case 'scripthaul.com': return haul('public_ID-9')
+      case 'subtextapi.com':
+        payments++
+        return new Response(null, { status: 402 })
+      default: return new Response(null, { status: 404 })
+    }
+  } })
+  assert.equal(await get(id, 60), null)
+  assert.equal(await get('public_ID-2', 60), null)
+  assert.equal(payments, 1)
+  const short = newsTranscriptFallback({ request: async () => Response.json({ video_id: id, segments: transcript }) })
+  assert.equal(await short(id, 600), null)
+})
+
+test('A tag distinguishes missing captions from no useful findings and falls back on a tool-level limit', async () => {
+  let limited = 0
+  const fallback = newsTranscriptFallback({ request: async url => {
+    if (url.includes('openkrill.app')) {
+      limited++
+      return rpc({ isError: true, content: [{ type: 'text', text: 'rate_limited' }] })
+    }
+    if (url.includes('scripthaul.com')) return haul()
+    return new Response(null, { status: 404 })
+  } })
+  const args = { tag: { name: 'Tema', queries: 'tema' }, settings: {}, rules: [], previous: [], now: 1,
+    account: { transcript: async () => { throw Object.assign(Error(), { code: 'caption_limit' }) } },
+    index: async () => async () => [], documents: async () => [], search: async () => [{ id, duration: 60, title: 'Video' }],
+    ai: { generate: async () => ({ clips: [] }) } }
+  await assert.rejects(makeTagRecap(args), /nessuna trascrizione completa/)
+  await assert.rejects(makeTagRecap({ ...args, fallback }), /Trascrizioni disponibili/)
+  await fallback('public_ID-2', 60)
+  assert.equal(limited, 1)
 })
 
 test('News prefers YouTube and never sends untranscribed public video descriptions to synthesis', async () => {

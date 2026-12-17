@@ -171,14 +171,19 @@ export function normalizeTags(tags) {
   })
 }
 
-async function newsTranscript(account, fallback, id, duration) {
+async function newsTranscript(account, fallback, id, duration, report) {
   try {
     const record = await account.transcript(id, { news: true })
-    if (record?.cues?.length && !record.captionsUntil) return record
+    if (record?.cues?.length && !record.captionsUntil) {
+      report?.('YouTube', 'ok')
+      return record
+    }
+    report?.('YouTube', 'unusable')
   } catch (error) {
     if (error?.code === 'youtube_login' || error?.status === 401) return null
+    report?.('YouTube', error?.code === 'caption_limit' ? 'rate_limited' : 'unavailable')
   }
-  return fallback?.(id, duration) ?? null
+  return fallback?.(id, duration, report) ?? null
 }
 
 export async function makeTagRecap({ tag, settings, rules, account, fallback, ai, search, describe,
@@ -199,13 +204,27 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ai
   // Build the source index while fetching subtitles.
   const lookup = index({ international: prefs.international, queries, location: tag.theme === 'Locali' ? tag.name : '',
     sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
+  // Keep diagnostics aggregate. No titles, queries, account data or caption text.
+  const outcomes = {}
+  let transcribed = 0
+  function report(provider, outcome) {
+    const key = provider + '.' + outcome
+    outcomes[key] = (outcomes[key] || 0) + 1
+  }
+  async function transcript(id, duration) {
+    const record = await newsTranscript(account, fallback, id, duration, report)
+    if (record?.cues?.length) transcribed++
+    return record
+  }
   const story = await buildHighlights({
     roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
     prefs, rules, search, describe, ai, previous, now, documents, progress,
     lookup: async (...args) => (await lookup)(...args),
-    account: { transcript: (id, duration) => newsTranscript(account, fallback, id, duration) }
+    account: { transcript }
   })
-  if (!story) throw new AppError(502, 'Nessun nuovo passaggio pertinente con trascrizione disponibile.')
+  console.info('News: trascrizioni', JSON.stringify({ videos: hits.size, transcribed, outcomes }))
+  if (!transcribed) throw new AppError(503, 'Ho trovato ' + hits.size + ' video, ma nessuna trascrizione completa. Riprova più tardi.')
+  if (!story) throw new AppError(502, 'Trascrizioni disponibili, ma nessun passaggio utilizzabile per il recap.')
   story.id = 'web-' + createHash('sha256').update(JSON.stringify([tag.name, story.id])).digest('hex').slice(0, 20)
   story.weekly = true
   story.tag = tag.name
