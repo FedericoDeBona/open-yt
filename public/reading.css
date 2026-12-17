@@ -4,12 +4,7 @@
 }
 #reading:has(#reading-content:not([hidden])) { background: var(--panel); border-radius: 16px; overflow: hidden; }
 #player.floating #reading { display: none; }
-.reading-status {
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  min-height: 44px; padding: 2px 12px; color: var(--muted); font-size: 12px; line-height: 1.4;
-}
-.reading-status .text-button { flex: none; }
-.reading-tabs, .verdict, .reading-form, .reading-refs {
+.reading-tabs, .verdict {
   display: flex; align-items: center;
 }
 .reading-tabs button {
@@ -78,7 +73,7 @@
   width: 100%; margin-top: 6px; border-radius: 12px; background: #88e1cf10; color: #a1e4d7;
   font-size: 13px; font-weight: 640;
 }
-#reading p, #reading blockquote, .reading-answer {
+#reading p, #reading blockquote {
   color: #c3d0d2; font-size: 14px; line-height: 1.5; font-weight: 440;
   white-space: pre-line; user-select: text; -webkit-user-select: text;
 }
@@ -90,17 +85,11 @@
 }
 .reading-note:has(.loading) { flex-wrap: nowrap; }
 .reading-note.reading-progress { padding-block: 10px; justify-content: center; }
-.reading-answer.streaming::after {
-  content: ''; display: inline-block; vertical-align: -.1em; width: 2px; height: 1em;
-  margin-left: 3px; border-radius: 2px; background: var(--rose);
-}
-.reading-answer.pending:empty { display: none; }
 .reading-note .loading { stroke-dasharray: 43 63; color: var(--rose); }
 @media (prefers-reduced-motion: no-preference) {
   .reading-note .loading { animation: orbit 1s linear infinite; }
 }
 .reading-check { padding: 5px var(--pad) 12px; }
-.reading-chat { padding: 12px var(--pad); }
 #reading h3 { margin: 3px 0 4px; font-size: 18px; line-height: 1.25; letter-spacing: -.03em; }
 .reading-check .reading-time { min-height: 34px; }
 .reading-check h3 + .checked-claim { padding-top: 10px; }
@@ -113,20 +102,11 @@
 .verdict.false { color: #ff929a; }
 .reading-source { display: block; margin-top: 13px; color: #b8d7f8; font-size: 13px; text-decoration: none; }
 #reading blockquote { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
-.reading-check .reading-note, .reading-chat .reading-note { padding: 7px 0; }
+.reading-check .reading-note { padding: 7px 0; }
 #reading .text-button { font-size: 13px; }
-.reading-messages { overflow: auto; max-height: 41dvh; }
-#reading .reading-question { background: #ffffff0d; padding: 9px 13px; border-radius: 16px; margin: 5px 0 10px 10%; color: var(--bright); }
-.reading-answer { margin-bottom: 12px; }
-.reading-sources { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
-.reading-sources .reading-source { margin-top: 0; padding-block: 5px; overflow-wrap: anywhere; }
-.reading-refs { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.reading-form { background: #091417aa; border: 1px solid var(--line); padding: 4px 5px 4px 12px; border-radius: 25px; }
-.reading-form input { min-width: 0; padding: 0; width: 100%; color: var(--bright); font-size: 16px; background: none; border: 0; }
-.reading-form button { width: 36px; min-height: 36px; border-radius: 50%; background: var(--accent-button); flex: none; }
 @container (max-width:350px) {
   .reading-tabs button { font-size: 12.5px; gap: 4px; }
-  #reading-content, .reading-note, .reading-chat, .reading-check { --pad: 12px; }
+  #reading-content, .reading-note, .reading-check { --pad: 12px; }
   .moment-jump { gap: 6px; font-size: 13px; }
   #reading .topic-body p { font-size: 13.5px; }
 }

@@ -144,7 +144,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   activity.setAttribute('role', 'status')
   activity.setAttribute('aria-atomic', 'true')
   activity.append(phase, counter, track)
-  let edition, poll, request, question, category
+  let edition, poll, request, category
   let selectedMoment, live, deferred
   const saved = new Map()
   const storage = 'openyt-news-saved'
@@ -167,13 +167,11 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   }
 
   function dialog(title) {
-    question?.abort()
     $('#news-sheet-title').textContent = title
     content.replaceChildren()
     if (!sheet.open) sheet.showModal()
     sheet.scrollTop = 0
   }
-  sheet.onclose = () => question?.abort()
 
   function sources(story) {
     dialog(story.videos.length ? 'Video e fonti' : 'Fonti')
@@ -211,37 +209,6 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       a.append(glyph('link'), text)
       container.append(a)
     }
-  }
-
-  function ask(story) {
-    dialog('Chiedi alla notizia')
-    const form = node('form')
-    const input = node('input')
-    input.required = true
-    input.maxLength = 1000
-    input.placeholder = 'Fai una domanda sulla notizia'
-    input.setAttribute('aria-label', input.placeholder)
-    const send = node('button', 'button accent', 'Chiedi')
-    const answer = node('p', 'news-answer')
-    answer.setAttribute('role', 'status')
-    form.append(input, send)
-    form.onsubmit = async event => {
-      event.preventDefault()
-      if (!input.value.trim() || send.disabled) return
-      question = new AbortController()
-      const { signal } = question
-      send.disabled = true
-      answer.textContent = 'Leggo la notizia…'
-      try {
-        const body = { id: storyId(story), question: input.value.trim() }
-        const data = await api('/news/ask', { method: 'POST', body, signal })
-        answer.textContent = data.answer
-      } catch (error) {
-        if (!signal.aborted) answer.textContent = error.message
-      } finally { send.disabled = false }
-    }
-    content.append(node('h3', '', story.title), form, answer)
-    input.focus()
   }
 
   function poster(item, large = false) {
@@ -353,18 +320,15 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     actions.append(mark)
     const current = edition.articles.find(a => storyId(a) === id)
     const canTune = current && (!current.original || edition.updated)
-    const canAsk = current && !current.original
     if (!reading) {
       actions.classList.add('news-compact')
       actions.append(button('icon-button news-more', 'Altre opzioni per ' + story.title, 'more', () => {
         dialog('Opzioni')
         content.append(node('h3', '', story.title), button('news-source', refs, 'link', () => sources(story)))
-        if (canAsk) content.append(button('news-source', 'Chiedi', 'sparkle', () => ask(story)))
         if (canTune) content.append(button('news-source', 'Personalizza il feed', 'sliders', () => tune(story, reading)))
       }, true))
     } else {
       if (canTune) actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', () => tune(story, reading), true))
-      if (canAsk) actions.append(button('news-ask', 'Chiedi', 'sparkle', () => ask(story)))
     }
     return actions
   }

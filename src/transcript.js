@@ -66,8 +66,8 @@ export async function getCaptions(id, info, request = fetch, { news = false, onL
   throw new AppError(502, 'YouTube non ha restituito il testo dei sottotitoli. Riprova tra poco.', 'caption_fetch')
 }
 
-// One shared queue for News, Chiedi and Riassumi. Cache only successful
-// results in memory. Persist just the cooldown, never signed URLs or text.
+// The native YouTube queue is memory-only. Public transcripts can be saved
+// separately after completeness and visibility checks.
 export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = {}) {
   const cache = new Map()
   const pending = new Map()
@@ -99,4 +99,38 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
     queue = result.catch(() => {})
     return result
   }
+}
+
+// Called for public search results and explicitly requested public summaries.
+// Keep partial YouTube captions as a last resort for manual reading only.
+export async function publicTranscript(account, id, duration, { news = false, fallback, cache, report, published } = {}) {
+  const cached = await cache?.get(id, duration)
+  if (cached) {
+    report?.(cached.provider, 'cached')
+    return cached
+  }
+  let original, failure
+  try {
+    original = await account.transcript(id, { news, published })
+  } catch (error) {
+    if (error?.code === 'youtube_login' || error?.status === 401) {
+      if (news) return null
+      throw error
+    }
+    failure = error
+  }
+  if (original?.cues?.length && !original.captionsUntil) {
+    report?.('YouTube', 'ok')
+    await cache?.put(id, duration, original)
+    return original
+  }
+  report?.('YouTube', failure?.code === 'caption_limit' ? 'rate_limited' : failure ? 'unavailable' : 'unusable')
+  const alternate = await fallback?.(id, duration, report)
+  if (alternate) {
+    await cache?.put(id, duration, alternate)
+    return alternate
+  }
+  if (news) return null
+  if (original?.cues?.length) return original
+  throw failure || new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
 }

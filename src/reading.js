@@ -1,5 +1,6 @@
 import { attribution, speakerContext } from './guide.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
+import { publicTranscript } from './transcript.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
 import { search } from './sources.js'
@@ -275,12 +276,23 @@ async function checkTopic(video, ranges, check, candidates, generate, emit) {
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
-export function createReader(complete, check = verify, summarize, lookup = search) {
+async function summaryTranscript(account, id, transcripts) {
+  const metadata = await account.summaryMetadata?.(id).catch(error => {
+    if (error?.status === 401 || error?.code === 'youtube_login') throw error
+  })
+  if (!metadata?.duration) return account.transcript(id)
+  const video = await publicTranscript(account, id, metadata.duration, { ...transcripts, published: metadata.published })
+  return { ...video, ...metadata }
+}
+
+export function createReader(complete, check = verify, summarize, lookup = search, transcripts) {
   const cache = new Map()
   let busy = 0
   return async (account, id, body, emit, signal) => {
     validate(body)
     if (!account) throw new AppError(401, 'Accedi di nuovo a YouTube.')
+    // Older clients may still send a background request when the player opens.
+    if (body.action === 'summary' && body.automatic === true) return { skipped: true, reason: 'disabled' }
     if (busy >= 4) throw new AppError(429, 'Ci sono già più letture in corso. Riprova tra poco.')
     busy++
     const key = account.version + ':' + id
@@ -290,29 +302,21 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       if (body.action === 'topic' && !entry?.summary) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
-        entry = { until: Date.now() + 3600000, video: account.transcript(id, { automatic: body.action === 'summary' && body.automatic === true }) }
+        const video = body.action === 'summary' ? summaryTranscript(account, id, transcripts) : account.transcript(id)
+        entry = { until: Date.now() + 3600000, video }
         cache.set(key, entry)
       }
-      const automatic = body.action === 'summary' && body.automatic === true
       let video
       try {
         video = await entry.video
+        // A partial native track fetched for another action must not suppress a later summary fallback.
+        if (video.captionsUntil && body.action !== 'summary' && !entry.summary && entry === cache.get(key)) cache.delete(key)
       } catch (error) {
         if (entry === cache.get(key)) cache.delete(key)
-        if (automatic && ['no_transcript', 'caption_fetch', 'caption_limit'].includes(error?.code)) {
-          return { skipped: true, reason: error.code }
-        }
         if (error instanceof AppError) throw error
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
       }
       if (body.action === 'summary') {
-        if (automatic) {
-          if (signal?.aborted) return { skipped: true }
-          if (video?.isMusic) return { skipped: true, reason: 'music' }
-          if (!video?.cues?.length) return { skipped: true, reason: 'no_transcript' }
-          if (video.isMusic !== false) return { skipped: true, reason: 'unknown_category' }
-          emit?.({ type: 'ready' })
-        }
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
           const plans = new Map()

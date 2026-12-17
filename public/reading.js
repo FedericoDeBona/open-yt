@@ -1,13 +1,6 @@
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
-const unavailable = {
-  music: 'Riassunto non disponibile per i video musicali.',
-  unknown_category: 'Riassunto non disponibile. Categoria del video sconosciuta.',
-  no_transcript: 'Riassunto non disponibile. Mancano i sottotitoli.',
-  caption_fetch: 'Riassunto non disponibile. Non riesco a leggere i sottotitoli.',
-  caption_limit: 'Riassunto non disponibile. YouTube limita temporaneamente l’accesso ai sottotitoli.'
-}
 const verdicts = {
   confirmed: 'Confermata', partial: 'Parzialmente confermata', false: 'Smentita',
   unknown: 'Prove insufficienti', opinion: 'Opinione o previsione'
@@ -43,17 +36,12 @@ function sourceLink(source) {
 
 export function createReading(api, desktop, audio, seek) {
   const panel = $('#reading')
-  const tabs = $('.reading-tabs')
-  const notice = node('div', 'reading-status')
-  notice.setAttribute('role', 'status')
-  panel.prepend(notice)
   const content = $('#reading-content')
   const summary = $('#in-brief')
-  const chat = $('#ask-video')
   const collapse = $('#close-reading')
   const rail = $('#watch-rail')
-  let video, data, request, mode, active, timeline = [], history = [], draft = ''
-  let autoOpen = false, music = false
+  let video, data, request, mode, active, timeline = []
+  let music = false
   const time = () => Math.floor(audio.currentTime || 0)
 
   function place() {
@@ -83,7 +71,6 @@ export function createReading(api, desktop, audio, seek) {
   function display(next) {
     mode = next
     summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'topic'))
-    chat.setAttribute('aria-expanded', String(next === 'chat'))
     content.hidden = collapse.hidden = !next
   }
 
@@ -101,8 +88,6 @@ export function createReading(api, desktop, audio, seek) {
   }
 
   function close() {
-    // Opening the queue can collapse the panel while captions are still being checked.
-    autoOpen = false
     if (!mode) return
     if (panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
     show(null)
@@ -111,40 +96,10 @@ export function createReading(api, desktop, audio, seek) {
   function setVideo(id, isMusic) {
     if (id === video && music === Boolean(isMusic)) return
     show(null)
-    panel.hidden = !id
     video = id
     music = Boolean(isMusic)
+    panel.hidden = !id || music
     data = null
-    history = []
-    draft = ''
-    if (!video) return
-    if (music) explain('music')
-    else checkCaptions()
-  }
-
-  function checkCaptions() {
-    data = null
-    autoOpen = true
-    tabs.hidden = true
-    notice.hidden = false
-    notice.textContent = 'Controllo i sottotitoli…'
-    brief(null, true)
-  }
-
-  function explain(reason) {
-    show(null)
-    tabs.hidden = true
-    notice.hidden = false
-    notice.textContent = unavailable[reason] || 'Riassunto al momento non disponibile.'
-    if (!['music', 'no_transcript', 'unknown_category'].includes(reason)) {
-      notice.append(button('text-button', 'Riprova', checkCaptions))
-    }
-  }
-
-  function available() {
-    notice.hidden = true
-    tabs.hidden = false
-    if (autoOpen) display('summary')
   }
 
   function jump(seconds) {
@@ -156,32 +111,22 @@ export function createReading(api, desktop, audio, seek) {
   async function load(body, target, done, retry, progress) {
     const controller = new AbortController()
     request = controller
-    const message = body.action === 'summary' ? 'Riassumo…'
-      : body.action === 'chat' ? 'Cerco nel video…' : 'Cerco riscontri sul web…'
+    const message = body.action === 'summary' ? 'Riassumo…' : 'Cerco riscontri sul web…'
     const status = node('div', 'reading-note', message)
     status.setAttribute('role', 'status')
     status.prepend(glyph('loading'))
     target.append(status)
-    if (!body.automatic) reveal()
+    reveal()
     try {
       const onUpdate = progress && (event => {
         if (!controller.signal.aborted) progress(event, status)
       })
       const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal, onUpdate })
       if (controller.signal.aborted) return
-      if (body.automatic && result?.skipped) {
-        explain(result.reason)
-        return
-      }
       done(result)
       status.remove()
     } catch (error) {
       if (controller.signal.aborted) return
-      if (['no_transcript', 'caption_fetch', 'caption_limit'].includes(error.code) ||
-          (body.action === 'summary' && error.status === 422) || (body.automatic && tabs.hidden)) {
-        explain(error.code)
-        return
-      }
       status.hidden = false
       status.className = 'reading-note'
       status.removeAttribute('aria-label')
@@ -240,10 +185,8 @@ export function createReading(api, desktop, audio, seek) {
     return section
   }
 
-  function brief(reopen, automatic = false) {
-    // Keep both tabs hidden until the server has usable non-music captions.
-    // A background response must not scroll the player or close an open sheet.
-    if (!automatic) show('summary')
+  function brief(reopen) {
+    show('summary')
     const rating = node('details', 'reading-rating')
     const toggle = node('summary', '')
     const levelText = node('strong', '')
@@ -266,10 +209,6 @@ export function createReading(api, desktop, audio, seek) {
     }
     function progress(event, status) {
       if (event.type === 'clickbait') showRating(event.clickbait)
-      if (event.type === 'ready') {
-        available()
-        return
-      }
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
         const section = chapter(event.topic)
@@ -284,7 +223,6 @@ export function createReading(api, desktop, audio, seek) {
     }
     function finish(result) {
       data = result
-      if (automatic) available()
       showRating(data.clickbait)
       showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.
@@ -321,9 +259,10 @@ export function createReading(api, desktop, audio, seek) {
       for (const extra of sections.slice(data.topics.length)) extra.section.remove()
       sync()
     }
-    if (data) finish(data)
-    else load({ action: 'summary', automatic }, content, finish, () => brief(), progress)
-    if (!automatic) reveal()
+    if (data) {
+      finish(data)
+      reveal()
+    } else load({ action: 'summary' }, content, finish, () => brief(), progress)
   }
 
   function verify(topic) {
@@ -365,95 +304,7 @@ export function createReading(api, desktop, audio, seek) {
     })
   }
 
-  function conversation() {
-    show('chat')
-    const box = node('div', 'reading-chat')
-    const messages = node('div', 'reading-messages')
-    messages.setAttribute('aria-live', 'polite')
-    function answer(response, entry) {
-      response.classList.remove('streaming')
-      response.textContent = entry.answer
-      if (entry.starts.length) {
-        const refs = node('div', 'reading-refs')
-        refs.append(...entry.starts.map(jump))
-        response.append(refs)
-      }
-      if (entry.sources?.length) {
-        const sources = node('div', 'reading-sources')
-        sources.append(node('strong', '', 'Fonti web'), ...entry.sources.map(sourceLink))
-        response.append(sources)
-      }
-    }
-    for (const entry of history) {
-      const response = node('div', 'reading-answer')
-      answer(response, entry)
-      messages.append(node('p', 'reading-question', entry.question), response)
-    }
-    const form = node('form', 'reading-form')
-    const input = node('input', '')
-    input.placeholder = 'Chiedi al video…'
-    input.setAttribute('aria-label', 'Domanda sul video')
-    input.maxLength = 1500
-    input.value = draft
-    input.oninput = () => { draft = input.value }
-    const send = node('button', '')
-    send.setAttribute('aria-label', 'Invia domanda')
-    send.append(glyph('send'))
-    form.append(input, send)
-    form.onsubmit = event => {
-      event.preventDefault()
-      const question = input.value.trim()
-      if (!question || request) return
-      const body = { action: 'chat', question, time: time(), history: history.slice(-6).map(({ question, answer }) => ({ question, answer })) }
-      const ask = () => {
-        if (input.value.trim() !== question) return form.requestSubmit()
-        messages.querySelectorAll('.pending, .reading-note').forEach(el => el.remove())
-        const prompt = node('p', 'reading-question pending', question)
-        const response = node('div', 'reading-answer pending')
-        messages.append(prompt, response)
-        input.disabled = send.disabled = true
-        input.value = ''
-        const follow = () => messages.scrollHeight - messages.clientHeight - messages.scrollTop < 36
-        load(body, messages, result => {
-          const bottom = follow()
-          history = [...history.slice(-11), { question, ...result }]
-          draft = ''
-          prompt.classList.remove('pending')
-          response.classList.remove('pending')
-          answer(response, result)
-          if (messages.querySelectorAll('.reading-question').length > 12) {
-            messages.firstChild.remove()
-            messages.firstChild.remove()
-          }
-          if (bottom) messages.scrollTop = messages.scrollHeight
-        }, ask, (event, status) => {
-          if (event.type === 'searching') {
-            status.replaceChildren(glyph('loading'), 'Ricerca sul web…')
-            return
-          }
-          if (event.type !== 'answer') return
-          const bottom = follow()
-          status.hidden = true
-          response.classList.add('streaming')
-          response.textContent += event.delta
-          if (bottom) messages.scrollTop = messages.scrollHeight
-        }).finally(() => {
-          input.disabled = send.disabled = false
-          input.value = draft
-          if (response.classList.contains('pending')) response.remove()
-        })
-        messages.scrollTop = messages.scrollHeight
-      }
-      ask()
-    }
-    box.append(messages, form)
-    content.append(box)
-    messages.scrollTop = messages.scrollHeight
-    reveal()
-  }
-
   summary.onclick = () => mode === 'summary' ? close() : brief()
-  chat.onclick = () => mode === 'chat' ? close() : conversation()
   collapse.onclick = close
   return { setVideo, close }
 }

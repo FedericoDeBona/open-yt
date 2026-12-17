@@ -2,7 +2,7 @@
 
 Per installare e configurare il server, consulta il [README in inglese](../README.md).
 
-[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e Chiedi](#punti-chiave-chat-e-verifica) · [News](#news)
+[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e verifica](#punti-chiave-e-verifica) · [News](#news)
 
 ## Desktop e passaggio tra dispositivi
 
@@ -122,9 +122,9 @@ Per escludere i video già visti, NanniTube consulta fino a 20 pagine della cron
 
 I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e possono variare tra app e dispositivi. L'app usa le sezioni della versione TV di YouTube per i consigli e la cronologia. Il browser conserva la coda, le opzioni casuale e ripetizione e le posizioni di riproduzione.
 
-## Punti chiave, chat e verifica
+## Punti chiave e verifica
 
-Quando apri un video nel lettore, **In breve** parte automaticamente se il video ha sottotitoli leggibili e YouTube lo identifica come non musicale. Durante il controllo dei sottotitoli compare una breve scritta al posto di **In breve** e **Chiedi**. Se il riassunto non è disponibile, la scritta indica il motivo. Per un problema temporaneo puoi toccare **Riprova** senza chiudere il video. Se chiudi il pannello di un video compatibile, i pulsanti restano disponibili per riaprirlo.
+Premi **In breve** per riassumere il video. La lettura dei sottotitoli e il riassunto partono solo al tuo comando. Per un problema temporaneo puoi toccare **Riprova** senza chiudere il video.
 
 Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
 
@@ -132,13 +132,7 @@ Alla fine dell’analisi **Verifica argomento** compare solo nei temi con almeno
 
 Il server invia titolo, metadati e trascrizione al modello selezionato per generare la guida in un’unica fase. Accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
 
-Per riconoscere chi parla, **In breve** e **Chiedi** confrontano titolo e nome del canale con il parlato. Il modello usa il nome o lo pseudonimo quando il contesto lo conferma. Se il canale pubblica un’intervista o ripropone un filmato, chi parla può essere una persona diversa da chi ha pubblicato il video.
-
-### Domande sul video
-
-**Chiedi** risponde in italiano usando i sottotitoli, la posizione del lettore e fino a sei scambi precedenti. Per ogni domanda l’IA decide se basta il video o se cercare sul web, ad esempio per verificare una dichiarazione o trovare dati aggiornati. Puoi anche chiedere di usare solo il video.
-
-Durante la ricerca compare «Ricerca sul web…». Il server invia ai servizi di ricerca le parole chiave preparate dal modello. Sotto la risposta trovi i link alle fonti web citate e puoi toccare gli orari per riascoltare i passaggi del video. Se mancano riscontri sufficienti, la chat lo segnala. La conversazione resta in memoria nella pagina fino al cambio del video o alla chiusura del lettore.
+Per riconoscere chi parla, **In breve** confronta titolo e nome del canale con il parlato. Il modello usa il nome o lo pseudonimo quando il contesto lo conferma. Se il canale pubblica un’intervista o ripropone un filmato, chi parla può essere una persona diversa da chi ha pubblicato il video.
 
 ### Verifica delle fonti
 
@@ -152,7 +146,11 @@ Per la pressione fiscale e l’occupazione in Italia il server cerca anche le ta
 
 Il modello seleziona i passaggi tramite codici distinti dagli orari del video. NanniTube mostra il testo della fonte o i dati elaborati dalle tavole. Se la spiegazione ripete una cifra contestata o confonde un dato con la sua causa, il server può chiedere una precisazione sulle stesse prove. Il server scarta gli orari esterni al passaggio e le cifre assenti dal parlato selezionato. Il modello associa i verdetti alle affermazioni originali tramite il loro numero. Quando ci sono prove, il server chiede allo stesso modello di ricontrollare conclusione e spiegazione. Se le prove sono insufficienti, può comunque mostrare un passaggio sullo stesso tema per il controllo manuale. I risultati dipendono dalle fonti accessibili e possono contenere errori. Apri i link per controllare i documenti originali.
 
-**Chiedi** e **Verifica argomento** si attivano solo su richiesta. Tutte le funzioni usano i sottotitoli YouTube, anche automatici. Il server privilegia l’italiano e conserva solo in memoria fino a 16 trascrizioni e riassunti per un’ora. I sottotitoli possono contenere errori e non descrivono necessariamente quello che appare a schermo.
+**Verifica argomento** si attiva su richiesta. Il server privilegia i sottotitoli in italiano. Le trascrizioni automatiche possono contenere errori e non descrivono necessariamente quello che appare a schermo.
+
+Per **In breve**, il server usa gli stessi servizi di riserva delle [News](#news) solo quando YouTube conferma che il video è pubblico e la trascrizione manca o è incompleta. Per i video privati, non in elenco o di visibilità incerta usa solo i sottotitoli diretti di YouTube.
+
+Le due funzioni condividono una cache compressa delle trascrizioni pubbliche complete per sette giorni. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
 
 ## News
 

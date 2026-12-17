@@ -580,9 +580,10 @@ test('reading over POST streams public fields, checks the session and still supp
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.pathname === '/api/timedtext') return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: 'Prova' }] }] })
     if (url.pathname === '/youtube/v3/videos') {
-      assert.match(url.searchParams.get('fields'), /categoryId/)
-      const categoryId = url.searchParams.get('id') === id ? '22' : '10'
-      return Response.json({ items: [{ snippet: { publishedAt: '2026-03-01T10:00:00Z', categoryId } }] })
+      assert.match(url.searchParams.get('fields'), /privacyStatus/)
+      assert.equal(url.searchParams.get('id'), id)
+      return Response.json({ items: [{ id, status: { privacyStatus: 'public' }, contentDetails: { duration: 'PT10S' },
+        snippet: { publishedAt: '2026-03-01T10:00:00Z', title: 'Prova', liveBroadcastContent: 'none' } }] })
     }
     calls++
     assert.match(JSON.parse(options.body).messages[1].content, /2026-03-01T10:00:00Z/)
@@ -599,15 +600,15 @@ test('reading over POST streams public fields, checks the session and still supp
   const music = await post(true, 'streamMusic')
   assert.match(await music.text(), /"skipped":true/)
   assert.equal(calls, 0)
-  const response = await post(true)
+  const response = await post()
   assert.match(response.headers.get('content-type'), /text\/event-stream/)
   assert.match(response.headers.get('cache-control'), /no-store/)
   const text = await response.text()
   assert.doesNotMatch(text, /Privato|claims/)
   const events = text.trim().split('\n\n').map(line => JSON.parse(line.slice(6)))
-  assert.deepEqual(events.map(event => event.type), ['ready', 'clickbait', 'overview', 'topic', 'done'])
+  assert.deepEqual(events.map(event => event.type), ['clickbait', 'overview', 'topic', 'done'])
   delete headers.Accept
-  assert.equal(events[2].overview, guide.overview)
-  assert.deepEqual(await (await post()).json(), events[4].result)
+  assert.equal(events[1].overview, guide.overview)
+  assert.deepEqual(await (await post()).json(), events[3].result)
   assert.equal(calls, 1)
 })

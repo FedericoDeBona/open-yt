@@ -70,10 +70,9 @@
 .news-actions { color: var(--muted); gap: 3px; }
 .news-actions button { font-size: 13px; font-weight: 600; }
 .news-actions .icon-button { width: 36px; min-height: 38px; }
-.news-actions .news-ask { font-size: 14px; }
 .news-actions :is(.news-options, .news-more) .glyph { width: 21px; height: 21px; }
 .news-references { margin-right: auto; text-align: left; }
-.news-actions .icon-button[aria-pressed=true], .news-ask { color: var(--accent-text); }
+.news-actions .icon-button[aria-pressed=true] { color: var(--accent-text); }
 .news-actions .icon-button[aria-pressed=true] .glyph { fill: var(--tint); }
 
 .news-cover { position: relative; overflow: hidden; aspect-ratio: 16/9; border-radius: 14px; background: var(--panel); }
@@ -178,7 +177,7 @@
 }
 .news-source .glyph { color: var(--accent-text); width: 18px; }
 .news-source small { color: var(--muted); display: block; font-size: 13px; margin-top: 4px; font-weight: 460; }
-.news-check, .news-answer { font-weight: 450; line-height: 1.5; }
+.news-check { font-weight: 450; line-height: 1.5; }
 
 .news-reader > .news-actions { background: none; border: 0; padding: 0; margin: -9px 0 12px; }
 .news-reader > .news-actions .news-references { font-size: 15px; color: var(--bright); }

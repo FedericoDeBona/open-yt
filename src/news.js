@@ -7,6 +7,7 @@ import { youtubeThumb } from './media.js'
 import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
 import { collectLists, reconcileLists } from './news-lists.js'
 import { buildHighlights } from './news-highlights.js'
+import { publicTranscript } from './transcript.js'
 import { newsTranscriptFallback } from './news-transcripts.js'
 import { isShort } from './shorts.js'
 
@@ -171,22 +172,7 @@ export function normalizeTags(tags) {
   })
 }
 
-async function newsTranscript(account, fallback, id, duration, report) {
-  try {
-    const record = await account.transcript(id, { news: true })
-    if (record?.cues?.length && !record.captionsUntil) {
-      report?.('YouTube', 'ok')
-      return record
-    }
-    report?.('YouTube', 'unusable')
-  } catch (error) {
-    if (error?.code === 'youtube_login' || error?.status === 401) return null
-    report?.('YouTube', error?.code === 'caption_limit' ? 'rate_limited' : 'unavailable')
-  }
-  return fallback?.(id, duration, report) ?? null
-}
-
-export async function makeTagRecap({ tag, settings, rules, account, fallback, ai, search, describe,
+export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, ai, search, describe,
   previous, now, index = newsIndex, documents, progress }) {
   const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
   const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
@@ -212,7 +198,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ai
     outcomes[key] = (outcomes[key] || 0) + 1
   }
   async function transcript(id, duration) {
-    const record = await newsTranscript(account, fallback, id, duration, report)
+    const record = await publicTranscript(account, id, duration, { news: true, fallback, cache, report })
     if (record?.cues?.length) transcribed++
     return record
   }
@@ -235,7 +221,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ai
   return accepted
 }
 
-export async function makeEdition({ feed, account, fallback, ai, index, progress, search, describe, documents, settings = defaults,
+export async function makeEdition({ feed, account, fallback, cache, ai, index, progress, search, describe, documents, settings = defaults,
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
   if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
@@ -250,7 +236,7 @@ export async function makeEdition({ feed, account, fallback, ai, index, progress
     // use their linked reports when transcripts aren't available.
     if (captions.size >= 10 || (!priority && ordinary >= 4)) return null
     if (!priority) ordinary++
-    const request = newsTranscript(account, fallback, id, duration).catch(() => null)
+    const request = publicTranscript(account, id, duration, { news: true, fallback, cache }).catch(() => null)
     captions.set(id, request)
     return request
   }
@@ -345,7 +331,7 @@ export async function makeEdition({ feed, account, fallback, ai, index, progress
   return { articles: accepted, warning }
 }
 
-export function createNews({ account, feed, search, describe, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
+export function createNews({ account, feed, search, describe, cache, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
@@ -388,7 +374,7 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
       try {
         const previous = state.articles.filter(a => a.tag === tag.name)
         const started = now()
-        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, previous, now: started,
+        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, cache, previous, now: started,
           progress(status, partial) {
             if (retrySettings || owner.version !== account()?.version || activeTag !== tag.name) return
             progress = status
@@ -419,7 +405,7 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
     delete state.error
     persist(file, state)
     if (tags) delete state.warning
-    const job = tags ? refreshTags(tags, owner, ai) : build({ feed, search, describe, fallback, account: owner, ai, index: newsIndex,
+    const job = tags ? refreshTags(tags, owner, ai) : build({ feed, search, describe, fallback, cache, account: owner, ai, index: newsIndex,
       settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {

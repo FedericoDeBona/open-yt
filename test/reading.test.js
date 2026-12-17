@@ -91,37 +91,46 @@ test('one guide per account groups distant cues and derives playback ranges acro
   assert.equal(calls, 2)
 })
 
-test('automatic summaries require readable captions and a known non-music category', async () => {
-  const auto = { action: 'summary', automatic: true }
-  const read = createReader(assert.fail, assert.fail, assert.fail)
-  for (const [metadata, reason] of [
-    [{}, 'unknown_category'], [{ isMusic: true }, 'music'], [{ isMusic: false, cues: [] }, 'no_transcript']
-  ]) {
-    const account = { version: 'a', transcript: async () => ({ ...video, ...metadata }) }
-    assert.deepEqual(await read(account, JSON.stringify(metadata), auto, assert.fail), { skipped: true, reason })
-  }
-  for (const code of ['no_transcript', 'caption_fetch', 'caption_limit']) {
-    const account = { version: 'a', transcript: async () => { throw Object.assign(new Error(), { code }) } }
-    assert.deepEqual(await read(account, code, auto, assert.fail), { skipped: true, reason: code })
-  }
-})
-
-test('leaving during the automatic caption check does not start AI or prevent a later manual summary', async () => {
-  const controller = new AbortController()
-  const pending = Promise.withResolvers()
+test('legacy automatic requests skip metadata, captions and AI without preventing a later manual summary', async () => {
   let calls = 0
   const read = createReader(assert.fail, assert.fail, async () => {
     calls++
     return { clickbait, overview, topics: [topic('Tema', 4)] }
   })
-  const account = { version: 'a', transcript: () => pending.promise }
-  const auto = read(account, id, { action: 'summary', automatic: true }, assert.fail, controller.signal)
-  controller.abort()
-  pending.resolve({ ...video, isMusic: false })
-  assert.deepEqual(await auto, { skipped: true })
+  const account = { version: 'a', transcript: assert.fail, summaryMetadata: assert.fail }
+  assert.deepEqual(await read(account, id, { action: 'summary', automatic: true }, assert.fail),
+    { skipped: true, reason: 'disabled' })
   assert.equal(calls, 0)
-  assert.equal((await read(account, id, { action: 'summary' })).overview, overview)
+  assert.equal((await read({ version: 'a', transcript: async () => video }, id, { action: 'summary' })).overview, overview)
   assert.equal(calls, 1)
+})
+
+test('manual summaries recover missing or partial public captions and keep trusted metadata', async () => {
+  const request = { action: 'summary', title: 'Untrusted', duration: 9999 }
+  let calls = 0
+  const read = createReader(assert.fail, assert.fail, async data => {
+    assert.equal(data.title, video.title)
+    assert.equal(data.channel, 'Canale')
+    assert.deepEqual(data.lines, cues.map(({ start, text }) => [start, text]))
+    return { clickbait, overview, topics: [topic('Tema', 4)] }
+  }, assert.fail, { fallback: async (target, seconds) => {
+    calls++
+    assert.equal(target, id)
+    assert.equal(seconds, video.duration)
+    return { duration: seconds, cues }
+  } })
+  const unavailable = async () => { throw Object.assign(new Error('limited'), { code: 'caption_limit' }) }
+  const summaryMetadata = async () => ({ duration: video.duration, title: video.title, author: 'Canale' })
+  for (const [version, transcript] of [unavailable, async () => ({ ...video, cues: cues.slice(0, 1), captionsUntil: 9 })].entries()) {
+    assert.equal((await read({ version, summaryMetadata, transcript }, id, request)).overview, overview)
+  }
+  for (const metadata of [async () => undefined, async () => { throw Error('offline') }]) {
+    await assert.rejects(read({ version: 'private', summaryMetadata: metadata, transcript: unavailable }, id, request))
+  }
+  await assert.rejects(read({ version: 'expired', summaryMetadata, transcript: async () => {
+    throw Object.assign(new Error(), { status: 401 })
+  } }, id, request))
+  assert.equal(calls, 2)
 })
 
 test('long transcripts reach the last cue in a single request', async () => {

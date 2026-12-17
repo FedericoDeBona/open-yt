@@ -356,6 +356,11 @@ function libraryPage(scope, sessionId, cursor, load) {
   })
 }
 
+function isoDuration(value) {
+  const time = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value)
+  if (time) return Number(time[1] || 0) * 3600 + Number(time[2] || 0) * 60 + Number(time[3] || 0)
+}
+
 // Playlist entries can lack a Shorts marker. Get the aspect ratio along with
 // the dates, views and durations in the same YouTube Data API request.
 async function fillVideoDetails(account, videos) {
@@ -374,8 +379,7 @@ async function fillVideoDetails(account, videos) {
     item.published ||= row.snippet?.publishedAt
     if (row.snippet?.categoryId === '10') item.isMusic = true
     if (row.statistics?.viewCount != null) item.views = Number(row.statistics.viewCount)
-    const time = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(row.contentDetails?.duration)
-    if (time) item.duration ||= Number(time[1] || 0) * 3600 + Number(time[2] || 0) * 60 + Number(time[3] || 0)
+    item.duration ||= isoDuration(row.contentDetails?.duration)
     const width = Number(row.player?.embedWidth)
     if (item.duration > 0 && item.duration <= 180 && width > 0 && Number(row.player.embedHeight) > width) hidden.add(item.id)
   }
@@ -785,21 +789,28 @@ export function activeMediaAccount() {
   if (!account) return undefined
   return {
     version: account.version,
+    async summaryMetadata(id) {
+      // Only YouTube may establish visibility. Never trust a client-supplied duration or public flag.
+      const data = await refresh(account).then(latest => youtubeData(latest, 'videos', {
+        id, part: 'status,snippet,contentDetails',
+        fields: 'items(id,status(privacyStatus),snippet(title,channelTitle,publishedAt,liveBroadcastContent),contentDetails(duration))'
+      }))
+      if (currentAccount()?.version !== account.version) throw authError()
+      const row = data.items?.[0]
+      if (row?.id !== id || row.status?.privacyStatus !== 'public' || row.snippet?.liveBroadcastContent !== 'none') return
+      const duration = isoDuration(row.contentDetails?.duration)
+      if (duration) return { duration, title: row.snippet.title, author: row.snippet.channelTitle, published: row.snippet.publishedAt }
+    },
     async transcript(id, options = {}) {
       const result = await captions(account.version + ':' + id, options, async onLimit => {
         const { info } = await streamInfo(account, id)
         const result = await getCaptions(id, info, fetch, { news: options.news, onLimit })
-        // TV playback often omits both fields. Share the metadata lookup and
-        // keep manual reading available even if the category stays unknown.
-        const category = info.basic_info?.category
-        if (category) result.isMusic = /^(music|musica|10)$/i.test(category)
-        if (!result.published || result.isMusic === undefined) {
+        result.published ||= options.published
+        if (!result.published && !options.news) {
           const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
-            id, part: 'snippet', fields: 'items(snippet(publishedAt,categoryId))'
+            id, part: 'snippet', fields: 'items(snippet(publishedAt))'
           })).catch(() => null)
-          const snippet = metadata?.items?.[0]?.snippet
-          result.published ||= snippet?.publishedAt
-          if (snippet?.categoryId) result.isMusic = result.isMusic || snippet.categoryId === '10'
+          result.published = metadata?.items?.[0]?.snippet?.publishedAt
         }
         return result
       })

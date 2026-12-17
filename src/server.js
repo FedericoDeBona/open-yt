@@ -4,6 +4,7 @@ import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
 import { createNews } from './news.js'
+import { transcriptCache } from './transcript-cache.js'
 import { newsTranscriptFallback } from './news-transcripts.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
@@ -134,8 +135,8 @@ app.post('/api/session/end', (req, res) => {
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
 
-const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription,
-  fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) })
+const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
+const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
 app.get('/api/news', (req, res) => res.json(news.view()))
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
@@ -187,7 +188,7 @@ app.use('/api/videos/:id', (req, res, next) => {
   next()
 })
 app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
-const readVideo = createReader()
+const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts)
 app.post('/api/videos/:id/reading', async (req, res) => {
   allow('reading', req.sessionId, 15, 60_000)
   const account = activeMediaAccount()
@@ -384,6 +385,7 @@ app.use((error, req, res, next) => {
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  setInterval(transcripts.cache.prune, 3600000).unref()
   setInterval(async () => {
     try { await news.tick() } catch { console.error('News: aggiornamento programmato non riuscito') }
   }, 30_000).unref()
