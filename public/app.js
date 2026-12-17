@@ -9,7 +9,8 @@ import { AudioRecovery, PlaybackClock, pictureReady, watchPictureReady, pictureS
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicPicks } from './music.js'
 import { floatingPlayer } from './floating.js'
-import { PlayQueue, limit, queueEntry, similarItem } from './queue.js'
+import { PlayQueue, limit, queueEntry } from './queue.js'
+import { selectSuggestions } from './related.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
@@ -991,18 +992,31 @@ function canContinue(now) {
   return autoplay && state.now === now && now?.mediaStarted && !queue.items.length && queue.repeat === 'off'
 }
 
+function rankSuggestions(now) {
+  const history = [...queue.history, ...recent]
+  Object.assign(now, selectSuggestions(now.candidates, now.item, now.autoplaySeed, history))
+  if (canContinue(now)) {
+    renderNext()
+    if (now.related && activeMedia().duration - activeMedia().currentTime <= 45) prepareNext()
+  }
+}
+
+function refreshSuggestions(now) {
+  rankSuggestions(now)
+  if (state.expanded) {
+    now.showingRelated = false
+    showDetails(now.item.id)
+  }
+}
+
 function suggestNext(now) {
   if (now.relatedRequest) return now.relatedRequest
   const path = '/videos/' + now.item.id + '/related' + (now.item.fromMusic ? '?source=music' : '')
   now.relatedRequest = api(path).then(({ items }) => {
-    now.suggestions = items
+    now.candidates = items
       .filter(item => visibleItem(item) && item.id !== now.item.id && item.kind !== 'playlist')
       .map(item => ({ ...item, fromMusic: !!now.item.fromMusic }))
-    now.related = similarItem(now.suggestions, now.item, [...queue.history, ...recent])
-    if (canContinue(now)) {
-      renderNext()
-      if (now.related && activeMedia().duration - activeMedia().currentTime <= 45) prepareNext()
-    }
+    rankSuggestions(now)
     return now.related
   }).catch(() => {
     now.relatedFailed = true
@@ -1095,7 +1109,7 @@ async function showQueueNext(automatic = false) {
       return
     }
     rememberCurrent()
-    start(item)
+    start(item, { autoplaySeed: now.autoplaySeed || now.item })
     return
   }
   if (next === current) return restartTrack()
@@ -1696,6 +1710,10 @@ function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
   const previous = state.now.item
   state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
+  // A direct link can return suggestions before the player's title and channel.
+  if (state.now.candidates?.length && (item.title !== previous.title || item.author !== previous.author)) {
+    refreshSuggestions(state.now)
+  }
   if (state.now.mediaStarted) rememberPlayer()
   const nowButton = $('#queue-now')
   const bars = node('span', 'now-bars')
@@ -1754,7 +1772,7 @@ function rememberPlayer() {
   if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
 }
 
-function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false } = {}) {
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed } = {}) {
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
@@ -1780,6 +1798,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
     item: positions.classified(item), ticket, progressKey: positions.key,
+    autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
     visual, quality: 0, qualities: [], visualSeek: null, visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
@@ -3560,14 +3579,9 @@ async function dismissSuggestion({ id }) {
     $$('#library-view .rail').forEach((rail, i) => { rail.scrollLeft = rails[i] || 0 })
   }
   const now = state.now
-  if (now?.suggestions?.some(item => item.id === id)) {
-    now.suggestions = now.suggestions.filter(keep)
-    now.related = similarItem(now.suggestions, now.item, [...queue.history, ...recent])
-    renderNext()
-    if (state.expanded) {
-      now.showingRelated = false
-      showDetails(now.item.id)
-    }
+  if (now?.candidates?.some(item => item.id === id)) {
+    now.candidates = now.candidates.filter(keep)
+    refreshSuggestions(now)
   }
 }
 
