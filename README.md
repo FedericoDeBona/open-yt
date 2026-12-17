@@ -122,9 +122,9 @@ Il modello seleziona i passaggi tramite codici distinti dagli orari del video. N
 
 ### News
 
-In Esplora, dopo Music, trovi la rassegna del feed pubblico italiano di YouTube News. Su telefono e tablet la voce è disponibile anche nella barra inferiore. Il server raccoglie fino a otto argomenti e quattro video per argomento. Per la sintesi esamina titoli, descrizioni e passaggi dei sottotitoli disponibili di massimo due video per gruppo. Le anteprime mute usano i tempi dei sottotitoli oppure l’inizio dei filmati brevi descritti nel titolo. Il minuto è indicativo. Nessun fotogramma viene inviato al modello.
+In Esplora, dopo Music, trovi la rassegna del feed pubblico italiano di YouTube News. Su telefono e tablet la voce è disponibile anche nella barra inferiore. Il server raccoglie fino a otto argomenti e quattro video per argomento. Per la sintesi esamina titoli, descrizioni e passaggi dei sottotitoli disponibili di massimo due video per gruppo. Le copertine restano statiche. Il punto di partenza suggerito usa i tempi dei sottotitoli oppure l’inizio dei filmati brevi descritti nel titolo. Il minuto è indicativo. Nessun fotogramma viene inviato al modello.
 
-Premi **Play** sulla copertina per aprire il mini player dal punto suggerito. Tocca la scheda per leggere la notizia completa con video, testate e riscontri. Le altre notizie della rassegna, a partire da quelle della stessa categoria, compaiono a sinistra o sotto l’articolo sugli schermi stretti.
+Premi **Play** sulla copertina per aprire il mini player dal punto suggerito. Alla fine del video il lettore si ferma senza passare al successivo. Tocca la scheda per leggere la notizia completa con video, testate e riscontri. Le altre notizie della rassegna, a partire da quelle della stessa categoria, compaiono a sinistra o sotto l’articolo sugli schermi stretti.
 
 Tocca il conteggio dei video e delle fonti per aprire i servizi originali e leggere gli estratti delle pagine consultate. Il server verifica che le citazioni siano presenti nelle pagine. La valutazione del contenuto resta una sintesi automatica e può contenere errori. **Chiedi** nella scheda usa la notizia e i riscontri disponibili. I segnalibri delle News restano sul dispositivo.
 

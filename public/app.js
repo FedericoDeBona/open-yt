@@ -1033,7 +1033,7 @@ function renderNext() {
 
 function prepareNext() {
   const now = state.now
-  if (!now?.mediaStarted || queue.repeat === 'one') return
+  if (!now?.mediaStarted || now.item.fromNews || queue.repeat === 'one') return
   let item = queue.items.find(item => item !== now.queued)
   if (!item && canContinue(now)) {
     if (!now.relatedRequest) suggestNext(now)
@@ -1376,7 +1376,6 @@ function expandPlayer(expanded, from, navigate = true) {
   if (expanded && state.now?.restored) return activatePlayer(true)
   const wasExpanded = state.expanded
   state.expanded = expanded
-  news.sync()
   if (navigate && wasExpanded !== expanded) {
     if (expanded) navigation.push(currentView())
     else if (navigation.current.expanded) navigation.back()
@@ -1710,7 +1709,8 @@ function randomTicket() {
 function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
   const previous = state.now.item
-  state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic, isMusic: previous.isMusic || item.isMusic }
+  state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic, fromNews: previous.fromNews,
+    isMusic: previous.isMusic || item.isMusic }
   // A direct link can return suggestions before the player's title and channel.
   if (state.now.candidates?.length && (item.title !== previous.title || item.author !== previous.author)) {
     refreshSuggestions(state.now)
@@ -2211,7 +2211,7 @@ window.addEventListener('online', () => {
     savePosition()
     renderPlayback()
     handoff.changed()
-    showQueueNext(true)
+    if (!state.now.item.fromNews) showQueueNext(true)
   })
 }
 
@@ -3240,11 +3240,9 @@ const news = createNewsView({
   api, node, notify, list: ui.list,
   openStory: story => pushPage({ section: 'news', story }),
   showFeed: () => switchTab('news'),
-  active: id => state.section === 'news' && !state.expanded && state.now?.item.id !== id,
-  stream: id => sourcePath(randomTicket(), id, 'visual', nativeHls, 0, codecs.visual, 360),
   play(item, keepPosition, expand) {
     if (state.now?.item.id !== item.id) rememberCurrent()
-    start(item, { mode: 'video', expand, keepPosition })
+    start({ ...item, fromNews: true }, { mode: 'video', expand, keepPosition })
   }
 })
 

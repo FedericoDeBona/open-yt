@@ -12,7 +12,7 @@ export function newsSuggestions(story, articles) {
   ].filter(group => group.items.length)
 }
 
-export function createNewsView({ api, node, notify, list, active, play, stream, openStory, showFeed }) {
+export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
   const settings = $('#news-settings')
   const sheet = $('#news-sheet')
   const content = $('#news-content')
@@ -30,7 +30,6 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
   info.setAttribute('role', 'status')
   const cards = node('div', 'news-grid')
   let edition, poll, request, question, category = 'Tutte'
-  let previews = []
   const saved = new Map()
   const storage = 'openyt-news-saved'
   try {
@@ -55,10 +54,8 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
     content.replaceChildren()
     if (!sheet.open) sheet.showModal()
     sheet.scrollTop = 0
-    sync()
   }
-  sheet.onclose = () => { question?.abort(); sync() }
-  settings.onclose = () => sync()
+  sheet.onclose = () => question?.abort()
 
   function sources(story) {
     dialog('Video e fonti')
@@ -129,80 +126,6 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
     input.focus()
   }
 
-  // Muted, low-resolution picture only. Never report previews as watched,
-  // change the active queue or take over the main player's audio session.
-  function preview(cover, story) {
-    const { start, end, label } = story.clip
-    const id = story.videos[0].id
-    const video = node('video')
-    video.playsInline = video.muted = video.defaultMuted = true
-    video.disablePictureInPicture = true
-    video.setAttribute('aria-hidden', 'true')
-    let visible = false, paused = false, failed = false
-    const toggle = button('news-toggle', 'Pausa anteprima', 'pause', () => {
-      paused = !paused
-      toggle.replaceChildren(glyph(paused ? 'refresh' : 'pause'))
-      toggle.title = paused ? 'Riprendi anteprima' : 'Pausa anteprima'
-      toggle.setAttribute('aria-label', toggle.title)
-      sync()
-    }, true)
-    function stop() {
-      if (!video.hasAttribute('src')) return
-      video.pause()
-      video.removeAttribute('src')
-      video.load()
-      video.classList.remove('ready')
-    }
-    function fallback() {
-      failed = true
-      toggle.hidden = true
-      stop()
-    }
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting && entry.intersectionRatio >= .45
-      sync()
-    }, { threshold: [0, .45] })
-    observer.observe(cover)
-    const enabled = () => visible && active(id) && !document.hidden && !sheet.open && !settings.open && !failed
-    const resume = () => video.play().catch(error => {
-      if (error.name !== 'AbortError' && enabled() && !paused) fallback()
-    })
-    video.onloadedmetadata = () => {
-      if (start >= video.duration) return fallback()
-      video.currentTime = start
-      if (enabled() && !paused) resume()
-    }
-    video.onplaying = () => video.classList.add('ready')
-    video.ontimeupdate = () => {
-      if (video.currentTime >= end) video.currentTime = start
-    }
-    video.onended = () => {
-      if (enabled() && !paused) { video.currentTime = start; resume() }
-    }
-    video.onerror = () => { if (video.hasAttribute('src')) fallback() }
-    cover.prepend(video)
-    cover.append(toggle)
-    const caption = node('span', 'news-clip', timecode(start) + ' · ' + (end - start) + ' s')
-    caption.title = label + ' · Minuto suggerito dal testo'
-    cover.append(caption)
-    previews.push({
-      sync() {
-        toggle.hidden = failed || !active(id)
-        if (!enabled()) return stop()
-        if (paused) return video.pause()
-        if (!video.hasAttribute('src')) video.src = stream(id) + '#t=' + start
-        else if (video.readyState && video.paused) resume()
-      },
-      remove() { observer.disconnect(); stop() }
-    })
-  }
-  function sync() { for (const item of previews) item.sync() }
-  function clearPreviews() {
-    for (const item of previews) item.remove()
-    previews = []
-  }
-  document.addEventListener('visibilitychange', sync)
-
   function poster(item, large = false) {
     const image = node('img', 'news-poster')
     image.alt = ''
@@ -225,7 +148,11 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
     const open = button('news-open', 'Riproduci nel mini player', 'play',
       () => play(item, story.clip?.start || 0, false), true)
     cover.append(poster(item, large), metadata(story), open)
-    if (story.clip) preview(cover, story)
+    if (story.clip && !large) {
+      const caption = node('span', 'news-clip', 'Da ' + timecode(story.clip.start))
+      caption.title = story.clip.label + ' · Minuto suggerito dal testo'
+      cover.append(caption)
+    }
     return cover
   }
 
@@ -313,7 +240,6 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
   }
 
   function renderCards() {
-    clearPreviews()
     const categories = ['Tutte', ...new Set(edition.articles.map(a => a.category).filter(Boolean)), 'Salvate']
     if (!categories.includes(category)) category = 'Tutte'
     filters.replaceChildren(...categories.map(name => {
@@ -369,7 +295,6 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
   function leave() {
     request?.abort()
     clearTimeout(poll)
-    clearPreviews()
   }
   function scheduleMode() {
     hours.hidden = mode.value !== 'interval'
@@ -406,7 +331,6 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
       s.times.forEach(addTime)
       scheduleMode()
       settings.showModal()
-      sync()
     } catch (error) { notify(error.message) }
   }
   $('#news-preferences').onclick = preferences
@@ -420,5 +344,5 @@ export function createNewsView({ api, node, notify, list, active, play, stream, 
       notify('Impostazioni News salvate')
     } catch (error) { note.textContent = error.message }
   }
-  return { enter, leave, sync, refresh: () => load(true) }
+  return { enter, leave, refresh: () => load(true) }
 }
