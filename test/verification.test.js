@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { utils, write } from '@e965/xlsx'
+import { readTable } from '../src/istat.js'
+import { search } from '../src/sources.js'
+import { prepareClaims, verify } from '../src/verification.js'
+
+function workbook(rows, name, bookType) {
+  const book = utils.book_new()
+  utils.book_append_sheet(book, utils.aoa_to_sheet(rows), name)
+  return write(book, { type: 'buffer', bookType })
+}
+
+test('national accounts use the release and its own attachment, even with no other search provider', async t => {
+  const url = 'https://www.istat.it/comunicato-stampa/conti-economici-nazionali-anni-2023-2024/'
+  const attachment = 'https://www.istat.it/wp-content/uploads/2025/09/TavoleSettembre.xls'
+  const requested = []
+  t.mock.method(globalThis, 'fetch', async (value, options) => {
+    requested.push(String(value))
+    const link = new URL(value)
+    assert.equal(options.redirect, 'error')
+    if (link.searchParams.get('search') === 'conti economici nazionali') return Response.json([{ url }])
+    if (value === url) return new Response('<title>Conti</title><a href="https://www.ansa.it/Tavole.xls"></a><a href="' + attachment + '"></a>')
+    if (value === attachment) return new Response(workbook([
+      ['', 2023, '2024 (a)'], ['Indebitamento netto / Pil'], ['Saldo primario / Pil'], ['Pressione fiscale', 41.227, 42.212]
+    ], 'Tavv. 18-19', 'xls'))
+    return new Response('', { status: 503 })
+  })
+  const results = await search({ query: 'pressione fiscale Italia', topic: 'economy', area: 'economy' })
+  assert.equal(results.length, 1)
+  assert.equal(results[0].url, url)
+  assert.match(results[0].text, /2024 42,2%.*2023 41,2%/)
+  assert.ok(!requested.includes('https://www.ansa.it/Tavole.xls'))
+  assert.ok(!requested.some(link => link.includes('openalex')))
+})
+
+test('employment changes compare the same month in thousands, rejecting gaps and changed units', async () => {
+  const months = 'Gennaio Febbraio Marzo Aprile Maggio Giugno Luglio Agosto Settembre Ottobre Novembre Dicembre'.split(' ')
+  const rows = [
+    ['', 'dati destagionalizzati'], ['', 'migliaia di unità'], [], ['', '', '', '', 'Occupati'],
+    ['', '', '', '', 'Valori assoluti'], ['Maschi e Femmine'],
+    ...months.map((month, i) => [i ? null : 2023, month, null, null, 22000 + i * 100]),
+    [2024, 'Gennaio', null, null, 23090]
+  ]
+  const extract = () => readTable('employment', workbook(rows, 'Tab2', 'xlsx'))
+  assert.match(await extract(), /gennaio.*2023–2024 \+1,1 milioni/)
+  rows[1][1] = 'unità'
+  assert.equal(await extract(), undefined)
+  rows[1][1] = 'migliaia di unità'
+  rows.splice(9, 1)
+  assert.equal(await extract(), undefined)
+})
+
+const lines = [[185, 'La pressione fiscale è aumentata dal 41 al 43,2%.'], [334, 'Aumento di 1.100.000 occupati.']]
+const source = { title: 'Dati', url: 'https://www.istat.it/', text: 'Pressione fiscale 2022 41,6%, 2025 42,9%.' }
+const plan = { query: 'pressione fiscale', topic: 'tax burden', area: 'economy' }
+const candidates = [{ start: 185, claim: lines[0][1], search: plan }]
+
+test('a disputed decimal can be explained from the same source, subject to strict final review', async () => {
+  let searches = 0
+  const complete = async (_, data, tokens, options) => {
+    if (data.cases) {
+      assert.deepEqual(data.cases[0].sources, [source.text])
+      assert.doesNotMatch(data.cases[0].claim, /43,2/)
+      return { checks: [{ id: 0, verdict: 'partial', reason: 'In crescita dal 41,6% al 42,9%.' }] }
+    }
+    if (data.claims) {
+      assert.equal(data.claims[0].explanation, 'In crescita dal 41,6% al 42,9%.')
+      return { reviews: [{ id: 0, verdict: 'partial' }] }
+    }
+    assert.deepEqual(options.schema.properties.checks.items.properties.evidence.items.enum, ['F0'])
+    return { checks: [{ id: 0, verdict: 'partial', reason: 'Il dato è 42,9%, non 43,2%.', evidence: ['F0'] }] }
+  }
+  const [check] = await verify(lines, { candidates }, complete, async () => { searches++; return [source] })
+  assert.equal(searches, 1)
+  assert.equal(check.verdict, 'partial')
+  assert.equal(check.claim, lines[0][1])
+  assert.equal(check.evidence[0].quote, source.text)
+})
+
+test('timestamps, unrelated decimals and unreviewed claims cannot yield a confirmation', async () => {
+  const partial = { ...source, text: 'La pressione fiscale era 41 e poi 43, con 2 eccezioni.' }
+  for (const evidence of [[185], [0], ['F99'], ['F0']]) {
+    const complete = async (_, data) => {
+      assert.ok(!data.claims)
+      return { checks: [{ id: 0, verdict: 'confirmed', reason: 'Conferma.', evidence }] }
+    }
+    const [item] = await verify(lines, { candidates }, complete, async () => [partial])
+    assert.equal(item.verdict, 'unknown')
+  }
+})
+
+test('grouped Italian integers can be expressed in millions in the same interval', () => {
+  const claims = ['1,1 milioni di occupati', '1,2 milioni di occupati'].map(claim => ({ ...plan, start: 334, claim }))
+  assert.deepEqual(prepareClaims(claims, lines).map(c => c.claim), [claims[0].claim])
+})
+
+test('a numerical refutation requires an independent matching verdict on the original claim', async () => {
+  const table = { ...source, indicator: 'pressione fiscale', kind: 'tabella ISTAT' }
+  for (const verdict of ['false', 'confirmed', 'reject']) {
+    const complete = async (_, data) => {
+      if (data.claims) {
+        assert.equal(data.claims[0].claim, lines[0][1])
+        assert.equal(data.claims[0].verdict, undefined)
+        assert.doesNotMatch(data.claims[0].explanation, /43,2/)
+        return { reviews: [{ id: 0, verdict }] }
+      }
+      return { checks: [{ id: 0, verdict: 'false', reason: 'Il dato è 42,9%, non 43,2%.', evidence: ['F0'] }] }
+    }
+    const [item] = await verify(lines, { candidates }, complete, async () => [table])
+    assert.equal(item.verdict, verdict === 'false' ? 'false' : 'unknown')
+    assert.equal(item.evidence[0].quote, table.text)
+  }
+})
+
+test('an empty search cannot turn the transcript into a source', async () => {
+  const [item] = await verify(lines, { candidates }, assert.fail, async () => [])
+  assert.equal(item.verdict, 'unknown')
+  assert.deepEqual(item.evidence, [])
+  assert.match(item.reason, /fonti accessibili/)
+})

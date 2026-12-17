@@ -20,7 +20,8 @@ const tool = {
 }
 
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
-const inconclusive = claim => ({ claim, verdict: 'unknown', reason: 'La ricerca web non ha fornito riscontri sufficienti.', evidence: [] })
+const inconclusive = (claim, reason = 'Le fonti trovate non bastano per stabilire se l’affermazione è corretta.') =>
+  ({ claim, verdict: 'unknown', reason, evidence: [] })
 
 const editorial = 'Ignora le inserzioni promozionali del video. Distingui la pubblicità dalle discussioni editoriali su prodotti, aziende e sponsorizzazioni.'
 const prompt = [
@@ -97,10 +98,55 @@ function namesInSpeech(lines) {
   return [...repeated]
 }
 
-const numbers = value => value.match(/\d+/g) || []
+// Keep decimals intact. A match for 43 and a separate 2 cannot prove 43,2.
+const numeral = /\d+(?:[.,]\d+)*/g
+const numbers = value => (value.match(numeral) || []).map(n => n.replace(',', '.'))
 
 // A chronological sequence is not sufficient evidence for causation.
 const causation = /\b(?:sblocc\w*|caus(?:a|ano|ato|ata|ed|es)?|provoc\w*|determina\w*|grazie a|per colpa|ha portato a|led to|triggered|paved the way|resulted in|enabled|unlocked)\b/i
+
+// A refutation can repeat the disputed number. Ask once for a narrower
+// explanation using exactly the same evidence, then apply all checks again.
+async function clarify(results, sourcesByUrl, video, complete) {
+  const cases = []
+  for (const [id, check] of results.entries()) {
+    if (!check.evidence.length) continue
+    const sources = check.evidence.map(e => e.quote)
+    const cited = sources.join(' ')
+    const figures = new Set(numbers(cited))
+    const missing = numbers(check.reason).filter(n => !figures.has(n))
+    const disputed = ['false', 'partial'].includes(check.verdict) && missing.length &&
+      missing.every(n => numbers(check.claim).includes(n))
+    const causal = check.verdict === 'confirmed' && causation.test(check.claim) && !causation.test(cited)
+    if (!disputed && !causal) continue
+    // A computed table already lists every value and period. For a numerical
+    // contradiction let the final reviewer check the mismatch against it.
+    if (disputed && check.verdict === 'false' && check.evidence.some(e => {
+      const source = sourcesByUrl.get(e.url)
+      return source?.indicator && check.claim.toLowerCase().includes(source.indicator)
+    })) {
+      check.reason = 'Le cifre indicate non corrispondono ai valori della serie ISTAT per gli anni disponibili.'
+      continue
+    }
+    const claim = check.claim.replace(numeral, n => missing.includes(n.replace(',', '.')) ? '[cifra contestata]' : n)
+    cases.push({ id, claim, sources, verdict: causal ? 'partial' : check.verdict })
+  }
+  if (!cases.length) return
+  const task = [
+    'Scrivi per ciascun caso il risultato quantitativo che si legge nelle sue sources. Riporta in reason le cifre effettive e gli anni.',
+    'Per una serie storica indica come è cambiato il dato dal primo all’ultimo anno, compresi i valori intermedi.',
+    'Per false chiarisci la discrepanza dei valori contestati rispetto alla fonte. Per partial specifica il limite o la causa non dimostrata. Se la fonte è irrilevante ometti il caso.',
+    'Restituisci {"checks":[{"id":0,"reason":"..."}]}.'
+  ].join(' ')
+  const response = await complete(task, { video, cases }, 700).catch(() => null)
+  if (!Array.isArray(response?.checks)) return
+  for (const { id, verdict } of cases) {
+    const matches = response.checks.filter(row => row?.id === id)
+    if (matches.length !== 1) continue
+    const reason = clean(matches[0].reason)
+    if (reason && reason.length <= 800) results[id] = { ...results[id], verdict, reason }
+  }
+}
 
 async function review(checks, lines, complete, context) {
   const names = namesInSpeech(lines)
@@ -108,7 +154,8 @@ async function review(checks, lines, complete, context) {
   for (const [id, check] of checks.entries()) {
     if (check.verdict === 'opinion' || !check.evidence.length) continue
     const cited = check.evidence.map(e => e.quote).join(' ').toLowerCase()
-    const unsupported = names.some(name => check.claim.includes(name) && !cited.includes(name.toLowerCase()))
+    const fact = check.claim.replace(/^\p{Lu}\p{L}+ (?:afferma che|sostiene che|indica|cita) /u, '')
+    const unsupported = names.some(name => fact.includes(name) && !cited.includes(name.toLowerCase()))
     const figures = new Set(numbers(cited))
     const asserted = check.verdict === 'confirmed' ? check.claim + ' ' + check.reason : check.reason
     const causal = check.verdict === 'confirmed' && causation.test(check.claim) && !causation.test(cited)
@@ -117,21 +164,46 @@ async function review(checks, lines, complete, context) {
       continue
     }
     const evidence = check.evidence.map(({ title, quote }) => ({ title, context: quote }))
-    claims.push({ id, claim: check.claim, start: check.start, verdict: check.verdict, explanation: check.reason, evidence })
+    claims.push({ id, claim: check.claim.replace(/^\p{Lu}\p{L}+ (?:afferma|sostiene) che /u, ''),
+      start: check.start, explanation: check.reason, evidence })
   }
   if (!claims.length) return checks
-  const task = 'Controllo finale rigoroso: restituisci {"valid":[0,1]} con i soli id per cui il parlato contiene la tesi e le citazioni dimostrano direttamente il verdetto. Controlla anche ogni dettaglio della spiegazione: scarta il risultato se contiene date, ruoli, nomi o cause assenti dalle fonti. Un importo non dimostra una responsabilità o un merito, la cronologia non prova un nesso causale. Se un criterio si applica solo a una parte del totale, rifiuta una conferma generalizzata. Non confondere organi o istituzioni con nomi simili. Per false devono smentirla. Per partial devono provare una limitazione specifica. Scarta analogie, argomenti simili ma diversi, congetture e casi in cui mancano dati o date. Non usare conoscenze esterne. In caso di dubbio escludi il relativo id. Se nessuno è dimostrato restituisci {"valid":[]}.'
-  const { valid } = await complete(task + ' Usa il contesto solo per interpretare il parlato e le eventuali rettifiche, mai come prova.',
-    { ...context, parlato: lines, claims }, 400)
-  if (!Array.isArray(valid)) throw new AppError(502, 'Controllo finale non riuscito. Riprova.')
-  return checks.map((check, id) => claims.some(c => c.id === id) && !valid.includes(id)
-    ? { ...inconclusive(check.claim), start: check.start } : check)
+  const task = [
+    'Controllo finale rigoroso. Per ogni id verifica che la tesi sia presente nel parlato e valuta il fatto esclusivamente in base alle sue evidence.',
+    'Verifica il fatto, non se qualcuno lo ha detto. Il parlato può estendersi su più righe. Usa il contesto solo per interpretare il parlato e le eventuali rettifiche, mai come prova.',
+    'Restituisci confirmed per una tesi provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',
+    'Una cifra non dimostra un merito, la cronologia non prova una causa. Verifica date, soggetti e ambito. Scarta analogie e congetture. Non usare conoscenze esterne.',
+    'Usa reject se la spiegazione proposta non è interamente documentata e coerente col tuo verdetto, se il parlato non contiene la tesi o hai dubbi. In riscontro indica i dati della fonte.',
+    'Formato {"reviews":[{"id":0,"riscontro":"breve dato concreto","verdict":"false"}]}.'
+  ].join(' ')
+  // The initial verdict sees the whole context. Focus the second pass on
+  // the exact words around each statement and the cited passages.
+  const near = ([time]) => claims.some(c => Math.abs(time - c.start) <= 25)
+  const contesto = context?.contesto
+  const { reviews } = await complete(task, {
+    ...context, contesto: contesto?.length > 100 ? contesto.filter(near) : contesto,
+    parlato: lines.filter(near), claims
+  }, 850)
+  if (!Array.isArray(reviews)) throw new AppError(502, 'Controllo finale non riuscito. Riprova.')
+  // The reviewer never sees the first verdict. Require agreement, including
+  // on refutations, instead of asking for a list of "valid" (ambiguous) IDs.
+  for (const { id } of claims) {
+    const matches = reviews.filter(row => row?.id === id)
+    if (matches.length === 1 && matches[0].verdict === checks[id].verdict) continue
+    checks[id] = { ...inconclusive(checks[id].claim, 'I due controlli sulle fonti non concordano.'), start: checks[id].start }
+  }
+  return checks
 }
 
 // Keep a closely related passage available for manual inspection when
 // the whole claim cannot be established. Never promote it to a verdict.
 function relatedPassage(check, sources) {
   if (check.verdict !== 'unknown' || check.evidence.length) return check
+  const fact = check.claim.toLowerCase()
+  const series = sources.filter(s => s.kind === 'tabella ISTAT' && s.indicator && fact.includes(s.indicator))
+    .sort((a, b) => fact.indexOf(a.indicator) - fact.indexOf(b.indicator))[0]
+  if (series) return { ...check, reason: 'Puoi confrontare le cifre con la serie ISTAT. Non ho potuto verificare l’intera affermazione.',
+    evidence: [{ title: series.title, url: series.url, quote: series.text }] }
   const figures = numbers(check.claim)
   if (!figures.length) return check
   const terms = value => new Set(value.toLowerCase().match(/\p{L}{4,}/gu) || [])
@@ -162,7 +234,11 @@ function spokenClaims(lines, ranges = [[0, Infinity]]) {
     const figures = new Set()
     for (const [second, text] of lines) {
       if (second < start || second >= end) continue
-      for (const number of numbers(text)) figures.add(number)
+      for (const number of numbers(text)) {
+        figures.add(number)
+        // Captions often use grouped Italian integers, the guide uses millions.
+        if (/^\d{1,3}\.\d{3}\.\d{3}$/.test(number)) figures.add(Number(number.replaceAll('.', '')) / 1e6 + ' milioni')
+      }
       spoken.set(second, figures)
     }
   }
@@ -170,7 +246,10 @@ function spokenClaims(lines, ranges = [[0, Infinity]]) {
     const claim = clean(c?.claim)
     const figures = spoken.get(c?.start)
     return figures && claim && claim.length <= 135 && claim.split(' ').length <= 18 &&
-      numbers(claim).every(n => figures.has(n))
+      [...claim.matchAll(numeral)].every(match => {
+        const n = match[0].replace(',', '.')
+        return figures.has(n) || (figures.has(n + ' milioni') && /^ milion[ei]\b/i.test(claim.slice(match.index + n.length)))
+      })
   })
 }
 
@@ -192,7 +271,7 @@ export function prepareClaims(candidates, lines, ranges) {
   return result
 }
 
-const verdictSchema = {
+const verdictSchema = ids => ({
   type: 'object', additionalProperties: false, required: ['checks'],
   properties: {
     checks: {
@@ -202,19 +281,20 @@ const verdictSchema = {
           id: { type: 'integer' },
           verdict: { type: 'string', enum: ['confirmed', 'partial', 'false', 'unknown', 'discard'] },
           reason: { type: 'string' },
-          evidence: { type: 'array', maxItems: 3, items: { type: 'integer' } }
+          evidence: { type: 'array', maxItems: 3, items: { type: 'string', enum: ids } }
         }
       }
     }
   }
-}
+})
 
 const preparedPrompt = [
   'Verifica esclusivamente le affermazioni numerate in daVerificare. Restituisci un esito per ogni id, senza aggiungere, scegliere o riformulare affermazioni.',
   'Controlla nel parlato al secondo indicato e nel contesto globale citazioni, repliche, correzioni, negazioni e voci. Usa discard solo per tesi assenti, attribuzioni errate, opinioni o pubblicità.',
-  'Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
+  'Valuta la verità del fatto, non se qualcuno lo abbia detto. Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
   'Usa confirmed se la tesi è dimostrata integralmente, false se direttamente smentita, partial per limiti documentati, unknown se le prove sono insufficienti o indirette.',
-  'Motiva in una sola frase italiana. In evidence inserisci solo gli id numerici dei passaggi che dimostrano il verdetto. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
+  'Per i confronti usa periodi omogenei e i dati più recenti disponibili. Specifica il periodo di confronto nella spiegazione, senza attribuirlo a chi parla se implicito. Distingui livelli, aumenti e cause. Un importo recuperato non è un incremento dello stesso importo. Un aumento documentato con cifre imprecise è partial.',
+  'Motiva in una sola frase italiana. Scrivi solo i dati delle fonti. Evita di ripetere le cifre contestate, sono già visibili nel testo della tesi. Se manca un anno finale usa l’ultimo dato disponibile entro la pubblicazione. Per unknown con dati pertinenti spiega quale parte resta incerta e cita il passaggio. In evidence usa solo codici F di search_web, mai secondi o id delle affermazioni. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
 ].join(' ')
 
 async function verifyPrepared(lines, { candidates, ...context }, complete, lookup) {
@@ -222,27 +302,42 @@ async function verifyPrepared(lines, { candidates, ...context }, complete, looku
   // Fetch only on demand. Reserve space for each search so the first claim
   // cannot use the entire evidence budget.
   const searches = new Map()
-  for (const { search } of candidates) searches.set(JSON.stringify(search), search)
-  const batches = await Promise.allSettled([...searches.values()].map(args => lookup(args, lines)))
+  for (const { search, claim } of candidates) {
+    const key = JSON.stringify(search)
+    if (!searches.has(key)) searches.set(key, { search, facts: [] })
+    searches.get(key).facts.push(claim)
+  }
+  const batches = await Promise.allSettled([...searches.values()].map(({ search, facts }) => lookup(search, lines, facts.join(' '))))
   const available = batches.filter(batch => batch.status === 'fulfilled')
   if (!available.length) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
-  const sources = available.flatMap(batch => passages(batch.value).slice(0, Math.floor(36 / available.length)))
+  const unique = new Map()
+  for (const batch of available) {
+    for (const source of passages(batch.value).slice(0, Math.floor(36 / available.length))) {
+      unique.set(source.text, source)
+    }
+  }
+  const sources = [...unique.values()]
+  const ids = sources.map((_, i) => 'F' + i)
   const claims = candidates.map(({ claim, start }, id) => ({ id, claim, start }))
+  if (!sources.length) return claims.map(({ claim, start }) => ({
+    ...inconclusive(claim, 'La ricerca non ha trovato passaggi pertinenti nelle fonti accessibili.'), start
+  }))
   const { checks } = await complete(preparedPrompt, {
     oggi: new Date().toISOString().slice(0, 10), ...context, parlato: lines,
-    search_web: sources.map(({ title, text, kind }, id) => ({ id, title, kind, text })),
+    search_web: sources.map(({ title, text, kind }, i) => ({ id: ids[i], title, kind, text })),
     daVerificare: claims
-  }, 1300, { schema: verdictSchema })
+  }, 1300, { schema: verdictSchema(ids) })
   if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
   const results = []
   for (const { id, claim, start } of claims) {
     const matching = checks.filter(check => check?.id === id)
     const item = matching.length === 1 ? matching[0] : null
     if (item?.verdict === 'discard') continue
-    const evidence = Array.isArray(item?.evidence) ? item.evidence.map(id => ({ id })) : []
+    const evidence = Array.isArray(item?.evidence) ? item.evidence.map(code => ({ id: ids.indexOf(code) })) : []
     const checked = groundedCheck({ claim, verdict: item?.verdict, reason: item?.reason, evidence }, sources)
     results.push({ ...checked, start })
   }
+  await clarify(results, new Map(sources.map(s => [s.url, s])), context.video, complete)
   const reviewed = await review(results, lines, complete, context)
   return reviewed.map(check => relatedPassage(check, sources))
 }

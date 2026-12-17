@@ -554,7 +554,12 @@ test('reading over POST streams public fields, checks the session and still supp
   let calls = 0
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (url.pathname === '/api/timedtext') return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: 'Prova' }] }] })
+    if (url.pathname === '/youtube/v3/videos') {
+      assert.equal(url.searchParams.get('id'), id)
+      return Response.json({ items: [{ snippet: { publishedAt: '2026-03-01T10:00:00Z' } }] })
+    }
     calls++
+    assert.match(JSON.parse(options.body).messages[1].content, /2026-03-01T10:00:00Z/)
     assert.equal(JSON.parse(options.body).stream, true)
     const content = JSON.stringify(guide)
     return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\ndata: [DONE]\n\n',

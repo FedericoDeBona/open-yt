@@ -209,15 +209,15 @@ test('a topic click checks only the prepared IDs with live sources and keeps the
   const complete = async (prompt, data, tokens, options) => {
     calls++
     assert.equal(data.contesto[0][0], 120)
-    if (data.claims) return { valid: [0] }
+    if (data.claims) return { reviews: [{ id: 0, verdict: 'confirmed' }] }
     assert.equal(options.tool, undefined)
     assert.equal(data.search_web[0].text, 'Una prova diretta del fatto.')
     assert.deepEqual(data.daVerificare, [
       { id: 0, start: 4, claim: 'Primo fatto' }, { id: 1, start: 60, claim: 'Altro fatto' }
     ])
     return { checks: [
-      { id: 0, start: 120, claim: 'Sostituzione', verdict: 'confirmed', reason: 'Prova', evidence: [0] },
-      { id: 8, start: 30, claim: 'Nuova tesi', verdict: 'confirmed', reason: 'Prova', evidence: [0] }
+      { id: 0, start: 120, claim: 'Sostituzione', verdict: 'confirmed', reason: 'Prova', evidence: ['F0'] },
+      { id: 8, start: 30, claim: 'Nuova tesi', verdict: 'confirmed', reason: 'Prova', evidence: ['F0'] }
     ] }
   }
   const read = createReader(assert.fail, (lines, context) => verify(lines, context, complete, lookup), async () => {
@@ -301,7 +301,7 @@ test('Nemotron calls the web tool before checking claims and only sees retrieved
       const { claims } = JSON.parse(body.messages[1].content)
       assert.equal(claims[0].evidence[0].context, source.text)
       assert.equal(claims[0].explanation, 'Test')
-      return Response.json({ choices: [{ message: { content: '{"valid":[0]}' } }] })
+      return Response.json({ choices: [{ message: { content: '{"reviews":[{"id":0,"verdict":"confirmed"}]}' } }] })
     }
     assert.deepEqual(JSON.parse(body.messages.at(-1).content).daVerificare, [[3, 'Una prova']])
     const result = body.messages.at(-2)
@@ -324,7 +324,7 @@ test('Nemotron calls the web tool before checking claims and only sees retrieved
 test('a genuine quote that does not support the claim cannot pass final review', async () => {
   const quote = 'Il dataset contiene molte immagini.'
   const complete = async (_, data, tokens, search) => {
-    if (!search) return { valid: [] }
+    if (!search) return { reviews: [] }
     await search.run({ query: 'dataset' })
     return { checks: [{ start: 5, claim: 'Il cervello riconosce le cifre', verdict: 'confirmed',
       reason: 'Una ragione', evidence: [{ id: 0, quote }] }] }
@@ -478,7 +478,7 @@ test('a passage ID quotes exactly the selected part of the original document', a
   const complete = async (_, data, tokens, tool) => {
     if (!tool) {
       assert.equal(data.claims[0].evidence[0].context, quote)
-      return { valid: [0] }
+      return { reviews: [{ id: 0, verdict: 'confirmed' }] }
     }
     const passages = await tool.run({ query: 'fondo' })
     assert.equal(passages[1].text, quote)

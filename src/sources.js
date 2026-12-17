@@ -1,5 +1,6 @@
 import { parseDocument, DomUtils } from 'htmlparser2'
 import { AppError } from './state.js'
+import { readTable } from './istat.js'
 
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const terms = value => clean(value).replace(/[^\p{L}\p{N} .’'-]/gu, ' ').split(/\s+/).slice(0, 10).join(' ').slice(0, 110)
@@ -15,7 +16,7 @@ const publishers = new Set((
   'www.who.int www.cdc.gov www.fda.gov www.nih.gov www.cancer.gov www.ema.europa.eu www.ecdc.europa.eu ' +
   'www.iss.it www.epicentro.iss.it www.salute.gov.it www.aifa.gov.it www.istat.it www.bancaditalia.it ' +
   'www.governo.it www.elysee.fr documenti.camera.it temi.camera.it www.senato.it www.camera.it www.mef.gov.it www.quirinale.it www.gazzettaufficiale.it ' +
-  'www.inps.it www.isprambiente.gov.it www.cnr.it www.ingv.it www.enea.it www.infn.it www.treccani.it ' +
+  'www.agenziaentrateriscossione.gov.it www.inps.it www.isprambiente.gov.it www.cnr.it www.ingv.it www.enea.it www.infn.it www.treccani.it ' +
   'www.un.org www.oecd.org www.imf.org www.worldbank.org www.wto.org www.ipcc.ch www.iea.org ' +
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
@@ -35,7 +36,7 @@ export function publisherUrl(value) {
   return url.href
 }
 
-async function request(url, max = 1500000) {
+async function download(url, max = 1500000) {
   const res = await fetch(url, {
     headers: { 'User-Agent': 'NanniTube/0.1 (https://github.com/FedericoDeBona/open-yt)' },
     redirect: 'error', signal: AbortSignal.timeout(6500)
@@ -51,7 +52,11 @@ async function request(url, max = 1500000) {
     if (size > max) throw new Error('Source too large')
     chunks.push(chunk)
   }
-  const bytes = Buffer.concat(chunks)
+  return Buffer.concat(chunks)
+}
+
+async function request(url) {
+  const bytes = await download(url)
   const legacy = /charset=["']?(?:windows-1252|iso-8859-1)/i.test(bytes.toString('ascii', 0, 2048))
   return legacy ? new TextDecoder('windows-1252').decode(bytes) : bytes.toString('utf8')
 }
@@ -170,6 +175,29 @@ async function agency(host, query) {
   return entries.flatMap(item => publisherUrl(item.url) || [])
 }
 
+// Discover the current release by series name. Only read an attachment from
+// the same institutional host, never a workbook supplied by a search engine.
+const releases = [
+  { match: /pressione fiscale|tax burden|tax[ -]to[ -]gdp/i, name: 'conti economici nazionali',
+    path: '/comunicato-stampa/conti-economici-nazionali-ann', file: /^Tavole.*\.xlsx?$/i, table: 'accounts', indicator: 'pressione fiscale' },
+  { match: /\b(occupati|occupazione|employment)\b/i, name: 'occupati e disoccupati',
+    path: '/comunicato-stampa/occupati-e-disoccupati-dati-provvisori-', file: /^\d{6}_serie-storiche\.xlsx$/i, table: 'employment', indicator: 'occupati' }
+]
+
+async function istatSeries({ name, path, file, table, indicator }) {
+  const links = await agency('www.istat.it', name)
+  const url = links.find(link => link.startsWith('https://www.istat.it' + path))
+  if (!url) return []
+  const doc = parseDocument(await request(url))
+  const attachment = byTag(doc, 'a').map(a => publisherUrl(a.attribs.href)).find(link =>
+    link?.startsWith('https://www.istat.it/wp-content/uploads/') && file.test(link.split('/').at(-1)))
+  if (!attachment) return [url]
+  const data = await download(attachment).then(bytes => readTable(table, bytes)).catch(() => null)
+  if (!data) return [url]
+  return [{ title: 'ISTAT · ' + text(byTag(doc, 'title')[0]).slice(0, 154) + ' · Elaborazione NanniTube',
+    url, indicator, kind: 'tabella ISTAT', text: data }]
+}
+
 function keywords(query) {
   return [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))].filter(w =>
     !['del', 'della', 'con', 'che', 'per', 'the', 'for', 'and', 'delle', 'dei'].includes(w))
@@ -189,6 +217,9 @@ async function headlines(words, section = 'topnews') {
 // Stable entries complement live discovery when official records have opaque
 // URLs. Only passages read from the publisher at request time can be cited.
 const documents = [
+  ['Lotta evasione fiscale, recupero e riscossione', 'https://temi.camera.it/leg19/temi/19_tl18_accertamento_e_riscossione.html', 'risultati raggiunti'],
+  ['Recupero evasione fiscale, Agenzia delle entrate e riscossione', 'https://www.agenziaentrateriscossione.gov.it/it/il-gruppo/lagenzia-comunica/novita/I-risultati-di-Agenzia-delle-entrate-e-Agenzia-delle-entrate-Riscossione/', 'lotta all’evasione'],
+  ['Pressione fiscale, imposte e contributi sociali', 'https://www.istat.it/comunicato-stampa/precisazione-sulla-pressione-fiscale/', 'calcolata come rapporto'],
   ['Debito comune, lettera dei nove Paesi europei, marzo 2020', 'https://www.camera.it/leg18/410?idSeduta=0325&tipo=stenografico', 'lettera inviata dai nove'],
   ['Fondo per la ripresa, Macron e Merkel, 18 maggio 2020', 'https://www.elysee.fr/emmanuel-macron/2020/05/18/initiative-franco-allemande-pour-la-relance-europeenne-face-a-la-crise-du-coronavirus', '500 milliards'],
   ['Next Generation EU, proposta della Commissione europea, maggio 2020', 'https://euraxess.ec.europa.eu/worldwide/south-korea/europes-moment-repair-and-prepare-next-generation', 'on 27 may|next generation eu of €750 billion|european commission president ursula von der leyen'],
@@ -225,7 +256,7 @@ async function readPage(url, words, record) {
     const anchor = phrases.find(key => p.toLowerCase().includes(key))
     const position = anchor ? p.toLowerCase().indexOf(anchor) : 0
     const period = p.lastIndexOf('. ', position)
-    const offset = Math.max(period < 0 ? 0 : period + 2, position < 130 ? 0 : p.lastIndexOf(' ', position - 130) + 1)
+    const offset = p.length <= 510 ? 0 : Math.max(period < 0 ? 0 : period + 2, position < 130 ? 0 : p.lastIndexOf(' ', position - 130) + 1)
     const limit = offset + (anchor ? 510 : 900)
     const end = p.lastIndexOf('. ', limit)
     const cut = end > position + (anchor?.length || 0) ? end + 1 : p.lastIndexOf(' ', limit)
@@ -242,8 +273,12 @@ function selectSources(items, words, indexed) {
   let characters = 0
   // Preserve direct documents in a large pool of abstracts. Citation counts
   // only break ties among similarly relevant studies.
-  const ranked = items.map(s => ({ ...s, score: (indexed.has(s.url) ? 15 : 0) + relevance(s.title, words) * 2 + relevance(s.text, words) }))
-    .filter(s => s.score >= Math.min(2, words.length)).sort((a, b) => b.score - a.score || (b.citations || 0) - (a.citations || 0))
+  const ranked = items.map(s => {
+    const priority = s.kind === 'tabella ISTAT' ? 40 : indexed.has(s.url) ? 15 : 0
+    const matches = relevance(s.title + ' ' + s.text, words)
+    return { ...s, matches, score: priority + relevance(s.title, words) * 2 + relevance(s.text, words) }
+  }).filter(s => indexed.has(s.url) || s.kind === 'tabella ISTAT' || s.matches >= Math.min(2, words.length))
+    .sort((a, b) => b.score - a.score || (b.citations || 0) - (a.citations || 0))
   ranked.sort((a, b) => Number(a.url.startsWith('https://doi.org/')) - Number(b.url.startsWith('https://doi.org/')))
   const counts = new Map()
   for (const source of ranked) {
@@ -262,13 +297,16 @@ function selectSources(items, words, indexed) {
   return sources
 }
 
-export async function search(args, lines = []) {
+export async function search(args, lines = [], claim = '') {
   const query = terms(args?.query)
   const topic = terms(args?.topic)
   if (!query || !topic) throw new AppError(502, 'Ricerca non riuscita. Riprova.')
-  const words = keywords(query + ' ' + topic)
-  const spoken = lines.map(([, t]) => t).join(' ')
-  const focus = keywords(spoken).filter(w => w.length >= 5 || /^\d+$/.test(w)).slice(0, 100)
+  const generic = ['economy', 'policy', 'space', 'health', 'other'].includes(topic.toLowerCase())
+  const words = keywords(generic ? query : query + ' ' + topic)
+  // The full statement is for local matching only. External services receive
+  // the prepared search keywords or a fixed series name.
+  const focus = claim ? keywords(claim) : keywords(lines.map(([, t]) => t).join(' '))
+    .filter(w => w.length >= 5 || /^\d+$/.test(w)).slice(0, 100)
   const subjects = new Set([...words, ...focus])
   const records = documents.map(record => {
     const tags = keywords(record[0]).filter(w => !/^\d+$/.test(w))
@@ -277,10 +315,15 @@ export async function search(args, lines = []) {
     return { record, score }
   }).filter(({ score }) => score >= 2)
     .sort((a, b) => b.score - a.score).slice(0, 4)
-  const jobs = [web(query), references('it', query), references('en', topic), headlines(words), openAlex(topic), crossref(topic)]
+  const jobs = [web(query), references('it', query), headlines(words)]
+  if (!generic) jobs.push(references('en', topic), openAlex(topic), crossref(topic))
+  for (const release of releases) {
+    if (release.match.test(query + ' ' + topic + ' ' + claim)) jobs.push(istatSeries(release))
+  }
   if (args.area === 'health') jobs.push(pubmed(topic))
   if (args.area === 'economy' || args.area === 'policy') {
-    jobs.push(government(query), worldBank(topic), euData(topic), agency('www.istat.it', query),
+    if (!generic) jobs.push(worldBank(topic), euData(topic))
+    jobs.push(government(query), agency('www.istat.it', query),
       headlines(words, args.area === 'economy' ? 'economia' : 'politica'))
   }
   if (args.area === 'space') jobs.push(agency('science.nasa.gov', topic))

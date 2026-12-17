@@ -694,6 +694,14 @@ export function activeMediaAccount() {
     async transcript(id) {
       const { info } = await streamInfo(account, id)
       const result = await getCaptions(id, info)
+      // TV playback metadata can omit the publication date. Keep captions
+      // usable even when the optional Data API request is unavailable.
+      if (!result.published) {
+        const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
+          id, part: 'snippet', fields: 'items(snippet(publishedAt))'
+        })).catch(() => null)
+        result.published = metadata?.items?.[0]?.snippet?.publishedAt
+      }
       if (account.version !== currentAccount()?.version) throw authError()
       return result
     },
