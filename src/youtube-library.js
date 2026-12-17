@@ -20,6 +20,21 @@ export async function saveWatchLater(client, id) {
   return { saved: true }
 }
 
+export function cover(thumbnails, music = false) {
+  const sources = (Array.isArray(thumbnails) ? thumbnails : []).filter(t =>
+    /^https:\/\/(?:i\.ytimg\.com|yt3\.googleusercontent\.com|lh3\.googleusercontent\.com|music\.youtube\.com\/image)\//.test(t?.url) &&
+    !t.url.includes('/img/no_thumbnail'))
+  if (music) {
+    // Keep album art when the same item also has a video still. A 3x display
+    // needs about 500px for a tile and up to 1200px in the audio player.
+    const square = sources.filter(t => t.width >= 300 && t.width === t.height)
+    const choices = square.length ? square : sources
+    choices.sort((a, b) => (a.width || 0) - (b.width || 0))
+    return (choices.find(t => t.width >= 1200) || choices.at(-1))?.url
+  }
+  return (sources.find(t => t.width >= 300) || sources.at(-1))?.url
+}
+
 export function tvText(node) {
   if (typeof node === 'string') return node
   if (typeof node?.simpleText === 'string') return node.simpleText
@@ -61,12 +76,15 @@ export function tvTile(node) {
   const track = tile.header?.trackTileHeaderRenderer
   const title = tvText(metadata?.title || carousel?.title || track?.title)
   if (isShort(tile, title)) return null
-  if (tile.contentType === 'TILE_CONTENT_TYPE_PLAYLIST') {
-    const id = (tile.onSelectCommand?.browseEndpoint?.browseId || tile.contentId || '').replace(/^VL/, '')
-    if (!validPlaylistId(id)) return null
-    return { kind: 'playlist', id, title: title || 'Playlist YouTube' }
-  }
   const watched = tile.onSelectCommand?.watchEndpoint
+  if (tile.contentType === 'TILE_CONTENT_TYPE_PLAYLIST') {
+    const id = (tile.onSelectCommand?.browseEndpoint?.browseId || watched?.playlistId || tile.contentId || '').replace(/^VL/, '')
+    if (!validPlaylistId(id)) return null
+    const seed = videoId(watched?.videoId)
+    const thumbnail = cover(tile.header?.tileHeaderRenderer?.thumbnail?.thumbnails || carousel?.thumbnail?.thumbnails)
+      || (seed && youtubeThumb(seed))
+    return { kind: 'playlist', id, title: title || 'Playlist YouTube', ...(thumbnail && { thumbnail }) }
+  }
   const id = videoId(watched?.videoId || tile.contentId)
   if (!id) return null
   const [author = '', ...parts] = (metadata?.lines || carousel?.bylines || []).flatMap(line =>
@@ -133,4 +151,27 @@ export async function youtubeData(account, resource, parameters, { method = 'GET
     throw new AppError(502, 'L’API YouTube non ha completato la richiesta.')
   }
   return response.status === 204 ? null : response.json()
+}
+
+// YouTube often shortens the visible URL. Keep its destination paired with
+// the exact text that supplied the offsets, including repeated labels.
+export function videoDescription(text, plain = '') {
+  const descriptionLinks = []
+  let offset = 0
+  for (const { text: label, endpoint } of text?.runs || []) {
+    const start = offset
+    offset += label.length
+    if (!endpoint || !label.trim() || /^(?:\d+:)?\d+:\d\d$/.test(label.trim())) continue
+    const target = endpoint.payload?.url || endpoint.metadata?.url
+    if (!target) continue
+    let url = URL.parse(target, 'https://www.youtube.com')
+    if (url?.hostname === 'www.youtube.com' && url.pathname === '/redirect') {
+      url = URL.parse(url.searchParams.get('q'))
+    }
+    if (url && ['https:', 'http:'].includes(url.protocol)) {
+      descriptionLinks.push({ start, end: offset, href: url.href })
+    }
+  }
+  if (!descriptionLinks.length) return { description: plain || text?.text || '' }
+  return { description: text.text, descriptionLinks }
 }

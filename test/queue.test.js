@@ -139,3 +139,14 @@ test('only explicit entries participate in queue history, rewind and repeat all'
   assert.equal(queue.next(outside, true).id, 'b')
   assert.deepEqual(ids(queue), ['b', 'c'])
 })
+
+test('explicit additions respect both ends of a shuffled queue during startup', t => {
+  t.mock.method(Math, 'random', () => 0)
+  const queue = new PlayQueue(tracks.slice(0, 3), true)
+  const queued = queue.items[0]
+  queue.add({ id: 'tail' })
+  queue.add({ id: 'next' }, true)
+  assert.deepEqual(queue.view({ queued }).upcoming.map(item => item.id), ['next', 'b', 'c', 'tail'])
+  queue.consume(queued)
+  assert.equal(queue.next(queued).id, 'next')
+})

@@ -76,7 +76,7 @@ export function createReading(api, desktop, audio, seek) {
   audio.addEventListener('seeked', sync)
 
   function reveal() {
-    if (desktop.matches) rail.scrollTop = 0
+    if (desktop.matches && !$('#player').classList.contains('cinema')) rail.scrollTop = 0
     else panel.scrollIntoView({ block: 'nearest' })
   }
 
@@ -197,7 +197,8 @@ export function createReading(api, desktop, audio, seek) {
 
   function keepChapterVisible(section) {
     if (!section.open || !section.isConnected) return
-    const scroller = desktop.matches ? rail : $('#player')
+    const player = $('#player')
+    const scroller = desktop.matches && !player.classList.contains('cinema') ? rail : player
     if (!scroller) return
     const frame = scroller.getBoundingClientRect()
     const stage = $('#stage')

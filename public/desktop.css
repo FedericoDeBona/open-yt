@@ -10,14 +10,44 @@ main { max-width: none; }
 #app:is([data-section=library],[data-section=channel],[data-section=history],[data-section=search]) #browse-page { display: contents; }
 html { scroll-padding-top: calc(var(--header) + 12px); }
 #app {
-  --side: clamp(206px,15.5vw,245px);
+  --side: clamp(212px,15.5vw,244px);
   --frame: max(var(--edge), (100vw - var(--side) - 1890px) / 2);
   padding: calc(var(--header) + 21px) var(--frame) 52px calc(var(--side) + var(--frame));
 }
-#app.compact-nav { --side: 80px; }
+#app.compact-nav { --side: 76px; }
 #app.has-mini { padding-bottom: 125px; }
 html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #app .desktop-only, #app #desktop-profile { display: flex; }
+/* Let the viewport track horizontal gestures without moving the content. */
+html.history-pan, .history-pan body { overscroll-behavior-x: none; }
+/* Snap back to the neutral position on release, even for short pulls.
+   The pinned app stays still and the vertical scroll is unconstrained. */
+html.history-snap { scroll-snap-type: x mandatory; }
+.history-snap .tile:not(.rail .tile) { scroll-snap-align: none; }
+.history-snap body {
+  scroll-snap-align: none center;
+  scroll-margin-left: calc(0px - var(--history-origin));
+  scroll-margin-right: calc(var(--history-origin) - var(--history-span));
+}
+/* Set the horizontal size on the scrollbar itself. :horizontal alone can
+   leave a native track, and overflow-x: hidden would disable the gesture. */
+html.history-pan::-webkit-scrollbar, .history-pan body::-webkit-scrollbar { height: 0; }
+html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-thumb {
+  border: 4px solid transparent; border-radius: 12px; background: #a8babc70 padding-box;
+}
+.history-pan body { width: calc(100% + var(--history-span)); }
+.history-pan body.expanded { overflow-x: auto; }
+.history-pan main { width: calc(100% - var(--history-span)); position: sticky; left: 0; margin: 0; }
+#history-edge {
+  position: fixed; left: 0; top: 50%; translate: 0 -50%; pointer-events: none; z-index: 19;
+  color: #fff; filter: drop-shadow(0 3px 9px #0007);
+}
+#history-edge.forward { left: auto; right: 0; transform: scaleX(-1); }
+#history-edge .edge-surface { transform: scaleX(calc(.6 + .4 * var(--pull))); }
+#history-edge .edge-arrow {
+  transform-origin: 0 44px;
+  transform: translateX(calc(10px + 6px * var(--pull))) scale(calc(.8 + .2 * var(--pull)));
+}
 #page-title, #home-switch, #account-open, #refresh, #search-open, footer .tabs, #app #no-matches { display: none; }
 #app button:active { scale: 1; }
 #app .toolbar {
@@ -69,30 +99,41 @@ html:has(#app.has-mini) { scroll-padding-bottom: 104px; }
 #suggestions:not([hidden]) ~ #library-view { display: block; }
 #suggestions .result { border-radius: 10px; padding: 0 6px 0 12px; }
 #suggestions .result.selected { background: #ffffff10; }
-#app #back-library { position: absolute; top: 0; left: 0; width: 36px; min-height: 36px; background: var(--panel); box-shadow: none; }
-#app:has(#back-library:not([hidden])) #desktop-heading { padding-left: 52px; }
-#app .dock, .expanded #app #back-library { display: none; }
+#app .dock { display: none; }
 
 /* Navigation */
 .desktop-nav {
-  display: flex; flex-direction: column; position: fixed; z-index: 9; inset: calc(var(--header) + 18px) auto 18px 14px;
-  width: calc(var(--side) - 14px); padding: 10px; background: var(--surface);
-  box-shadow: var(--rim), 0 12px 30px #0002; border-radius: 29px; backdrop-filter: blur(22px);
-  overflow: auto; scrollbar-width: thin; scrollbar-color: #35353c transparent;
+  display: flex; flex-direction: column; position: fixed; z-index: 9; inset: var(--header) auto 0 0;
+  width: var(--side); padding: 24px 12px 16px; background: #091417b3; border-right: 1px solid var(--stroke);
+  overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: thin; scrollbar-color: var(--line) transparent;
 }
-.desktop-nav nav { flex: 1; }
-.desktop-nav nav button, #desktop-settings {
-  display: flex; justify-content: start; gap: 12px; padding: 0 12px; width: 100%; margin-bottom: 5px;
-  min-height: 46px; border-radius: 25px; font-size: 14px; font-weight: 540; color: #d3d3da; white-space: nowrap;
+.desktop-nav nav { display: flex; flex-direction: column; flex: 1 0 auto; }
+.desktop-nav button {
+  position: relative; justify-content: start; gap: 14px; padding: 0 14px; margin-block: 2px;
+  min-height: 44px; border-radius: 12px; font-size: 14px; font-weight: 530; color: #d7e2e4; white-space: nowrap;
 }
-.desktop-nav nav button[aria-current] { background: var(--selected); box-shadow: var(--rim); color: var(--accent-text); font-weight: 680; }
-.desktop-nav .glyph { width: 20px; height: 20px; }
-.nav-divider { height: 1px; margin: 19px 10px; background: #ffffff10; }
-.desktop-nav h2 { font-size: 11px; text-transform: uppercase; font-weight: 650; color: var(--muted); margin: 0 14px 14px; letter-spacing: .09em; }
-body:not(.expanded) .compact-nav #desktop-nav button { font-size: 0; gap: 0; justify-content: center; padding: 0; }
+.desktop-nav .glyph { width: 21px; height: 21px; color: var(--muted); stroke-width: 1.8; }
+.desktop-nav button[aria-current] {
+  background: linear-gradient(100deg, #ff536424, #ff536410);
+  color: white; font-weight: 680;
+}
+.desktop-nav button[aria-current]::before {
+  content: ''; position: absolute; left: 0; height: 20px; width: 3px; border-radius: 3px;
+  background: var(--rose);
+}
+.desktop-nav button[aria-current] .glyph { color: var(--rose); stroke-width: 2.2; }
+.desktop-nav h2 {
+  margin: 0 14px 10px; font-size: 11px; font-weight: 650; color: #91a8ad;
+  text-transform: uppercase; letter-spacing: .1em;
+}
+.nav-divider { height: 1px; margin: 19px 14px 22px; background: var(--line); }
+.nav-divider:last-of-type { margin: auto 14px 12px; }
+.desktop-nav [data-route=LL] { margin-bottom: 20px; }
+body:not(.expanded) .compact-nav .desktop-nav { padding-top: 16px; }
+body:not(.expanded) .compact-nav .desktop-nav button { font-size: 0; gap: 0; min-height: 48px; justify-content: center; padding: 0; }
 body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 .expanded .desktop-nav { display: none; }
-.expanded .watch-nav .desktop-nav { display: flex; width: 226px; background-color: #122226f5; box-shadow: var(--rim), 16px 0 60px #0009; }
+.expanded .watch-nav .desktop-nav { display: flex; width: 228px; background: #0c191d; box-shadow: 16px 0 60px #0009; }
 
 /* Feeds */
 #app #library-view { padding-inline: 0; position: relative; }
@@ -200,7 +241,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app .channel-profile .channel-avatar { width: 74px; height: 74px; }
 #app .channel-profile h2 { font-size: 28px; }
 #app #library-view > .section-heading:has(h2:empty):has(#list-actions[hidden]) { display: none; }
-#app:has(#back-library:not([hidden])):has(#desktop-heading[hidden]) #library-view { padding-top: 34px; }
 #app #list-actions { margin-left: auto; }
 
 footer { padding: 0; background: none; z-index: 10; }
@@ -257,11 +297,23 @@ footer .back-top { bottom: calc(100% + 20px); }
   top: auto; bottom: 76px; right: calc(var(--right) + 8px); transform-origin: bottom right;
   max-height: calc(100% - 84px); overflow-y: auto;
 }
+/* The desktop transport sits in the corner. Keep loading visible in the center. */
+#player:not(.floating) #stage:not(.audio)[aria-busy=true]::before {
+  content: ''; position: absolute; inset: 0; margin: auto; z-index: 1; pointer-events: none;
+  width: 36px; height: 36px; border: 3px solid #ffffff40; border-top-color: white;
+  border-radius: 50%; filter: drop-shadow(0 1px 4px #0008);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #stage:not(.audio)[aria-busy=true]::before { animation: orbit .85s linear infinite; }
+}
+#stage:not(.audio) .transport .glyph.loading { display: none; }
+#stage:not(.audio) .transport [data-toggle] :is(.play,.pause) { display: block; }
+#stage:not(.audio).quiet[aria-busy=true] .transport { opacity: 0; }
 #stage:not(.audio) .transport { position: absolute; inset: auto auto 10px 14px; transform: none; gap: 4px; }
 #stage:not(.audio) .transport :is(#previous,#next,[data-toggle]) {
   width: 40px; min-height: 40px; background: none; backdrop-filter: none; box-shadow: none;
 }
-#stage:not(.audio) .transport [data-toggle] { order: -1; }
+#stage:not(.audio) .transport [data-toggle] { order: -1; color: #fff; }
 #stage:not(.audio) #timeline { bottom: 10px; display: flex; flex-direction: column-reverse; }
 #stage:not(.audio) .times { margin: 0 0 0 145px; min-height: 40px; }
 #stage:not(.audio) .times:has(#volume-control:not([hidden])) { margin-left: 130px; container-type: inline-size; }
@@ -298,30 +350,42 @@ footer .back-top { bottom: calc(100% + 20px); }
 #stage:not(.audio) #seek { height: 24px; }
 #app .theater #cinema { display: none; }
 #cinema[aria-pressed=true] .glyph { stroke-width: 3.5; }
-#player.cinema:not(.theater) {
-  inset: 0; z-index: 19; padding: 0; scroll-padding: 0;
-  background: linear-gradient(black 100dvh, var(--bg) 100dvh);
-}
-#player.cinema:not(.theater) .deck {
-  display: grid; grid-template: 100dvh auto / minmax(0, 1fr); width: 100%;
-}
+/* Cinema keeps the toolbar and the first lines of the watch page in view. */
+#player.cinema:not(.theater) { padding: 0; background: var(--bg); }
+#player.cinema:not(.theater) .deck { width: 100%; }
 #player.cinema #glow { display: none; }
 #player.cinema:not(.theater) #stage {
-  --cinema-height: 80dvh;
-  height: var(--cinema-height); max-height: none; width: min(90%, var(--cinema-height) * 16 / 9);
-  margin: auto; border-radius: 0;
+  max-height: calc(100dvh - var(--header) - clamp(76px, 11.5dvh, 116px));
+  border-radius: 0; box-shadow: none;
 }
 #player.cinema:not(.theater) #watch-body {
   display: flow-root; position: relative; margin-inline: var(--outer);
-  padding-right: calc(var(--rail) + 27px); min-height: 100dvh; padding-bottom: 40px;
+  padding-right: calc(var(--rail) + 27px); padding-bottom: 40px;
 }
-#player.cinema:not(.theater) #watch-rail { position: absolute; inset: 18px 0 0 auto; }
+#player.cinema:not(.theater) #watch-rail { position: absolute; inset: 18px 0 auto auto; overflow: visible; }
 #queue-dialog:not(.docked) { width: 430px; margin: auto; }
 dialog:not(.docked) { background: #132327f7; border-radius: 25px; }
 dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 #item-actions { width: 375px; padding: 16px; }
 .action-list { border-radius: 12px; }
 .action-list button { font-size: 14px; min-height: 44px; }
+#item-actions.contextual {
+  position: fixed; inset: 0 auto auto 0; margin: 0; z-index: 30; width: 264px; padding: 6px;
+  border-radius: 18px; border: 1px solid #efffff26; background: linear-gradient(145deg,#203338fa,#101e22fc);
+  box-shadow: 0 12px 40px #0009, 0 2px 6px #0005; transition: none; transform: none; animation: none;
+}
+#item-actions.contextual .dialog-heading { display: none; }
+.contextual .action-list { background: none; box-shadow: none; }
+.contextual .action-list button { gap: 12px; min-height: 41px; padding: 0 12px; border: none; border-radius: 11px; }
+.contextual .action-list .glyph { width: 19px; height: 19px; }
+#item-actions.contextual button:is(:hover,:focus-visible) { background: #d5faff10; }
+#item-actions.contextual #copy-link { margin-top: 7px; position: relative; }
+.contextual #copy-link::before { content: ''; position: absolute; inset: -4px 10px auto; height: 1px; background: var(--line); }
+#app .result .more-options[aria-expanded=true] { color: white; background: #ffffff24; }
+@media (prefers-reduced-motion: no-preference) {
+  #item-actions.contextual[open] { animation: menu-in .14s ease-out; }
+  @keyframes menu-in { from { opacity: 0; transform: scale(.96); } }
+}
 @media (max-width: 1199px) {
   #app { --edge: 19px; }
   #app .toolbar { padding-inline: 16px; }
@@ -346,7 +410,11 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
   #app #handoff:hover { background: #ffffff10; }
   #search .accent:hover { color: white; }
   #suggestions .result:hover { background: #ffffff10; }
-  .desktop-nav nav button:hover:not([aria-current]), #desktop-settings:hover { background: #ffffff0d; color: white; }
+  .desktop-nav button:hover:not([aria-current]) { background: #d5faff0d; color: white; }
+  .desktop-nav button:hover:not([aria-current]) .glyph { color: white; }
+  .result:not(:hover) > .icon-button:has(> .add):not(:focus-visible,.queue-press) {
+    opacity: 0; pointer-events: none;
+  }
   #feed-types button:hover:not([aria-pressed=true]), #search-filters button:hover:not([aria-pressed=true]) { background: #ffffff0d; }
   #app #list .tile .icon-button:hover { background-color: #305056; }
   .rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: #ffffff21; }
@@ -361,9 +429,7 @@ dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
 .quick-controls { bottom: 10px; }
 .quick-controls .icon-button { width: 50px; min-height: 36px; }
 
-#app .desktop-nav button[aria-current] .glyph { stroke-width: 2.2; }
 #watch-rail > .related-title { margin-block: 21px 16px; }
-#stage:not(.audio) .transport [data-toggle] { color: var(--rose); }
 #app .rail-tools button, #app .music-row .section-heading button { background: var(--surface); box-shadow: var(--rim); }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   #list .tile .poster .thumb, #related .tile .poster .thumb { transition: scale .32s var(--settle); }

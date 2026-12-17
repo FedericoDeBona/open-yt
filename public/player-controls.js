@@ -25,8 +25,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     hiddenAt = null
     stage.classList.remove('quiet')
     const media = activeMedia()
-    const expandedAudio = stage.classList.contains('audio') && !player.classList.contains('floating')
-    if (player.hidden || expandedAudio || media.paused || media.ended || media.readyState < 2 || keyboard || !settings.hidden) return
+    const audioControls = stage.classList.contains('audio') && (!player.classList.contains('floating') || player.classList.contains('music-bar'))
+    if (player.hidden || audioControls || media.paused || media.ended || media.readyState < 2 || keyboard || !settings.hidden) return
     idleTimer = setTimeout(() => {
       if (!media.paused && !media.ended && !media.seeking) stage.classList.add('quiet')
     }, delay)
@@ -301,9 +301,13 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     orientPhone(!open ? 'portrait' : manual ? 'landscape' : 'auto', retry)
     if (opening && landscape.matches && !manual && !autoFullscreen) enterFullscreen(true)
   }
-  let transition
-  function resizeStage(change, physicalRotation = false) {
+  let transition, railTransition
+  function cancelTransition() {
     transition?.cancel()
+    railTransition?.cancel()
+  }
+  function resizeStage(change, physicalRotation = false) {
+    cancelTransition()
     if (reducedMotion.matches || player.hidden || player.classList.contains('floating') || stage.classList.contains('audio')) return change()
     const before = stage.getBoundingClientRect()
     const wasRotated = player.classList.contains('rotated')
@@ -330,16 +334,41 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     player.classList.toggle('rotated', !orientPhone && player.classList.contains('theater') && !landscape.matches && touch.matches)
     cancelTap()
   }
-  function setCinema(on) {
+  function setCinema(on, animate = false) {
     if (player.classList.contains('cinema') === on) return
+    const moving = animate && desktopVideo() && !player.hidden && !reducedMotion.matches
+    // Measure before cancelling so another press can reverse the current motion.
+    const before = moving ? stage.getBoundingClientRect() : null
+    // A keyboard shortcut from the comments should not drag the video across the page.
+    const visible = before?.width && before.top + before.height > player.getBoundingClientRect().top
+    const radius = visible && getComputedStyle(stage).borderRadius
+    cancelTransition()
     player.classList.toggle('cinema', on)
     cinema.setAttribute('aria-pressed', String(on))
     cinema.title = on ? 'Esci dalla modalità cinema (T)' : 'Modalità cinema (T)'
     player.scrollTop = 0
     reveal()
+    if (!visible) return
+    const after = stage.getBoundingClientRect()
+    if (!after.width) return
+
+    // Resize the frame itself. The picture keeps its aspect ratio, the controls
+    // stay the same size and the title follows the bottom edge of the player.
+    const timing = { id: 'cinema', duration: 420, easing: 'cubic-bezier(.22,.75,.22,1)' }
+    transition = stage.animate([
+      { width: before.width + 'px', height: before.height + 'px', maxHeight: 'none',
+        marginLeft: before.left - after.left + 'px', marginTop: before.top - after.top + 'px',
+        borderRadius: radius, zIndex: 1 },
+      { width: after.width + 'px', height: after.height + 'px', maxHeight: 'none',
+        marginLeft: '0px', marginTop: '0px', borderRadius: getComputedStyle(stage).borderRadius, zIndex: 1 }
+    ], timing)
+    railTransition = player.querySelector('#watch-rail').animate([
+      { opacity: 0, transform: on ? 'translateY(22px)' : 'translateX(26px)' },
+      { opacity: 1, transform: 'none' }
+    ], { ...timing, duration: 300, delay: 120, fill: 'backwards' })
   }
   cinema.addEventListener('click', () => {
-    if (desktop?.matches && !player.classList.contains('theater')) setCinema(!player.classList.contains('cinema'))
+    if (desktop?.matches && !player.classList.contains('theater')) setCinema(!player.classList.contains('cinema'), true)
   })
   desktop?.addEventListener('change', () => setCinema(false))
   function theater(on, automatic = false) {
@@ -449,7 +478,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     closeSettings()
     cancelTap()
     if (player.hidden || player.classList.contains('floating')) {
-      transition?.cancel()
+      cancelTransition()
       exitFullscreen()
       setCinema(false)
       keyboard = false

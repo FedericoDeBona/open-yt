@@ -90,7 +90,7 @@ export function setupVolume(audio, group, isIOS) {
   group.hidden = false
 }
 
-export function setupDesktop(ui, state, { isIOS, skip, durationText, desktopShell, expandPlayer, closeSuggestions, pagination }) {
+export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination }) {
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
@@ -128,32 +128,17 @@ export function setupDesktop(ui, state, { isIOS, skip, durationText, desktopShel
     if (state.libraryNext && !ui.loadMore.hidden && ui.loadMore.textContent === 'Carica altro' && !state.page.emptyPages) {
       pagination(state.libraryNext)
     }
-    window.scrollTo(0, 0)
+    window.scrollTo({ top: 0 })
   }
 
   new MutationObserver(() => {
-    if (player.matches('.theater, .cinema')) {
+    if (player.classList.contains('theater')) {
       $('dialog.docked[open]')?.close()
       closeSuggestions()
     }
     desktopShell()
   }).observe(player, { attributes: true, attributeFilter: ['class'] })
 
-  const seek = $('#seek'), hint = $('#seek-hint')
-  function preview(fraction) {
-    hint.hidden = false
-    hint.textContent = durationText(fraction * seek.max)
-    hint.style.left = 'clamp(34px,' + fraction * 100 + '%,100% - 34px)'
-  }
-  seek.addEventListener('pointermove', e => {
-    if (seek.disabled || e.pointerType !== 'mouse') return
-    const box = seek.getBoundingClientRect()
-    preview(Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)))
-  })
-  seek.addEventListener('input', () => preview(seek.value / seek.max))
-  for (const name of ['pointerleave', 'pointercancel', 'pointerup', 'change', 'blur']) {
-    seek.addEventListener(name, () => { hint.hidden = true })
-  }
   const suggestions = $('#suggestions')
   query.addEventListener('keydown', e => {
     if (!desktop.matches || suggestions.hidden) return
@@ -181,11 +166,14 @@ export function setupDesktop(ui, state, { isIOS, skip, durationText, desktopShel
     const key = e.key.toLowerCase()
     if (key === 'arrowleft' || key === 'j') skip(-10)
     else if (key === 'arrowright' || key === 'l') skip(10)
+    else if ((key === ',' || key === '.') && state.now.visual) stepFrame(key === ',' ? -1 : 1)
     else if ((key === 'arrowup' || key === 'arrowdown') && !volume.hidden) {
       const slider = $('#volume')
       slider.valueAsNumber += key === 'arrowup' ? 5 : -5
       slider.dispatchEvent(new Event('input'))
       slider.dispatchEvent(new Event('change'))
+    } else if (key === '0') {
+      if (!e.repeat) jumpTo(0)
     } else if (key === 'm' && !volume.hidden) {
       if (!e.repeat) $('#mute').click()
     } else if (key === 'k' || key === ' ') {
@@ -197,4 +185,53 @@ export function setupDesktop(ui, state, { isIOS, skip, durationText, desktopShel
     } else return
     e.preventDefault()
   })
+}
+
+let clearMenu
+
+// A non-modal dialog shares the mobile actions without a backdrop or scroll lock.
+export function showActionMenu(menu, anchor) {
+  // Switching buttons can reopen the same dialog before its queued close event.
+  clearMenu?.()
+  const box = anchor.getBoundingClientRect()
+  const gap = 6, edge = 10
+  const below = innerHeight - box.bottom - gap - edge
+  const above = box.top - gap - edge
+  menu.style.maxHeight = Math.max(above, below) + 'px'
+  menu.show()
+  const up = menu.offsetHeight > below && above > below
+  menu.style.top = (up ? box.top - gap - menu.offsetHeight : box.bottom + gap) + 'px'
+  menu.style.left = Math.max(edge, Math.min(box.right, innerWidth - edge) - menu.offsetWidth) + 'px'
+  menu.style.transformOrigin = up ? 'bottom right' : 'top right'
+  anchor.setAttribute('aria-expanded', 'true')
+
+  const events = new AbortController()
+  const { signal } = events
+  function outside(event) {
+    if (!menu.contains(event.target) && !anchor.contains(event.target)) menu.close()
+  }
+  document.addEventListener('pointerdown', outside, { capture: true, signal })
+  document.addEventListener('focusin', outside, { signal })
+  document.addEventListener('scroll', () => {
+    const current = anchor.getBoundingClientRect()
+    if (current.top !== box.top || current.left !== box.left) menu.close()
+  }, { capture: true, signal })
+  window.addEventListener('resize', () => menu.close(), { signal })
+  menu.addEventListener('keydown', event => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const items = [...menu.querySelectorAll('.action-list button:not([hidden])')]
+    const step = event.key === 'ArrowDown' ? 1 : -1
+    const index = (items.indexOf(document.activeElement) + step + items.length) % items.length
+    items[event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : index].focus()
+  }, { signal })
+  clearMenu = () => {
+    clearMenu = null
+    events.abort()
+    anchor.setAttribute('aria-expanded', 'false')
+    for (const prop of ['top', 'left', 'max-height', 'transform-origin']) menu.style.removeProperty(prop)
+  }
+  menu.addEventListener('close', () => {
+    if (!menu.open) clearMenu()
+  }, { signal })
 }

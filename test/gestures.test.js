@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pullToClose, swipeBrowse, swipeToRemove } from '../public/gestures.js'
+import { pullToClose, queuePress, swipeBrowse, swipeToRemove, trackpadHistory } from '../public/gestures.js'
 
 test('only a downward drag or flick on the open comments heading closes the sheet', () => {
   const sheet = Object.assign(new EventTarget(), {
@@ -160,20 +160,361 @@ test('native edge navigation never starts a second preview or history traversal,
     getAnimations: () => [],
     animate() { assert.fail('duplicate navigation animation') }
   }
-  swipeBrowse(view, () => page, () => steps.push('back'), { nativeEdgeSwipe: true })
+  swipeBrowse(view, () => page, () => steps.push('back'), {
+    interceptEdge: true, canMove: () => true, forward: () => steps.push('forward')
+  })
   function drag(from, to, end = 'touchend') {
     for (const [type, clientX] of [['touchstart', from], ['touchmove', to], [end, to]]) {
       const touches = [{ clientX, clientY: 210 }]
-      handlers[type]({ touches, changedTouches: touches, cancelable: true, preventDefault() { steps.push('prevented') } })
+      handlers[type]({ touches, changedTouches: touches, cancelable: type !== 'touchstart', preventDefault() { steps.push('prevented') } })
     }
   }
   drag(8, 160, 'touchcancel')
-  drag(23, 280)
-  drag(365, 150)
+  drag(12, 280)
+  drag(382, 150)
   assert.deepEqual(steps, [])
   drag(180, 90)
   drag(180, 290)
   assert.deepEqual(steps.filter(step => step !== 'prevented'), ['next', 'previous'])
+})
+
+test('iOS edges are claimed at touchstart only for available history destinations', t => {
+  globalThis.window = { innerWidth: 390 }
+  t.after(() => { delete globalThis.window })
+  const view = new EventTarget()
+  const page = {}
+  const steps = []
+  let allowed = -1
+  swipeBrowse(view, () => page, () => steps.push(-1), {
+    interceptEdge: true, canMove: dir => dir === allowed, forward: () => steps.push(1)
+  })
+  function drag(from, to, end = 'touchend', releaseAt = to) {
+    function fire(type, clientX) {
+      const touches = [{ clientX, clientY: 210 }]
+      const event = Object.assign(new Event(type, { cancelable: true }), { touches, changedTouches: touches })
+      view.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+    const before = steps.length
+    const claimed = fire('touchstart', from)
+    fire('touchmove', to)
+    assert.equal(steps.length, before)
+    fire(end, releaseAt)
+    return claimed
+  }
+  view.closest = () => null
+  assert.equal(drag(382, 200), false)
+  assert.equal(drag(8, 148, 'touchcancel'), true)
+  assert.equal(drag(8, 180, 'touchend', 20), true)
+  assert.deepEqual(steps, [])
+  assert.equal(drag(8, 180, 'touchend', 125), true)
+  allowed = 1
+  assert.equal(drag(382, 220), true)
+  assert.deepEqual(steps, [-1, 1])
+})
+
+function trackpad(t, { supported = true, safari = false } = {}) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const steps = [], pulls = []
+  const desktop = Object.assign(new EventTarget(), { matches: true })
+  const document = new EventTarget()
+  if (supported) document.onscrollend = null
+  let span = 0
+  document.documentElement = {
+    classList: { toggle() {} },
+    style: { setProperty(key, value) { if (key === '--history-span') span = parseInt(value) } }
+  }
+  const view = Object.assign(new EventTarget(), {
+    document, matchMedia: () => desktop, scrollX: 0,
+    scrollTo({ left }) { this.scrollX = left }
+  })
+  const nav = {
+    current: {}, previous: {}, next: {},
+    onChange(fn) { this.sync = fn },
+    canMove(dir) { return !!(dir < 0 ? this.previous : this.next) }
+  }
+  if (safari) Object.assign(view, { GestureEvent: Event, WheelEvent: Event })
+  trackpadHistory(view, nav, dir => steps.push(dir), () => true,
+    (dir, progress) => pulls.push([dir, progress]))
+  function wheel(deltaX, keys = {}, prevented = false) {
+    const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX, deltaY: 0, ...keys })
+    view.dispatchEvent(event)
+    assert.equal(event.defaultPrevented, prevented)
+    if (event.defaultPrevented) return
+    view.scrollX = Math.max(0, Math.min(span, view.scrollX + deltaX))
+    document.dispatchEvent(new Event('scroll'))
+  }
+  const end = () => document.dispatchEvent(new Event('scrollend'))
+  return { view, desktop, steps, pulls, nav, wheel, end }
+}
+
+test('trackpad pauses and deceleration cannot commit before the browser signals release', t => {
+  const { steps, pulls, wheel, end } = trackpad(t)
+  for (const x of [44, 35, 29, 18, 12, 8, 3, 1]) {
+    wheel(-x)
+    t.mock.timers.tick(12)
+  }
+  t.mock.timers.tick(60000)
+  assert.deepEqual(pulls.at(-1), [-1, 1])
+  assert.deepEqual(steps, [])
+  end()
+  end()
+  assert.deepEqual(steps, [-1])
+})
+
+test('native momentum commits immediately once, with no second step at scrollend', t => {
+  const { steps, wheel, end } = trackpad(t)
+  wheel(-58)
+  assert.deepEqual(steps, [])
+  wheel(-16, { momentum: true })
+  assert.deepEqual(steps, [-1])
+  wheel(-12, { momentum: true })
+  wheel(-4, { momentum: true })
+  end()
+  assert.deepEqual(steps, [-1])
+  wheel(68)
+  wheel(-58)
+  wheel(35, { momentum: true })
+  end()
+  assert.deepEqual(steps, [-1])
+  wheel(90)
+  wheel(10, { momentum: true })
+  assert.deepEqual(steps, [-1, 1])
+})
+
+test('Safari stays away from both viewport edges even with no previous or next entry', t => {
+  const { view, nav, wheel, end, steps, pulls } = trackpad(t, { safari: true })
+  nav.previous = null
+  nav.next = null
+  nav.sync()
+  const origin = view.scrollX
+  assert.ok(origin > 0)
+  wheel(-140, {}, true)
+  wheel(140, {}, true)
+  assert.equal(view.scrollX, origin)
+  assert.deepEqual(pulls, [])
+
+  nav.previous = {}
+  nav.sync()
+  assert.equal(view.scrollX, origin)
+  wheel(85, {}, true)
+  wheel(-70)
+  end()
+  nav.previous = null
+  nav.next = {}
+  nav.sync()
+  assert.equal(view.scrollX, origin)
+  wheel(-85, {}, true)
+  wheel(70)
+  end()
+  assert.deepEqual(steps, [-1, 1])
+  assert.equal(view.scrollX, origin)
+})
+
+test('Safari leaves vertical scrolling, rails and modified wheels alone at history boundaries', t => {
+  const { view, nav, wheel, end, steps } = trackpad(t, { safari: true })
+  nav.previous = null
+  nav.sync()
+  wheel(-10, { deltaY: 110 })
+  end()
+  wheel(-50, { ctrlKey: true })
+  end()
+  view.closest = () => ({ scrollWidth: 200, clientWidth: 80 })
+  wheel(-50)
+  end()
+  assert.deepEqual(steps, [])
+})
+
+test('Safari slow pulls commit on native return without waiting for inertia or scrollend', t => {
+  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  for (const dir of [-1, 1]) {
+    const before = steps.length
+    for (let i = 0; i < 10; i++) {
+      wheel(4 * dir)
+      t.mock.timers.tick(1500)
+    }
+    const arrow = pulls.at(-1)
+    assert.ok(arrow[1] > 0 && arrow[1] < 1)
+    const scroll = () => view.document.dispatchEvent(new Event('scroll'))
+    scroll()
+    t.mock.timers.tick(60000)
+    assert.equal(steps.length, before)
+    view.scrollX -= dir
+    scroll()
+    scroll() // Vertical scrolling at the same horizontal position.
+    assert.equal(steps.length, before)
+    assert.deepEqual(pulls.at(-1), arrow)
+    view.scrollX -= 2 * dir
+    scroll()
+    assert.equal(steps.length, before + 1)
+    end()
+    assert.equal(steps.length, before + 1)
+  }
+  assert.deepEqual(steps, [-1, 1])
+})
+
+test('Safari slow manual reversals can cancel with either wheel/scroll event order', t => {
+  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  for (const scrollFirst of [true, false]) {
+    wheel(-52)
+    for (let i = 0; i < 11; i++) {
+      if (scrollFirst) {
+        view.scrollX += 3
+        view.document.dispatchEvent(new Event('scroll'))
+        view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 3, deltaY: 0 }))
+      } else wheel(3)
+      t.mock.timers.tick(500)
+    }
+    assert.deepEqual(pulls.at(-1), [-1, 0])
+    end()
+    assert.deepEqual(steps, [])
+  }
+})
+
+test('a partial manual reversal leaves a visible arrow armed for a slow release', t => {
+  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  wheel(-40)
+  view.scrollX += 15
+  view.document.dispatchEvent(new Event('scroll'))
+  view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 15, deltaY: 0 }))
+  assert.ok(pulls.at(-1)[1] > 0)
+  assert.deepEqual(steps, [])
+  for (const delta of [2, 4]) {
+    view.scrollX += delta
+    view.document.dispatchEvent(new Event('scroll'))
+  }
+  assert.deepEqual(steps, [-1])
+  end()
+  assert.deepEqual(steps, [-1])
+})
+
+test('Safari snap against continuing inertia commits before scrollend and ignores the remaining fling', t => {
+  const { view, wheel, nav, pulls, steps, end } = trackpad(t, { safari: true })
+  for (const dir of [-1, 1]) {
+    const before = steps.length
+    wheel(dir * 180)
+    wheel(dir * 48)
+    t.mock.timers.tick(10000)
+    assert.equal(steps.length, before)
+    // The browser starts snapping inward while wheel deltas still point outward.
+    view.scrollX -= dir * 7
+    view.document.dispatchEvent(new Event('scroll'))
+    assert.deepEqual(pulls.at(-1), [dir, 1])
+    assert.equal(steps.length, before)
+    wheel(dir * 32)
+    assert.equal(steps.length, before + 1)
+    nav.current = {}
+    nav.sync()
+    wheel(dir * 64)
+    wheel(dir * 24)
+    end()
+    assert.equal(view.scrollX, 120)
+    assert.equal(steps.length, before + 1)
+  }
+  assert.deepEqual(steps, [-1, 1])
+})
+
+test('Safari lets the user reverse even after a fast pull reaches the edge', t => {
+  const { view, steps, pulls, wheel, end } = trackpad(t, { safari: true })
+  wheel(-260)
+  // Scrolling can be reported before the wheel event on the main thread.
+  view.scrollX += 6
+  view.document.dispatchEvent(new Event('scroll'))
+  wheel(36)
+  wheel(-12)
+  t.mock.timers.tick(30000)
+  assert.deepEqual(steps, [])
+  wheel(82)
+  assert.deepEqual(pulls.at(-1), [-1, 0])
+  end()
+  assert.deepEqual(steps, [])
+})
+
+test('slow gestures can cross the visibility threshold repeatedly and cancel on release', t => {
+  const { steps, pulls, wheel, end } = trackpad(t)
+  for (let i = 0; i < 10; i++) {
+    wheel(-4)
+    t.mock.timers.tick(2000)
+  }
+  for (let i = 0; i < 3; i++) {
+    assert.ok(pulls.at(-1)[1] > 0)
+    wheel(22)
+    assert.deepEqual(pulls.at(-1), [-1, 0])
+    t.mock.timers.tick(5000)
+    wheel(-22)
+  }
+  wheel(30)
+  end()
+  assert.deepEqual(steps, [])
+  wheel(85)
+  t.mock.timers.tick(5000)
+  assert.deepEqual(steps, [])
+  end()
+  assert.deepEqual(steps, [1])
+})
+
+test('ignore browser shortcuts, horizontal controls, layout changes and interrupted pulls', t => {
+  const { view, steps, pulls, nav, wheel, end, desktop } = trackpad(t)
+  for (const keys of [{ deltaY: 180 }, { ctrlKey: true }, { momentum: true }]) {
+    wheel(-90, keys)
+    end()
+  }
+  view.closest = () => ({ scrollWidth: 200, clientWidth: 80 })
+  wheel(-90)
+  end()
+  delete view.closest
+  assert.deepEqual(pulls, [])
+  for (const type of ['blur', 'pointerdown', 'keydown']) {
+    wheel(-90)
+    view.dispatchEvent(new Event(type))
+    end()
+    assert.deepEqual(pulls.at(-1), [-1, 0])
+  }
+  wheel(-90)
+  nav.current = {}
+  nav.previous = null
+  nav.sync()
+  end()
+  assert.equal(view.scrollX, 0)
+  wheel(75)
+  desktop.matches = false
+  desktop.dispatchEvent(new Event('change'))
+  end()
+  assert.deepEqual(steps, [])
+  assert.equal(view.scrollX, 0)
+})
+
+test('no estimated trackpad release on browsers without scrollend', t => {
+  const { steps, pulls, wheel } = trackpad(t, { supported: false })
+  wheel(-100)
+  t.mock.timers.tick(60000)
+  assert.deepEqual(steps, [])
+  assert.deepEqual(pulls, [])
+})
+
+test('touch navigation uses the right edge to go forward without intercepting rails or vertical scrolls', t => {
+  globalThis.window = { innerWidth: 390 }
+  t.after(() => { delete globalThis.window })
+  const handlers = {}
+  const steps = []
+  const page = { section: 'home' }
+  const view = { addEventListener(type, handler) { handlers[type] = handler } }
+  swipeBrowse(view, () => page, () => steps.push('back'), { forward: () => steps.push('forward') })
+  function drag(from, to, dy = 0, target = null) {
+    const touches = [{ clientX: from, clientY: 210 }]
+    handlers.touchstart({ target, touches })
+    touches[0] = { clientX: to, clientY: 210 + dy }
+    handlers.touchmove({ touches })
+    handlers.touchend({ changedTouches: touches })
+  }
+  drag(370, 340)
+  drag(240, 40)
+  drag(370, 280, 150)
+  drag(370, 230, 0, { closest: selectors => selectors.includes('.rail') && { scrollWidth: 600, clientWidth: 390 } })
+  assert.deepEqual(steps, [])
+  drag(370, 230)
+  drag(24, 170)
+  assert.deepEqual(steps, ['forward', 'back'])
 })
 
 test('playlist back requires a rightward swipe from the left edge, ignoring scrolls and page changes', () => {
@@ -339,4 +680,52 @@ test('back works before the channel loads and leaves native horizontal controls 
   page.section = 'history'
   drag(18)
   assert.equal(backs, 3)
+})
+
+test('queue taps append once, a 600 ms hold plays next and a drag cancels both', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let indicators = 0
+  const button = Object.assign(new EventTarget(), {
+    isConnected: true, getClientRects: () => [{}], title: 'Aggiungi alla coda',
+    setAttribute(name, value) { this[name] = value },
+    removeAttribute(name) { delete this[name] },
+    classList: { add() { indicators++ }, remove() {} }
+  })
+  const calls = []
+  queuePress(button, next => calls.push(next))
+  assert.equal(button.title, undefined)
+  assert.match(button['aria-description'], /0,6 s/)
+  const fire = (type, options) => button.dispatchEvent(Object.assign(new Event(type), {
+    isPrimary: true, button: 0, pointerId: 1, clientX: 0, clientY: 0, detail: 1, ...options
+  }))
+  fire('pointerdown')
+  t.mock.timers.tick(199)
+  fire('pointerup')
+  fire('click')
+  t.mock.timers.tick(600)
+  assert.equal(indicators, 0)
+  assert.deepEqual(calls, [false])
+  calls.length = 0
+  fire('pointerdown')
+  t.mock.timers.tick(200)
+  assert.equal(indicators, 1)
+  t.mock.timers.tick(399)
+  fire('pointerup')
+  fire('click')
+  assert.deepEqual(calls, [false])
+  fire('pointerdown')
+  t.mock.timers.tick(600)
+  assert.deepEqual(calls, [false, true])
+  fire('pointerup')
+  fire('click')
+  for (const type of ['pointermove', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
+    fire('pointerdown')
+    fire(type, { clientY: 15 })
+    t.mock.timers.tick(900)
+    fire('click')
+  }
+  assert.equal(indicators, 2)
+  assert.deepEqual(calls, [false, true])
+  fire('click', { detail: 0 })
+  assert.deepEqual(calls, [false, true, false])
 })

@@ -1,3 +1,4 @@
+import { storyboard } from './storyboards.js'
 import { extractedSelection } from './formats.js'
 import { isShort } from './shorts.js'
 import { execFile } from 'node:child_process'
@@ -86,6 +87,7 @@ async function extractStream(id, mode, account, profile, height) {
   return {
     url: allowedMediaUrl(selected.url), headers,
     type: (mode === 'audio' ? 'audio/' : 'video/') + (selected.ext === 'webm' ? 'webm' : 'mp4'),
+    fps: selected.fps, storyboard: mode === 'audio' ? undefined : storyboard(result),
     item: { id, title: result.title || 'Video YouTube', author: result.uploader || result.channel || '', duration: result.duration, thumbnail: youtubeThumb(id), height: selected.height, qualities }
   }
 }

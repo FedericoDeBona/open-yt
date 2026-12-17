@@ -1,3 +1,4 @@
+import { storyboard } from './storyboards.js'
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
 import { streamSelection } from './formats.js'
@@ -7,15 +8,15 @@ import { musicArtists } from '../public/music.js'
 import { discoveryRadios } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
-import { Innertube, ClientType, Log, Platform, UniversalCache } from 'youtubei.js'
+import { Innertube, ClientType, Log, Misc, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
 import { AppError, read, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
-import { cover, createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
+import { createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions, transcriptQueue } from './transcript.js'
-import { durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoLabels, youtubeData } from './youtube-library.js'
+import { cover, durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoDescription, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
 Log.setLevel(Log.Level.NONE)
@@ -412,7 +413,7 @@ export async function videoDetails(id) {
   try {
     const { basic_info: info, primary_info, secondary_info, heat_map } = await client.getInfo(id)
     return {
-      description: info.short_description || labelOf(secondary_info?.description),
+      ...videoDescription(secondary_info?.description, info.short_description),
       published: labelOf(primary_info?.published) || info.publish_date?.slice(0, 10),
       views: info.view_count ?? (labelOf(primary_info?.view_count?.view_count) || primary_info?.view_count?.original_view_count),
       ...replayDetails(heat_map),
@@ -426,7 +427,7 @@ export async function videoDetails(id) {
     const secondary = rows.find(row => row.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer
     if (!secondary) throw new AppError(502, 'Dettagli non disponibili.')
     return {
-      description: secondary.attributedDescription?.content || '',
+      ...videoDescription(secondary.attributedDescription && Misc.Text.fromAttributed(secondary.attributedDescription)),
       ...replayDetails(null, data),
       published: primary?.dateText?.simpleText,
       views: primary?.viewCount?.videoViewCountRenderer?.viewCount?.simpleText
@@ -610,13 +611,17 @@ export function history(sessionId, cursor) {
 async function googlePlaylists(client, account, pageToken) {
   const params = { part: 'snippet', mine: 'true', maxResults: '50', ...(pageToken && { pageToken }) }
   const data = await youtubeData(account, 'playlists', params)
-  const playlists = (data.items || []).filter(item => !shortsLabel(item.snippet?.title)).map(item => ({ id: item.id, title: item.snippet?.title || 'Playlist YouTube', editable: true }))
+  const playlists = (data.items || []).filter(item => !shortsLabel(item.snippet?.title)).map(item => ({
+    id: item.id, title: item.snippet?.title || 'Playlist YouTube', editable: true,
+    thumbnail: cover(Object.values(item.snippet?.thumbnails || {}))
+  }))
   if (!pageToken) {
     const tv = await tvPage(client, 'FEplaylist_aggregation').catch(() => null)
     for (const tile of tv?.items || []) {
-      if (tile.kind === 'playlist' && !playlists.some(playlist => playlist.id === tile.id)) {
-        playlists.push({ id: tile.id, title: tile.title, editable: false })
-      }
+      if (tile.kind !== 'playlist') continue
+      const existing = playlists.find(playlist => playlist.id === tile.id)
+      if (existing) existing.thumbnail ||= tile.thumbnail
+      else playlists.push({ id: tile.id, title: tile.title, editable: false, thumbnail: tile.thumbnail })
     }
   }
   return {
@@ -808,7 +813,11 @@ export function activeMediaAccount() {
       const url = new URL(await format.decipher(client.session.player))
       if (info.cpn) url.searchParams.set('cpn', info.cpn)
       const basic = info.basic_info
-      return { url, headers: {}, type: format.mime_type.split(';')[0], item: { id, title: basic.title || 'Video YouTube', author: basic.author || '', duration: basic.duration || null, thumbnail: youtubeThumb(id), height: format.height, qualities } }
+      return {
+        url, headers: {}, type: format.mime_type.split(';')[0],
+        fps: format.fps, storyboard: mode === 'audio' ? undefined : storyboard(info),
+        item: { id, title: basic.title || 'Video YouTube', author: basic.author || '', duration: basic.duration || null, thumbnail: youtubeThumb(id), height: format.height, qualities }
+      }
     }
   }
 }

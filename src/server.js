@@ -325,7 +325,7 @@ app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, 
 app.get('/api/media/metadata/:token', async (req, res) => {
   const ticket = findTicket(req, req.params.token)
   const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(), false, ticket.profile, ticket.height)
-  res.json({ item: stream.item })
+  res.json({ item: stream.item, fps: stream.fps, storyboard: stream.storyboard })
 })
 app.post('/api/media/watched', async (req, res) => {
   const ticket = findTicket(req, req.body?.ticket)

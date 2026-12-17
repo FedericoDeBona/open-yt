@@ -1,15 +1,16 @@
+import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
 import { watchVideoScreen } from './screen.js'
 import { watchBuffer } from './buffer.js'
-import { setupDesktop, addRailControls, desktop } from './desktop.js'
+import { setupDesktop, addRailControls, desktop, showActionMenu } from './desktop.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
-import { swipeBrowse, swipeToRemove, tapFeedback } from './gestures.js'
-import { AudioRecovery, PlaybackClock, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
+import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
+import { AudioRecovery, PlaybackClock, playbackMode, shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath, supportedCodecs } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { freshStation, musicArtists, musicPicks } from './music.js'
 import { createNewsView } from './news.js'
-import { floatingPlayer } from './floating.js'
+import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
 import { selectSuggestions } from './related.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
@@ -18,7 +19,7 @@ import { quickDrag } from './quick-drag.js'
 import { createDetails } from './details.js'
 import { createReading } from './reading.js'
 import { readUpdates } from './stream.js'
-import { createNavigation } from './navigation.js'
+import { createNavigation, navigationProgress } from './navigation.js'
 import { phoneOrientation, browseScroll, uiPoint, uiRect } from './orientation.js'
 import { glyph } from './icons.js'
 
@@ -59,7 +60,7 @@ const ui = {
   player: $('#player'), video: $('#video'), audio: $('#audio'), audioPanel: $('#audio-panel'), cover: $('#cover'),
   nowTitle: $('#now-title'), nowAuthor: $('#now-author'), playerStatus: $('#player-status'), historyStatus: $('#history-status'), retry: $('#player-retry'),
   next: $('#next'), savePlaylist: $('#save-playlist'), title: $('#section-title'), status: $('#view-status'),
-  list: $('#list'), back: $('#back-library'), refresh: $('#refresh'), loadMore: $('#load-more'), queue: $('#queue-list'), queueEmpty: $('#queue-empty'),
+  list: $('#list'), refresh: $('#refresh'), loadMore: $('#load-more'), queue: $('#queue-list'), queueEmpty: $('#queue-empty'),
   pullRefresh: $('#pull-refresh'), pullLabel: $('#pull-label'),
   clear: $('#queue-clear'), accountDialog: $('#account-dialog'), accountStatus: $('#account-status'),
   accountName: $('#account-name'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog'),
@@ -80,7 +81,7 @@ const state = {
   get page() { return stacks[this.tab].at(-1) },
   get section() { return this.page.section },
   get currentList() { return this.page.listId },
-  get browseMode() { return playbackMode(this.tab === 'music' ? 'audio' : 'video') },
+  get browseMode() { return this.tab === 'music' ? 'audio' : 'video' },
   mode: 'video', now: null, viewRequest: 0,
   playableSeconds: 0, libraryNext: null, saveNext: null,
   prepared: null, items: [], expanded: false
@@ -158,7 +159,7 @@ transferButton.addEventListener('click', () => {
   const source = handoff.take()
   if (!source) return
   const { item, mode } = source.data
-  start(item, { mode, expand: true, keepPosition: playhead(source) })
+  start(item, { mode, expand: !item.fromMusic, keepPosition: playhead(source) })
 })
 
 function seekFromDetails(seconds) {
@@ -409,7 +410,12 @@ async function checkSession() {
       }
     } catch { /* Session storage may be disabled. */ }
     if (!authenticated) return
-    navigation = createNavigation(window, currentView(), restoreView)
+    navigation = createNavigation(window, currentView(), restoreView, () => {
+      showNavigation.cancelStart()
+      cancelBackSwipe()
+    })
+    trackpadHistory(window, navigation, commitTrackpad, () => !ui.app.hidden && !$('dialog[open]') &&
+      !ui.player.classList.contains('theater'), previewSwipe)
     renderQueue()
     renderMode()
     try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
@@ -523,7 +529,7 @@ function icon(name, title, action) {
   result.append(glyph(name))
   result.title = title
   result.setAttribute('aria-label', title)
-  result.addEventListener('click', action)
+  if (action) result.addEventListener('click', action)
   return result
 }
 
@@ -584,14 +590,17 @@ function rememberCurrent() {
   if (recent.length > limit) recent.shift()
 }
 
-function addToQueue(item) {
-  const media = activeMedia()
-  const idle = !state.now || (media.paused && !state.now.alignTimer) || media.ended || media.error
-  if (!queue.add(positions.classified(item), idle)) return notify('La coda contiene già 100 contenuti.')
-  if (idle) {
-    if (state.now?.item.id !== item.id) rememberCurrent()
+function addToQueue(item, next) {
+  if (!queue.add(positions.classified(item), next)) {
+    notify('La coda contiene già 100 contenuti.')
+    return false
+  }
+  const message = next ? 'Prossimo' : 'In fondo'
+  if (!state.now || activeMedia().ended || activeMedia().error) {
     const queued = queue.items[0]
+    if (state.now?.item.id !== queued.id) rememberCurrent()
     start(queued, { queued, mode: state.browseMode, expand: false, resume: true })
+    notify(message)
     return
   }
   renderQueue()
@@ -603,7 +612,7 @@ function addToQueue(item) {
     { transform: 'scale(1)' }, { transform: 'scale(1.25) rotate(-8deg)', color: 'var(--accent)' },
     { transform: 'scale(1)' }
   ], 380)
-  notify('Aggiunto alla coda')
+  notify(message)
 }
 
 const channelByVideo = new Map()
@@ -677,10 +686,66 @@ function channelLink(item, copy) {
   return button
 }
 
-const cancelBackSwipe = swipeBrowse(ui.browse, () => {
-  if (stacks[state.tab].length < 2 || state.expanded || $('dialog[open]')) return null
+const historyEdge = $('#history-edge')
+let edgeExit
+function previewSwipe(direction, progress) {
+  if (edgeExit) {
+    edgeExit.onfinish = null
+    edgeExit.cancel()
+    edgeExit = null
+    historyEdge.hidden = true
+  }
+  if (!progress) {
+    historyEdge.hidden = true
+    return
+  }
+  if (historyEdge.hidden) {
+    const target = direction < 0 ? navigation.previous : navigation.next
+    prepareHistoryPage(target.pages.at(-1))
+    historyEdge.hidden = false
+  }
+  historyEdge.classList.toggle('forward', direction > 0)
+  historyEdge.style.setProperty('--pull', reducedMotion.matches ? 1 : 1 - (1 - progress) ** 2)
+}
+
+function commitTrackpad(direction) {
+  showNavigation.start()
+  if (!commitSwipe(direction)) showNavigation.cancelStart()
+  // The arrow retracts independently of history traversal and page rendering.
+  edgeExit = animate(historyEdge, [
+    { translate: '0 -50%', opacity: 1 },
+    { translate: direction * 100 + '% -50%', opacity: 0 }
+  ], 150)
+  if (!edgeExit) historyEdge.hidden = true
+  else edgeExit.onfinish = () => {
+    historyEdge.hidden = true
+    edgeExit = null
+  }
+}
+
+function commitSwipe(direction, previewed = false) {
+  return direction < 0 ? navigation.back(previewed) : navigation.forward()
+}
+
+const swipeOptions = {
+  interceptEdge: isIOS,
+  canMove: direction => navigation.canMove(direction),
+  forward: () => commitSwipe(1)
+}
+const swipeBack = previewed => commitSwipe(-1, previewed)
+const cancelBrowseSwipe = swipeBrowse(ui.browse, () => {
+  if (!navigation || state.expanded || $('dialog[open]')) return null
   return state.page
-}, () => navigation.back(true), { nativeEdgeSwipe: isIOS })
+}, swipeBack, swipeOptions)
+const cancelPlayerSwipe = swipeBrowse(ui.player, () => {
+  if (!navigation || !state.expanded || $('dialog[open]') || ui.player.classList.contains('theater')) return null
+  return state.now
+}, swipeBack, swipeOptions)
+
+function cancelBackSwipe() {
+  cancelBrowseSwipe()
+  cancelPlayerSwipe()
+}
 
 function channelHeader(page) {
   const info = page.channel
@@ -712,7 +777,7 @@ function channelHeader(page) {
       page.responses = saved?.responses
       page.scroll = saved?.scroll || 0
       drawView(null, true)
-      browseScroll().scrollTo(0, page.scroll)
+      browseScroll().scrollTo({ top: page.scroll })
       slideIn(ui.list, direction)
       if (!page.responses) slideIn(ui.status, direction)
     })
@@ -786,7 +851,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     if (queued) {
       queueDialog.close()
       rememberCurrent()
-      start(item, { queued: item, mode: state.now ? state.mode : state.browseMode, expand: !state.now || state.expanded, resume: true })
+      start(item, { queued: item, expand: state.now ? state.expanded : !item.fromMusic, resume: true })
     } else if (suggested) {
       rememberCurrent()
       start(item, { expand: true, resume: true })
@@ -829,9 +894,14 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     swipeToRemove(row, remove)
     row.append(icon('close', 'Rimuovi dalla coda', remove))
   } else {
-    row.append(icon('add', 'Aggiungi alla coda', () => addToQueue(item)))
+    const add = icon('add', 'Aggiungi alla coda')
+    queuePress(add, next => addToQueue(item, next))
+    row.append(add)
     if (home || (!tile && state.section === 'channel')) {
-      const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(true))
+      const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(more))
+      more.setAttribute('aria-controls', 'item-actions')
+      more.setAttribute('aria-haspopup', 'dialog')
+      more.setAttribute('aria-expanded', 'false')
       more.classList.add('desktop-only', 'more-options')
       row.append(more)
     }
@@ -866,7 +936,7 @@ function changeQueue(message, edit) {
   undoQueue = previous
   queueFeedback.querySelector('span').textContent = message
   // Emptying the queue hides the panel, but undo must still work.
-  if (queuePanel.hidden) {
+  if (queuePanel.hidden && !queueDialog.open) {
     document.body.append(queueFeedback)
     undoTimer = setTimeout(resetUndo, 6000)
   }
@@ -889,7 +959,7 @@ let miniOpen = false, watchOpen = null
 
 function revealCurrent() {
   const current = $('#queue-now')
-  if (queueFold.inert) return
+  if (queueFold.inert && !queueDialog.open) return
   queueScroll.scrollTop = current.hidden ? 0 : current.offsetTop - 8
 }
 
@@ -908,8 +978,13 @@ function setQueueOpen(open) {
 }
 
 queueHeading.onclick = () => setQueueOpen(queueFold.inert)
-queueDialog.addEventListener('close', resetUndo)
+queueDialog.addEventListener('close', () => {
+  if (queueDialog.open) return
+  resetUndo()
+  if (queueContent.parentElement === queueDialog) queueFold.append(queueContent)
+})
 $('#queue-now').onclick = () => {
+  if (queueDialog.open) queueDialog.close()
   if (state.expanded) $('.transport [data-toggle]').click()
   else expandPlayer(true)
 }
@@ -954,8 +1029,8 @@ function renderQueue() {
     if (hidePanel) $('#playback-settings').append(playbackOptions)
     else ui.clear.before(playbackOptions)
   }
-  for (const button of $$('.top [data-queue]')) {
-    button.hidden = hidePanel
+  for (const button of $$('[data-queue]')) {
+    button.hidden = hidePanel && !button.closest('#song-actions')
     if (items.length) button.dataset.count = items.length
     else delete button.dataset.count
     button.setAttribute('aria-description', items.length + ' in attesa')
@@ -1071,17 +1146,22 @@ function prepareNext() {
 }
 
 $$('[data-queue]').forEach(button => button.addEventListener('click', () => {
-  if (!state.now) {
+  if (!state.now || ui.player.classList.contains('music-bar')) {
     queueDialog.append(queueContent)
     queueDialog.showModal()
+    revealCurrent()
     return
   }
   $('.watch-sheet[open]')?.close()
   const rail = $('#watch-rail')
   if (desktop.matches) reading.close()
-  const open = queueFold.inert || (state.expanded && rail.scrollTop > 0)
+  const cinema = ui.player.classList.contains('cinema')
+  const bounds = queuePanel.getBoundingClientRect()
+  const outside = cinema && (bounds.top < ui.player.getBoundingClientRect().top || bounds.bottom > innerHeight)
+  const open = queueFold.inert || outside || (state.expanded && rail.scrollTop > 0)
   if (state.expanded) rail.scrollTop = 0
   setQueueOpen(open)
+  if (cinema && open) queuePanel.scrollIntoView({ block: 'start' })
 }))
 $$('[data-shuffle]').forEach(button => button.addEventListener('click', () => {
   queue.setShuffle(!queue.shuffle)
@@ -1232,10 +1312,13 @@ function setQualities(heights, selected = 0) {
   updateQuality(selected, [...options, ...heights.map(h => [h, h + 'p'])])
 }
 
-async function loadQualities(now, ticket) {
+async function loadVisualMetadata(now, ticket) {
   try {
-    const { item } = await api('/media/metadata/' + ticket)
-    if (state.now !== now || now.visualTicket !== ticket || !now.visual || !item.qualities?.length) return
+    const { item, fps, storyboard } = await api('/media/metadata/' + ticket)
+    if (state.now !== now || now.visualTicket !== ticket || !now.visual) return
+    now.fps = fps
+    setStoryboard(storyboard)
+    if (!item.qualities?.length) return
     // A fallback representation may support fewer sizes than the original.
     const options = new Set([...now.qualities, ...item.qualities])
     now.qualities = [...options].sort((a, b) => b - a)
@@ -1298,17 +1381,18 @@ function unloadVisual() {
   ui.video.load()
 }
 
-function loadVisual(now) {
+function loadVisual(now, rejoining = false) {
   if (state.now !== now || !now.visual || !pictureVisible()) return
   now.visualFailed = false
   now.visualStarted = null
-  now.rejoining = false
+  now.rejoining = rejoining
   now.visualSeek = null
   now.visualWaiting = null
   ui.video.muted = true
   ui.video.preload = now.wantsPlayback ? 'auto' : 'metadata'
   // The final attempt uses the combined MP4, still muted. Audio keeps its clock.
   const mode = now.visualAttempts === retryDelays.length ? 'video' : 'visual'
+  now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
   ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, now.quality)
   syncVideo(true)
@@ -1339,14 +1423,9 @@ function recoverVisual(now) {
   }, retryDelays[now.visualAttempts])
 }
 
-// A playlist, saved session or handoff can request audio independently of the current tab.
-function playbackMode(requested) {
-  return desktop.matches ? 'video' : requested
-}
-
 function switchMode(requested) {
-  const mode = playbackMode(requested)
   const now = state.now
+  const mode = playbackMode(requested, desktop.matches, now?.item, state.expanded)
   if (!now || state.mode === mode) return
   const media = activeMedia()
   if (media.error) {
@@ -1365,7 +1444,7 @@ function switchMode(requested) {
   ui.retry.hidden = true
   status(ui.playerStatus)
   if (now.visual) {
-    if (!now.restored) loadVisual(now)
+    if (!now.restored) loadVisual(now, !!now.item.fromMusic && !media.paused)
   } else {
     unloadVisual()
   }
@@ -1383,7 +1462,7 @@ let dismissal
 function expandPlayer(expanded, from, navigate = true) {
   // The next track can start between touchend and the end of the animation.
   // Refresh its content without reopening the sheet or resetting the drag.
-  if (expanded && state.expanded && (dismissal || drag?.distance)) {
+  if (expanded && state.expanded && (dismissal || drag)) {
     if (!document.hidden) showDetails(state.now.item.id)
     syncVideo(true)
     return
@@ -1398,16 +1477,20 @@ function expandPlayer(expanded, from, navigate = true) {
   resetPlayerDrag()
   if (expanded && state.now?.restored) return activatePlayer(true)
   const wasExpanded = state.expanded
+  if (navigate && wasExpanded && !expanded) rememberWatch(navigation.current)
   state.expanded = expanded
+  if (state.now?.item.fromMusic) switchMode(state.mode)
   if (navigate && wasExpanded !== expanded) {
-    if (expanded) navigation.push(currentView())
-    else if (navigation.current.expanded) navigation.back()
+    if (expanded) {
+      navigation.push(currentView())
+      showNavigation()
+    } else if (navigation.current.expanded) navigation.back()
   }
   if (!expanded) ui.app.classList.remove('watch-nav')
   ui.player.hidden = !state.now
   ui.app.classList.toggle('has-mini', !!state.now && !expanded)
   syncQueuePanel()
-  floating.show(!!state.now && !expanded, from)
+  floating.show(!!state.now && !expanded, from, state.now?.item.fromMusic && !state.now.visual)
   if (wasExpanded !== expanded) revealCurrent()
   updateBuffer()
   updateScreen()
@@ -1426,6 +1509,7 @@ function expandPlayer(expanded, from, navigate = true) {
 
 ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
 $('#mini-surface').addEventListener('click', () => expandPlayer(true))
+$('#song-info').addEventListener('click', () => expandPlayer(true))
 $('#minimize').addEventListener('click', () => {
   if (dismissal) return
   if (reducedMotion.matches || ui.player.classList.contains('theater')) return expandPlayer(false)
@@ -1435,6 +1519,7 @@ $('#minimize').addEventListener('click', () => {
 })
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return
+  if (actions.open && actions.classList.contains('contextual')) return actions.close()
   if (event.target.closest('#reading') && !$('#reading-content').hidden) return reading.close()
   if (controls.closeSettings()) return
   if (!$('#suggestions').hidden) return closeSuggestions()
@@ -1446,10 +1531,9 @@ document.addEventListener('keydown', event => {
   if (sheet && !$('dialog:modal')) return sheet.close()
   if ($('dialog[open]')) return
   if (state.expanded && controls.exitFullscreen()) return
-  if (ui.player.classList.contains('cinema')) return controls.setCinema(false)
+  if (ui.player.classList.contains('cinema')) return controls.setCinema(false, true)
   if (!state.expanded && miniOpen) return setQueueOpen(false)
   if (state.expanded) expandPlayer(false)
-  else if (event.target !== ui.query || !ui.query.value) goBack()
 })
 
 // Pulling the media or title dismisses the player. In the recommendations
@@ -1457,11 +1541,17 @@ document.addEventListener('keydown', event => {
 let drag = null
 ui.player.addEventListener('touchstart', event => {
   if (drag) finishDrag(false)
+  // A new pull may start before the previous one has sprung back.
+  if (dismissal && ui.player.classList.contains('returning') && event.touches.length === 1) {
+    dismissal.cancel()
+    dismissal = null
+    resetPlayerDrag()
+  }
   if (!state.expanded || dismissal || event.touches.length !== 1 || $('dialog:modal') ||
       event.target.closest('#queue-panel, #reading, #description-panel, input, textarea, select, #playback-settings, [contenteditable=true]') ||
       (ui.player.scrollTop > 1 && !event.target.closest('#stage, .player-details'))) return
   const touch = uiPoint(event.touches[0])
-  drag = { x: touch.clientX, y: touch.clientY, distance: 0, time: event.timeStamp, reduced: reducedMotion.matches }
+  drag = { x: touch.clientX, y: touch.clientY, distance: 0, peak: 0, time: event.timeStamp, reduced: reducedMotion.matches }
 }, { passive: true, capture: true })
 
 function finishPlayerEntry() {
@@ -1492,9 +1582,8 @@ function playerFrame(distance) {
 
 function finishDrag(dismiss, time) {
   if (!drag) return
-  const { distance, folding, reduced, progress, velocity } = drag
-  const flick = velocity > .65 && time - drag.time < 90
-  const close = dismiss && distance >= 52 && (progress == null || progress >= 1 / 3 || flick)
+  const { distance, folding, reduced, peak } = drag
+  const close = dismiss && (folding ? shouldFoldVideo(distance, time - drag.time, peak) : distance >= 52)
   drag = null
   if (close && folding) {
     // Always land as a compact card so an open list cannot push the picture
@@ -1529,33 +1618,44 @@ function settlePlayer(distance, close, folding = false) {
   }
 }
 
-ui.player.addEventListener('touchmove', event => {
-  if (!drag) return
-  const touch = uiPoint(event.touches[0])
+function movePlayerDrag(event, point) {
+  const touch = uiPoint(point)
   const rotated = ui.player.classList.contains('rotated')
   const dy = rotated ? drag.x - touch.clientX : touch.clientY - drag.y
   const dx = rotated ? touch.clientY - drag.y : touch.clientX - drag.x
-  if (event.touches.length !== 1 || !event.cancelable || dy < -6 ||
-      (!drag.folding && Math.abs(dx) > Math.max(12, dy))) return finishDrag(false)
-  if (dy < 14 && !drag.distance) return
-  event.preventDefault()
-  if (!drag.distance) {
+  if (dy < -6 || (!drag.folding && Math.abs(dx) > Math.max(12, dy))) return finishDrag(false)
+  if (!drag.peak) {
+    if (!event.cancelable) return finishDrag(false)
+    // Reserve the first downward movement before the browser starts scrolling.
+    // Keep a little more room for taps before moving the picture itself.
+    if (dy < 14) {
+      if (event.type === 'touchmove' && dy >= 5 && dy > Math.abs(dx) && canFoldVideo()) event.preventDefault()
+      return
+    }
     finishPlayerEntry()
     drag.folding = canFoldVideo()
   }
-  drag.velocity = (dy - drag.distance) / Math.max(1, event.timeStamp - drag.time)
-  drag.time = event.timeStamp
+  if (event.cancelable) event.preventDefault()
   drag.distance = Math.max(0, dy)
+  drag.peak = Math.max(drag.peak, drag.distance)
   if (drag.reduced || reducedMotion.matches) return
-  if (drag.folding) drag.progress = floating.pull(drag.distance, dx)
+  if (drag.folding) floating.pull(drag.distance, dx)
   else Object.assign(ui.player.style, playerFrame(drag.distance))
+}
+
+ui.player.addEventListener('touchmove', event => {
+  if (!drag) return
+  if (event.touches.length !== 1) return finishDrag(false)
+  movePlayerDrag(event, event.touches[0])
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchend', event => {
-  if (drag?.distance && event.cancelable) event.preventDefault()
+  if (!drag) return
+  // A quick swipe can end between two touchmove events.
+  movePlayerDrag(event, event.changedTouches[0])
   finishDrag(true, event.timeStamp)
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
-$('#stop').addEventListener('click', () => {
+for (const stop of $$('#stop, #song-stop')) stop.addEventListener('click', () => {
   queue.clear()
   closePlayer(floating.exit())
   localStorage.removeItem(positions.playerKey)
@@ -1663,6 +1763,21 @@ $$('[data-toggle]').forEach(button => button.addEventListener('click', () => {
 const seek = $('#seek')
 const miniProgress = $('#mini-progress')
 let scrubbing = false
+const setStoryboard = seekPreview(seek, $('#seek-hint'), ui.video, durationText)
+sampleFrameRate(ui.video, fps => {
+  if (state.now?.visual) state.now.measuredFps = fps
+})
+
+function stepFrame(direction) {
+  const { video, audio } = ui
+  const now = state.now
+  if (!now?.visual || scrubbing || !video.readyState || !Number.isFinite(audio.duration)) return
+  const duration = Math.min(video.duration, audio.duration)
+  if (!Number.isFinite(duration) || duration <= 0) return
+  pausePlayback()
+  video.pause()
+  jumpTo(frameTime(video.currentTime, direction, now.fps || now.measuredFps, duration))
+}
 
 function jumpTo(seconds) {
   const media = activeMedia()
@@ -1747,6 +1862,11 @@ function updateNow(item, ticket) {
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   ui.nowAuthor.textContent = item.author || 'YouTube'
+  if (state.now.item.fromMusic) {
+    $('#song-info strong').textContent = ui.nowTitle.textContent
+    $('#song-info span').textContent = ui.nowAuthor.textContent
+    $('#song-info').setAttribute('aria-label', 'Apri ' + ui.nowTitle.textContent + ' · ' + ui.nowAuthor.textContent)
+  }
   const channel = $('#watch-channel')
   if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
     channel.dataset.author = ui.nowAuthor.textContent
@@ -1801,7 +1921,10 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
   savePosition()
-  state.mode = playbackMode(mode)
+  // Follow each track's origin, even across tabs and mixed queues.
+  if (item.fromMusic) mode = 'audio'
+  else if (state.now?.item.fromMusic) mode = 'video'
+  state.mode = playbackMode(mode, desktop.matches, item, expand)
   scrubbing = false
   setSpeed(1)
   setQualities([])
@@ -1836,8 +1959,9 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   ui.audioPanel.hidden = state.mode !== 'audio'
   musicArtwork(ui.cover, item)
   artwork($('#glow'), item.id)
-  // Reuse the artwork already being fetched until the first frame is ready.
-  ui.video.poster = $('#glow').src
+  // A restored, inactive mini-player has no stream to show yet.
+  if (restored) ui.video.poster = $('#glow').src
+  else ui.video.removeAttribute('poster')
   updateNow(item, ticket)
   ui.retry.hidden = true
   status(ui.playerStatus, restored ? '' : 'Apertura dello stream…')
@@ -1965,7 +2089,7 @@ function syncVideo(resume = false) {
 watchPictureReady(ui.video, () => releaseAudio(state.now))
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
-    loadQualities(state.now, state.now.visualTicket)
+    loadVisualMetadata(state.now, state.now.visualTicket)
     updateNow(state.now.item, state.now.ticket)
     if (ui.audio.paused && state.now.visualAttempts && !ui.audio.error) status(ui.playerStatus)
     if (!pictureVisible()) return
@@ -2299,14 +2423,20 @@ function registerTransport() {
   }
 }
 
-function rememberPage() {
-  state.page.scroll = browseScroll().scrollTop
-  state.page.rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
+function rememberPage(view = navigation.current) {
+  // Visits can share a cached feed, but each has its own reading position.
+  view.position = {
+    scroll: browseScroll().scrollTop,
+    rails: $$('#library-view .rail').map(rail => rail.scrollLeft)
+  }
+  Object.assign(state.page, view.position)
   if (state.section === 'search') state.page.draft = ui.query.value
   if (state.section === 'channel') state.page.tabScroll = $('.channel-tabs')?.scrollLeft
 }
 
 let navigation
+const showNavigation = navigationProgress($('#navigation-progress'), reducedMotion, desktop)
+
 function currentView() {
   return { tab: state.tab, pages: [...stacks[state.tab]], expanded: state.expanded }
 }
@@ -2322,7 +2452,14 @@ function restoreWatchScroll(view) {
   $('#watch-rail').scrollTop = view.watch.rail
 }
 
-async function restoreView(view, direction) {
+function rememberWatch(view) {
+  if (!state.now || !view.expanded) return
+  view.watch = { id: state.now.item.id, scroll: ui.player.scrollTop, rail: $('#watch-rail').scrollTop }
+  view.cinema = ui.player.classList.contains('cinema')
+}
+
+async function restoreView(view, direction, leaving) {
+  if (state.expanded) rememberWatch(leaving)
   cancelBackSwipe()
   closeSuggestions()
   for (const dialog of $$('dialog[open]')) dialog.close()
@@ -2331,19 +2468,22 @@ async function restoreView(view, direction) {
   const returning = expanded && changingPage
   let rendering
   if (changingPage) {
-    rememberPage()
+    rememberPage(leaving)
     state.tab = view.tab
     stacks[state.tab] = [...view.pages]
-    // The touch gesture has already animated the page into place.
+    if (view.position) Object.assign(state.page, view.position)
+    // A completed swipe or browser transition already revealed the page.
     if (!direction) ui.browse.classList.add('restoring')
-    rendering = showPage(returning ? 0 : direction)
+    rendering = showPage(returning ? 0 : direction, true)
   }
-  if (returning) ui.player.classList.add('landing')
+  if (!changingPage) showNavigation()
+  const landing = returning || (!direction && expanded !== state.expanded)
+  if (landing) ui.player.classList.add('landing')
   if (expanded !== state.expanded) expandPlayer(expanded, null, false)
   if (expanded && view.cinema && state.now.visual && desktop.matches) controls.setCinema(true)
-  if (returning) {
-    finishPlayerEntry()
-    restoreWatchScroll(view)
+  if (landing) finishPlayerEntry()
+  if (expanded) restoreWatchScroll(view)
+  if (landing) {
     ui.player.classList.remove('landing')
     if (direction) animate(ui.player.querySelector('.deck'), [{ opacity: .8 }, { opacity: 1 }], 150)
   }
@@ -2357,8 +2497,7 @@ async function restoreView(view, direction) {
 // player as the previous destination, even though it now floats over the page.
 function browseFromPlayer() {
   if (!state.expanded) return
-  navigation.current.watch = { id: state.now.item.id, scroll: ui.player.scrollTop, rail: $('#watch-rail').scrollTop }
-  navigation.current.cinema = ui.player.classList.contains('cinema')
+  rememberWatch(navigation.current)
   expandPlayer(false, null, false)
 }
 
@@ -2434,10 +2573,6 @@ function setSection(section, listId = null, collection = null) {
   if (section === 'search') ui.query.focus({ preventScroll: true })
 }
 
-function goBack() {
-  if (stacks[state.tab].length > 1) navigation.back()
-}
-
 function switchTab(tab) {
   if (tab === state.tab && stacks[tab].length === 1) {
     browseScroll().scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
@@ -2451,7 +2586,7 @@ function switchTab(tab) {
 }
 
 function desktopShell() {
-  const toolbarActive = desktop.matches && !ui.player.matches('.theater, .cinema')
+  const toolbarActive = desktop.matches && !ui.player.classList.contains('theater')
   for (const el of [...ui.app.children, ...ui.browse.children]) {
     const shared = toolbarActive && el.matches('#browse-page, .toolbar, .desktop-nav, #suggestions')
     const inert = el === ui.player ? !state.now : state.expanded && !shared && el.id !== 'toast'
@@ -2459,8 +2594,12 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { isIOS, skip: controls.skip, durationText, desktopShell, expandPlayer, closeSuggestions, pagination })
+setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination })
 
+const desktopTitles = {
+  home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
+  history: 'Cronologia', library: 'Playlist', search: 'Cerca'
+}
 function desktopHeader() {
   const { section, page } = state
   const route = page.listId || page.source || section
@@ -2469,13 +2608,8 @@ function desktopHeader() {
     else link.removeAttribute('aria-current')
   }
   desktopShell()
-  if (desktop.matches) $('#library-view').prepend(ui.back)
-  else $('#page-title').before(ui.back)
   $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
-  $('#desktop-heading h1').textContent = {
-    home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
-    history: 'Cronologia', library: 'Playlist', search: 'Cerca'
-  }[route] || ''
+  $('#desktop-heading h1').textContent = desktopTitles[route] || ''
   if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
   $('#desktop-heading').hidden = !$('#desktop-heading h1').textContent
   ui.app.dataset.kind = page.kind || 'all'
@@ -2522,14 +2656,14 @@ document.addEventListener('keydown', event => {
   }
 })
 
-function slideIn(element, direction) {
+function slideIn(element, direction, restoring = false) {
   animate(element, [
-    { translate: direction * 52 + 'px', opacity: .45 },
+    { translate: direction * (restoring ? 18 : 52) + 'px', opacity: restoring ? .85 : .45 },
     { translate: '0px', opacity: 1 }
-  ], 270, 'cubic-bezier(.16,.76,.22,1)')
+  ], restoring ? 130 : 270, 'cubic-bezier(.16,.76,.22,1)')
 }
 
-async function showPage(direction = 0) {
+async function showPage(direction = 0, restoring = false) {
   quickRequest?.abort()
   cancelBackSwipe()
   closeSuggestions()
@@ -2542,28 +2676,27 @@ async function showPage(direction = 0) {
     else button.removeAttribute('aria-current')
   })
   const title = $('#page-title')
-  if (direction) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
+  if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = { music: 'Music', news: 'News', account: 'Account', search: 'Cerca', history: 'Cronologia', library: 'Playlist', channel: 'Canale' }[section] || ''
   title.hidden = section === 'home'
   $('#home-switch').hidden = section !== 'home'
   for (const button of $$('[data-feed]')) {
     button.setAttribute('aria-pressed', String(button.dataset.feed === (page.source || 'home')))
   }
-  ui.back.hidden = stacks[state.tab].length === 1
   ui.refresh.hidden = !!page.story || !['history', 'library', 'news'].includes(section)
   $('#desktop-refresh').hidden = !!page.story
   ui.accountOpen.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
-  browseScroll().scrollTo(0, 0)
+  browseScroll().scrollTo({ top: 0 })
   const rendering = drawView(null, true)
-  if (direction && !desktop.matches) {
-    slideIn($('#library-view'), direction)
+  if (direction) {
+    slideIn($('#library-view'), direction, restoring)
   }
   await rendering
   if (state.page !== page) return
   if (section === 'search' && page.draft && page.draft !== page.query) updateSuggestions()
-  if (page.scroll) browseScroll().scrollTo(0, page.scroll)
+  if (page.scroll) browseScroll().scrollTo({ top: page.scroll })
   updateToolbar()
   $$('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
@@ -2630,7 +2763,6 @@ tabs.addEventListener('click', event => {
   if (button) switchTab(button.dataset.tab)
 })
 $('#search-open').addEventListener('click', () => setSection('search'))
-ui.back.addEventListener('click', () => goBack())
 function updateToolbar() {
   ui.app.classList.toggle('scrolled', browseScroll().scrollTop > 8)
 }
@@ -2808,7 +2940,7 @@ function playItem(item) {
   if (state.now?.item.id !== item.id) rememberCurrent()
   const station = state.page.collection?.discovery && state.items.includes(item)
     ? state.items.slice(state.items.indexOf(item) + 1) : undefined
-  start(item, { mode, expand: true, resume: true, station })
+  start(item, { mode, expand: !item.fromMusic, resume: true, station })
 }
 
 function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(), mode = state.browseMode) {
@@ -2816,7 +2948,7 @@ function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(
   queue.replace(tracks.map(item => positions.classified(item)), shuffle)
   queue.playlist = playlist
   const first = queue.items[0]
-  start(first, { queued: first, mode, expand: true, resume: true })
+  start(first, { queued: first, mode, expand: !first.fromMusic, resume: true })
 }
 $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
@@ -2828,7 +2960,7 @@ function playlistRow(item) {
   button.dataset.id = item.id
   const badge = node('span', 'playlist-icon')
   badge.append(glyph('queue'))
-  button.append(badge, node('span', 'item-title', item.title), glyph('right'))
+  button.append(playlistPoster(item, badge), node('span', 'item-title', item.title), glyph('right'))
   button.addEventListener('click', () => setSection('library', item.id))
   return button
 }
@@ -2878,9 +3010,8 @@ async function drawAccount(epoch, refresh) {
   }))
 }
 
-// Signed playlist images can expire while a shortcut is still pinned.
-function quickPlaylistPoster(item) {
-  const poster = node('span', 'poster')
+// Both library rows and pinned shortcuts may have missing or expired covers.
+function playlistPoster(item, poster = node('span', 'poster')) {
   const image = node('img', 'thumb')
   image.alt = ''
   image.loading = 'lazy'
@@ -3035,7 +3166,7 @@ function drawQuickLinks() {
     const playlist = item.kind === 'playlist'
     const card = node('div', 'quick-card')
     const open = node('button', 'quick-open')
-    const poster = playlist ? quickPlaylistPoster(item) : videoPoster(item, 'mqdefault', true)
+    const poster = playlist ? playlistPoster(item) : videoPoster(item, 'mqdefault', true)
     const title = item.title || (playlist ? 'Playlist' : 'Video YouTube')
     open.setAttribute('aria-label', (playlist ? 'Apri playlist ' : 'Riproduci ') + title)
     open.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
@@ -3254,6 +3385,40 @@ function pagePath(page) {
   return page.listId ? playlistPath(page.listId, page.collection?.source) : '/library/playlists'
 }
 
+function pageUrl(page, cursor) {
+  const params = new URLSearchParams()
+  if (page.query) params.set('q', page.query)
+  if (page.section === 'search' && page.query && page.filter) params.set('type', page.filter)
+  if (page.collection?.seed) params.set('seed', page.collection.seed)
+  if (cursor) params.set('cursor', cursor)
+  return pagePath(page) + (params.size ? '?' + params : '')
+}
+
+// A history entry may still be loading when the user leaves. Share its first
+// request with a returning gesture, without touching the displayed page.
+const firstPages = new WeakMap()
+function firstPage(page, url, refresh = false) {
+  const saved = firstPages.get(page)
+  if (!refresh && saved?.url === url) return saved.request
+  const request = api(url).catch(error => {
+    if (firstPages.get(page)?.request === request) firstPages.delete(page)
+    throw error
+  })
+  firstPages.set(page, { url, request })
+  return request
+}
+
+function prepareHistoryPage(page) {
+  if (page === state.page || page.section === 'news' || !state.connected) return
+  if (page.section === 'account') {
+    for (const path of ['/library/history', '/library/playlists']) preview(path).catch(() => {})
+  } else if (page.section === 'home' || page.section === 'music') {
+    preview(pagePath(page)).catch(() => {})
+  } else if (!page.responses && (page.section !== 'search' || page.query)) {
+    firstPage(page, pageUrl(page)).catch(() => {})
+  }
+}
+
 // The server issues single-use cursors. Keep a pending page with its parent
 // response so switching tabs midway cannot consume that cursor twice.
 const continuations = new WeakMap()
@@ -3296,7 +3461,12 @@ const news = createNewsView({
   }
 })
 
-async function drawView(cursor = null, restore = false) {
+function drawView(cursor = null, restore = false) {
+  if (cursor) return renderView(cursor, restore)
+  return showNavigation(() => renderView(cursor, restore))
+}
+
+async function renderView(cursor, restore) {
   const epoch = ++state.viewRequest
   const { page, section } = state
   const query = page.query
@@ -3334,6 +3504,7 @@ async function drawView(cursor = null, restore = false) {
     if (feed || searchResults) page.seen = new Set()
     state.items = []
     $('#list-actions').hidden = true
+    ui.list.classList.toggle('restored', restore && !!page.responses)
     ui.list.replaceChildren()
     $('#channel-header').hidden = section !== 'channel'
     if (section === 'channel') {
@@ -3376,18 +3547,13 @@ async function drawView(cursor = null, restore = false) {
     (section === 'channel' && ['home', 'videos', 'live_streams'].includes(page.channelTab))
   showLoading(cursor ? moreStatus : ui.status, Boolean(cursor), rows)
   try {
-    const params = new URLSearchParams()
-    if (query) params.set('q', query)
-    if (searchResults && page.filter) params.set('type', page.filter)
-    if (page.collection?.seed) params.set('seed', page.collection.seed)
-    if (cursor) params.set('cursor', cursor)
     const path = pagePath(page)
-    const url = path + (params.toString() ? '?' + params : '')
-    const response = cursor ? await loadContinuation(page.responses.at(-1), url)
-      : feed ? await preview(path, !restore) : await api(url)
+    const response = cursor ? await loadContinuation(page.responses.at(-1), pageUrl(page, cursor))
+      : feed ? await preview(path, !restore) : await firstPage(page, pageUrl(page), !restore)
     if (epoch !== state.viewRequest) return
     status(ui.status)
     if (!cursor) {
+      firstPages.delete(page)
       page.loadedAt = previews.get(path)?.loadedAt ?? Date.now()
       page.responses = []
     }
@@ -3441,7 +3607,11 @@ function showRecentSearches() {
 function search(query, filter = 'all') {
   const fromPlayer = state.expanded
   closeSuggestions()
-  if (state.section !== 'search' || fromPlayer) {
+  const newSearch = state.section === 'search' && state.page.query && query && query !== state.page.query
+  if (state.section !== 'search' || fromPlayer || newSearch) {
+    // The input already contains the new query. Save the previous results
+    // with their own text and scroll position when adding a history entry.
+    if (state.section === 'search') ui.query.value = state.page.query || ''
     if (query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
     ui.query.blur()
     pushPage({ section: 'search', query, filter })
@@ -3452,7 +3622,7 @@ function search(query, filter = 'all') {
   ui.query.value = query
   state.page.query = query
   state.page.scroll = 0
-  browseScroll().scrollTo(0, 0)
+  browseScroll().scrollTo({ top: 0 })
   if (query) {
     ui.query.blur()
     if (visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
@@ -3473,11 +3643,11 @@ function updateSuggestions() {
   closeSuggestions()
   const query = ui.query.value.trim()
   if (!query) {
-    if (state.page.query) search('')
+    if (state.page.query && !desktop.matches) search('')
     return
   }
   if (/https?:\/\/|youtu(?:be\.com|\.be)\//i.test(query)) return
-  if (!desktop.matches) browseScroll().scrollTo(0, 0)
+  if (!desktop.matches) browseScroll().scrollTo({ top: 0 })
   const local = recentSearches.filter(text => text.toLowerCase().startsWith(query.toLowerCase()))
   function render(matches) {
     const rows = [...new Set([...local, ...matches])].slice(0, 8).map(text => {
@@ -3561,9 +3731,10 @@ function enableItemActions(element, getItem, reorderable = false) {
     element.classList.remove('holding')
     press = null
   }
-  function open(explicit = false) {
+  function open(anchor) {
     cancel()
     const item = getItem()
+    if (anchor && anchor.getAttribute('aria-expanded') === 'true') return actions.close()
     if (!item || actions.open || !element.isConnected) return
     cancelPull()
     selectedItem = item
@@ -3571,12 +3742,14 @@ function enableItemActions(element, getItem, reorderable = false) {
     updateQuickToggle(item)
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
-    $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
+    if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     $('#enqueue-item').hidden = playlist || !!element.closest('#queue-content') || element === $('#surface') || element === ui.nowTitle
-    awaitingRelease = !explicit
-    actions.showModal()
+    awaitingRelease = !anchor
+    actions.classList.toggle('contextual', !!anchor)
+    if (anchor) showActionMenu(actions, anchor)
+    else actions.showModal()
     watchQuickLinks()
-    suppressClick = !explicit
+    suppressClick = !anchor
   }
   element.addEventListener('pointerdown', event => {
     cancel()
@@ -3619,9 +3792,13 @@ function enableItemActions(element, getItem, reorderable = false) {
 for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
+queuePress($('#enqueue-item'), next => {
+  actions.close()
+  return addToQueue(selectedItem, next)
+})
 actions.querySelector('.action-list').addEventListener('click', async event => {
   const button = event.target.closest('button')
-  if (!button) return
+  if (!button || button.id === 'enqueue-item') return
   const item = selectedItem
   actions.close()
   if (queueDialog.open) queueDialog.close()
@@ -3633,7 +3810,6 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return
   }
-  if (button.id === 'enqueue-item') return addToQueue(item)
   if (button.id === 'copy-link') return copyLink(item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()

@@ -19,20 +19,49 @@ function loadingLines(target) {
   target.replaceChildren(lines)
 }
 
-// Keep YouTube text literal. Only timestamps become interactive.
-function richText(text, seek) {
+function webLink(label, href) {
+  let url
+  try { url = new URL(href) } catch { return label }
+  if (!['https:', 'http:'].includes(url.protocol)) return label
+  const link = element('a', '', label)
+  link.href = link.title = url.href
+  link.target = '_blank'
+  link.rel = 'noopener noreferrer'
+  return link
+}
+
+// Match plain URLs before timestamps so a time in a query stays in the link.
+function richText(text, seek, links) {
   const paragraph = element('p', 'video-text')
   let offset = 0
-  for (const match of text.matchAll(/\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b/g)) {
-    const time = match[0]
-    const seconds = time.split(':').reduce((value, part) => value * 60 + Number(part), 0)
-    const button = element('button', 'timestamp', time)
-    button.setAttribute('aria-label', 'Vai a ' + time)
-    button.addEventListener('click', () => seek(seconds))
-    paragraph.append(text.slice(offset, match.index), button)
-    offset = match.index + time.length
+  function appendText(part) {
+    const tokens = /\b(?:https?:\/\/|www\.)[^\s<>"“”]+|\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b/gi
+    let cursor = 0
+    for (const match of part.matchAll(tokens)) {
+      const value = match[0]
+      paragraph.append(part.slice(cursor, match.index))
+      cursor = match.index + value.length
+      if (/^\d/.test(value)) {
+        const seconds = value.split(':').reduce((total, field) => total * 60 + Number(field), 0)
+        const button = element('button', 'timestamp', value)
+        button.setAttribute('aria-label', 'Vai a ' + value)
+        button.addEventListener('click', () => seek(seconds))
+        paragraph.append(button)
+      } else if (links) {
+        let label = value.replace(/[.,!?;:»\]]+$/, '')
+        if (label.endsWith(')') && !label.includes('(')) label = label.slice(0, -1)
+        const href = /^www\./i.test(label) ? 'https://' + label : label
+        paragraph.append(webLink(label, href), value.slice(label.length))
+      } else paragraph.append(value)
+    }
+    paragraph.append(part.slice(cursor))
   }
-  paragraph.append(text.slice(offset))
+  for (const { start, end, href } of links || []) {
+    appendText(text.slice(offset, start))
+    paragraph.append(webLink(text.slice(start, end), href))
+    offset = end
+  }
+  appendText(text.slice(offset))
   return paragraph
 }
 
@@ -202,7 +231,7 @@ export function createDetails(api, seek, notify, desktop) {
         description.replaceChildren()
         return
       }
-      const text = richText(data.description, seek)
+      const text = richText(data.description, seek, data.descriptionLinks || [])
       // Trim after rendering so link offsets still refer to the original text.
       text.firstChild.textContent = text.firstChild.textContent.trimStart()
       text.lastChild.textContent = text.lastChild.textContent.trimEnd()

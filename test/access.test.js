@@ -404,7 +404,7 @@ test('quality stays bound to HLS segments and metadata without changing the defa
   const token = 'b'.repeat(64)
   const base = origin + '/api/media/play/' + token + '/visual/example1234'
   const formats = [720, 1080].map(height => ({
-    height, has_video: true, mime_type: 'video/mp4; codecs="avc1"',
+    height, fps: height === 720 ? 60 : 30, has_video: true, mime_type: 'video/mp4; codecs="avc1"',
     decipher: () => 'https://test.googlevideo.com/' + height
   }))
   t.mock.method(Innertube, 'create', async () => ({
@@ -437,8 +437,9 @@ test('quality stays bound to HLS segments and metadata without changing the defa
   assert.match(playlist, /URI="0-7\.m4s\?quality=720"/)
   const segment = playlist.split('\n').find(line => line.startsWith('52-53.m4s'))
   assert.equal(segment, '52-53.m4s?quality=720')
-  const { item } = await (await read(origin + '/api/media/metadata/' + token)).json()
+  const { item, fps } = await (await read(origin + '/api/media/metadata/' + token)).json()
   assert.equal(item.height, 720)
+  assert.equal(fps, 60)
   assert.deepEqual(item.qualities, [1080, 720])
   assert.equal((await read(base + '?quality=1080')).status, 404)
   assert.equal((await read(base.replace(token, 'c'.repeat(64)))).status, 200)
@@ -480,6 +481,46 @@ test('Rapidi are private to the owner, merged once and ordered across sessions',
   const get = sub => restarted.watch(sub, undefined, { json: data => data.entries })
   assert.deepEqual(get(identity.sub), [a, c, b])
   assert.deepEqual(get('someone-else'), [])
+})
+
+test('playlist rows keep YouTube covers and fill gaps from saved playlists without duplicates', async t => {
+  const request = globalThis.fetch
+  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  write(accountFile, { ...identity, version: 'playlist-list', tokens: { expiry_date: '2099-01-01', access_token: 'test-token' } })
+  t.after(() => remove(accountFile))
+  const own = 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg'
+  const saved = 'https://i.ytimg.com/pl_c/PLsaved/square_thumbnail.jpg'
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url.pathname, '/youtube/v3/playlists')
+    return Response.json({ items: [
+      { id: 'PLown', snippet: { title: 'Viaggi', thumbnails: {
+        default: { url: 'https://i.ytimg.com/vi/abcdefghijk/default.jpg', width: 120 },
+        medium: { url: own, width: 320 }
+      } } },
+      { id: 'PLsaved', snippet: { title: 'Live', thumbnails: { default: { url: 'https://i.ytimg.com/img/no_thumbnail.jpg' } } } }
+    ] })
+  })
+  const tile = (id, url) => ({ tileRenderer: {
+    contentType: 'TILE_CONTENT_TYPE_PLAYLIST', contentId: 'VL' + id,
+    header: { tileHeaderRenderer: { thumbnail: { thumbnails: [{ url, width: 480 }] } } },
+    metadata: { tileMetadataRenderer: { title: id } }
+  } })
+  const items = [tile('PLsaved', saved), tile('WL', own), tile('LL', 'https://example.net/bad.jpg')]
+  const surface = { content: { gridRenderer: { items } } }
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    actions: { execute: async (route, body) => {
+      assert.equal(body.browseId, 'FEplaylist_aggregation')
+      return { data: { contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: surface } } } } }
+    } }
+  }))
+  const response = await request(origin + '/api/library/playlists', { headers })
+  assert.deepEqual((await response.json()).playlists, [
+    { id: 'PLown', title: 'Viaggi', editable: true, thumbnail: own },
+    { id: 'PLsaved', title: 'Live', editable: true, thumbnail: saved },
+    { id: 'WL', title: 'WL', editable: false, thumbnail: own },
+    { id: 'LL', title: 'LL', editable: false }
+  ])
 })
 
 test('Rapidi renew signed playlist covers without replacing metadata or undoing edits', async t => {

@@ -1,3 +1,9 @@
+// The compact Music bar follows the track, not the current browsing tab.
+export function playbackMode(requested, desktop, item, expanded) {
+  if (item?.fromMusic && !expanded) return 'audio'
+  return desktop ? 'video' : requested
+}
+
 // Some browsers keep fetching data forever without firing a media error.
 // A seek, play event or loaded metadata alone doesn't mean the clock is moving.
 export class PlaybackClock {

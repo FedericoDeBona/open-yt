@@ -33,15 +33,19 @@ function setup(t, pip, orientPhone) {
   const reduced = { matches: false }
   globalThis.matchMedia = query => query === '(orientation: landscape)' ? orientation
     : query === '(pointer: coarse)' ? touch : reduced
-  const transitions = []
-  get('#stage').animate = (frames, options) => {
+  globalThis.getComputedStyle = () => ({ borderRadius: get('#player').classList.contains('cinema') ? '0px' : '23px' })
+  const transitions = [], rails = []
+  const recordAnimation = list => (frames, options) => {
     const motion = { frames, options, cancel() { this.cancelled = true } }
-    transitions.push(motion)
+    list.push(motion)
     return motion
   }
+  get('#stage').animate = recordAnimation(transitions)
+  get('#watch-rail').animate = recordAnimation(rails)
   t.after(() => {
     delete globalThis.document
     delete globalThis.matchMedia
+    delete globalThis.getComputedStyle
   })
   const rotate = matches => {
     orientation.matches = matches
@@ -65,7 +69,7 @@ function setup(t, pip, orientPhone) {
     surface.dispatchEvent(up)
     if (!up.defaultPrevented) tap(x, y + dy)
   }
-  return { get, controls, media, tap, finger, rotate, touch, desktop, reduced, transitions, hidden: () => get('#stage').classList.contains('quiet') }
+  return { get, controls, media, tap, finger, rotate, touch, desktop, reduced, transitions, rails, hidden: () => get('#stage').classList.contains('quiet') }
 }
 
 test('settings move to the desktop toolbar and back to the phone header on resize', t => {
@@ -103,6 +107,29 @@ test('resume hides controls quickly even after Tab, but respects pause and open 
   controls.resumed()
   t.mock.timers.tick(600)
   assert.ok(!hidden())
+})
+
+test('cinema animates the video and rail on user toggles only and can reverse immediately', t => {
+  const { get, controls, desktop, reduced, transitions, rails } = setup(t)
+  desktop.matches = true
+  const player = get('#player')
+  get('#stage').getBoundingClientRect = () => player.classList.contains('cinema')
+    ? { left: 0, top: 68, width: 1440, height: 720 }
+    : { left: 30, top: 90, width: 910, height: 512 }
+  controls.setCinema(true)
+  assert.equal(transitions.length, 0)
+  get('#cinema').click()
+  assert.equal(transitions[0].frames[0].width, '1440px')
+  assert.equal(transitions[0].frames[1].height, '512px')
+  assert.equal(transitions[0].frames[0].marginTop, '-22px')
+  get('#cinema').click()
+  assert.ok(transitions[0].cancelled && rails[0].cancelled)
+  assert.equal(transitions[1].frames[1].width, '1440px')
+  reduced.matches = true
+  get('#cinema').click()
+  assert.ok(transitions[1].cancelled && rails[1].cancelled)
+  assert.equal(transitions.length, 2)
+  assert.equal(rails.length, 2)
 })
 
 test('desktop cinema survives fullscreen and exits on audio, minimize and narrow layouts', t => {
@@ -337,6 +364,15 @@ test('the overlay fades only during playback and stays visible on pause and in e
   media.paused = false
   controls.setMode('audio')
   t.mock.timers.tick(4000)
+  assert.ok(!hidden())
+})
+
+test('the compact music bar keeps its controls visible during playback', t => {
+  const { get, controls, hidden } = setup(t)
+  get('#player').classList.add('floating')
+  get('#player').classList.add('music-bar')
+  controls.setMode('audio')
+  t.mock.timers.tick(5000)
   assert.ok(!hidden())
 })
 

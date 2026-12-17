@@ -22,7 +22,7 @@ export class PlayQueue {
 
   add(item, first = false) {
     if (this.items.length >= limit) return false
-    const index = first ? 0 : this.shuffle ? Math.floor(Math.random() * (this.items.length + 1)) : this.items.length
+    const index = first ? 0 : this.items.length
     this.items.splice(index, 0, { ...item, order: this.order++ })
     return true
   }

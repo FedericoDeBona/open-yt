@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { googleVideoItem, parseTvLibrary, saveWatchLater } from '../src/youtube-library.js'
+import { googleVideoItem, parseTvLibrary, saveWatchLater, videoDescription } from '../src/youtube-library.js'
 
 const videoId = 'dQw4w9WgXcQ'
 test('Watch Later targets the signed-in WL list and requires confirmation', async () => {
@@ -96,4 +96,23 @@ test('TV history and Google playlists hide marked Shorts but keep brief ordinary
   const page = parseTvLibrary({ continuationContents: { gridContinuation: { items } } })
   assert.deepEqual(page.items.map(item => item.title), ['Intro'])
   assert.equal(googleVideoItem({ contentDetails: { videoId }, snippet: { title: 'Trailer #ytshorts' } }), null)
+})
+
+test('description links retain their full targets, including identical shortened labels after emoji', () => {
+  const label = 'https://example.org/...'
+  const first = '🎵 '
+  const runs = [
+    { text: first },
+    { text: label, endpoint: { payload: { url: '/redirect?q=https%3A%2F%2Fexample.org%2Fa%3Fx%3D1%26y%3D2' } } },
+    { text: ' ' },
+    { text: label, endpoint: { metadata: { url: 'https://example.org/b' } } },
+    { text: '0:10', endpoint: { metadata: { url: '/watch?v=video&t=10' } } },
+    { text: 'unsafe', endpoint: { payload: { url: '/redirect?q=javascript%3Aalert(1)' } } }
+  ]
+  const text = runs.map(run => run.text).join('')
+  const result = videoDescription({ text, runs }, 'Alternative plain text')
+  assert.equal(result.description, text)
+  assert.deepEqual(result.descriptionLinks.map(({ start, end, href }) => [text.slice(start, end), href]), [
+    [label, 'https://example.org/a?x=1&y=2'], [label, 'https://example.org/b']
+  ])
 })

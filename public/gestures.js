@@ -116,11 +116,152 @@ export function tapFeedback(button) {
 }
 
 const backEdge = 42
+function ownsHorizontalGesture(target, touch = false) {
+  if (target?.closest?.('input, textarea, select, [contenteditable=true], #playback-settings')) return true
+  if (touch && target?.closest?.('#queue-list')) return true
+  const rail = target?.closest?.('.rail, .channel-tabs, #search-filters')
+  return rail && (touch || rail.scrollWidth > rail.clientWidth)
+}
+
+const touchStart = 36
+
+// Wheel events have no finger-up phase. Give the document actual horizontal
+// travel while keeping the app pinned. Only the browser can end the scroll.
+export function trackpadHistory(view, navigation, commit, enabled, preview) {
+  const doc = view.document
+  if (!('onscrollend' in doc)) return
+  const desktop = view.matchMedia('(min-width: 800px) and (pointer: fine)')
+  const root = doc.documentElement
+  const threshold = 24
+  const travel = 120
+  // Safari doesn't expose WheelEvent.momentum. Use its native return to
+  // the neutral snap position to detect release, even without inertia.
+  const webkit = !!view.GestureEvent
+  const snap = webkit && !('momentum' in view.WheelEvent.prototype)
+  let origin, gesture, settling = false
+
+  function distance() {
+    return (view.scrollX - origin) * gesture.direction
+  }
+
+  function follow(offset) {
+    gesture.position = offset
+    gesture.returning = null
+    gesture.reversing = false
+    const progress = Math.max(0, Math.min(1, (offset - threshold) / (travel - threshold)))
+    if (progress !== gesture.progress) preview?.(gesture.direction, progress)
+    gesture.progress = progress
+  }
+
+  function reset() {
+    if (gesture?.progress) preview?.(gesture.direction, 0)
+    gesture = null
+    if (view.scrollX !== origin) view.scrollTo({ left: origin, behavior: 'instant' })
+  }
+
+  function sync() {
+    // Don't move the viewport under an ongoing native fling. Its remaining
+    // wheel events belong to the old page, even after popstate.
+    if (settling && desktop.matches) return
+    settling = false
+    // WebKit can start its own swipe when the viewport is pinned to an
+    // edge. Keep both sides scrollable even at the ends of app history.
+    origin = desktop.matches && (webkit || navigation.previous) ? travel : 0
+    const span = origin + (desktop.matches && (webkit || navigation.next) ? travel : 0)
+    root.classList.toggle('history-pan', span > 0)
+    root.style.setProperty('--history-span', span + 'px')
+    if (snap) {
+      root.classList.toggle('history-snap', span > 0)
+      root.style.setProperty('--history-origin', origin + 'px')
+    }
+    reset()
+  }
+  navigation.onChange(sync)
+  desktop.addEventListener('change', sync)
+  sync()
+
+  function release(early = false) {
+    const pull = gesture
+    if (pull?.progress && pull.entry === navigation.current && enabled() &&
+        navigation.canMove(pull.direction)) {
+      gesture = null
+      settling = early
+      commit(pull.direction)
+      if (settling) return
+    }
+    reset()
+  }
+
+  view.addEventListener('wheel', event => {
+    // A native inertia event confirms finger-up. Do not wait for the fling
+    // to run out, or let its remaining deltas activate another destination.
+    if (event.momentum) {
+      if (gesture) release()
+      return
+    }
+    const { deltaX, deltaY } = event
+    if (settling || !desktop.matches || !deltaX) return
+    if (gesture) {
+      if (!snap) return
+      const offset = distance()
+      if (deltaX * gesture.direction < 0) {
+        // A real reversal has a matching wheel event. It can arrive on
+        // either side of the scroll event when scrolling is asynchronous.
+        const moved = gesture.position - offset
+        if (moved > 0) follow(offset)
+        gesture.reversing = moved < Math.abs(deltaX)
+      } else {
+        // Fast flick: the viewport is already returning while the inertial
+        // wheel stream is still moving outwards.
+        if (!gesture.reversing && gesture.position >= travel - 2 && offset < travel - 4) release(true)
+        else gesture.reversing = false
+      }
+      return
+    }
+    if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.3 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.deltaMode ||
+        event.defaultPrevented || ownsHorizontalGesture(event.target)) return
+    const direction = Math.sign(deltaX)
+    if (!navigation.canMove(direction)) {
+      // Only cancel unclaimed horizontal swipes. Valid pulls need native
+      // scrolling for the release signal and must never be prevented.
+      if (webkit && event.cancelable) event.preventDefault()
+      return
+    }
+    if (!enabled()) return
+    gesture = { direction, entry: navigation.current, progress: 0, position: 0, returning: null }
+  }, { capture: webkit, passive: !webkit })
+
+  doc.addEventListener('scroll', () => {
+    if (!gesture) return
+    const offset = distance()
+    if (snap && gesture.progress && !gesture.reversing && offset < gesture.position) {
+      // A slow release may send no more wheel events. Keep the arrow in
+      // place until two distinct inward scroll samples confirm snap-back.
+      // A stationary finger and vertical scrolling cannot trigger this.
+      if (gesture.returning !== null && offset < gesture.returning && offset <= gesture.position - 2) {
+        release(true)
+      } else gesture.returning = offset
+      return
+    }
+    follow(offset)
+  })
+  doc.addEventListener('scrollend', () => {
+    if (settling) {
+      settling = false
+      sync()
+    } else if (desktop.matches) release()
+  })
+  for (const type of ['blur', 'pointerdown', 'keydown']) {
+    view.addEventListener(type, () => { if (gesture) reset() }, true)
+  }
+}
 
 // Pick a single destination when the drag becomes horizontal. Reversing the
 // gesture can cancel it, but cannot turn a tab change into a page dismissal.
-function destination(tab, x, direction) {
+function destination(tab, x, direction, forward) {
   if (x <= backEdge && direction > 0) return 'back'
+  if (forward && x >= window.innerWidth - backEdge && direction < 0) return 'forward'
   if (!tab || x >= window.innerWidth - 18) return null
   return direction < 0 ? tab.nextElementSibling : tab.previousElementSibling
 }
@@ -131,7 +272,7 @@ function previewTab(tab, next, progress) {
   tab.style.setProperty('--indicator', 'translateX(' + shift + 'px) scaleX(' + scale + ')')
 }
 
-export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } = {}) {
+export function swipeBrowse(view, activePage, back, { interceptEdge = false, forward, canMove } = {}) {
   let swipe
   let settling
   function cancel() {
@@ -157,9 +298,10 @@ export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } 
       // A history traversal is asynchronous. Keep the final frame on screen
       // until restoreView swaps the page, or the outgoing page flashes back.
       const accepted = commit && page === activePage()
-      if (accepted && next === 'back' && back() === true) return
+      if (accepted && next === 'back' && back(!!hide) === true) return
       cancel()
-      if (accepted && next !== 'back') next.click()
+      if (accepted && next === 'forward') forward()
+      else if (accepted && next !== 'back') next.click()
     }
     if (!canAnimate(element) || (commit && !hide)) return complete()
     const { translate, opacity } = element.style
@@ -169,7 +311,7 @@ export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } 
       : [{ translate, opacity }, { translate: '0px', opacity: 1 }]
     if (!hide) tab.style.removeProperty('--indicator')
     const motion = element.animate(frames, {
-      duration: commit ? Math.max(100, 255 * Math.abs(end - parseFloat(translate)) / width) : 230,
+      duration: commit ? Math.max(65, 135 * Math.abs(end - parseFloat(translate)) / width) : 160,
       easing: commit ? 'cubic-bezier(.15,.64,.32,1)' : 'cubic-bezier(.2,.82,.32,1)',
       fill: 'forwards', id: 'cinema'
     })
@@ -183,29 +325,36 @@ export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } 
     if (settling) return
     cancel()
     const page = activePage()
-    if (!page || event.touches.length !== 1 || event.target?.closest('input, textarea, select, .rail, .channel-tabs, #search-filters')) return
+    if (!page || event.touches.length !== 1 || ownsHorizontalGesture(event.target, true)) return
     const touch = event.touches[0]
-    // iOS slides the whole web view over its own history preview. Leave both
-    // physical edges to it, even when the page is kept upright in landscape.
-    if (nativeEdgeSwipe && (touch.clientX <= backEdge || touch.clientX >= window.innerWidth - backEdge)) return
-    const { clientX: x, clientY: y } = uiPoint(touch)
+    // On iOS waiting for touchmove is too late. Only reserve the narrow
+    // physical edge when there is an in-app destination on that side.
+    const edge = interceptEdge && (touch.clientX <= 20 ? -1 : touch.clientX >= window.innerWidth - 20 ? 1 : 0)
+    if (edge) {
+      if (!canMove(edge) || !event.cancelable || event.defaultPrevented) return
+      event.preventDefault()
+      if (!event.defaultPrevented) return
+    }
+    const { clientX: x, clientY: y } = edge ? touch : uiPoint(touch)
     const tab = page.section === 'channel' ? view.querySelector('.channel-tabs [aria-current]') : null
-    swipe = { page, tab, x, y }
-  }, { passive: true })
+    swipe = { page, tab, x, y, edge }
+  }, { capture: true, passive: !interceptEdge })
   view.addEventListener('touchmove', event => {
     if (!swipe || settling) return
     if (event.touches.length !== 1 || swipe.page !== activePage()) return cancel()
-    const touch = uiPoint(event.touches[0])
+    const touch = swipe.edge ? event.touches[0] : uiPoint(event.touches[0])
     const dx = touch.clientX - swipe.x
     const dy = Math.abs(touch.clientY - swipe.y)
     if (!swipe.next) {
       if (dy > 10 && dy > Math.abs(dx)) return cancel()
       if (Math.abs(dx) < Math.max(10, dy * 1.25)) return
       swipe.direction = Math.sign(dx)
-      swipe.next = destination(swipe.tab, swipe.x, swipe.direction)
+      swipe.next = destination(swipe.tab, swipe.x, swipe.direction, forward)
       if (!swipe.next) return cancel()
-      const fullPage = swipe.next === 'back'
-      const element = fullPage ? swipe.page.reveal && view : view.querySelector('#list')
+      const fullPage = swipe.next === 'back' || swipe.next === 'forward'
+      swipe.historySwipe = fullPage
+      if (fullPage && canMove && !canMove(-swipe.direction)) return cancel()
+      const element = fullPage ? swipe.next === 'back' && swipe.page.reveal && view : view.querySelector('#list')
       if (canAnimate(element)) {
         for (const effect of element.getAnimations()) {
           if (effect.id === 'cinema') effect.cancel()
@@ -219,8 +368,8 @@ export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } 
       }
     }
     if (event.cancelable) event.preventDefault()
-    if (!swipe.width) return
     const distance = Math.max(0, dx * swipe.direction)
+    if (!swipe.width) return
     if (swipe.hide) {
       swipe.element.style.translate = distance + 'px'
     } else {
@@ -235,10 +384,99 @@ export function swipeBrowse(view, activePage, back, { nativeEdgeSwipe = false } 
   view.addEventListener('touchend', event => {
     if (!swipe || settling) return
     if (!swipe.next) return cancel()
-    const touch = uiPoint(event.changedTouches[0])
+    const touch = swipe.edge ? event.changedTouches[0] : uiPoint(event.changedTouches[0])
     const distance = (touch.clientX - swipe.x) * swipe.direction
     if (event.cancelable) event.preventDefault()
-    finish(distance >= Math.max(48, 1.4 * Math.abs(touch.clientY - swipe.y)))
+    finish(swipe.historySwipe ? distance > touchStart
+      : distance >= Math.max(48, 1.4 * Math.abs(touch.clientY - swipe.y)))
   }, { passive: false })
   return cancel
+}
+
+const queueHoldMs = 600
+const queueFeedbackMs = 200
+const queueHoldHint = 'Premi ' + (queueHoldMs / 1000).toLocaleString('it-IT') + ' s per metterlo in cima'
+
+// Grow from the control itself. The top layer keeps the outer ring visible
+// even inside a horizontally scrolling shelf or a modal menu.
+function showQueueHold(button, event, started) {
+  const template = button.ownerDocument?.getElementById('queue-hold')
+  if (!template) return
+  const badge = template.content.firstElementChild.cloneNode(true)
+  const icon = button.querySelector('.add')
+  const box = icon.getBoundingClientRect()
+  const x = box.left + box.width / 2, y = box.top + box.height / 2
+  const edge = Math.min(x, y, innerWidth - x, innerHeight - y)
+  const size = event.pointerType === 'mouse' ? 60 : Math.max(80, Math.min(96, 2 * edge))
+  const radius = size / 2
+  badge.style.width = size + 'px'
+  badge.style.left = Math.max(radius, Math.min(innerWidth - radius, x)) + 'px'
+  badge.style.top = Math.max(radius, Math.min(innerHeight - radius, y)) + 'px'
+  badge.style.setProperty('--hold-start', 2 * box.width / size)
+  badge.style.setProperty('--hold-time', queueHoldMs + 'ms')
+  // Start the ring partway through the same hold, even if the timer ran late.
+  badge.style.setProperty('--hold-delay', (started - performance.now()) + 'ms')
+  badge.append(icon.cloneNode(true))
+  document.body.append(badge)
+  badge.showPopover?.()
+  return badge
+}
+
+// Leave short taps and keyboard activation to the native click. A completed
+// hold or a drag consumes the pointer's follow-up click, even on touchscreens.
+export function queuePress(button, enqueue) {
+  if (button.id === 'enqueue-item') button.querySelector('small').textContent = queueHoldHint
+  button.removeAttribute('title')
+  button.setAttribute('aria-description', queueHoldHint)
+  let press, consumed = false
+  function reset(complete = false) {
+    if (!press) return
+    clearTimeout(press.timer)
+    clearTimeout(press.feedback)
+    const { badge } = press
+    press = null
+    button.classList.remove('queue-press')
+    if (complete && badge) {
+      badge.classList.add('complete')
+      setTimeout(() => badge.remove(), 340)
+    } else badge?.remove()
+  }
+  button.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0) return
+    reset()
+    consumed = false
+    const started = performance.now()
+    press = { id: event.pointerId, x: event.clientX, y: event.clientY }
+    press.feedback = setTimeout(() => {
+      if (!button.isConnected || !button.getClientRects().length) return
+      button.classList.add('queue-press')
+      press.badge = showQueueHold(button, event, started)
+    }, queueFeedbackMs)
+    press.timer = setTimeout(() => {
+      consumed = true
+      const visible = button.isConnected && button.getClientRects().length > 0
+      reset(visible && enqueue(true) !== false)
+    }, queueHoldMs)
+  })
+  function cancel(event) {
+    if (event.pointerId !== press?.id) return
+    consumed = true
+    reset()
+  }
+  button.addEventListener('pointermove', event => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancel(event)
+  })
+  for (const type of ['pointercancel', 'pointerleave', 'lostpointercapture']) button.addEventListener(type, cancel)
+  button.addEventListener('pointerup', event => {
+    if (event.pointerId === press?.id) reset()
+  })
+  // Closing the sheet under a finger can redirect the tap to the player below.
+  button.addEventListener('touchend', event => {
+    if (consumed && event.cancelable) event.preventDefault()
+  }, { passive: false })
+  button.addEventListener('contextmenu', event => event.preventDefault())
+  button.addEventListener('click', event => {
+    if (!consumed || !event.detail) enqueue(false)
+    consumed = false
+  })
 }

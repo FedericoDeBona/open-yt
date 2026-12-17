@@ -1,20 +1,7 @@
 import { isShort, shortsLabel } from './shorts.js'
 import { videoId, youtubeThumb } from './media.js'
-import { tvText, tvTile, validPlaylistId } from './youtube-library.js'
+import { cover, tvText, tvTile, validPlaylistId } from './youtube-library.js'
 import { AppError } from './state.js'
-
-export function cover(thumbnails, music = false) {
-  const sources = (Array.isArray(thumbnails) ? thumbnails : []).filter(t => /^https:\/\/(?:i\.ytimg\.com|yt3\.googleusercontent\.com|lh3\.googleusercontent\.com|music\.youtube\.com\/image)\//.test(t?.url))
-  if (music) {
-    // Keep album art when the same item also has a video still. A 3x display
-    // needs about 500px for a tile and up to 1200px in the audio player.
-    const square = sources.filter(t => t.width >= 300 && t.width === t.height)
-    const choices = square.length ? square : sources
-    choices.sort((a, b) => (a.width || 0) - (b.width || 0))
-    return (choices.find(t => t.width >= 1200) || choices.at(-1))?.url
-  }
-  return (sources.find(t => t.width >= 300) || sources.at(-1))?.url
-}
 
 function tvFeedItem(row, source, remember) {
   const tile = row.tileRenderer

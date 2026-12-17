@@ -1,7 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AudioRecovery, PlaybackClock, shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
+import { AudioRecovery, PlaybackClock, playbackMode, shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate, preferNativeHls, sourcePath } from '../public/playback.js'
 import { hlsPlaylist } from '../src/hls.js'
+
+test('Music uses audio in the bar and restores video on the desktop watch page', () => {
+  const song = { fromMusic: true }
+  assert.equal(playbackMode('video', true, song, false), 'audio')
+  assert.equal(playbackMode('audio', true, song, true), 'video')
+  assert.equal(playbackMode('audio', true, { isMusic: true }, false), 'video')
+  assert.equal(playbackMode('video', false, song, false), 'audio')
+  assert.equal(playbackMode('audio', false, song, true), 'audio')
+  assert.equal(playbackMode('video', false, song, true), 'video')
+})
 
 test('a reload never pauses autoplay for a video seek, including after the first frame', () => {
   const now = { autoResumed: true, wantsPlayback: true, mediaStarted: 10 }
