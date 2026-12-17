@@ -294,15 +294,23 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         cache.set(key, entry)
       }
       const automatic = body.action === 'summary' && body.automatic === true
-      const video = await entry.video.catch(error => {
+      let video
+      try {
+        video = await entry.video
+      } catch (error) {
         if (entry === cache.get(key)) cache.delete(key)
-        if (automatic && ['no_transcript', 'caption_fetch'].includes(error?.code)) return null
+        if (automatic && ['no_transcript', 'caption_fetch', 'caption_limit'].includes(error?.code)) {
+          return { skipped: true, reason: error.code }
+        }
         if (error instanceof AppError) throw error
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
-      })
+      }
       if (body.action === 'summary') {
         if (automatic) {
-          if (signal?.aborted || video?.isMusic !== false || !video.cues?.length) return { skipped: true }
+          if (signal?.aborted) return { skipped: true }
+          if (video?.isMusic) return { skipped: true, reason: 'music' }
+          if (!video?.cues?.length) return { skipped: true, reason: 'no_transcript' }
+          if (video.isMusic !== false) return { skipped: true, reason: 'unknown_category' }
           emit?.({ type: 'ready' })
         }
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()

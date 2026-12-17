@@ -46,6 +46,26 @@ test('caption retrieval prefers Italian, rejects other destinations and never pa
   assert.equal(calls, 1)
 })
 
+test('a YouTube rate limit stops further language requests and preserves usable captions', async () => {
+  const track = { language_code: 'it', base_url: 'https://www.youtube.com/api/timedtext?v=' + id }
+  const info = { basic_info: { duration: 300 }, captions: { caption_tracks: [track, track, track] } }
+  let calls = 0
+  const limited = () => {
+    calls++
+    return new Response(null, { status: 429 })
+  }
+  await assert.rejects(getCaptions(id, info, limited), { code: 'caption_limit' })
+  assert.equal(calls, 1)
+  let first = true
+  const partial = await getCaptions(id, info, () => {
+    if (!first) return limited()
+    first = false
+    return Response.json({ events })
+  })
+  assert.equal(calls, 2)
+  assert.equal(partial.captionsUntil, 8)
+})
+
 test('one guide per account groups distant cues and derives playback ranges across topics', async () => {
   let calls = 0
   const account = { version: 'a', transcript: async () => ({ ...video, author: 'Archivio TV' }) }
@@ -74,13 +94,15 @@ test('one guide per account groups distant cues and derives playback ranges acro
 test('automatic summaries require readable captions and a known non-music category', async () => {
   const auto = { action: 'summary', automatic: true }
   const read = createReader(assert.fail, assert.fail, assert.fail)
-  for (const metadata of [{}, { isMusic: true }, { isMusic: false, cues: [] }]) {
+  for (const [metadata, reason] of [
+    [{}, 'unknown_category'], [{ isMusic: true }, 'music'], [{ isMusic: false, cues: [] }, 'no_transcript']
+  ]) {
     const account = { version: 'a', transcript: async () => ({ ...video, ...metadata }) }
-    assert.deepEqual(await read(account, JSON.stringify(metadata), auto, assert.fail), { skipped: true })
+    assert.deepEqual(await read(account, JSON.stringify(metadata), auto, assert.fail), { skipped: true, reason })
   }
-  for (const code of ['no_transcript', 'caption_fetch']) {
+  for (const code of ['no_transcript', 'caption_fetch', 'caption_limit']) {
     const account = { version: 'a', transcript: async () => { throw Object.assign(new Error(), { code }) } }
-    assert.deepEqual(await read(account, code, auto, assert.fail), { skipped: true })
+    assert.deepEqual(await read(account, code, auto, assert.fail), { skipped: true, reason: code })
   }
 })
 

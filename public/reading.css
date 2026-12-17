@@ -4,6 +4,11 @@
 }
 #reading:has(#reading-content:not([hidden])) { background: var(--panel); border-radius: 16px; overflow: hidden; }
 #player.floating #reading { display: none; }
+.reading-status {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  min-height: 44px; padding: 2px 12px; color: var(--muted); font-size: 12px; line-height: 1.4;
+}
+.reading-status .text-button { flex: none; }
 .reading-tabs, .verdict, .reading-form, .reading-refs {
   display: flex; align-items: center;
 }

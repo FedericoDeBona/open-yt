@@ -30,6 +30,7 @@ export async function getCaptions(id, info, request = fetch) {
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
   const duration = Number(info.basic_info?.duration) || 0
   let best
+  let limited = false
   for (const track of tracks.slice(0, 3)) {
     const url = URL.parse(track.base_url)
     if (url?.origin !== 'https://www.youtube.com' || url.username || url.password ||
@@ -38,6 +39,10 @@ export async function getCaptions(id, info, request = fetch) {
     try {
       // The signed caption URL needs no Google token, cookie or player headers.
       const res = await request(url, { signal: AbortSignal.timeout(10_000), redirect: 'error' })
+      if (res.status === 429) {
+        limited = true
+        break
+      }
       if (!res.ok) continue
       const { events } = await res.json()
       const cues = parseCaptions(events)
@@ -52,5 +57,6 @@ export async function getCaptions(id, info, request = fetch) {
     } catch { /* Try the next available language. */ }
   }
   if (best) return { ...best, captionsUntil: best.cues.at(-1).end }
+  if (limited) throw new AppError(503, 'YouTube limita temporaneamente l’accesso ai sottotitoli.', 'caption_limit')
   throw new AppError(502, 'YouTube non ha restituito il testo dei sottotitoli. Riprova tra poco.', 'caption_fetch')
 }

@@ -1,6 +1,13 @@
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
+const unavailable = {
+  music: 'Riassunto non disponibile per i video musicali.',
+  unknown_category: 'Riassunto non disponibile. Categoria del video sconosciuta.',
+  no_transcript: 'Riassunto non disponibile. Mancano i sottotitoli.',
+  caption_fetch: 'Riassunto non disponibile. Non riesco a leggere i sottotitoli.',
+  caption_limit: 'Riassunto non disponibile. YouTube limita temporaneamente l’accesso ai sottotitoli.'
+}
 const verdicts = {
   confirmed: 'Confermata', partial: 'Parzialmente confermata', false: 'Smentita',
   unknown: 'Prove insufficienti', opinion: 'Opinione o previsione'
@@ -36,13 +43,17 @@ function sourceLink(source) {
 
 export function createReading(api, desktop, audio, seek) {
   const panel = $('#reading')
+  const tabs = $('.reading-tabs')
+  const notice = node('div', 'reading-status')
+  notice.setAttribute('role', 'status')
+  panel.prepend(notice)
   const content = $('#reading-content')
   const summary = $('#in-brief')
   const chat = $('#ask-video')
   const collapse = $('#close-reading')
   const rail = $('#watch-rail')
   let video, data, request, mode, active, timeline = [], history = [], draft = ''
-  let autoOpen = false
+  let autoOpen = false, music = false
   const time = () => Math.floor(audio.currentTime || 0)
 
   function place() {
@@ -98,20 +109,41 @@ export function createReading(api, desktop, audio, seek) {
   }
 
   function setVideo(id, isMusic) {
-    const next = isMusic ? null : id
-    if (next === video) return
+    if (id === video && music === Boolean(isMusic)) return
     show(null)
-    panel.hidden = true
-    video = next
+    panel.hidden = !id
+    video = id
+    music = Boolean(isMusic)
     data = null
     history = []
     draft = ''
-    autoOpen = Boolean(video)
-    if (video) brief(null, true)
+    if (!video) return
+    if (music) explain('music')
+    else checkCaptions()
+  }
+
+  function checkCaptions() {
+    data = null
+    autoOpen = true
+    tabs.hidden = true
+    notice.hidden = false
+    notice.textContent = 'Controllo i sottotitoli…'
+    brief(null, true)
+  }
+
+  function explain(reason) {
+    show(null)
+    tabs.hidden = true
+    notice.hidden = false
+    notice.textContent = unavailable[reason] || 'Riassunto al momento non disponibile.'
+    if (!['music', 'no_transcript', 'unknown_category'].includes(reason)) {
+      notice.append(button('text-button', 'Riprova', checkCaptions))
+    }
   }
 
   function available() {
-    panel.hidden = false
+    notice.hidden = true
+    tabs.hidden = false
     if (autoOpen) display('summary')
   }
 
@@ -138,21 +170,16 @@ export function createReading(api, desktop, audio, seek) {
       const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal, onUpdate })
       if (controller.signal.aborted) return
       if (body.automatic && result?.skipped) {
-        target.replaceChildren()
+        explain(result.reason)
         return
       }
       done(result)
       status.remove()
     } catch (error) {
       if (controller.signal.aborted) return
-      if (error.code === 'no_transcript' || error.code === 'caption_fetch' ||
-          (body.action === 'summary' && error.status === 422)) {
-        show(null)
-        panel.hidden = true
-        return
-      }
-      if (body.automatic && !mode) {
-        content.replaceChildren()
+      if (['no_transcript', 'caption_fetch', 'caption_limit'].includes(error.code) ||
+          (body.action === 'summary' && error.status === 422) || (body.automatic && tabs.hidden)) {
+        explain(error.code)
         return
       }
       status.hidden = false
