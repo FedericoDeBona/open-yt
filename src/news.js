@@ -25,6 +25,7 @@ export function newsSettings(value) {
     throw new AppError(400, 'Controlla gli orari e il motore delle News.')
   }
   const extra = Object.keys(profileDefaults).some(key => key in value) ? profile(value) : {}
+  if (value.tags !== undefined) extra.tags = normalizeTags(value.tags)
   return { mode, hours, times: [...new Set(times)].sort(), engine, ...extra }
 }
 
@@ -153,6 +154,64 @@ function excerpts(cues) {
   return [0, Math.floor(pairs.length / 2) - 15, pairs.length - 30].flatMap(i => pairs.slice(i, i + 30))
 }
 
+export function normalizeTags(tags) {
+  const invalid = () => new AppError(400, 'Controlla i tag. Usa nomi distinti e fino a quattro ricerche pubbliche per tag.')
+  if (!Array.isArray(tags) || !tags.length || tags.length > 24) throw invalid()
+  const names = new Set()
+  return tags.map(tag => {
+    const name = clean(tag?.name, 41)
+    const key = name.toLowerCase()
+    const queries = [...new Set(clean(tag?.queries || name, 251).split(',').map(q => q.trim()).filter(Boolean))]
+    const scope = clean(tag?.scope, 321)
+    if (!name || name.length > 40 || names.has(key) || key === 'salvate' || scope.length > 320 ||
+        !queries.length || queries.length > 4 || queries.join(', ').length > 250 ||
+        queries.some(q => q.length > 85 || /@|https?:|www\.|\d{6}/i.test(q))) throw invalid()
+    names.add(key)
+    return { name, queries: queries.join(', '), scope, theme: clean(tag?.theme, 40) }
+  })
+}
+
+async function newsTranscript(account, fallback, id, duration) {
+  try {
+    const record = await account.transcript(id, { news: true })
+    if (record?.cues?.length && !record.captionsUntil) return record
+  } catch (error) {
+    if (error?.code === 'youtube_login' || error?.status === 401) return null
+  }
+  return fallback?.(id, duration) ?? null
+}
+
+export async function makeTagRecap({ tag, settings, rules, account, fallback, ai, search, describe,
+  previous, now, index = newsIndex, documents }) {
+  const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
+  const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
+  const hits = new Map()
+  // The weekly search endpoint already bounds each query to 12 results.
+  // Read every distinct eligible result, including multiple videos by one author.
+  for (const q of queries) {
+    const videos = await search(q, false, true).catch(() => [])
+    for (const video of videos) {
+      if (!blocked(video, prefs, rules) && !hits.has(video.id)) hits.set(video.id, video)
+    }
+  }
+  if (!hits.size) throw new AppError(502, 'Nessun video recente disponibile per questo tag.')
+  const lookup = await index({ international: prefs.international, queries, location: tag.theme === 'Locali' ? tag.name : '',
+    sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
+  const story = await buildHighlights({
+    roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
+    prefs, rules, search, describe, ai, previous, now, lookup, documents,
+    account: { transcript: (id, duration) => newsTranscript(account, fallback, id, duration) }
+  })
+  if (!story) throw new AppError(502, 'Nessun nuovo passaggio pertinente con trascrizione disponibile.')
+  story.id = 'web-' + createHash('sha256').update(JSON.stringify([tag.name, story.id])).digest('hex').slice(0, 20)
+  story.weekly = true
+  story.tag = tag.name
+  story.fetched = now
+  const [accepted] = await reviewEdition([story], prefs, rules, ai)
+  if (!accepted) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
+  return accepted
+}
+
 export async function makeEdition({ feed, account, fallback, ai, index, progress, search, describe, documents, settings = defaults,
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
@@ -162,22 +221,13 @@ export async function makeEdition({ feed, account, fallback, ai, index, progress
   })
   const captions = new Map()
   let ordinary = 0
-  async function loadTranscript(id, duration) {
-    try {
-      const record = await account.transcript(id, { news: true })
-      if (record?.cues?.length && !record.captionsUntil) return record
-    } catch (error) {
-      if (error?.code === 'youtube_login' || error?.status === 401) return null
-    }
-    return fallback?.(id, duration) ?? null
-  }
   function transcript(id, duration, priority = false) {
     if (captions.has(id)) return captions.get(id)
     // Reserve room for the selected roundup videos. Other events can
     // use their linked reports when transcripts aren't available.
     if (captions.size >= 10 || (!priority && ordinary >= 4)) return null
     if (!priority) ordinary++
-    const request = loadTranscript(id, duration).catch(() => null)
+    const request = newsTranscript(account, fallback, id, duration).catch(() => null)
     captions.set(id, request)
     return request
   }
@@ -272,15 +322,15 @@ export async function makeEdition({ feed, account, fallback, ai, index, progress
   return { articles: accepted, warning }
 }
 
-export function createNews({ account, feed, search, describe, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition,
+export function createNews({ account, feed, search, describe, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
   state.articles = reconcileLists(state.articles || [])
   state.rules ||= []
-  let pending, preview, retrySettings
-  const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), updating: !!pending })
+  let pending, preview, retrySettings, activeTag
+  const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), activeTag, updating: !!pending })
   function feedback({ id, action, topic } = {}) {
     const article = state.articles.find(a => id && storyId(a) === id)
     const subject = action === 'clear' ? state.rules.find(r => r.topic === topic)?.topic : article && topicOf(article)
@@ -293,12 +343,40 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
     const settings = newsSettings(value)
     engine(settings.engine)
     if (pending && Object.keys(profileDefaults).some(k => state.settings[k] !== (settings[k] ?? state.settings[k]))) retrySettings = true
+    if (settings.tags && JSON.stringify(settings.tags) !== JSON.stringify(state.settings.tags)) {
+      if (pending) throw new AppError(409, 'Attendi la fine dell’aggiornamento per modificare i tag.')
+      const current = new Set(settings.tags.map(t => t.name))
+      state.articles = state.articles.filter(a => !a.tag || current.has(a.tag))
+    }
     state.settings = { ...state.settings, ...settings }
     state.since = now()
     persist(file, state)
     return view()
   }
-  function refresh() {
+  async function refreshTags(tags, owner, ai) {
+    const issues = []
+    const { settings, rules } = state
+    for (const tag of tags) {
+      if (retrySettings) return
+      activeTag = tag.name
+      try {
+        const previous = state.articles.filter(a => a.tag === tag.name)
+        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, previous, now: now() })
+        if (owner.version !== account()?.version || retrySettings) return
+        state.articles = [story, ...state.articles.filter(a => a.tag !== tag.name)]
+        state.updated = now()
+        if (story.incomplete) issues.push(tag.name + ' · Analisi parziale delle trascrizioni.')
+        persist(file, state)
+      } catch (error) {
+        issues.push(tag.name + ' · ' + (error instanceof AppError ? error.message : 'Recap non disponibile.'))
+      }
+    }
+    state.warning = issues.join(' ') || undefined
+  }
+  function refresh(name) {
+    const tags = state.settings.tags?.filter(t => name === undefined || t.name === name)
+    if (name !== undefined && !tags?.length) throw new AppError(400, 'Tag non disponibile.')
+    if (pending && name && name !== activeTag) throw new AppError(409, 'È già in corso un aggiornamento.')
     if (pending) return pending
     const owner = account()
     if (!owner) throw new AppError(401, 'Accedi di nuovo per aggiornare le News.', 'youtube_login')
@@ -306,7 +384,8 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
     state.since = now()
     delete state.error
     persist(file, state)
-    pending = build({ feed, search, describe, fallback, account: owner, ai, index: newsIndex,
+    if (tags) delete state.warning
+    const job = tags ? refreshTags(tags, owner, ai) : build({ feed, search, describe, fallback, account: owner, ai, index: newsIndex,
       settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {
@@ -317,10 +396,11 @@ export function createNews({ account, feed, search, describe, fallback = newsTra
       } else {
         Object.assign(state, { articles, warning, updated: now() })
       }
-    }).catch(error => {
+    })
+    pending = job.catch(error => {
       state.error = error instanceof AppError ? error.message : 'Aggiornamento delle News non riuscito. Riprova.'
     }).finally(() => {
-      pending = preview = null
+      pending = preview = activeTag = null
       persist(file, state)
       if (retrySettings) {
         retrySettings = false

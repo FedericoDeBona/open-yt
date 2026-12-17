@@ -137,7 +137,7 @@ const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: n
 app.get('/api/news', (req, res) => res.json(news.view()))
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
-  news.refresh().catch(() => console.error('News: salvataggio non riuscito'))
+  news.refresh(req.body?.tag).catch(() => console.error('News: salvataggio non riuscito'))
   res.status(202).json(news.view())
 })
 app.post('/api/news/settings', (req, res) => {
