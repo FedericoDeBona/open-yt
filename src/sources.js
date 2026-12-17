@@ -21,6 +21,7 @@ const publishers = new Set((
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
   'www.ansa.it www.rainews.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
+  'www.wired.it openai.com www.anthropic.com blog.google www.apple.com blogs.nvidia.com www.nvidia.com blogs.microsoft.com ' +
   'www.nist.gov www.w3.org developer.mozilla.org developer.nvidia.com research.google www.ibm.com ' +
   'news.mit.edu news.stanford.edu www.britannica.com www.energy.gov www.bls.gov www.gov.uk ' +
   'www.tensorflow.org keras.io pytorch.org docs.python.org www.rfc-editor.org www.cern.ch home.cern ' +
@@ -213,42 +214,95 @@ export function newsMatch(titles, source) {
   return words.some(w => headline.has(w)) && words.filter(w => body.has(w)).length >= 2
 }
 
-// Build one index per edition. Only matching articles fetched from the
-// publishers themselves can be offered as evidence to the editor.
-export async function newsIndex() {
-  const feeds = [
-    'https://www.rainews.it/rss/tutti', 'https://www.ansa.it/sito/ansait_rss.xml',
-    ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia'].map(section =>
-      'https://www.ansa.it/sito/notizie/' + section + '/' + section + '_rss.xml'),
-    'https://www.tgcom24.mediaset.it/rss/cronaca.xml'
-  ]
-  const articles = new Map()
-  await Promise.all(feeds.map(async feed => {
-    const xml = await request(feed).catch(() => '')
-    for (const row of byTag(parseDocument(xml, { xmlMode: true }), 'item')) {
-      const url = publisherUrl(text(byTag(row, 'link')[0]) || text(byTag(row, 'guid')[0]))
-      if (url) articles.set(url, new Set(keywords(text(byTag(row, 'title')[0]) + ' ' + text(byTag(row, 'description')[0]))))
+const newsFeeds = [
+  'https://www.rainews.it/rss/tutti', 'https://www.ansa.it/sito/ansait_rss.xml',
+  ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia', 'scienza', 'sport', 'cultura'].map(section =>
+    'https://www.ansa.it/sito/notizie/' + section + '/' + section + '_rss.xml'),
+  'https://www.tgcom24.mediaset.it/rss/cronaca.xml', 'https://www.wired.it/feed/rss'
+]
+const internationalFeeds = [
+  'https://feeds.bbci.co.uk/news/world/rss.xml', 'https://feeds.bbci.co.uk/news/technology/rss.xml',
+  'https://www.theguardian.com/world/rss', 'https://openai.com/news/rss.xml', 'https://blogs.nvidia.com/feed/',
+  'https://blog.google/rss/', 'https://www.apple.com/newsroom/rss-feed.rss', 'https://www.nasa.gov/feed/'
+]
+const regions = [
+  'abruzzo', 'basilicata', 'calabria', 'campania', 'emiliaromagna', 'friuliveneziagiulia', 'lazio', 'liguria',
+  'lombardia', 'marche', 'molise', 'piemonte', 'puglia', 'sardegna', 'sicilia', 'toscana', 'trentinoaltoadige',
+  'umbria', 'valledaosta', 'veneto'
+]
+const regionFeed = region => 'https://www.ansa.it/' + region + '/notizie/' + region + '_rss.xml'
+const recent = (date, now) => date <= now + 15 * 60000 && date >= now - 72 * 3600000
+
+// Only URLs from trusted publishers enter the index. RSS text is useful when
+// the article has not yet been indexed or its HTML is unavailable.
+export function newsEntries(xml, now = Date.now()) {
+  const doc = parseDocument(xml, { xmlMode: true })
+  return [...byTag(doc, 'item'), ...byTag(doc, 'entry')].flatMap(row => {
+    const field = tag => text(byTag(row, tag)[0])
+    const time = Date.parse(field('pubDate') || field('updated'))
+    if (!recent(time, now)) return []
+    const url = publisherUrl(field('link') || byTag(row, 'link')[0]?.attribs.href || field('guid'))
+    const title = plain(field('title')).slice(0, 200)
+    if (!url || !title) return []
+    return [{ url, title, time, text: plain(field('description') || field('content')).slice(0, 950) }]
+  }).slice(0, 70)
+}
+
+async function recentPages(query, international, now) {
+  const html = await request(href('https://html.duckduckgo.com/html/', { q: terms(query), df: 'd' }))
+  const links = parseResults(html).map(r => publisherUrl(r.url))
+    .filter(url => url && (international || new URL(url).hostname.endsWith('.it'))).slice(0, 3)
+  const pages = await Promise.all(links.map(url => readPage(url, keywords(query)).catch(() => [])))
+  return pages.flat().filter(page => recent(page.time, now))
+}
+
+export async function newsIndex({ international = true, location = '', region = '', queries = [] } = {}) {
+  const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
+  const area = (location ? location + ' ' + region : '').toLowerCase().replace(/[^a-z]/g, '')
+  const local = regions.find(r => area.includes(r)) || (/udine|trieste|pordenone|gorizia|fvg/.test(area) && 'friuliveneziagiulia')
+  if (local) feeds.push(regionFeed(local))
+  const now = Date.now()
+  const indexed = new Map()
+  const jobs = feeds.map(async feed => {
+    const entries = newsEntries(await request(feed), now)
+    return entries.map(item => ({ ...item, regional: feed === regionFeed(local) }))
+  })
+  for (const q of queries.slice(0, 7)) jobs.push(recentPages(q, international, now))
+  const results = await Promise.allSettled(jobs)
+  for (const result of results) {
+    if (result.status !== 'fulfilled') continue
+    for (const entry of result.value) {
+      if (!indexed.has(entry.url)) indexed.set(entry.url, { ...entry, tags: new Set(keywords(entry.title + ' ' + entry.text)) })
     }
-  }))
-  return async (topic, titles) => {
+  }
+
+  async function lookup(topic, titles, seeds = []) {
     const focus = newsWords(topic)
     const words = newsWords(titles)
-    const matches = [...articles].map(([url, tags]) => ({
-      url, score: [...new Set([...focus, ...words])].filter(word => tags.has(word)).length
+    const hits = [...indexed.values()].map(item => ({
+      ...item, score: [...new Set([...focus, ...words])].filter(word => item.tags.has(word)).length
     })).filter(m => m.score >= 2).sort((a, b) => b.score - a.score)
     const hosts = new Set()
-    const links = matches.filter(({ url }) => {
+    const direct = new Set(seeds)
+    const links = [...seeds.map(url => indexed.get(url)).filter(Boolean), ...hits].filter(({ url }) => {
       const host = new URL(url).hostname
       if (hosts.has(host)) return false
       hosts.add(host)
       return true
     }).slice(0, 3)
-    const pages = await Promise.all(links.map(({ url }) => readPage(url, words).catch(() => [])))
-    const relevant = pages.flat().filter(source => newsMatch(titles, source))
-    if (relevant.length) return relevant
+    const pages = await Promise.all(links.map(async item => {
+      const [page] = await readPage(item.url, newsWords(item.title)).catch(() => [])
+      const source = page || { ...item, title: new URL(item.url).hostname + ' · ' + item.title }
+      if (!source.text || (!direct.has(item.url) && !newsMatch(titles, source))) return []
+      return [{ url: item.url, title: source.title, text: source.text, time: item.time }]
+    }))
+    const relevant = pages.flat()
+    if (relevant.length || !words.length) return relevant
     const query = [...new Set([...focus, ...words])].slice(0, 7).join(' ')
-    return search({ query, topic: 'other' }).then(results => results.filter(s => newsMatch(titles, s)).slice(0, 3)).catch(() => [])
+    return recentPages(query, international, now).then(items => items.filter(s => newsMatch(titles, s))).catch(() => [])
   }
+  lookup.headlines = [...indexed.values()]
+  return lookup
 }
 
 function relevance(str, words) {
@@ -310,8 +364,10 @@ async function readPage(url, words, record) {
     const cut = end > position + (anchor?.length || 0) ? end + 1 : p.lastIndexOf(' ', limit)
     return [p.slice(offset, p.length > limit && cut > position ? cut : limit)]
   })
+  const timestamp = byTag(doc, 'meta').find(m => ['article:published_time', 'datePublished', 'pubdate'].includes(m.attribs.property || m.attribs.name))
+  const time = Date.parse(timestamp?.attribs.content || byTag(main, 'time')[0]?.attribs.datetime)
   const label = record?.[0] || title
-  return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url,
+  return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url, ...(time && { time }),
     text: passages.join(' […] ').slice(0, 2400), kind: 'pagina' }]
 }
 

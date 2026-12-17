@@ -143,6 +143,10 @@ app.post('/api/news/settings', (req, res) => {
   allow('news-settings', req.sessionId, 15, 60_000)
   res.json(news.configure(req.body))
 })
+app.post('/api/news/feedback', (req, res) => {
+  allow('news-feedback', req.sessionId, 60, 60_000)
+  res.json(news.feedback(req.body || {}))
+})
 app.post('/api/news/ask', async (req, res) => {
   allow('news-ask', req.sessionId, 12, 60_000)
   res.json(await news.ask(req.body || {}))

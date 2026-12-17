@@ -3,8 +3,22 @@ import { glyph } from './icons.js'
 const $ = selector => document.querySelector(selector)
 const timecode = time => [Math.floor(time / 60), time % 60].map(n => String(n).padStart(2, '0')).join(':')
 
+const storyId = story => story.id || story.videos[0]?.id
+const feedbackLabels = { more: 'Più notizie come questa', less: 'Meno notizie come questa', follow: 'Segui argomento', hide: 'Nascondi argomento' }
+
+export function newsFilter(edition, category) {
+  const { articles, main, forYou } = edition
+  if (category === 'Per te' || category === 'Principali') {
+    const ids = category === 'Per te' ? forYou : main
+    return ids ? ids.map(id => articles.find(a => storyId(a) === id)).filter(Boolean) : articles
+  }
+  if (category === 'Locali') return articles.filter(a => a.local)
+  if (category.startsWith('#')) return articles.filter(a => a.topic === category.slice(1))
+  return articles.filter(a => category === 'Tutte' || a.category === category)
+}
+
 export function newsSuggestions(story, articles) {
-  const others = articles.filter(a => a.videos[0].id !== story.videos[0].id)
+  const others = articles.filter(a => storyId(a) !== storyId(story))
   const related = a => !!story.category && a.category === story.category
   return [
     { title: 'Dalla stessa categoria', items: others.filter(related) },
@@ -29,12 +43,14 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   const info = node('p', 'status')
   info.setAttribute('role', 'status')
   const cards = node('div', 'news-grid')
-  let edition, poll, request, question, category = 'Tutte'
+  let edition, poll, request, question, category = 'Per te'
   const saved = new Map()
   const storage = 'openyt-news-saved'
   try {
     for (const story of JSON.parse(localStorage.getItem(storage) || '[]')) {
-      if (/^[\w-]{11}$/.test(story?.videos?.[0]?.id)) saved.set(story.videos[0].id, story)
+      if (Array.isArray(story?.videos) && Array.isArray(story.sources) && /^(?:[\w-]{11}|web-[a-f0-9]{20})$/.test(storyId(story))) {
+        saved.set(storyId(story), story)
+      }
     }
   } catch {}
 
@@ -58,13 +74,13 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   sheet.onclose = () => question?.abort()
 
   function sources(story) {
-    dialog('Video e fonti')
+    dialog(story.videos.length ? 'Video e fonti' : 'Fonti')
     content.append(node('h3', '', story.title))
     references(content, story)
   }
 
   function references(container, story) {
-    container.append(node('h3', '', 'Video della notizia'))
+    if (story.videos.length) container.append(node('h3', '', 'Video della notizia'))
     for (const [i, video] of story.videos.entries()) {
       if (!/^[\w-]{11}$/.test(video.id)) continue
       const start = i === 0 && story.clip ? story.clip.start : 0
@@ -78,7 +94,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       b.lastChild.replaceWith(text)
       container.append(b)
     }
-    container.append(node('h3', '', 'Riscontri esterni'))
+    container.append(node('h3', '', story.videos.length ? 'Riscontri esterni' : 'Fonti della notizia'))
     if (!story.sources.length) container.append(node('p', 'muted', 'Nessun riscontro esterno disponibile per questa sintesi.'))
     if (story.check) container.append(node('p', 'news-check', story.check))
     for (const source of story.sources) {
@@ -88,7 +104,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       a.href = url.href
       a.target = '_blank'
       a.rel = 'noopener noreferrer'
-      const text = node('span', '', source.title)
+      const text = node('span', '', source.title.replace(url.hostname + ' · ', ''))
       text.append(node('small', '', url.hostname.replace(/^www\./, '') + ' · «' + source.quote + '»'))
       a.append(glyph('link'), text)
       container.append(a)
@@ -115,7 +131,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       send.disabled = true
       answer.textContent = 'Leggo la notizia…'
       try {
-        const body = { id: story.videos[0].id, question: input.value.trim() }
+        const body = { id: storyId(story), question: input.value.trim() }
         const data = await api('/news/ask', { method: 'POST', body, signal })
         answer.textContent = data.answer
       } catch (error) {
@@ -127,6 +143,11 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
 
   function poster(item, large = false) {
+    if (!item) {
+      const icon = node('span', 'news-poster news-paper')
+      icon.append(glyph('news'))
+      return icon
+    }
     const image = node('img', 'news-poster')
     image.alt = ''
     image.loading = 'lazy'
@@ -144,6 +165,11 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
 
   function coverFor(story, large = false) {
     const item = story.videos[0]
+    if (!item) {
+      const header = node('div', 'news-web')
+      header.append(metadata(story), glyph('news'))
+      return header
+    }
     const cover = node('div', 'news-cover')
     const open = button('news-open', 'Riproduci nel mini player', 'play',
       () => play(item, story.clip?.start || 0, false), true)
@@ -159,11 +185,13 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   function metadata(story) {
     const item = story.videos[0]
     const meta = node('span', 'news-meta')
-    const relative = item.published?.match(/^(\d+) (minut[oi]|ora|ore|giorn[oi]) fa$/)
-    let published = item.published
-    if (relative && story.fetched) {
-      const minutes = relative[1] * (relative[2].startsWith('min') ? 1 : relative[2].startsWith('or') ? 60 : 1440)
-      const age = Math.max(1, Math.floor((Date.now() - story.fetched) / 60000) + minutes)
+    const relative = item?.published?.match(/^(\d+) (minut[oi]|ora|ore|giorn[oi]|minutes?|hours?|days?) (?:fa|ago)$/)
+    let published = item?.published
+    const ageMinutes = relative && story.fetched
+      ? (Date.now() - story.fetched) / 60000 + relative[1] * (/^min/.test(relative[2]) ? 1 : /^(or|hour)/.test(relative[2]) ? 60 : 1440)
+      : story.publishedAt ? (Date.now() - story.publishedAt) / 60000 : null
+    if (ageMinutes !== null) {
+      const age = Math.max(1, Math.floor(ageMinutes))
       published = age < 60 ? age + ' min fa' : age < 1440 ? Math.floor(age / 60) + ' h fa' : Math.floor(age / 1440) + ' g fa'
     }
     meta.append(node('strong', '', story.category || 'Attualità'))
@@ -171,30 +199,59 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return meta
   }
 
+  function tune(story, reading) {
+    const topic = story.topic || story.title.slice(0, 80)
+    dialog('Personalizza il feed')
+    content.append(node('h3', '', topic))
+    const current = edition.rules?.find(r => r.topic === topic)?.action
+    for (const [action, label] of Object.entries(feedbackLabels)) {
+      const icon = { more: 'like', less: 'like', follow: 'add', hide: 'dismiss' }[action]
+      const b = button('news-source news-rule ' + action, label, icon, async () => {
+        if (b.disabled) return
+        b.disabled = true
+        const clear = action === current
+        try {
+          const data = await api('/news/feedback', { method: 'POST', body: { id: storyId(story), topic, action: clear ? 'clear' : action } })
+          accept(data)
+          sheet.close()
+          if (reading && action === 'hide') showFeed()
+          notify(clear ? 'Preferenza rimossa' : 'Preferenza salvata per “' + topic + '”')
+        } catch (error) {
+          content.append(node('p', 'error', error.message))
+        } finally { b.disabled = false }
+      })
+      b.setAttribute('aria-pressed', String(current === action))
+      content.append(b)
+    }
+    content.append(node('p', 'muted', 'Le preferenze orientano anche le prossime ricerche. Puoi rimuoverle nelle impostazioni News.'))
+  }
+
   function actionsFor(story, reading = false) {
-    const item = story.videos[0]
+    const id = storyId(story)
     const actions = node('div', 'news-actions')
     if (reading) {
       actions.append(button('news-references', 'Tutte le news', 'back', showFeed))
     } else {
       const count = story.sources.length
-      actions.append(button('news-references', story.videos.length + ' video · ' + (count ? count + (count === 1 ? ' fonte' : ' fonti') : 'Senza riscontri'),
+      actions.append(button('news-references', (story.videos.length ? story.videos.length + ' video · ' : '') + (count ? count + (count === 1 ? ' fonte' : ' fonti') : '0 fonti'),
         count ? 'link' : 'info', () => sources(story)))
     }
     const mark = button('icon-button', 'Salva notizia', 'save', () => {
-      if (saved.has(item.id)) saved.delete(item.id)
+      if (saved.has(id)) saved.delete(id)
       else {
-        saved.set(item.id, story)
+        saved.set(id, story)
         if (saved.size > 80) saved.delete(saved.keys().next().value)
       }
       try { localStorage.setItem(storage, JSON.stringify([...saved.values()])) } catch { notify('Salvataggio solo in questa sessione.') }
-      mark.setAttribute('aria-pressed', String(saved.has(item.id)))
+      mark.setAttribute('aria-pressed', String(saved.has(id)))
       if (!reading && category === 'Salvate') renderCards()
     }, true)
-    mark.setAttribute('aria-pressed', String(saved.has(item.id)))
+    mark.setAttribute('aria-pressed', String(saved.has(id)))
     actions.append(mark)
-    if (edition.articles.some(a => a.videos[0].id === item.id && !a.original)) {
-      actions.append(button('news-ask', 'Chiedi', 'sparkle', () => ask(story)))
+    const current = edition.articles.find(a => storyId(a) === id)
+    if (current && (!current.original || edition.updated)) {
+      actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', () => tune(story, reading), true))
+      if (!current.original) actions.append(button('news-ask', 'Chiedi', 'sparkle', () => ask(story)))
     }
     return actions
   }
@@ -204,6 +261,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const body = node('div', 'news-copy')
     const title = node('h2')
     title.append(button('news-title', story.title, null, () => openStory(story)))
+    if (story.change) body.append(node('span', 'news-updated', 'Aggiornata'))
     body.append(title, node('p', '', story.summary))
     card.append(coverFor(story), body, actionsFor(story))
     card.onclick = event => {
@@ -218,6 +276,11 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const article = node('article', 'news-story')
     const body = node('div', 'news-text')
     body.append(node('h2', '', story.title), node('p', 'news-lead', story.summary))
+    if (story.change) {
+      const change = node('div', 'news-change')
+      change.append(node('strong', '', 'Cosa è cambiato'), node('p', '', story.change))
+      body.append(change)
+    }
     if (story.detail) body.append(node('p', '', story.detail))
     references(body, story)
     article.append(coverFor(story, true))
@@ -240,10 +303,15 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
 
   function renderCards() {
-    const categories = ['Tutte', ...new Set(edition.articles.map(a => a.category).filter(Boolean)), 'Salvate']
-    if (!categories.includes(category)) category = 'Tutte'
+    const topics = edition.articles.map(a => a.topic).filter(Boolean)
+    const recurring = topics.filter(name => topics.indexOf(name) !== topics.lastIndexOf(name) ||
+      edition.rules?.some(r => r.action === 'follow' && r.topic === name))
+    const categories = [...new Set(['Per te', 'Principali', 'Tutte',
+      ...(edition.settings?.location ? ['Locali'] : []), ...edition.articles.map(a => a.category).filter(Boolean),
+      ...recurring.map(name => '#' + name), 'Salvate'])]
+    if (!categories.includes(category)) category = 'Per te'
     filters.replaceChildren(...categories.map(name => {
-      const filter = button('', name, name === 'Salvate' ? 'save' : null, () => {
+      const filter = button('', name.replace(/^#/, ''), name === 'Salvate' ? 'save' : null, () => {
         category = name
         renderCards()
         filters.querySelector('[aria-pressed=true]').scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -252,12 +320,35 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       return filter
     }))
     const stories = category === 'Salvate' ? [...saved.values()].reverse()
-      : edition.articles.filter(a => category === 'Tutte' || a.category === category)
+      : newsFilter(edition, category)
     cards.replaceChildren(...stories.map(article))
-    if (!stories.length && category === 'Salvate') cards.append(node('p', 'muted', 'Le notizie salvate su questo dispositivo appariranno qui.'))
+    if (!stories.length && !edition.updating) {
+      const message = category === 'Salvate' ? 'Le notizie salvate su questo dispositivo appariranno qui.'
+        : category === 'Locali' ? 'Nessuna notizia locale in questa edizione.' : 'Nessuna notizia per questi filtri.'
+      cards.append(node('p', 'muted', message))
+    }
   }
   heading.append(update, button('icon-button', 'Impostazioni News', 'settings', preferences, true))
   controls.append(filters, heading)
+
+  function accept(data) {
+    const changed = !edition || edition.updated !== data.updated || edition.articles.length !== data.articles.length ||
+      JSON.stringify([edition.settings, edition.rules]) !== JSON.stringify([data.settings, data.rules])
+    for (const story of data.articles) story.fetched = data.updated
+    edition = data
+    const when = data.updated && new Date(data.updated).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+    update.textContent = data.updating ? 'Aggiorno…' : when || ''
+    info.textContent = data.updating ? (data.updated ? 'Aggiorno la rassegna…' : 'Preparo la rassegna dal feed News di YouTube…') : data.error || data.warning || ''
+    if (changed) {
+      let dirty = false
+      for (const story of data.articles) {
+        const id = storyId(story)
+        if (saved.has(id) && !story.original) { saved.set(id, story); dirty = true }
+      }
+      if (dirty) try { localStorage.setItem(storage, JSON.stringify([...saved.values()])) } catch {}
+      if (cards.isConnected) renderCards()
+    }
+  }
 
   async function load(refresh = false) {
     clearTimeout(poll)
@@ -268,14 +359,8 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     try {
       const data = await api(refresh ? '/news/refresh' : '/news', { method: refresh ? 'POST' : 'GET', signal })
       if (signal.aborted) return
-      if (!data.articles.length && !data.error && !data.updating && !refresh) return load(true)
-      const changed = !edition || edition.updated !== data.updated || edition.articles.length !== data.articles.length
-      for (const story of data.articles) story.fetched = data.updated
-      edition = data
-      const when = data.updated && new Date(data.updated).toLocaleString('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
-      update.textContent = data.updating ? 'Aggiorno…' : when || ''
-      info.textContent = data.updating ? (data.updated ? 'Aggiorno la rassegna…' : 'Preparo la rassegna dal feed News di YouTube…') : data.error || data.warning || ''
-      if (changed) renderCards()
+      if (!data.updated && !data.articles.length && !data.error && !data.updating && !refresh) return load(true)
+      accept(data)
       poll = setTimeout(() => load(), data.updating ? 4000 : 60000)
     } catch (error) {
       if (signal.aborted) return
@@ -320,9 +405,38 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const next = [...hours.options].map((_, i) => timecode((i + 12) % 24 * 60)).find(t => !used.includes(t))
     if (next && used.length < 24) addTime(next)
   }
+  let initialSettings
+  const personal = $('#news-personal')
+  personal.oninput = () => { $('#news-percent').textContent = personal.value + '%' }
+  function showRules(rules = []) {
+    const panel = $('#news-rules')
+    panel.hidden = !rules.length
+    const rows = panel.querySelector('div')
+    rows.replaceChildren()
+    for (const { topic, action } of rules) {
+      const row = node('div', 'news-rule-row')
+      const text = node('span', '', topic)
+      text.append(node('small', 'muted', feedbackLabels[action]))
+      row.append(text, button('icon-button', 'Rimuovi preferenza per ' + topic, 'close', async () => {
+        try {
+          const data = await api('/news/feedback', { method: 'POST', body: { topic, action: 'clear' } })
+          accept(data)
+          showRules(data.rules)
+        } catch (error) { note.textContent = error.message }
+      }, true))
+      rows.append(row)
+    }
+  }
   async function preferences() {
     try {
-      const { settings: s } = await api('/news')
+      const { settings: s, rules } = await api('/news')
+      initialSettings = s
+      for (const key of ['interests', 'exclude', 'location']) $('#news-' + key).value = s[key] || ''
+      personal.value = s.personal ?? 60
+      personal.oninput()
+      $('#news-world').checked = s.international !== false
+      showRules(rules)
+      form.querySelector('details.news-schedule').open = false
       note.textContent = ''
       mode.value = s.mode
       hours.value = s.hours
@@ -331,18 +445,34 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       s.times.forEach(addTime)
       scheduleMode()
       settings.showModal()
+      settings.scrollTop = 0
     } catch (error) { notify(error.message) }
   }
   $('#news-preferences').onclick = preferences
   form.onsubmit = async event => {
     event.preventDefault()
-    const body = { mode: mode.value, engine: engine.value, hours: Number(hours.value),
+    const body = { interests: $('#news-interests').value, exclude: $('#news-exclude').value, location: $('#news-location').value,
+      personal: Number(personal.value), international: $('#news-world').checked, mode: mode.value, engine: engine.value, hours: Number(hours.value),
       times: [...times.querySelectorAll('input')].map(i => i.value) }
     try {
-      await api('/news/settings', { method: 'POST', body })
+      const changed = ['interests', 'exclude', 'location', 'international'].some(key => initialSettings[key] !== body[key])
+      const data = await api('/news/settings', { method: 'POST', body })
+      accept(data)
       settings.close()
-      notify('Impostazioni News salvate')
-    } catch (error) { note.textContent = error.message }
+      if (changed && body.mode !== 'manual') {
+        category = 'Per te'
+        if (cards.isConnected) {
+          renderCards()
+          load(true)
+        } else {
+          accept(await api('/news/refresh', { method: 'POST' }))
+          notify('Preferenze salvate. Aggiorno le News…')
+        }
+      } else notify(changed ? 'Preferenze salvate. Aggiorna News per cercare nuove notizie.' : 'Impostazioni News salvate')
+    } catch (error) {
+      if (settings.open) note.textContent = error.message
+      else notify(error.message)
+    }
   }
   return { enter, leave, refresh: () => load(true) }
 }

@@ -138,9 +138,23 @@ function publicClient() {
 
 const searchPages = new Map()
 
-// YouTube's public Italian News destination, never the signed-in Home feed.
-export async function newsFeed() {
-  const client = await publicClient()
+// Public clients only. Keep the two regions separate from the owner's history.
+async function newsClient(international) {
+  if (!international) return publicClient()
+  return extractors.worldNews ??= Innertube.create(options({ retrieve_player: false, location: 'US', lang: 'en' }))
+    .catch(error => { delete extractors.worldNews; throw error })
+}
+
+export async function newsSearch(query, international = false) {
+  const client = await newsClient(international)
+  const results = await client.search(query, { type: 'video', upload_date: 'today' })
+  return items(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
+    .slice(0, 5).map(({ id, title, author, thumbnail, duration, published }) =>
+      ({ id, title, author, thumbnail, duration, published }))
+}
+
+export async function newsFeed(international = false) {
+  const client = await newsClient(international)
   const { data } = await client.actions.execute('/browse', { browseId: 'UCYfdidRxbB8Qhf0Nx7ioOYw' })
   return data.contents
 }

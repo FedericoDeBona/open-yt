@@ -346,24 +346,42 @@
       <button class="icon-button" data-close="news-settings" data-icon="close" aria-label="Chiudi"></button>
     </div>
     <form>
-      <label for="news-mode">Quando aggiornare</label>
-      <select id="news-mode">
-        <option value="manual">Solo a richiesta</option>
-        <option value="interval">A intervalli</option>
-        <option value="daily">A orari fissi</option>
-      </select>
-      <select id="news-hours" aria-label="Intervallo in ore" hidden></select>
-      <div id="news-daily" hidden>
-        <div id="news-times"></div>
-        <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
-        <p class="muted">Ogni giorno, ora italiana</p>
-      </div>
-      <label for="news-engine">Motore AI</label>
-      <select id="news-engine">
-        <option value="default">Come Chiedi e In breve</option>
-        <option value="luna">Luna</option>
-        <option value="nvidia">NVIDIA</option>
-      </select>
+      <label for="news-interests">I tuoi interessi</label>
+      <textarea id="news-interests" maxlength="800" rows="3" placeholder="Es. Seguo i nuovi modelli di IA e le prove su strada delle auto elettriche"></textarea>
+      <label for="news-exclude">Da escludere</label>
+      <input id="news-exclude" maxlength="400" placeholder="Es. calcio, gossip">
+      <label for="news-location">Notizie locali</label>
+      <input id="news-location" maxlength="90" placeholder="Città o regione">
+      <label for="news-personal">Personalizzazione <output id="news-percent" for="news-personal"></output></label>
+      <input id="news-personal" type="range" min="0" max="100" step="5">
+      <div class="news-scale muted"><span>Generale</span><span>Personale</span></div>
+      <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
+      <details id="news-rules" hidden>
+        <summary>Argomenti e preferenze</summary>
+        <div></div>
+      </details>
+      <p class="muted news-privacy">Il motore AI riceve le preferenze. Le parole chiave e la località servono per le ricerche sul web e su YouTube.</p>
+      <details class="news-schedule">
+        <summary>Orari e motore AI</summary>
+        <label for="news-mode">Quando aggiornare</label>
+        <select id="news-mode">
+          <option value="manual">Solo a richiesta</option>
+          <option value="interval">A intervalli</option>
+          <option value="daily">A orari fissi</option>
+        </select>
+        <select id="news-hours" aria-label="Intervallo in ore" hidden></select>
+        <div id="news-daily" hidden>
+          <div id="news-times"></div>
+          <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
+          <p class="muted">Ogni giorno, ora italiana</p>
+        </div>
+        <label for="news-engine">Motore AI</label>
+        <select id="news-engine">
+          <option value="default">Come Chiedi e In breve</option>
+          <option value="luna">Luna</option>
+          <option value="nvidia">NVIDIA</option>
+        </select>
+      </details>
       <p class="status" role="status"></p>
       <button type="submit" class="button accent">Salva</button>
     </form>

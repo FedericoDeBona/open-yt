@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
-import { activeMediaAccount, newsFeed } from './account.js'
+import { activeMediaAccount, newsFeed, newsSearch } from './account.js'
 import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
+import { blocked, changePreference, collectNews, identify, newsView, profile, profileDefaults, sameEvent, storyId, topicOf } from './news-feed.js'
 import { isShort } from './shorts.js'
 
 const hour = 3600000
@@ -20,7 +22,8 @@ export function newsSettings(value) {
       !times.every(t => typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t))) {
     throw new AppError(400, 'Controlla gli orari e il motore delle News.')
   }
-  return { mode, hours, times: [...new Set(times)].sort(), engine }
+  const extra = Object.keys(profileDefaults).some(key => key in value) ? profile(value) : {}
+  return { mode, hours, times: [...new Set(times)].sort(), engine, ...extra }
 }
 
 export function due(settings, since, now) {
@@ -78,35 +81,46 @@ const int = { type: 'integer' }
 const object = properties => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties })
 const schema = object({ articles: { type: 'array', items: object({
   group: int, title: str, category: { type: 'string', enum: categories }, summary: str, detail: str,
-  video: str, start: int, seconds: int, label: str, check: str, sources: { type: 'array', items: object({ id: int, quote: str }) }
+  change: str, video: str, start: int, seconds: int, label: str, check: str, sources: { type: 'array', items: object({ id: int, quote: str }) }
 }) } })
 const task = [
-  'Redigi la rassegna del feed News YouTube in italiano. Ogni gruppo è un evento. Una sola scheda per gruppo, escludi duplicati.',
+  'Redigi in italiano la rassegna di notizie da YouTube e dal web. Ogni gruppo è un evento. Una sola scheda per gruppo, escludi duplicati.',
   'Sintetizza i sottotitoli [secondo,testo] dei video pertinenti e confrontali con titolo, descrizione e fonti esterne dello stesso gruppo.',
+  'Se il gruppo è solo web o non ha un video pertinente usa video vuoto e start -1. Scrivi la notizia dalle fonti, includendo almeno una citazione esatta nella lingua originale. Non citare il sito come conferma indipendente di se stesso.',
+  'Se presente previous, indica in change solo uno sviluppo nuovo documentato rispetto alla sintesi precedente. Se non ci sono novità concrete usa stringa vuota. Non considerare differenze di stile o informazioni mancanti come sviluppi.',
+  'Assegna la categoria per argomento, indipendentemente dal Paese. AI e tech per modelli, tecnologia e chip, Scienza per lo spazio, Sport per tutte le competizioni e Formula 1. Usa Mondo solo per esteri e geopolitica. Escludi dal resoconto i video che non riguardano il fatto preciso.',
   'Titolo giornalistico preciso in 90 caratteri, summary di 2-3 frasi, detail di 2-4 frasi aggiuntive. Usa Mondo per geopolitica e conflitti, Economia per finanza e pensioni. Attribuisci le affermazioni, segnala incertezze e discordanze. Niente markdown o link.',
   'In sources solo fonti esterne che documentano lo stesso evento. Per ciascuna usa {"id":0,"quote":"6-12 parole consecutive esatte dal text della fonte a sostegno del fatto"}. In check indica solo cosa documentano quegli estratti. Se mancano riscontri usa [] e check vuoto.',
   'Scegli come video principale un id del gruppo. Suggerisci una clip solo per demo, immagini o dichiarazioni originali interessanti indicate dal testo. Evita immagini cruente, vittime e semplici commenti in studio.',
   'Di norma start -1, seconds 0 e label vuota. Solo con un indizio testuale di una scena concreta usa per start un secondo esatto del parlato del video, oppure 0 per brevi filmati esplicitamente descritti dal titolo. seconds da 8 a 25. label descrittiva breve.',
-  'Formato {"articles":[{"group":0,"category":"Italia","title":"...","summary":"...","detail":"...","video":"id","start":-1,"seconds":0,"label":"","check":"","sources":[]}]}'
+  'Formato {"articles":[{"group":0,"change":"","category":"Italia","title":"...","summary":"...","detail":"...","video":"id","start":-1,"seconds":0,"label":"","check":"","sources":[]}]}'
 ].join(' ')
 
 // The model may select a known source and a real caption cue, never a URL.
 export function newsArticle(group, row) {
-  const main = group.videos.find(v => v.id === row?.video) || group.videos[0]
-  const videos = [main, ...group.videos.filter(v => v !== main)].map(({ description, cues, ...video }) => video)
+  const chosen = group.videos.find(v => v.id === row?.video)
+  const main = chosen || (group.provisional || (group.seeds?.length && row?.video === '') ? null : group.videos[0])
+  const videos = main ? [main, ...group.videos.filter(v => v !== main)].map(({ description, cues, ...video }) => video) : []
   const title = clean(row?.title, 140)
   const summary = clean(row?.summary, 700)
-  if (!title || !summary) return { title: main.title, summary: main.description, videos, original: true, sources: [] }
+  if (!title || !summary) {
+    if (main) return { title: main.title, summary: main.description, videos, original: true, sources: [] }
+    return null
+  }
   const sources = []
   for (const ref of Array.isArray(row.sources) ? row.sources : []) {
     const source = Number.isInteger(ref?.id) && group.sources[ref.id]
     const quote = clean(ref?.quote, 180)
     if (!source || quote.split(' ').length < 5 || !clean(source.text, 1400).toLowerCase().includes(quote.toLowerCase())) continue
-    if (!sources.some(s => s.url === source.url)) sources.push({ title: source.title, url: source.url, quote })
+    if (!sources.some(s => s.url === source.url)) sources.push({
+      title: source.title, url: source.url, quote,
+      version: createHash('sha256').update(source.text).digest('hex').slice(0, 16)
+    })
   }
   const article = { title, summary, videos, sources, detail: clean(row.detail, 1500),
     category: categories.includes(row.category) ? row.category : 'Attualità',
     check: sources.length && sources.length === row.sources.length ? clean(row.check, 500) : '' }
+  if (!main) return sources.length ? article : null
   const { start, seconds } = row
   const label = clean(row.label, 75)
   const scene = /immagini|filmato|ripres[ae]|telecamer|sequenza|inquadra|dimostrazione|\bdemo\b|mostr[ao]|ecco|guardate|momento|intervista|dichiarazion|testimonianza|in azione|lancio|esplosione|eruzione|atterraggio|spettacol/i
@@ -136,16 +150,20 @@ function excerpts(cues) {
   return [0, Math.floor(pairs.length / 2) - 15, pairs.length - 30].flatMap(i => pairs.slice(i, i + 30))
 }
 
-export async function makeEdition({ feed, account, ai, index, progress }) {
-  const groups = newsGroups(await feed())
-  if (!groups.length) throw new AppError(502, 'YouTube News non ha restituito notizie. Riprova più tardi.')
-  progress(groups.map(group => newsArticle(group)))
-  const lookup = await index()
+export async function makeEdition({ feed, account, ai, index, progress, search, settings = defaults,
+  rules = [], previous = [], now = Date.now() }) {
+  const prefs = profile(settings)
+  if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
+  const { groups, lookup, companions, limited } = await collectNews({
+    feed, ai, index, search: search || (async () => []), settings: prefs, rules, previous, now, parseFeed: newsGroups
+  })
+  if (!groups.length && !companions.size) throw new AppError(502, 'Nessuna notizia disponibile per questi filtri. Riprova più tardi.')
+  progress(groups.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   let cursor = 0
   async function enrich() {
     while (cursor < groups.length) {
       const group = groups[cursor++]
-      const sources = lookup(group.topic, group.videos.map(v => v.title).join(' ')).catch(() => [])
+      const sources = lookup(group.topic, [group.topic, ...group.videos.map(v => v.title)].join(' '), group.seeds).catch(() => [])
       let count = 0
       for (const video of group.videos.slice(0, 3)) {
         const transcript = await account.transcript(video.id).catch(() => null)
@@ -154,33 +172,64 @@ export async function makeEdition({ feed, account, ai, index, progress }) {
         if (++count === 2) break
       }
       group.sources = await sources
+      const candidate = { title: group.topic + ' ' + (group.videos[0]?.title || ''), videos: group.videos, sources: group.sources }
+      group.previous = previous.find(a => sameEvent(a, candidate))
     }
   }
   await Promise.all([enrich(), enrich()])
   const articles = []
-  let warning
+  let warning = limited ? 'Selezione personalizzata temporaneamente non disponibile.' : undefined
   for (let i = 0; i < groups.length; i += 4) {
     const batch = groups.slice(i, i + 4)
-    const input = batch.map(({ topic, videos, sources }, group) => ({
-      group, topic,
+    const input = batch.map(({ topic, videos, sources, previous }, group) => ({
+      group, topic, previous: previous && { title: previous.title, summary: previous.summary },
       videos: videos.map(({ id, title, author, duration, published, description, cues }) =>
         ({ id, title, author, duration, published, description, cues })),
       sources: sources.map(({ title, text }, id) => ({ id, title, text: text.slice(0, 1400) }))
     }))
     let rows = []
     try {
-      const result = await ai.generate(task, { today: italian.format(Date.now()), groups: input }, 4400, { schema })
+      const result = await ai.generate(task, { today: italian.format(now), groups: input }, 4400, { schema })
       if (Array.isArray(result?.articles)) rows = result.articles
     } catch (error) {
       warning = error instanceof AppError ? error.message : 'Sintesi IA non disponibile.'
     }
     batch.forEach((group, j) => {
       const row = rows.find(row => row?.group === j)
-      if (row || !rows.length) articles.push(newsArticle(group, row))
+      if (!row && rows.length) return
+      const article = newsArticle(group, row)
+      if (!article || (group.searchOnly && !article.sources.length)) return
+      article.topic = group.subject || group.topic || article.title.slice(0, 60)
+      article.importance = group.importance
+      article.interest = group.interest
+      article.discovery = group.discovery
+      article.local = !!(settings.location && group.local)
+      article.publishedAt = group.time
+      const duplicate = articles.find(a => sameEvent(a, article))
+      if (duplicate) {
+        duplicate.videos.push(...article.videos.filter(v => !duplicate.videos.some(w => w.id === v.id)).slice(0, 4 - duplicate.videos.length))
+        duplicate.sources.push(...article.sources.filter(s => !duplicate.sources.some(t => t.url === s.url)))
+        return
+      }
+      identify(article, previous, now, group.previous && clean(row?.change, 350))
+      if (!articles.some(a => a.id === article.id)) articles.push(article)
     })
   }
-  if (!articles.length) throw new AppError(502, 'Sintesi delle notizie non disponibile.')
   if (articles.some(a => a.original)) warning ||= 'Alcune sintesi non sono disponibili.'
+  if (!articles.length && !companions.size) throw new AppError(502, 'Sintesi delle notizie non disponibile.')
+  for (const old of previous) {
+    if (old.videos.length || now - old.firstSeen >= 48 * hour || blocked(old, prefs, rules)) continue
+    let current = articles.find(a => a.id === old.id || sameEvent(a, old))
+    if (!current) {
+      if (articles.length >= 19) continue
+      current = { ...old }
+      articles.push(current)
+    }
+    const video = companions.get(old.id)
+    if (video && !current.videos.length && !articles.some(a => a.videos.some(v => v.id === video.id))) {
+      Object.assign(current, { videos: [video], change: 'Ora è disponibile anche il video.', changedAt: now })
+    }
+  }
   return { articles, warning }
 }
 
@@ -188,12 +237,23 @@ export function createNews({ load = read, persist = write, account = activeMedia
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
-  let pending, preview
-  const view = () => ({ ...state, articles: preview || state.articles, updating: !!pending })
+  state.settings = { ...profileDefaults, ...state.settings }
+  state.rules ||= []
+  let pending, preview, retrySettings
+  const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()), updating: !!pending })
+  function feedback({ id, action, topic } = {}) {
+    const article = state.articles.find(a => id && storyId(a) === id)
+    const subject = action === 'clear' ? state.rules.find(r => r.topic === topic)?.topic : article && topicOf(article)
+    if (!subject) throw new AppError(400, 'Argomento non disponibile. Riapri la rassegna.')
+    state.rules = changePreference(state.rules, subject, action)
+    persist(file, state)
+    return view()
+  }
   function configure(value) {
     const settings = newsSettings(value)
     engine(settings.engine)
-    state.settings = settings
+    if (pending && Object.keys(profileDefaults).some(k => state.settings[k] !== (settings[k] ?? state.settings[k]))) retrySettings = true
+    state.settings = { ...state.settings, ...settings }
     state.since = now()
     persist(file, state)
     return view()
@@ -206,7 +266,8 @@ export function createNews({ load = read, persist = write, account = activeMedia
     state.since = now()
     delete state.error
     persist(file, state)
-    pending = build({ feed: newsFeed, account: owner, ai, index: newsIndex,
+    pending = build({ feed: newsFeed, search: newsSearch, account: owner, ai, index: newsIndex,
+      settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {
       if (owner.version !== account()?.version) throw new Error('Account changed')
@@ -220,6 +281,10 @@ export function createNews({ load = read, persist = write, account = activeMedia
     }).finally(() => {
       pending = preview = null
       persist(file, state)
+      if (retrySettings) {
+        retrySettings = false
+        if (state.settings.mode !== 'manual' && owner.version === account()?.version) return refresh()
+      }
     })
     return pending
   }
@@ -227,7 +292,7 @@ export function createNews({ load = read, persist = write, account = activeMedia
     if (!pending && account() && due(state.settings, state.since, now())) return refresh()
   }
   async function ask({ id, question } = {}) {
-    const article = state.articles.find(a => a.videos[0].id === id)
+    const article = state.articles.find(a => id && storyId(a) === id)
     if (!article || !clean(question, 1) || question.length > 1000) throw new AppError(400, 'Notizia o domanda non valida.')
     const { title, summary, detail, check, sources, videos } = article
     const result = await engine(state.settings.engine).generate(
@@ -238,5 +303,5 @@ export function createNews({ load = read, persist = write, account = activeMedia
     if (!answer) throw new AppError(502, 'Risposta non disponibile.')
     return { answer }
   }
-  return { configure, view, refresh, tick, ask }
+  return { configure, feedback, view, refresh, tick, ask }
 }
