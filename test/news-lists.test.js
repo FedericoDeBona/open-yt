@@ -59,3 +59,12 @@ test('News shares successful captions with the reader and stops its queue on the
   now += 3600000
   assert.ok(await restarted('account:d', news, fetchVideo))
 })
+
+test('A release list does not suppress a separate video comparison for the remaining interests', async () => {
+  const ai = { generate: async (_, data) => data.recent
+    ? { lists: [{ title: 'Film', query: 'trailer' }], roundup: { topic: '' } }
+    : { topic: 'Robot', category: 'Scienza', italian: ['robotica'] } }
+  const { lists, roundup } = await searchPlan(ai, { ...prefs, interests: 'Film e robot' }, [])
+  assert.equal(lists.length, 1)
+  assert.deepEqual(roundup.queries, [['robotica', false]])
+})

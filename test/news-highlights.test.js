@@ -54,7 +54,7 @@ test('One short interest drives planning, title selection, full transcripts and 
     } },
     describe: async () => ({ text, links: [] }), documents: async () => sources,
     ai: { generate: async (_, input) => {
-      if (input.items) return { keep: [0] }
+      if (input.items) return { decisions: [{ id: 0, keep: true }] }
       if (input.titles) {
         assert.equal(input.titles.length, 3)
         assert.equal(input.titles[0].cues, undefined)

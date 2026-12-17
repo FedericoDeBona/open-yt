@@ -9,7 +9,7 @@ const schema = object({ entries: array(object({ list: int, name: str, label: str
 const task = [
   'Organizza solo gli argomenti richiesti in lists. Per ciascuna lista seleziona fino a 6 novità diverse. Se mancano novità pertinenti salta la lista. Non inventare titoli, date o informazioni. Rispetta interessi ed esclusioni.',
   'Per film e videogiochi solo nuovi titoli, confermati da annunci, trailer ufficiali e date di uscita. Verifica il mezzo, non confondere giochi e film con nomi simili. Ignora fan trailer, concept, serie TV, DLC, guide, recensioni, anticipazioni non confermate, classifiche e raccolte di trailer.',
-  'Se esiste una lista con highlights, raccogli qui anche tutte le altre uscite di modelli e tecnologie dello stesso tema senza duplicare quelle già presenti. Lascia separati gli articoli di geopolitica, cronaca, finanza e altri argomenti.',
+  'Se esiste una lista con highlights, includi tutte le uscite di modelli e tecnologie dello stesso tema in candidates, anche quelle già presenti in highlights per collegare le altre fonti. Lascia separati gli articoli di geopolitica, cronaca, finanza e altri argomenti.',
   'Ogni entry contiene list (id numerico della raccolta), name (titolo originale dell’opera o nome e versione), label (una breve frase in italiano sul solo annuncio, massimo 100 caratteri, includi le date documentate, ometti canali ed editori), items (indici numerici delle sole righe che documentano quel titolo preciso, incluse fonti e video, preferisci articoli e trailer originali). Accorpa i duplicati anche in lingue diverse.',
   'Formato {"entries":[{"list":0,"name":"...","label":"...","items":[1,2]}]}'
 ].join(' ')
@@ -21,7 +21,7 @@ const unique = (values, field) => [...new Map(values.map(v => [v[field], v])).va
 // trailers. Links and player targets are resolved locally from known rows.
 export async function collectLists({ lists, plan, roundup, articles, prefs, rules, search, ai, now }) {
   const targets = lists.map(({ title }) => ({ title }))
-  if (plan) targets.push({ title: plan.topic, highlights: roundup?.clips.map(c => c.model) || [] })
+  if (plan) targets.unshift({ title: plan.topic, highlights: roundup?.clips.map(c => c.model) || [] })
   if (!targets.length) return articles
   const hits = await Promise.all(lists.flatMap(l => l.queries).map(q => search(...q, true).catch(() => [])))
   const reports = articles.filter(a => !a.clips && !a.local && a.category !== 'Mondo' && !blocked(a, prefs, rules))
@@ -39,6 +39,20 @@ export async function collectLists({ lists, plan, roundup, articles, prefs, rule
     const base = target.highlights ? roundup : null
     const clips = (base?.clips || []).map(c => ({ ...c }))
     const videos = [...(base?.videos || [])], sources = [...(base?.sources || [])]
+    // Keep reports that name an existing release attached to that item,
+    // even if the editor only returned new titles.
+    for (const clip of clips) {
+      const name = norm(clip.model)
+      if (name.length < 5) continue
+      for (const report of reports) {
+        if (used.has(report) || !(' ' + norm(report.title) + ' ').includes(' ' + name + ' ')) continue
+        videos.push(...report.videos)
+        sources.push(...report.sources)
+        clip.videoIds = [...new Set([...(clip.videoIds || []), ...report.videos.map(v => v.id)])]
+        clip.source ||= report.sources[0]
+        used.add(report)
+      }
+    }
     for (const entry of result.entries) {
       if (entry?.list !== id || !Array.isArray(entry.items)) continue
       const model = clean(entry.name), label = clean(entry.label)

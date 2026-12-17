@@ -192,7 +192,7 @@ test('Excluded topics cannot return through general headlines, related videos, l
   const ai = { generate: async (_, data) => {
     assert.equal(data.items.length, 3)
     assert.equal(data.exclude, prefs.exclude)
-    return { keep: [0, 1, 200] }
+    return { decisions: [0, 1, 2, 200].map(id => ({ id, keep: id !== 2 })) }
   } }
   assert.deepEqual(await reviewEdition(all, prefs, rules, ai), all.slice(5, 7))
   await assert.rejects(reviewEdition(all, prefs, rules, { generate: async () => ({}) }), { status: 502 })
@@ -208,4 +208,17 @@ test('A busy local edition leaves room for other interests without removing news
   assert.equal(newsView(local, prefs, []).forYou.length, 10)
   const mix = newsView([story(20), story(21, { category: 'AI e tech' })], prefs, [])
   assert.equal(mix.forYou[0], 's21')
+})
+
+test('A partial exclusion response cannot silently replace a full edition with its first two cards', async () => {
+  const articles = [story(1), story(2), story(3, { category: 'Mondo' }), story(4, { local: true })]
+  const prefs = { ...settings, exclude: 'Gossip' }
+  const calls = []
+  const reviewed = await reviewEdition(articles, prefs, [], { generate: async (_, { items }) => {
+    calls.push(items.map(i => i.id))
+    return { decisions: items.slice(0, 2).map(({ id }) => ({ id, reason: '', keep: true })) }
+  } })
+  assert.deepEqual(reviewed, articles)
+  assert.deepEqual(calls, [[0, 1, 2, 3], [2, 3]])
+  await assert.rejects(reviewEdition(articles, prefs, [], { generate: async () => ({ decisions: [] }) }), { status: 502 })
 })
