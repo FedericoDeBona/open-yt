@@ -86,6 +86,26 @@ test('Safari checks support on the current video and toggles the native presenta
   assert.deepEqual(changes, [true, false])
 })
 
+test('Option-click in the Safari Dock app offers the same video in Safari, including from active PiP', () => {
+  let offers = 0
+  const { video, mini, button, pip, load } = setup(() => offers++, {}, true)
+  video.webkitSupportsPresentationMode = () => true
+  video.webkitSetPresentationMode = mode => {
+    video.webkitPresentationMode = mode
+    video.dispatchEvent(new Event('webkitpresentationmodechanged'))
+  }
+  load()
+  assert.match(mini.title, /⌥/)
+  mini.dispatchEvent(Object.assign(new Event('click'), { altKey: true }))
+  assert.equal(offers, 1)
+  assert.equal(pip.active(), false)
+  button.click()
+  assert.ok(pip.active())
+  button.dispatchEvent(Object.assign(new Event('click'), { altKey: true }))
+  assert.equal(offers, 2)
+  assert.equal(video.webkitPresentationMode, 'inline')
+})
+
 test('a denied request leaves the inline player active and gives feedback', async () => {
   const { page, video, button, changes, messages, load } = setup()
   page.pictureInPictureEnabled = true
@@ -157,7 +177,7 @@ test('a stalled request offers Safari only for the current video', t => {
   assert.equal(offers, 1)
 })
 
-test('installed Chrome moves the existing video into a native PiP window and returns it on close', async () => {
+test('without video PiP, installed Chrome can move the video into Document PiP and restore it', async () => {
   const win = Object.assign(new EventTarget(), {
     document: { body: { style: {}, append(child) { this.child = child } } },
     close() { this.dispatchEvent(new Event('pagehide')) }
@@ -184,60 +204,55 @@ test('installed Chrome moves the existing video into a native PiP window and ret
   assert.deepEqual(changes, [true, false])
 })
 
-test('desktop mini-player opens a resizable Document PiP window and both buttons stay in sync', async () => {
-  const sizes = []
-  const node = () => Object.assign(new EventTarget(), {
-    children: [], append(child) { this.children.push(child) }, setAttribute() {}
-  })
-  const win = Object.assign(new EventTarget(), {
-    document: { body: Object.assign(node(), { style: {} }), createElement: node, adoptedStyleSheets: [] },
-    CSSStyleSheet: class { replaceSync() {} },
-    innerWidth: 480, innerHeight: 270,
-    resizeBy(dx, dy) {
-      this.innerWidth += dx
-      this.innerHeight += dy
-      sizes.push([this.innerWidth, this.innerHeight])
-    },
-    close() { this.dispatchEvent(new Event('pagehide')) }
-  })
-  const { page, video, button, mini, changes, load } = setup(null, {
-    documentPictureInPicture: { requestWindow: async () => win }
-  }, true)
-  page.pictureInPictureEnabled = true
-  Object.assign(video, {
-    requestPictureInPicture() { assert.fail('Expected Document PiP') },
-    style: { removeProperty() {} }, setAttribute() {}, removeAttribute() {}, parentNode: { insertBefore() {} }
-  })
-  load()
-  mini.click()
-  await Promise.resolve()
-  assert.equal(mini['aria-pressed'], 'true')
-  assert.equal(button['aria-pressed'], 'true')
-  const [shrink, grow] = win.document.body.children[1].children
-  shrink.dispatchEvent(new Event('click'))
-  grow.dispatchEvent(new Event('click'))
-  assert.deepEqual(sizes, [[384, 216], [480, 270]])
-  button.click()
-  assert.equal(mini['aria-pressed'], 'false')
-  assert.equal(button['aria-pressed'], 'false')
-  assert.deepEqual(changes, [true, false])
-})
-
-test('desktop retries standard PiP when a browser rejects Document PiP', async () => {
-  const { page, video, mini, load, messages, pip } = setup(null, {
-    documentPictureInPicture: { requestWindow: async () => { throw new Error('Unavailable') } }
+test('both desktop buttons prefer native video PiP even in installed apps', async () => {
+  let windows = 0
+  const { page, video, button, mini, changes, load } = setup(() => assert.fail('Unexpected Safari prompt'), {
+    documentPictureInPicture: { requestWindow() { windows++ } }
   }, true)
   page.pictureInPictureEnabled = true
   video.requestPictureInPicture = () => {
     page.pictureInPictureElement = video
     video.dispatchEvent(new Event('enterpictureinpicture'))
   }
+  page.exitPictureInPicture = () => {
+    page.pictureInPictureElement = null
+    video.dispatchEvent(new Event('leavepictureinpicture'))
+  }
+  load()
+  for (const [open, close] of [[mini, button], [button, mini]]) {
+    open.click()
+    assert.equal(page.pictureInPictureElement, video)
+    assert.equal(close['aria-pressed'], 'true')
+    close.click()
+    assert.equal(open['aria-pressed'], 'false')
+  }
+  assert.equal(windows, 0)
+  assert.deepEqual(changes, [true, false, true, false])
+})
+
+test('Document PiP is a fallback on the next gesture, limited to the failed video', async () => {
+  let requests = 0, windows = 0
+  const { page, video, mini, button, load, messages } = setup(null, {
+    documentPictureInPicture: { requestWindow() {
+      windows++
+      return new Promise(() => {})
+    } }
+  }, true)
+  page.pictureInPictureEnabled = true
+  video.requestPictureInPicture = async () => { requests++; throw new Error('Unavailable') }
   load()
   mini.click()
   await Promise.resolve()
   assert.match(messages[0], /riprovare/)
+  assert.equal(windows, 0)
+  button.click()
+  assert.equal(windows, 1)
+  video.dispatchEvent(new Event('emptied'))
+  load()
   mini.click()
-  assert.ok(pip.active())
+  await Promise.resolve()
+  assert.equal(requests, 2)
+  assert.equal(windows, 1)
 })
 
 test('Safari resume link accepts only a video ID and a bounded position', () => {

@@ -6,40 +6,6 @@ export function pipPosition(hash) {
   if (match && Number(match[2]) <= 31_536_000) return { id: match[1], time: Number(match[2]) }
 }
 
-// Document PiP permits resizing only during a user gesture in its window.
-function addSizeControls(win) {
-  const doc = win.document
-  const style = new win.CSSStyleSheet()
-  style.replaceSync(`
-    .pip-size {
-      position: fixed; top: 10px; right: 10px; display: flex; padding: 2px;
-      border-radius: 20px; background: #091215d9; box-shadow: 0 1px 5px #0005;
-      opacity: 0; transition: opacity .15s;
-    }
-    body:hover .pip-size, .pip-size:has(:focus-visible) { opacity: 1; }
-    .pip-size button {
-      width: 34px; height: 34px; border: 0; border-radius: 50%; padding: 0;
-      background: transparent; color: white; font: 500 21px/1 system-ui; cursor: pointer;
-    }
-    .pip-size button:is(:hover, :focus-visible) { background: #ffffff24; }
-    .pip-size button:active { background: #df142d; }
-  `)
-  doc.adoptedStyleSheets.push(style)
-  const controls = doc.createElement('div')
-  controls.className = 'pip-size'
-  for (const [label, sign, factor] of [['Riduci finestra', '−', .8], ['Ingrandisci finestra', '+', 1.25]]) {
-    const button = doc.createElement('button')
-    button.textContent = sign
-    button.title = label
-    button.setAttribute('aria-label', label)
-    button.addEventListener('click', () => {
-      win.resizeBy(Math.round(win.innerWidth * (factor - 1)), Math.round(win.innerHeight * (factor - 1)))
-    })
-    controls.append(button)
-  }
-  doc.body.append(controls)
-}
-
 // Safari can expose both APIs and send both sets of events for one change.
 export function pictureInPicture(video, buttons, changed, notify, { desktop, offerSafari }) {
   const page = video.ownerDocument
@@ -49,7 +15,9 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
   const active = () => !!floating || page.pictureInPictureElement === video || video.webkitPresentationMode === mode
   const webkit = () => typeof video.webkitSetPresentationMode === 'function' &&
     typeof video.webkitSupportsPresentationMode === 'function'
-  let previous = false, pending, retryStandard = false
+  const canOpenWindow = () => (desktop.matches || offerSafari) && documentPip?.requestWindow
+  const safariShortcut = () => desktop.matches && offerSafari && webkit()
+  let previous = false, pending, retry
 
   function method() {
     if (video.hidden || !video.readyState || video.error) return
@@ -57,10 +25,11 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
     // the actual video (WebKit 303885). Recheck after the first frame.
     if (webkit()) {
       if (!video.webkitSupportsPresentationMode(mode)) return offerSafari ? 'safari' : null
-      if (!retryStandard || !standard()) return 'webkit'
+      if (retry !== 'standard' || !standard()) return 'webkit'
     }
-    if (!retryStandard && (desktop.matches || offerSafari) && documentPip?.requestWindow) return 'window'
-    if (standard()) return 'standard'
+    // Let the browser own the frame, aspect ratio and resize handles.
+    if (standard() && (retry !== 'window' || !canOpenWindow())) return 'standard'
+    if (canOpenWindow()) return 'window'
     if (offerSafari) return 'safari'
   }
 
@@ -71,7 +40,7 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
 
   function update(event) {
     const on = active()
-    if (event?.type === 'emptied') retryStandard = false
+    if (event?.type === 'emptied') retry = null
     if (on || event?.type === 'emptied' || event?.type === 'error') cancel()
     const action = on ? 'exit' : method()
     for (const button of buttons) {
@@ -79,6 +48,7 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
       button.setAttribute('aria-pressed', String(on))
       button.title = on ? 'Esci da Picture in Picture' : action === 'safari' ? 'Picture in Picture in Safari' : 'Picture in Picture'
       button.setAttribute('aria-label', action === 'safari' ? button.title : 'Picture in Picture')
+      if (safariShortcut() && action !== 'safari') button.title += ' · ⌥ + clic per aprire in Safari'
     }
     if (previous === on) return
     previous = on
@@ -106,7 +76,6 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
     video.style.height = '100vh'
     video.setAttribute('controlslist', 'nodownload nofullscreen noremoteplayback')
     body.append(video)
-    if (typeof win.resizeBy === 'function') addSizeControls(win)
   }
 
   async function exit() {
@@ -120,7 +89,12 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
     }
   }
 
-  async function toggle() {
+  async function toggle(event) {
+    // A Dock web app can enter native PiP even if macOS ignores a resize drag.
+    if (event.altKey && safariShortcut()) {
+      if (active()) exit()
+      return offerSafari()
+    }
     if (active()) return exit()
     const action = method()
     if (!action || pending) return
@@ -134,8 +108,10 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
       if (pending !== timer) return
       cancel()
       if (active()) return update()
-      if ((action === 'webkit' || action === 'window') && standard()) {
-        retryStandard = true
+      if (action === 'webkit' && standard()) retry = 'standard'
+      else if (action === 'standard' && !webkit() && canOpenWindow()) retry = 'window'
+      else retry = null
+      if (retry) {
         return notify('Tocca di nuovo Picture in Picture per riprovare.')
       }
       if (offerSafari) return offerSafari()
@@ -144,7 +120,7 @@ export function pictureInPicture(video, buttons, changed, notify, { desktop, off
     }
     try {
       if (action === 'window') {
-        const win = await documentPip.requestWindow({ width: 448, height: 252 })
+        const win = await documentPip.requestWindow()
         if (pending !== timer) return win.close()
         attach(win)
       } else if (action === 'webkit') video.webkitSetPresentationMode(mode)
