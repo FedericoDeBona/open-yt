@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createFeedCache, musicShelves, parseTvFeed, tvMix, tvRelated, webCollection } from '../src/feeds.js'
+import { createFeedCache, musicItem, parseTvFeed, tvMix, tvRelated, webCollection } from '../src/feeds.js'
 
 const id = 'dQw4w9WgXcQ'
 const track = {
@@ -97,23 +97,22 @@ test('Music uses high-resolution Mix images, square cover art and only trusted s
     data: { contents: { singleColumnWatchNextResults: { pivot: { sectionListRenderer: music } } } }
   }) } }, 'RDEMtest', id)
   assert.equal(radio.items[0].thumbnail, square[1].url)
-  const [row] = musicShelves({ sections: [{ contents: [
+  const items = [
     { title: 'Brano', id, thumbnails },
     { item_type: 'album', id: 'MPREtest', thumbnail: { contents: square } }
-  ] }] })
-  assert.deepEqual(row.items.map(t => t.thumbnail), [square[1].url, square[1].url])
+  ].map(musicItem)
+  assert.deepEqual(items.map(t => t.thumbnail), [square[1].url, square[1].url])
 })
 
-test('YouTube Music web shelves preserve playlists, albums and artists on tracks', () => {
-  const [row] = musicShelves({ sections: [{ header: { title: 'Scelte' }, contents: [
+test('YouTube Music items preserve playlists, albums and artists on tracks', () => {
+  const items = [
     { item_type: 'song', title: 'Brano', id, artists: [{ name: 'Artista' }] },
     { item_type: 'playlist', title: 'Mix', id: 'VLRDtest' },
     { item_type: 'album', title: 'Disco', id: 'MPREtest' },
     { item_type: 'artist', id: 'UCtest' }
-  ] }] })
-  assert.equal(row.title, 'Scelte')
-  assert.equal(row.items[0].author, 'Artista')
-  assert.deepEqual(row.items.map(t => t.id), [id, 'RDtest', 'MPREtest'])
+  ].map(musicItem).filter(Boolean)
+  assert.equal(items[0].author, 'Artista')
+  assert.deepEqual(items.map(t => t.id), [id, 'RDtest', 'MPREtest'])
 })
 
 test('web recommendations retain Mix endpoints, thumbnails, and regular playlists', () => {
@@ -191,7 +190,7 @@ test('Shorts cannot enter feeds, playlists or autoplay via TV rails, reels or Mu
   onlyShorts.contents[1].shelfRenderer.headerRenderer.shelfHeaderRenderer.avatarLockup.avatarLockupRenderer.title.simpleText = 'Ascoltati su Shorts'
   assert.deepEqual(parseTvFeed({ continuationContents: { sectionListContinuation: onlyShorts } }, 'music').shelves, [])
   assert.deepEqual(tvRelated({ contents: { singleColumnWatchNextResults: { pivot: { sectionListRenderer: onlyShorts } } } }), [])
-  assert.deepEqual(musicShelves({ sections: [{ contents: [{ title: 'Clip', id, endpoint: { name: 'reelWatchEndpoint' } }] }] }), [])
+  assert.equal(musicItem({ title: 'Clip', id, endpoint: { name: 'reelWatchEndpoint' } }), null)
   assert.equal(webCollection({ title: 'Shorts', id: 'PLtest' }), null)
 })
 

@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { dataDir } from './config.js'
 
-export const dataDir = process.env.OPEN_YT_DATA_DIR || new URL('../.data/', import.meta.url).pathname
 mkdirSync(dataDir, { recursive: true, mode: 0o700 })
 
 const sha = (token) => createHash('sha256').update(token).digest('hex')

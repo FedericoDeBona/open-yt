@@ -1,26 +1,12 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { startServer } from './helpers/server.js'
 
-const dir = await mkdtemp(join(tmpdir(), 'openyt-google-'))
-process.env.OPEN_YT_DATA_DIR = dir
-process.env.OPEN_YT_ORIGIN = 'https://app.example.org'
-process.env.OPEN_YT_OWNER_EMAIL = 'owner@gmail.com'
+const origin = await startServer('https://app.example.org')
 const { read, write } = await import('../src/state.js')
 const { accountFile, currentAccount, renewTokens } = await import('../src/google.js')
-const { app } = await import('../src/server.js')
-const server = app.listen(0, '127.0.0.1')
-await once(server, 'listening')
-const origin = 'http://127.0.0.1:' + server.address().port
-after(async () => {
-  await new Promise(resolve => server.close(resolve))
-  await rm(dir, { recursive: true, force: true })
-})
 
 const web = { client_id: 'test.apps.googleusercontent.com', client_secret: 'private-test-secret' }
 const scope = 'https://www.googleapis.com/auth/youtube'
@@ -57,7 +43,7 @@ test('verified Google identity, browser binding, consent, subject pinning and re
     assert.equal(createHash('sha256').update(body.get('code_verifier')).digest('base64url'), params.get('code_challenge'))
     const id_token = await new SignJWT({
       iss: 'https://accounts.google.com', aud: web.client_id, sub: '123',
-      email: 'owner@gmail.com', email_verified: true, nonce: params.get('nonce'), ...claims
+      email: 'owner@example.com', email_verified: true, nonce: params.get('nonce'), ...claims
     }).setProtectedHeader({ alg: 'RS256', kid: 'test' }).setIssuedAt().setExpirationTime('5m').sign(signingKey)
     return Response.json({ id_token, access_token: 'token', refresh_token: grant, scope: returnedScope, expires_in: 3600 })
   })
@@ -92,7 +78,7 @@ test('verified Google identity, browser binding, consent, subject pinning and re
   clock.mock.restore()
   assert.equal(tokenCalls, 0)
   for (const [invalid, options, reason] of [
-    [{ email: 'someone@gmail.com' }, {}, 'denied'],
+    [{ email: 'someone@example.com' }, {}, 'denied'],
     [{ email_verified: false }, {}, 'denied'],
     [{ nonce: 'another' }, {}, 'denied'],
     [{ aud: 'wrong' }, {}, 'failed'],
@@ -115,7 +101,7 @@ test('verified Google identity, browser binding, consent, subject pinning and re
   assert.equal((await get(path, cookie)).headers.get('location'), '/?login=expired')
   assert.equal(read('owner.json').sub, '123')
   const connected = await (await get('/api/session?account=1', session(response))).json()
-  assert.deepEqual(connected, { authenticated: true, account: { connected: true, name: 'owner@gmail.com', progressKey: currentAccount().progressKey } })
+  assert.deepEqual(connected, { authenticated: true, account: { connected: true, name: 'owner@example.com', progressKey: currentAccount().progressKey } })
   const old = 'a'.repeat(64)
   write('session-' + createHash('sha256').update(old).digest('hex') + '.json', { expires: now + 900_000 })
   assert.equal((await get('/api/account', '__Host-oyt-session=' + old)).status, 401)

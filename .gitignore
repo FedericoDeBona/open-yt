@@ -1,5 +1,18 @@
 node_modules/
 .runtime/
-.data/
-.env
 *.log
+
+# Local configuration, credentials and account state
+.env
+.env.*
+!.env.example
+open-yt.env
+client_secret*.json
+google-web.json
+google-account.json
+owner.json
+session-*.json
+quick-*.json
+playback.json
+news.json
+.data/

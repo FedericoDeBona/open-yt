@@ -3,12 +3,8 @@ import assert from 'node:assert/strict'
 import { createNavigation, navigationProgress } from '../public/navigation.js'
 import { trackpadHistory } from '../public/gestures.js'
 
-test('Back and Forward restore player size and pages without serializing the feed', () => {
-  const home = { section: 'home', reveal() {} }
-  const channel = { section: 'channel' }
-  const start = { pages: [home], expanded: false }
-  const watch = { pages: [home], expanded: true }
-  const visit = { pages: [home, channel], expanded: false }
+function mockHistory({ deferred = false } = {}) {
+  const moves = []
   const entries = []
   let index = 0
   const browser = new EventTarget()
@@ -19,8 +15,24 @@ test('Back and Forward restore player size and pages without serializing the fee
   browser.history = {
     replaceState(state) { entries[index] = structuredClone(state) },
     pushState(state) { entries.splice(++index, Infinity, structuredClone(state)) },
-    back() { move(-1) }
+    back() { navigate(-1) },
+    forward() { navigate(1) }
   }
+  function navigate(delta) {
+    if (deferred) moves.push(delta)
+    else move(delta)
+  }
+  return { browser, entries, moves, move, arrive: () => move(moves.shift()), get index() { return index } }
+}
+
+test('Back and Forward restore player size and pages without serializing the feed', () => {
+  const home = { section: 'home', reveal() {} }
+  const channel = { section: 'channel' }
+  const start = { pages: [home], expanded: false }
+  const watch = { pages: [home], expanded: true }
+  const visit = { pages: [home, channel], expanded: false }
+  const history = mockHistory()
+  const { browser, entries, move } = history
   const restored = []
   const navigation = createNavigation(browser, start, (view, direction) => restored.push([view, direction]))
   assert.equal(navigation.previous, undefined)
@@ -44,27 +56,14 @@ test('Back and Forward restore player size and pages without serializing the fee
   assert.deepEqual(restored.slice(-2), [[visit, 0], [watch, 0]])
   navigation.back()
   navigation.back()
-  assert.equal(index, 0)
+  assert.equal(history.index, 0)
   navigation.push(visit)
   assert.equal(entries.length, 2)
   assert.equal(navigation.current, visit)
 })
 
 test('gestures traverse native history once and discard forward entries after a new visit', () => {
-  const browser = new EventTarget()
-  const entries = []
-  const moves = []
-  let index = 0
-  browser.history = {
-    replaceState(state) { entries[index] = state },
-    pushState(state) { entries.splice(++index, Infinity, state) },
-    back() { moves.push(-1) },
-    forward() { moves.push(1) }
-  }
-  function arrive() {
-    index += moves.shift()
-    browser.dispatchEvent(Object.assign(new Event('popstate'), { state: entries[index] }))
-  }
+  const { browser, entries, moves, arrive } = mockHistory({ deferred: true })
   const home = { pages: [{ section: 'home' }] }
   const search = { pages: [...home.pages, { section: 'search', query: 'example' }] }
   const watch = { ...search, expanded: true }
@@ -92,19 +91,7 @@ test('gestures traverse native history once and discard forward entries after a 
 
 test('successive trackpad gestures can leave a restored player in either direction', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const browser = new EventTarget()
-  const states = []
-  let index = 0
-  function traverse(delta) {
-    index += delta
-    browser.dispatchEvent(Object.assign(new Event('popstate'), { state: states[index] }))
-  }
-  browser.history = {
-    replaceState(state) { states[index] = state },
-    pushState(state) { states.splice(++index, Infinity, state) },
-    back() { traverse(-1) },
-    forward() { traverse(1) }
-  }
+  const { browser, entries } = mockHistory()
   const feed = { pages: [{ section: 'home' }] }
   const watch = { ...feed, expanded: true }
   const channel = { pages: [...feed.pages, { section: 'channel' }] }
@@ -144,7 +131,7 @@ test('successive trackpad gestures can leave a restored player in either directi
   swipe(120)
   swipe(120)
   assert.deepEqual(visits, [watch, channel, watch, feed, watch, channel])
-  assert.equal(states.length, 3)
+  assert.equal(entries.length, 3)
 })
 
 test('an ignored traversal releases the preview and leaves the history cursor intact', t => {

@@ -5,10 +5,10 @@ import { execFile } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import { AppError } from './state.js'
+import { extractor } from './config.js'
 import { hlsPlaylist } from './hls.js'
 
 const run = promisify(execFile)
-const executable = process.env.OPEN_YT_YTDLP || new URL('../.runtime/yt-dlp', import.meta.url).pathname
 const streamFormat = { audio: 'bestaudio', visual: 'bestvideo', video: 'best' }
 const streams = new Map()
 const validVideoId = /^[a-zA-Z0-9_-]{11}$/
@@ -39,7 +39,7 @@ export function youtubeThumb(id) {
 async function extract(args) {
   try {
     const options = ['--ignore-config', '--no-cache-dir', '--no-warnings', '--socket-timeout', '8', '--retries', '0', '--extractor-retries', '0', '--js-runtimes', 'node:' + process.execPath]
-    return (await run(executable, [...options, ...args], { timeout: 22_000, maxBuffer: 8 * 1024 * 1024 })).stdout
+    return (await run(extractor, [...options, ...args], { timeout: 22_000, maxBuffer: 8 * 1024 * 1024 })).stdout
   } catch (error) {
     const diagnostic = error.stderr || ''
     if (/confirm you.{0,6}re not a bot|confirm you are not a bot|bot check/i.test(diagnostic)) {

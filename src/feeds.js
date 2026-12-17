@@ -169,10 +169,3 @@ export function musicItem(node) {
   if (!id || !title) return null
   return { kind: 'video', id, title, author, duration: node.duration?.seconds, thumbnail: thumbnail || youtubeThumb(id) }
 }
-
-export function musicShelves(feed) {
-  return (feed.sections || []).map(section => ({
-    title: section.header?.title?.toString() || '',
-    items: (section.contents || []).map(musicItem).filter(Boolean)
-  })).filter(section => section.items.length && !shortsLabel(section.title))
-}

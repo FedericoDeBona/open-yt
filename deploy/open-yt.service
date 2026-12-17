@@ -5,14 +5,14 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-User=opc
-Group=opc
-WorkingDirectory=/open-yt
+User=open-yt
+Group=open-yt
+WorkingDirectory=/opt/open-yt
 Environment=PORT=8186
 Environment=OPEN_YT_DATA_DIR=/var/lib/open-yt
-Environment=OPEN_YT_YTDLP=/usr/local/libexec/open-yt/yt-dlp
-EnvironmentFile=-/etc/open-yt.env
-ExecStart=/usr/local/libexec/open-yt/node /open-yt/src/server.js
+Environment=OPEN_YT_YTDLP=/usr/local/bin/yt-dlp
+EnvironmentFile=/etc/open-yt.env
+ExecStart=/usr/bin/node /opt/open-yt/src/server.js
 StateDirectory=open-yt
 StateDirectoryMode=0700
 UMask=0077

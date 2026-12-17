@@ -1,29 +1,24 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { once } from 'node:events'
-import { after, test } from 'node:test'
+import { test } from 'node:test'
 import { Innertube } from 'youtubei.js'
+import { startServer } from './helpers/server.js'
 
-const dir = await mkdtemp(join(tmpdir(), 'openyt-test-'))
-process.env.OPEN_YT_DATA_DIR = dir
-process.env.OPEN_YT_OWNER_EMAIL = 'owner@gmail.com'
-process.env.OPEN_YT_ORIGIN = 'http://127.0.0.1:8186'
+const origin = await startServer('http://127.0.0.1:8186')
 const { createSession, write, remove } = await import('../src/state.js')
 const { accountFile } = await import('../src/google.js')
-const identity = { sub: '123', email: 'owner@gmail.com', clientId: 'test.apps.googleusercontent.com' }
+const identity = { sub: '123', email: 'owner@example.com', clientId: 'test.apps.googleusercontent.com' }
 write('google-web.json', { web: { client_id: identity.clientId, client_secret: 'test' } })
 write('owner.json', { sub: identity.sub })
 const { videoId } = await import('../src/media.js')
-const { app } = await import('../src/server.js')
-const server = app.listen(0, '127.0.0.1')
-await once(server, 'listening')
-const origin = 'http://127.0.0.1:' + server.address().port
-after(async () => {
-  await new Promise(resolve => server.close(resolve))
-  await rm(dir, { recursive: true, force: true })
-})
+
+function signIn(t, version = 'test', tokens = {}, sub = identity.sub) {
+  const account = { ...identity, sub, version, tokens: { expiry_date: '2099-01-01', ...tokens } }
+  write(accountFile, account)
+  t.after(() => remove(accountFile))
+  return account
+}
+
+const sessionCookieFor = (sub = identity.sub) => 'oyt-session=' + createSession(sub)
 
 test('links resolve only to YouTube video identifiers', () => {
   assert.equal(videoId('https://youtu.be/dQw4w9WgXcQ?t=30'), 'dQw4w9WgXcQ')
@@ -34,62 +29,53 @@ test('links resolve only to YouTube video identifiers', () => {
 })
 
 test('only sessions bound to the Google owner can use private routes', async t => {
-  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => remove(accountFile))
-  assert.equal((await fetch(origin + '/api/account')).status, 401)
-  const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: 'oyt-session=' + createSession('other') } })
+  signIn(t)
+  const sessionCookie = sessionCookieFor()
+  const headers = { Cookie: sessionCookie }
+  const get = path => fetch(origin + '/api' + path, { headers })
+  const post = path => fetch(origin + '/api' + path, { method: 'POST', headers })
+  const video = '/videos/dQw4w9WgXcQ'
+  const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookieFor('other') } })
   assert.deepEqual(await stranger.json(), { authenticated: false })
-  const sessionCookie = 'oyt-session=' + createSession(identity.sub)
-  const startup = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookie } })
-  const foreign = { method: 'POST', headers: { Origin: 'https://example.net', Cookie: sessionCookie } }
-  assert.equal((await fetch(origin + '/api/news')).status, 401)
-  for (const path of ['refresh', 'settings', 'feedback', 'ask']) {
-    const url = origin + '/api/news/' + path
-    assert.equal((await fetch(url, { method: 'POST' })).status, 401)
-    assert.equal((await fetch(url, foreign)).status, 403)
+  for (const path of [
+    '/account', '/news', '/library/history', video, video + '/comments', video + '/like',
+    '/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest'
+  ]) {
+    assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
-  const news = await fetch(origin + '/api/news', { headers: { Cookie: sessionCookie } })
+  const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
+  for (const path of ['/news/refresh', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', '/session/end']) {
+    assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
+    assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
+  }
+  const news = await get('/news')
   assert.equal(news.headers.get('cache-control'), 'no-store')
   assert.deepEqual((await news.json()).articles, [])
-  const reading = origin + '/api/videos/dQw4w9WgXcQ/reading'
-  assert.equal((await fetch(reading, { method: 'POST' })).status, 401)
-  assert.equal((await fetch(reading, foreign)).status, 403)
-  const malformedReading = await fetch(reading, { method: 'POST', headers: { Cookie: sessionCookie } })
+  const malformedReading = await post(video + '/reading')
   assert.equal(malformedReading.status, 400)
   assert.equal(malformedReading.headers.get('cache-control'), 'no-store')
   assert.equal((await fetch(origin + '/.env')).status, 404)
-  assert.equal((await fetch(origin + '/api/session/end', foreign)).status, 403)
-  for (const route of ['/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
-    assert.equal((await fetch(origin + '/api' + route, { method: 'POST', headers: { Cookie: sessionCookie } })).status, 404)
+  for (const path of ['/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
+    assert.equal((await post(path)).status, 404, path)
   }
-  const account = await fetch(origin + '/api/account', { headers: { Cookie: sessionCookie } })
+  const account = await get('/account')
   assert.equal(account.status, 200)
   const connection = await account.json()
   assert.deepEqual(connection, { connected: true, name: identity.email })
-  assert.deepEqual(await startup.json(), { authenticated: true, account: connection })
-  for (const suffix of ['', '/comments', '/like']) {
-    assert.equal((await fetch(origin + '/api/videos/dQw4w9WgXcQ' + suffix)).status, 401)
-    const invalid = await fetch(origin + '/api/videos/invalid' + suffix, { headers: { Cookie: sessionCookie } })
-    assert.equal(invalid.status, 400)
+  assert.deepEqual(await (await get('/session?account=1')).json(), { authenticated: true, account: connection })
+  for (const path of [
+    '/videos/invalid', '/videos/invalid/comments', '/videos/invalid/like', '/feeds/unknown',
+    '/home/collections/RDtest?seed=invalid', '/music/collections/RDtest?seed=invalid',
+    '/media/play/' + 'a'.repeat(64) + '/video/example'
+  ]) {
+    assert.equal((await get(path)).status, 400, path)
   }
-  const expired = await fetch(origin + '/api/videos/dQw4w9WgXcQ/comments?cursor=unknown', { headers: { Cookie: sessionCookie } })
-  assert.equal(expired.status, 410)
-  for (const route of ['/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest']) {
-    assert.equal((await fetch(origin + '/api' + route)).status, 401)
-  }
-  for (const route of ['/feeds/unknown', '/home/collections/RDtest?seed=invalid', '/music/collections/RDtest?seed=invalid']) {
-    assert.equal((await fetch(origin + '/api' + route, { headers: { Cookie: sessionCookie } })).status, 400)
-  }
-  const shortLink = await fetch(origin + '/api/search?q=https://youtube.com/shorts/dQw4w9WgXcQ', { headers: { Cookie: sessionCookie } })
+  assert.equal((await get(video + '/comments?cursor=unknown')).status, 410)
+  assert.equal((await get('/media/metadata/' + 'b'.repeat(64))).status, 404)
+  const shortLink = await get('/search?q=https://youtube.com/shorts/dQw4w9WgXcQ')
   assert.deepEqual(await shortLink.json(), { items: [] })
-  const musicLink = await fetch(origin + '/api/search?q=https://music.youtube.com/watch?v=dQw4w9WgXcQ', { headers: { Cookie: sessionCookie } })
+  const musicLink = await get('/search?q=https://music.youtube.com/watch?v=dQw4w9WgXcQ')
   assert.equal((await musicLink.json()).items[0].fromMusic, true)
-  const history = await fetch(origin + '/api/library/history')
-  assert.equal(history.status, 401)
-  const malformed = await fetch(origin + '/api/media/play/' + 'a'.repeat(64) + '/video/example', { headers: { Cookie: sessionCookie } })
-  assert.equal(malformed.status, 400)
-  const forged = await fetch(origin + '/api/media/metadata/' + 'b'.repeat(64), { headers: { Cookie: sessionCookie } })
-  assert.equal(forged.status, 404)
   const issue = { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: sessionCookie },
     body: JSON.stringify({ mode: 'audio', format: 'hls', ready: 0, error: 0, event: 'stall' }) }
   assert.equal((await fetch(origin + '/api/media/issue', { method: 'POST' })).status, 401)
@@ -98,17 +84,16 @@ test('only sessions bound to the Google owner can use private routes', async t =
   const warm = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'foreign-stream', mode: 'audio' }) }
   assert.equal((await fetch(origin + '/api/media/prepare', warm)).status, 401)
   assert.equal((await fetch(origin + '/api/media/prepare', { ...warm, headers: { ...warm.headers, Cookie: sessionCookie } })).status, 400)
-  await fetch(origin + '/api/session/end', { method: 'POST', headers: { Cookie: sessionCookie } })
-  assert.equal((await fetch(origin + '/api/account', { headers: { Cookie: sessionCookie } })).status, 401)
+  assert.equal((await post('/session/end')).status, 204)
+  assert.equal((await get('/account')).status, 401)
 })
 
 test('video likes read the signed-in rating and only submit an explicit positive vote', async t => {
   const id = 'dQw4w9WgXcQ'
   const endpoint = origin + '/api/videos/' + id + '/like'
   const request = globalThis.fetch
-  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
-  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01', access_token: 'test-token' } })
-  t.after(() => remove(accountFile))
+  const headers = { Cookie: sessionCookieFor() }
+  signIn(t, 'test', { access_token: 'test-token' })
   t.mock.method(Innertube, 'create', async () => ({ session: { signIn: async () => {} } }))
   let liked = false
   t.mock.method(globalThis, 'fetch', async (url, options) => {
@@ -171,10 +156,8 @@ test('video details and comment pages use the public client and keep sort and vi
 test('position updates reuse one history entry, respect rewinds and stay bound to the playing account', async t => {
   const id = 'example1234'
   const ticket = 'e'.repeat(64)
-  const account = { ...identity, version: 'test-account', tokens: { expiry_date: '2099-01-01' } }
-  write(accountFile, account)
-  t.after(() => remove(accountFile))
-  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub), 'Content-Type': 'application/json' }
+  const account = signIn(t, 'test-account')
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
   const get = globalThis.fetch
   const post = position => get(origin + '/api/media/watched', { method: 'POST', headers, body: JSON.stringify({ ticket, position }) })
   const actions = []
@@ -302,8 +285,7 @@ test('search combines playable results and playlists, scopes continuations and l
 
 test('search filters unmarked brief vertical clips with Google metadata while preserving short horizontal videos', async t => {
   const { searchYouTube } = await import('../src/account.js')
-  write(accountFile, { ...identity, version: 'test-vertical', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => remove(accountFile))
+  signIn(t, 'test-vertical')
   t.mock.method(Innertube, 'create', async () => ({ session: { signIn: async () => {} } }))
   const ids = ['aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc']
   t.mock.method(Innertube.prototype, 'search', async () => ({
@@ -323,11 +305,11 @@ test('search filters unmarked brief vertical clips with Google metadata while pr
 })
 
 test('handoff waits for a successful take, persists a playlist and fences out stale devices', async t => {
-  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => { remove(accountFile); remove('playback.json') })
+  signIn(t)
+  t.after(() => remove('playback.json'))
   const { createHandoff } = await import('../src/handoff.js')
   const url = origin + '/api/handoff'
-  const headers = () => ({ Cookie: 'oyt-session=' + createSession(identity.sub), 'Content-Type': 'application/json' })
+  const headers = () => ({ Cookie: sessionCookieFor(), 'Content-Type': 'application/json' })
   const phone = headers(), mac = headers()
   const send = (headers, body) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) })
   const from = crypto.randomUUID(), to = crypto.randomUUID()
@@ -397,9 +379,8 @@ test('handoff waits for a successful take, persists a playlist and fences out st
 })
 
 test('quality stays bound to HLS segments and metadata without changing the default stream', async t => {
-  write(accountFile, { ...identity, version: 'quality-test', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => remove(accountFile))
-  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  signIn(t, 'quality-test')
+  const headers = { Cookie: sessionCookieFor() }
   const get = globalThis.fetch
   const token = 'b'.repeat(64)
   const base = origin + '/api/media/play/' + token + '/visual/example1234'
@@ -448,11 +429,10 @@ test('quality stays bound to HLS segments and metadata without changing the defa
 })
 
 test('Rapidi are private to the owner, merged once and ordered across sessions', async t => {
-  write(accountFile, { ...identity, version: 'test', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => remove(accountFile))
+  signIn(t)
   const endpoint = origin + '/api/quick'
-  const first = { Cookie: 'oyt-session=' + createSession(identity.sub) }
-  const second = { Cookie: 'oyt-session=' + createSession(identity.sub) }
+  const first = { Cookie: sessionCookieFor() }
+  const second = { Cookie: sessionCookieFor() }
   const post = (body, headers = first) => fetch(endpoint, {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   })
@@ -485,9 +465,8 @@ test('Rapidi are private to the owner, merged once and ordered across sessions',
 
 test('playlist rows keep YouTube covers and fill gaps from saved playlists without duplicates', async t => {
   const request = globalThis.fetch
-  const headers = { Cookie: 'oyt-session=' + createSession(identity.sub) }
-  write(accountFile, { ...identity, version: 'playlist-list', tokens: { expiry_date: '2099-01-01', access_token: 'test-token' } })
-  t.after(() => remove(accountFile))
+  const headers = { Cookie: sessionCookieFor() }
+  signIn(t, 'playlist-list', { access_token: 'test-token' })
   const own = 'https://i.ytimg.com/vi/abcdefghijk/mqdefault.jpg'
   const saved = 'https://i.ytimg.com/pl_c/PLsaved/square_thumbnail.jpg'
   t.mock.method(globalThis, 'fetch', async url => {
@@ -526,12 +505,9 @@ test('playlist rows keep YouTube covers and fill gaps from saved playlists witho
 test('Rapidi renew signed playlist covers without replacing metadata or undoing edits', async t => {
   const sub = 'playlist-covers'
   write('owner.json', { sub })
-  write(accountFile, { ...identity, sub, version: 'covers', tokens: { expiry_date: '2099-01-01' } })
-  t.after(() => {
-    remove(accountFile)
-    write('owner.json', { sub: identity.sub })
-  })
-  const headers = { Cookie: 'oyt-session=' + createSession(sub), 'Content-Type': 'application/json' }
+  signIn(t, 'covers', {}, sub)
+  t.after(() => write('owner.json', { sub: identity.sub }))
+  const headers = { Cookie: sessionCookieFor(sub), 'Content-Type': 'application/json' }
   const quick = origin + '/api/quick'
   const post = body => fetch(quick, { method: 'POST', headers, body: JSON.stringify(body) })
   const path = origin + '/api/playlists/PLtest/cover'
@@ -581,9 +557,8 @@ test('reading over POST streams public fields, checks the session and still supp
   const old = { ...process.env }
   process.env.OPEN_YT_AI = 'nvidia:test/model'
   process.env.NVIDIA_API_KEY = 'test'
-  write(accountFile, { ...identity, version: 'stream', tokens: { expiry_date: '2099-01-01' } })
+  signIn(t, 'stream')
   t.after(() => {
-    remove(accountFile)
     for (const key of ['OPEN_YT_AI', 'NVIDIA_API_KEY']) {
       if (old[key] == null) delete process.env[key]
       else process.env[key] = old[key]
@@ -620,7 +595,7 @@ test('reading over POST streams public fields, checks the session and still supp
     headers, method: 'POST', body: JSON.stringify({ action: 'summary', automatic })
   })
   assert.equal((await post()).status, 401)
-  headers.Cookie = 'oyt-session=' + createSession(identity.sub)
+  headers.Cookie = sessionCookieFor()
   const music = await post(true, 'streamMusic')
   assert.match(await music.text(), /"skipped":true/)
   assert.equal(calls, 0)

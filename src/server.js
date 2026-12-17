@@ -1,4 +1,5 @@
 import express from 'express'
+import { origin, port } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
@@ -11,11 +12,11 @@ import { beginLogin, completeLogin, currentAccount, loginLifetime } from './goog
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
   activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, notInterested,
-  feedCollection, history, personalFeed, playlist, playlistCover, playlists, reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
+  feedCollection, history, newsDescription, newsFeed, newsSearch, personalFeed, playlist, playlistCover, playlists,
+  reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
 export const app = express()
-const origin = process.env.OPEN_YT_ORIGIN || 'http://127.0.0.1:8186'
 const secure = origin.startsWith('https:')
 const cookieName = name => (secure ? '__Host-oyt-' : 'oyt-') + name
 const mediaTickets = new Map()
@@ -132,7 +133,7 @@ app.post('/api/session/end', (req, res) => {
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
 
-const news = createNews()
+const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription })
 app.get('/api/news', (req, res) => res.json(news.view()))
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
@@ -384,6 +385,5 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   setInterval(async () => {
     try { await news.tick() } catch { console.error('News: aggiornamento programmato non riuscito') }
   }, 30_000).unref()
-  const port = Number(process.env.PORT || 8186)
   app.listen(port, '127.0.0.1', () => console.log('NanniTube è in ascolto sulla porta ' + port))
 }

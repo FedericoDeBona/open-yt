@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
-import { activeMediaAccount, newsDescription, newsFeed, newsSearch } from './account.js'
 import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
@@ -265,7 +264,7 @@ export async function makeEdition({ feed, account, ai, index, progress, search, 
   return { articles: accepted, warning }
 }
 
-export function createNews({ load = read, persist = write, account = activeMediaAccount, build = makeEdition,
+export function createNews({ account, feed, search, describe, load = read, persist = write, build = makeEdition,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
@@ -299,7 +298,7 @@ export function createNews({ load = read, persist = write, account = activeMedia
     state.since = now()
     delete state.error
     persist(file, state)
-    pending = build({ feed: newsFeed, search: newsSearch, describe: newsDescription, account: owner, ai, index: newsIndex,
+    pending = build({ feed, search, describe, account: owner, ai, index: newsIndex,
       settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {

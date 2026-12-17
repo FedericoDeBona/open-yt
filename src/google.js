@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
+import { ownerEmail } from './config.js'
 import { createRemoteJWKSet, jwtVerify } from 'jose'
 import { AppError, read, secret, write } from './state.js'
 
 const keys = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'))
 const scope = 'https://www.googleapis.com/auth/youtube'
-const ownerEmail = process.env.OPEN_YT_OWNER_EMAIL?.trim().toLowerCase()
 const pending = new Map()
 export const loginLifetime = 10 * 60_000
 export const accountFile = 'google-account.json'

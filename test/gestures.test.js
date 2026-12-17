@@ -101,20 +101,24 @@ test('scrolling, reversing, cancelling and pressing queue controls keep the item
   assert.equal(count(), 0)
 })
 
-test('channel swipes distinguish tab changes, edge back, scroll and cancellation', t => {
-  const handlers = {}
-  const steps = []
+function channelView(t) {
+  globalThis.window = { innerWidth: 390 }
+  t.after(() => { delete globalThis.window })
+  const steps = [], handlers = {}
   const tab = {
     nextElementSibling: { click: () => steps.push('next') },
     previousElementSibling: { click: () => steps.push('previous') }
   }
-  globalThis.window = { innerWidth: 390 }
-  t.after(() => { delete globalThis.window })
-  const page = { section: 'channel' }
   const view = {
     addEventListener(type, handler) { handlers[type] = handler },
     querySelector(selector) { return selector === '#list' ? null : tab }
   }
+  return { steps, handlers, tab, view }
+}
+
+test('channel swipes distinguish tab changes, edge back, scroll and cancellation', t => {
+  const { handlers, steps, tab, view } = channelView(t)
+  const page = { section: 'channel' }
   swipeBrowse(view, () => page, () => steps.push('back'))
   const fire = (type, clientX, clientY) => {
     const touches = [{ clientX, clientY }]
@@ -144,22 +148,12 @@ test('channel swipes distinguish tab changes, edge back, scroll and cancellation
 })
 
 test('native edge navigation never starts a second preview or history traversal, while channel tabs still swipe', t => {
-  const handlers = {}
-  const steps = []
-  globalThis.window = { innerWidth: 390 }
+  const { handlers, steps, view } = channelView(t)
   globalThis.matchMedia = () => ({ matches: false })
-  t.after(() => { delete globalThis.window; delete globalThis.matchMedia })
+  t.after(() => { delete globalThis.matchMedia })
   const page = { section: 'channel', reveal() { assert.fail('duplicate history preview') } }
-  const tab = {
-    nextElementSibling: { click: () => steps.push('next') },
-    previousElementSibling: { click: () => steps.push('previous') }
-  }
-  const view = {
-    addEventListener(type, handler) { handlers[type] = handler },
-    querySelector(selector) { return selector === '#list' ? null : tab },
-    getAnimations: () => [],
-    animate() { assert.fail('duplicate navigation animation') }
-  }
+  view.getAnimations = () => []
+  view.animate = () => assert.fail('duplicate navigation animation')
   swipeBrowse(view, () => page, () => steps.push('back'), {
     interceptEdge: true, canMove: () => true, forward: () => steps.push('forward')
   })
@@ -236,6 +230,10 @@ function trackpad(t, { supported = true, safari = false } = {}) {
   if (safari) Object.assign(view, { GestureEvent: Event, WheelEvent: Event })
   trackpadHistory(view, nav, dir => steps.push(dir), () => true,
     (dir, progress) => pulls.push([dir, progress]))
+  function scroll(delta = 0) {
+    view.scrollX += delta
+    document.dispatchEvent(new Event('scroll'))
+  }
   function wheel(deltaX, keys = {}, prevented = false) {
     const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX, deltaY: 0, ...keys })
     view.dispatchEvent(event)
@@ -245,7 +243,7 @@ function trackpad(t, { supported = true, safari = false } = {}) {
     document.dispatchEvent(new Event('scroll'))
   }
   const end = () => document.dispatchEvent(new Event('scrollend'))
-  return { view, desktop, steps, pulls, nav, wheel, end }
+  return { view, desktop, steps, pulls, nav, wheel, scroll, end }
 }
 
 test('trackpad pauses and deceleration cannot commit before the browser signals release', t => {
@@ -326,7 +324,7 @@ test('Safari leaves vertical scrolling, rails and modified wheels alone at histo
 })
 
 test('Safari slow pulls commit on native return without waiting for inertia or scrollend', t => {
-  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  const { wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
   for (const dir of [-1, 1]) {
     const before = steps.length
     for (let i = 0; i < 10; i++) {
@@ -335,17 +333,14 @@ test('Safari slow pulls commit on native return without waiting for inertia or s
     }
     const arrow = pulls.at(-1)
     assert.ok(arrow[1] > 0 && arrow[1] < 1)
-    const scroll = () => view.document.dispatchEvent(new Event('scroll'))
     scroll()
     t.mock.timers.tick(60000)
     assert.equal(steps.length, before)
-    view.scrollX -= dir
-    scroll()
+    scroll(-dir)
     scroll() // Vertical scrolling at the same horizontal position.
     assert.equal(steps.length, before)
     assert.deepEqual(pulls.at(-1), arrow)
-    view.scrollX -= 2 * dir
-    scroll()
+    scroll(-2 * dir)
     assert.equal(steps.length, before + 1)
     end()
     assert.equal(steps.length, before + 1)
@@ -354,13 +349,12 @@ test('Safari slow pulls commit on native return without waiting for inertia or s
 })
 
 test('Safari slow manual reversals can cancel with either wheel/scroll event order', t => {
-  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  const { view, wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
   for (const scrollFirst of [true, false]) {
     wheel(-52)
     for (let i = 0; i < 11; i++) {
       if (scrollFirst) {
-        view.scrollX += 3
-        view.document.dispatchEvent(new Event('scroll'))
+        scroll(3)
         view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 3, deltaY: 0 }))
       } else wheel(3)
       t.mock.timers.tick(500)
@@ -372,24 +366,21 @@ test('Safari slow manual reversals can cancel with either wheel/scroll event ord
 })
 
 test('a partial manual reversal leaves a visible arrow armed for a slow release', t => {
-  const { view, wheel, pulls, steps, end } = trackpad(t, { safari: true })
+  const { view, wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
   wheel(-40)
-  view.scrollX += 15
-  view.document.dispatchEvent(new Event('scroll'))
+  scroll(15)
   view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 15, deltaY: 0 }))
   assert.ok(pulls.at(-1)[1] > 0)
   assert.deepEqual(steps, [])
-  for (const delta of [2, 4]) {
-    view.scrollX += delta
-    view.document.dispatchEvent(new Event('scroll'))
-  }
+  scroll(2)
+  scroll(4)
   assert.deepEqual(steps, [-1])
   end()
   assert.deepEqual(steps, [-1])
 })
 
 test('Safari snap against continuing inertia commits before scrollend and ignores the remaining fling', t => {
-  const { view, wheel, nav, pulls, steps, end } = trackpad(t, { safari: true })
+  const { view, wheel, scroll, nav, pulls, steps, end } = trackpad(t, { safari: true })
   for (const dir of [-1, 1]) {
     const before = steps.length
     wheel(dir * 180)
@@ -397,8 +388,7 @@ test('Safari snap against continuing inertia commits before scrollend and ignore
     t.mock.timers.tick(10000)
     assert.equal(steps.length, before)
     // The browser starts snapping inward while wheel deltas still point outward.
-    view.scrollX -= dir * 7
-    view.document.dispatchEvent(new Event('scroll'))
+    scroll(-dir * 7)
     assert.deepEqual(pulls.at(-1), [dir, 1])
     assert.equal(steps.length, before)
     wheel(dir * 32)
@@ -415,11 +405,10 @@ test('Safari snap against continuing inertia commits before scrollend and ignore
 })
 
 test('Safari lets the user reverse even after a fast pull reaches the edge', t => {
-  const { view, steps, pulls, wheel, end } = trackpad(t, { safari: true })
+  const { scroll, steps, pulls, wheel, end } = trackpad(t, { safari: true })
   wheel(-260)
   // Scrolling can be reported before the wheel event on the main thread.
-  view.scrollX += 6
-  view.document.dispatchEvent(new Event('scroll'))
+  scroll(6)
   wheel(36)
   wheel(-12)
   t.mock.timers.tick(30000)
