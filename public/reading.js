@@ -42,6 +42,7 @@ export function createReading(api, desktop, audio, seek) {
   const collapse = $('#close-reading')
   const rail = $('#watch-rail')
   let video, data, request, mode, active, timeline = [], history = [], draft = ''
+  let autoOpen = false
   const time = () => Math.floor(audio.currentTime || 0)
 
   function place() {
@@ -89,19 +90,29 @@ export function createReading(api, desktop, audio, seek) {
   }
 
   function close() {
-    if (!mode && !request) return
-    if (mode && panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
+    // Opening the queue can collapse the panel while captions are still being checked.
+    autoOpen = false
+    if (!mode) return
+    if (panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
     show(null)
   }
 
   function setVideo(id, isMusic) {
-    if (id === video) return
-    close()
-    video = id
+    const next = isMusic ? null : id
+    if (next === video) return
+    show(null)
+    panel.hidden = true
+    video = next
     data = null
     history = []
     draft = ''
-    if (id && !isMusic) brief(null, true)
+    autoOpen = Boolean(video)
+    if (video) brief(null, true)
+  }
+
+  function available() {
+    panel.hidden = false
+    if (autoOpen) display('summary')
   }
 
   function jump(seconds) {
@@ -134,6 +145,12 @@ export function createReading(api, desktop, audio, seek) {
       status.remove()
     } catch (error) {
       if (controller.signal.aborted) return
+      if (error.code === 'no_transcript' || error.code === 'caption_fetch' ||
+          (body.action === 'summary' && error.status === 422)) {
+        show(null)
+        panel.hidden = true
+        return
+      }
       if (body.automatic && !mode) {
         content.replaceChildren()
         return
@@ -145,7 +162,7 @@ export function createReading(api, desktop, audio, seek) {
       if (error.code === 'guide_expired') {
         data = null
         status.append(button('text-button', 'Aggiorna punti chiave', () => brief()))
-      } else if (error.code !== 'no_transcript') status.append(button('text-button', 'Riprova', retry))
+      } else status.append(button('text-button', 'Riprova', retry))
     } finally {
       if (request === controller) request = null
     }
@@ -196,7 +213,7 @@ export function createReading(api, desktop, audio, seek) {
   }
 
   function brief(reopen, automatic = false) {
-    // Keep the panel collapsed until the server has usable non-music captions.
+    // Keep both tabs hidden until the server has usable non-music captions.
     // A background response must not scroll the player or close an open sheet.
     if (!automatic) show('summary')
     const rating = node('details', 'reading-rating')
@@ -222,7 +239,7 @@ export function createReading(api, desktop, audio, seek) {
     function progress(event, status) {
       if (event.type === 'clickbait') showRating(event.clickbait)
       if (event.type === 'ready') {
-        display('summary')
+        available()
         return
       }
       if (event.type === 'overview') showOverview(event.overview)
@@ -239,7 +256,7 @@ export function createReading(api, desktop, audio, seek) {
     }
     function finish(result) {
       data = result
-      if (automatic) display('summary')
+      if (automatic) available()
       showRating(data.clickbait)
       showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.

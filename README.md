@@ -88,7 +88,7 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 ## Punti chiave, chat e verifica
 
-Quando apri un video nel lettore, **In breve** parte automaticamente se il video ha sottotitoli leggibili e YouTube lo identifica come non musicale. Per i contenuti di Music o se manca la categoria puoi avviarlo a mano. Se chiudi il pannello, rimane chiuso per quel video anche quando torni dal mini-player.
+Quando apri un video nel lettore, **In breve** parte automaticamente se il video ha sottotitoli leggibili e YouTube lo identifica come non musicale. I pulsanti **In breve** e **Chiedi** restano nascosti durante il controllo, per la musica, per i video senza categoria e quando la trascrizione non è utilizzabile. Se chiudi il pannello di un video compatibile, i pulsanti restano disponibili per riaprirlo.
 
 Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
 
