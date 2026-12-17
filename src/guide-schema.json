@@ -45,10 +45,11 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["start", "claim", "query", "topic", "area"],
+              "required": ["start", "claim", "kind", "query", "topic", "area"],
               "properties": {
                 "start": { "type": "integer" },
                 "claim": { "type": "string" },
+                "kind": { "type": "string", "enum": ["fact", "rule", "opinion", "recommendation", "prediction", "hypothesis"] },
                 "query": { "type": "string" },
                 "topic": { "type": "string" },
                 "area": { "type": "string", "enum": ["economy", "policy", "space", "health", "other"] }

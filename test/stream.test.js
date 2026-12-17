@@ -11,7 +11,7 @@ const account = { version: 'v', transcript: async () => ({
 const clickbait = { level: 'assente', reason: 'Una frase con } e "]".' }
 const first = { title: 'Uno', summary: 'Il fiume divide la città.', detail: 'Un ponte collega le sponde.',
   moments: [{ start: 10, label: 'Partenza' }, { start: 5, label: 'Errore' }],
-  claims: [{ start: 10, claim: 'Privato', query: 'riservato', topic: 'hidden', area: 'other' }] }
+  claims: [{ start: 10, claim: 'Privato', kind: 'fact', query: 'riservato', topic: 'hidden', area: 'other' }] }
 const last = { title: 'Due', summary: 'Altre città', moments: [{ start: 25, label: 'Arrivo' }], claims: [] }
 const overview = 'La città, detta "la perla", si trova tra due fiumi.'
 const guide = { clickbait, overview, topics: [first, last] }

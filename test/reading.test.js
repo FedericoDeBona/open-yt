@@ -20,7 +20,7 @@ const clickbait = { level: 'basso', reason: 'Il dibattito riguarda soprattutto i
 const topic = (title, ...times) => ({
   title, summary: 'Si confrontano le posizioni.', moments: times.map(start => ({ start, label: 'Passaggio' })), claims: []
 })
-const candidate = (start, claim) => ({ start, claim, query: 'parole per ricerca', topic: 'search terms', area: 'other' })
+const candidate = (start, claim, kind = 'fact') => ({ start, claim, kind, query: 'parole per ricerca', topic: 'search terms', area: 'other' })
 
 test('json3 ignores window updates and groups timed caption fragments', () => {
   assert.deepEqual(parseCaptions(events), [{ start: 4, end: 8, text: 'In breve test' }])
@@ -165,7 +165,7 @@ test('one topic check takes only original cues across gaps and keeps every other
     assert.deepEqual(lines, [[4, 'Riga 4'], [60, 'Riga 60'], [75, 'Riga 75'], [150, 'Riga 150'], [210, 'Riga 210']])
     assert.deepEqual(context, {
       intervalli: ranges, contesto: [[30, 'Riga 30'], [120, 'Riga 120']], video: { published: '2026-12-15' },
-      candidates: claims.map(({ start, claim, ...search }) => ({ start, claim, search }))
+      candidates: claims.map(({ start, claim, kind, ...search }) => ({ start, claim, search }))
     })
     return [{ start: 210 }, { start: 4 }]
   }, async () => ({ clickbait, overview, topics: [{ ...topic('Tema', 4, 60, 75, 150), claims }, topic('Altro', 30, 120)] }))
@@ -178,6 +178,24 @@ test('one topic check takes only original cues across gaps and keeps every other
   assert.equal(updates.length, 1)
   assert.deepEqual(result.checks, [{ start: 4 }, { start: 210 }])
   assert.equal(calls, 1)
+})
+
+test('a policy recommendation stays in the guide without being announced or searched as a fact', async () => {
+  const claim = "La sfida dell'IA non può essere lasciata al mercato."
+  const account = { version: 'a', transcript: async () => ({
+    ...video, cues: [{ start: 132, end: 138, text: claim }]
+  }) }
+  // Exercise the guard even if the guide incorrectly classifies the recommendation.
+  const read = createReader(assert.fail, assert.fail, async () => ({
+    clickbait, overview, topics: [{
+      ...topic('Rischi dell’IA', 132), summary: claim, claims: [candidate(132, claim)]
+    }]
+  }))
+  const guide = await read(account, id, { action: 'summary' })
+  assert.equal(guide.topics[0].summary, claim)
+  assert.equal(guide.topics[0].canVerify, false)
+  const request = { action: 'topic', ranges: [[132, 240]] }
+  assert.deepEqual(await read(account, id, request, assert.fail), { checks: [] })
 })
 
 test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {

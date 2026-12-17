@@ -90,8 +90,26 @@ test('timestamps, unrelated decimals and unreviewed claims cannot yield a confir
   }
 })
 
+test('only classified factual claims and documented rules reach the search plan', () => {
+  const statements = [
+    ['opinion', 'Il mercato è la soluzione migliore.'],
+    ['recommendation', 'Serve una politica comune.'],
+    ['prediction', 'Entro il 2030 spariranno molti posti di lavoro.'],
+    ['hypothesis', 'Il governo potrebbe approvare la riforma.'],
+    [undefined, 'Candidato senza classificazione.'],
+    ['fact', 'Non si può delegare la sicurezza ai privati.'],
+    ['fact', 'Destinare il 3% del PIL alla ricerca.', 'Dovremmo destinare il 3% del PIL alla ricerca.'],
+    ['rule', 'Il GDPR impone di informare l’interessato sulle finalità del trattamento.'],
+    ['fact', 'Il Parlamento ha approvato la legge.'],
+    ['fact', 'La pressione fiscale è aumentata dal 41 al 43,2%.']
+  ]
+  const transcript = statements.map(([, claim, text], start) => [start, text ?? claim])
+  const claims = statements.map(([kind, claim], start) => ({ ...plan, start, kind, claim }))
+  assert.deepEqual(prepareClaims(claims, transcript).map(c => c.start), [7, 8, 9])
+})
+
 test('grouped Italian integers can be expressed in millions in the same interval', () => {
-  const claims = ['1,1 milioni di occupati', '1,2 milioni di occupati'].map(claim => ({ ...plan, start: 334, claim }))
+  const claims = ['1,1 milioni di occupati', '1,2 milioni di occupati'].map(claim => ({ ...plan, start: 334, claim, kind: 'fact' }))
   assert.deepEqual(prepareClaims(claims, lines).map(c => c.claim), [claims[0].claim])
 })
 

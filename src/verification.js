@@ -260,12 +260,28 @@ function spokenClaims(lines, ranges = [[0, Infinity]]) {
   })
 }
 
+// Catch prescriptions even when the guide labels them as facts. A specific
+// legal obligation, on the other hand, can be checked against the rule.
+const recommendation = /\b(?:bisognerebbe|occorrerebbe|dovremmo|si dovrebbe|sarebbe (?:giusto|opportuno|necessario))\b/i
+const delegation = /\bnon (?:si )?(?:può|possono|possiamo|deve|devono|dobbiamo) (?:essere )?(?:lasci|affid|deleg|demand)(?:are|at[oaie])\b/i
+
+function checkable(kind, claim, spoken) {
+  if (kind !== 'fact' && kind !== 'rule') return false
+  if (recommendation.test(claim)) return false
+  if (kind === 'rule') return true
+  if (delegation.test(claim)) return false
+  // Rewriting "Dovremmo destinare il 3% ..." as "Destinare il 3% ..."
+  // does not turn a proposed target into a measurement.
+  return !(/^\p{L}+(?:are|ere|ire)\b/iu.test(claim) && recommendation.test(spoken))
+}
+
 export function prepareClaims(candidates, lines, ranges) {
   if (!Array.isArray(candidates) || !candidates.length) return []
   const result = []
   const seen = new Set()
   for (const candidate of spokenClaims(lines, ranges)(candidates)) {
     const claim = clean(candidate.claim)
+    if (!checkable(candidate.kind, claim, lines.find(([s]) => s === candidate.start)?.[1])) continue
     const key = claim.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
     const query = clean(candidate.query)
     const topic = clean(candidate.topic)
