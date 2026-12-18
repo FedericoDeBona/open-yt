@@ -392,8 +392,71 @@ test('Safari distinguishes identical quick and slow pulls by timing, in both dir
   assert.deepEqual(steps, [-1, -1, 1, 1])
 })
 
+test('Safari slow swipes commit on native rebound before scrollend, once in either direction', t => {
+  const { view, wheel, scroll, steps, pulls, nav, end } = trackpad(t, { safari: true })
+  const origin = view.scrollX
+  assert.ok(origin > 0 && origin < 24)
+  for (const dir of [-1, 1]) {
+    const before = steps.length
+    for (let i = 0; i < 10; i++) wheel(dir * 5, { timeStamp: i * 30 })
+    const arrow = pulls.at(-1)
+    // The test viewport clamps at its edge. Simulate Safari stretching past it.
+    scroll(dir * 12)
+    scroll(-dir)
+    scroll() // Vertical scroll or stationary fingers.
+    t.mock.timers.tick(60000)
+    assert.equal(steps.length, before)
+    assert.deepEqual(pulls.at(-1), arrow)
+    scroll(-dir * 2)
+    assert.equal(steps.length, before + 1)
+    nav.current = {}
+    nav.sync()
+    assert.notEqual(view.scrollX, origin)
+    scroll(-dir * 4)
+    wheel(dir * 40)
+    end()
+    end()
+    assert.equal(steps.length, before + 1)
+    assert.equal(view.scrollX, origin)
+  }
+  assert.deepEqual(steps, [-1, 1])
+})
+
+test('Safari distinguishes a manual reversal beyond the edge from rebound in both event orders', t => {
+  const { input, scroll, steps, pulls, end, view } = trackpad(t, { safari: true })
+  for (const scrollFirst of [true, false]) {
+    input(-10, { timeStamp: 10 })
+    input(-40, { timeStamp: 150 })
+    scroll(-view.scrollX - 30)
+    for (let i = 0; i < 6; i++) {
+      if (scrollFirst) scroll(3)
+      input(5, { timeStamp: 200 + i * 20 })
+      if (!scrollFirst) scroll(3)
+    }
+    assert.deepEqual(pulls.at(-1), [-1, 0])
+    scroll(2)
+    scroll(2)
+    end()
+    assert.deepEqual(steps, [])
+  }
+})
+
+test('Safari accepts an explicit momentum signal immediately but never reactivates a cancelled pull', t => {
+  const { wheel, steps, end } = trackpad(t, { safari: true })
+  for (const cancel of [true, false]) {
+    wheel(-10, { timeStamp: 10 })
+    wheel(-36, { timeStamp: 160 })
+    if (cancel) wheel(32, { timeStamp: 220 })
+    wheel(-10, { momentum: true })
+    assert.deepEqual(steps, cancel ? [] : [-1])
+    end()
+  }
+  assert.deepEqual(steps, [-1])
+})
+
 test('Safari keeps a slow pull reversible past full travel, even after a pause or acceleration', t => {
   const { wheel, steps, pulls, end, view } = trackpad(t, { safari: true })
+  const origin = view.scrollX
   for (const dir of [-1, 1]) {
     for (let i = 0; i < 40; i++) wheel(dir * 5, { timeStamp: i * 25 })
     assert.deepEqual(pulls.at(-1), [dir, 1])
@@ -407,7 +470,7 @@ test('Safari keeps a slow pull reversible past full travel, even after a pause o
     assert.deepEqual(pulls.at(-1), [dir, 0])
     end()
     assert.deepEqual(steps, [])
-    assert.equal(view.scrollX, 120)
+    assert.equal(view.scrollX, origin)
   }
 })
 
@@ -440,15 +503,17 @@ test('Safari slow manual reversals can cancel with either wheel/scroll event ord
 
 test('Safari ignores short pulls that never reveal the arrow', t => {
   const { wheel, pulls, steps, end, view } = trackpad(t, { safari: true })
+  const origin = view.scrollX
   wheel(-23)
   end()
   assert.deepEqual(pulls, [])
   assert.deepEqual(steps, [])
-  assert.equal(view.scrollX, 120)
+  assert.equal(view.scrollX, origin)
 })
 
 test('Safari commits a fast flick immediately and ignores its tail across popstate', t => {
   const { view, wheel, scroll, steps, pulls, nav, end } = trackpad(t, { safari: true })
+  const origin = view.scrollX
   for (const dir of [-1, 1]) {
     const before = steps.length
     wheel(dir * 180)
@@ -456,7 +521,7 @@ test('Safari commits a fast flick immediately and ignores its tail across popsta
     assert.deepEqual(pulls.at(-1), [dir, 1])
     nav.current = {}
     nav.sync()
-    assert.equal(view.scrollX, 120 + dir * 120)
+    assert.equal(view.scrollX, origin + dir * origin)
     scroll(-dir * 7)
     wheel(dir * 32)
     wheel(dir * 64, { momentum: true })
@@ -465,7 +530,7 @@ test('Safari commits a fast flick immediately and ignores its tail across popsta
     assert.equal(steps.length, before + 1)
     end()
     end()
-    assert.equal(view.scrollX, 120)
+    assert.equal(view.scrollX, origin)
     assert.equal(steps.length, before + 1)
   }
   assert.deepEqual(steps, [-1, 1])
@@ -473,12 +538,13 @@ test('Safari commits a fast flick immediately and ignores its tail across popsta
 
 test('Safari cancels a partial gesture if the page changes before activation', t => {
   const { view, wheel, nav, pulls, steps, end } = trackpad(t, { safari: true })
+  const origin = view.scrollX
   wheel(-16, { timeStamp: 10 })
   wheel(-20, { timeStamp: 120 })
   nav.current = {}
   nav.sync()
   end()
-  assert.equal(view.scrollX, 120)
+  assert.equal(view.scrollX, origin)
   assert.deepEqual(pulls.at(-1), [-1, 0])
   assert.deepEqual(steps, [])
 })

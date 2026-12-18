@@ -137,7 +137,9 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   // WebKit bug 336120: a snap gesture followed by a scrollbar change can
   // crash WebContent. Keep the viewport unsnapped.
   const webkit = !!view.GestureEvent
-  // Only a brisk initial flick skips scrollend. A pause is never a release.
+  // Keep the native range shorter than the pull that reveals the arrow.
+  // Safari then stretches past the edge and springs back on finger-up.
+  const pan = webkit ? threshold / 2 : travel
   const flickWindow = 40
   const flickDelta = 12
   let origin, gesture, lastWheel
@@ -154,8 +156,8 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
     if (webkit && desktop.matches && gesture?.committed) return
     // WebKit can start its own swipe when the viewport is pinned to an
     // edge. Keep both sides scrollable even at the ends of app history.
-    origin = desktop.matches && (webkit || navigation.previous) ? travel : 0
-    const span = origin + (desktop.matches && (webkit || navigation.next) ? travel : 0)
+    origin = desktop.matches && (webkit || navigation.previous) ? pan : 0
+    const span = origin + (desktop.matches && (webkit || navigation.next) ? pan : 0)
     root.classList.toggle('history-pan', span > 0)
     root.style.setProperty('--history-span', span + 'px')
     root.classList.toggle('webkit-trackpad', webkit && desktop.matches)
@@ -189,11 +191,18 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
     lastWheel = event.timeStamp
     if (webkit && gesture?.committed && gap > 150 && view.scrollX === origin) gesture = null
     if (event.momentum) {
-      if (gesture && !webkit) release()
+      if (!webkit && gesture) release()
+      else if (gesture?.progress && !gesture.committed) activate()
       return
     }
     const { deltaX, deltaY } = event
     if (!desktop.matches || !deltaX || gesture?.committed || (gesture && !webkit)) return
+    // A real reversal can arrive before or after its corresponding scroll.
+    // Discard any tentative spring-back, including on diagonal movements.
+    if (gesture && deltaX * gesture.direction < 0) {
+      gesture.position = 0
+      gesture.returnFrom = null
+    }
     if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.3 ||
         event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.deltaMode ||
         event.defaultPrevented || ownsHorizontalGesture(event.target)) return
@@ -208,14 +217,15 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
       if (!enabled()) return
       gesture = {
         direction, entry: navigation.current, progress: 0,
-        started: event.timeStamp, distance: 0, peak: 0, dragging: false
+        started: event.timeStamp, distance: 0, peak: 0, dragging: false,
+        position: 0, returnFrom: null
       }
     }
     if (webkit) {
       // WebKit can deliver the actual scroll position several frames late.
       // Count input directly, including reversals, without also counting scroll.
       const delta = deltaX * gesture.direction
-      // Match the viewport's travel so reversing still works after a long pull.
+      // Cap the arrow's travel so reversing still works after a long pull.
       gesture.distance = Math.max(-travel, Math.min(travel, gesture.distance + delta))
       gesture.peak = Math.max(gesture.peak, delta)
       if (delta < 0 || event.timeStamp - gesture.started > flickWindow) gesture.dragging = true
@@ -233,7 +243,21 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   }, { capture: webkit, passive: !webkit })
 
   doc.addEventListener('scroll', () => {
-    if (!webkit && gesture) follow((view.scrollX - origin) * gesture.direction)
+    if (!gesture || gesture.committed) return
+    const offset = (view.scrollX - origin) * gesture.direction
+    if (!webkit) return follow(offset)
+
+    // Safari can keep scrollend pending for the entire rebound. Confirm the
+    // release on two inward samples beyond the edge, never on a quiet timer.
+    const previous = gesture.position
+    if (offset === previous) return
+    gesture.position = offset
+    if (!gesture.progress || previous <= pan || offset < pan || offset > previous) {
+      gesture.returnFrom = null
+      return
+    }
+    if (gesture.returnFrom === null) gesture.returnFrom = previous
+    else if (gesture.returnFrom - offset >= 2) activate()
   })
   doc.addEventListener('scrollend', () => {
     if (desktop.matches) release()
