@@ -262,17 +262,18 @@ async function recentPages(query, international, now) {
 
 // Only read articles on known publishers. Discard tracking
 // parameters and never open YouTube redirects or arbitrary description links.
-export async function roundupSources(links, international) {
+export async function roundupSources(links, international, pages = new Map()) {
   const docs = new Set()
   for (const link of links) {
     const url = URL.parse(publisherUrl(link))
     if (!url || url.pathname === '/' || (!international && !url.hostname.endsWith('.it'))) continue
-    docs.add(url.origin + url.pathname)
-    if (docs.size === 12) break
+    const key = url.origin + url.pathname
+    if (!pages.has(key) && pages.size < 12) {
+      pages.set(key, readPage(key, newsWords(url.pathname)).catch(() => []))
+    }
+    if (pages.has(key)) docs.add(pages.get(key))
   }
-  const pages = await Promise.all([...docs].map(url =>
-    readPage(url, newsWords(new URL(url).pathname)).catch(() => [])))
-  return pages.flat()
+  return (await Promise.all(docs)).flat()
 }
 
 export function localFeeds(location, region) {

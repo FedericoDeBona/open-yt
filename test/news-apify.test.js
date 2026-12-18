@@ -111,3 +111,50 @@ test('Only dispatched Actor runs notify each live consumer once, including failu
   assert.equal(await get('public_ID-2', 10, undefined, onNews), null)
   assert.deepEqual([runs, news, summaries], [2, 2, 1])
 })
+
+test('News stops only on explicit disabled captions for this video and rechecks after six hours', async () => {
+  for (const host of ['transcribeyoutube.com', 'api.openkrill.app']) {
+    let now = 0, calls = [], notices = 0
+    const get = newsTranscriptFallback({ apifyToken, now: () => now, request: async url => {
+      const current = new URL(url).hostname
+      calls.push(current)
+      if (current !== host) return missing()
+      if (current === 'transcribeyoutube.com') {
+        return Response.json({ videoId: id, error: 'NO_CAPTIONS', ok: false, transcript: [], languages: [] })
+      }
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { structuredContent: { results: [
+        { videoId: id, status: 'error', error: { code: 'TranscriptsDisabled', retryable: false } }
+      ] } } })
+    } })
+    const news = () => get(id, 10, undefined, () => notices++, true)
+    assert.equal(await news(), null)
+    assert.equal(calls.at(-1), host)
+    calls = []
+    now = 90_000
+    await news()
+    assert.deepEqual(calls, [])
+    now = 6 * 3600000
+    await news()
+    assert.equal(calls.at(-1), host)
+    assert.equal(notices, 0)
+  }
+})
+
+test('Ambiguous, mismatched and retryable caption errors still allow the last fallback', async () => {
+  for (const error of [{ videoId: id, retryable: true }, { videoId: 'public_ID-9', retryable: false }]) {
+    const get = newsTranscriptFallback({ apifyToken, request: async url => {
+      if (url === account) return free()
+      if (url.startsWith('https://api.apify.com/')) return rows(id)
+      if (url.includes('transcribeyoutube.com')) {
+        return Response.json({ videoId: id, error: 'NO_CAPTIONS', ok: false, languages: ['es'] })
+      }
+      if (!url.includes('openkrill.app')) return missing()
+      return Response.json({ jsonrpc: '2.0', id: 1, result: { structuredContent: { results: [
+        { videoId: error.videoId, status: 'error', error: { code: 'TranscriptsDisabled', retryable: error.retryable } }
+      ] } } })
+    } })
+    let notices = 0
+    assert.equal((await get(id, 10, undefined, () => notices++, true)).provider, 'Apify')
+    assert.equal(notices, 1)
+  }
+})

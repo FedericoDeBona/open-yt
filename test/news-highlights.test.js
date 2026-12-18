@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chapters, buildHighlights, chooseVideos, selectClips, groupHighlights } from '../src/news-highlights.js'
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
-import { newsFilter } from '../public/news.js'
+import { clipReferences, clipStart, newsFilter } from '../public/news.js'
 
 const text = 'Thanks to our sponsor AdBot.\n00:00 Intro\n1:05 Aurora 3\n02:00 AdBot\n02:50 Nebula\n02:50 duplicate\n01:30 old\n12:00 end'
 const video = { id: 'm0delDEMO12', title: 'AI news', duration: 600, author: 'A' }
@@ -221,4 +221,43 @@ test('A distinct development mistakenly listed as related survives and joins the
     ['Lancio congiunto', 'Aurora crea musica', video.id, 65],
     ['Lancio congiunto', 'Aurora mostra la traccia', second.id, 100]
   ])
+})
+
+test('One event retains different headlines, per-video times, secondary mentions and every verified URL', async () => {
+  const fourth = { ...third, id: 'm0delDEMO15', author: 'A' }
+  const sources = ['one', 'two'].map(host => ({ title: 'Aurora', url: 'https://' + host + '.it/',
+    text: 'Aurora pubblica nuove immagini della Luna a colori' }))
+  const notes = new Map([
+    [video.id, [[14, 'Aurora pubblica nuove immagini della Luna a colori']]],
+    [second.id, [[45, 'La sonda Aurora ha diffuso nuove fotografie della Luna']]],
+    [third.id, [[33, 'Sono disponibili le prime foto della Luna scattate da Aurora']]],
+    [fourth.id, [[87, 'Aurora avvia le prove per il rientro sulla Terra']]]
+  ])
+  const result = await buildHighlights({
+    roundup: { ...roundup, candidates: [video, second, third, fourth] }, prefs, rules: [], previous: [], now: 1,
+    search: async () => [], account: { transcript: async id => ({ notes: notes.get(id) }) },
+    documents: async () => sources, lookup: async () => [], ai: { generate: async (_, data) => {
+      if (data.findings) return { stories: [
+        { best: 2, related: [] },
+        { best: 0, related: [1, 1, data.mentions[0].id, 999] }
+      ] }
+      if (data.headlines) return { assignments: [] }
+      const headlines = ['Aurora fotografa la Luna', 'Nuovi scatti lunari della sonda', '', 'Iniziano le prove di rientro']
+      return { clips: data.videos.filter(v => v.video !== 2).map(({ video, notes: [[start, evidence]] }) => ({
+        video, model: 'Aurora', feature: headlines[video], novelty: evidence, start, end: start + 12,
+        evidence, demo: '', source: video, quote: sources[video]?.text
+      })) }
+    } }
+  })
+  assert.equal(result.clips.length, 2)
+  const [images, reentry] = result.clips
+  assert.deepEqual(images.videoIds, [video.id, second.id, third.id])
+  assert.deepEqual(reentry.videoIds, [fourth.id])
+  const refs = clipReferences(result, images)
+  assert.equal(refs.channels, 3)
+  assert.deepEqual(refs.videos.map(v => clipStart(images, v)), [14, 45, 33])
+  assert.deepEqual(refs.sources.map(s => s.url), sources.map(s => s.url))
+  assert.equal(clipReferences(result, reentry).sources.length, 0)
+  assert.equal(result.sources.length, 2)
+  assert.ok(!JSON.stringify(result).includes('Sono disponibili le prime foto'))
 })

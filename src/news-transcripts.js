@@ -20,6 +20,19 @@ function openKrill(item, id) {
   return { transcript: item.segments }
 }
 
+// Only an explicit result for this video can stop News retries. A 404,
+// missing language, empty track or rate limit alone is inconclusive.
+function disabled(service, data, id) {
+  if (service === 'TranscribeYouTube') {
+    return data?.videoId === id && data.ok === false && data.error === 'NO_CAPTIONS' &&
+      Array.isArray(data.languages) && !data.languages.length && !data.transcript?.length
+  }
+  const row = service === 'OpenKrill' && data?.jsonrpc === '2.0' && data.id === 1 && !data.error
+    ? data.result?.structuredContent?.results?.[0] : service === 'Apify' ? data?.[0] : null
+  return row?.videoId === id && row.status === 'error' &&
+    row.error?.code === 'TranscriptsDisabled' && row.error.retryable === false
+}
+
 // Public News videos only. Never pass account headers, signed caption URLs,
 // cookies, interests or any paid credentials to these anonymous endpoints.
 const providers = [
@@ -134,6 +147,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
   const services = available.map(provider => ({ ...provider, attempts: [], paused: 0 }))
   const cache = new Map()
   const misses = new Map()
+  const disabledUntil = new Map()
   const pending = new Map()
 
   async function retrieve(id, duration, report, job) {
@@ -179,6 +193,12 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
           continue
         }
         const data = await readJSON(response)
+        if (!job.manual && !partial && disabled(service.name, data, id)) {
+          report?.(service.name, 'disabled')
+          if (disabledUntil.size >= 128) disabledUntil.delete(disabledUntil.keys().next().value)
+          disabledUntil.set(id, now() + 6 * hour)
+          return null
+        }
         const result = service.rpc ? data?.result : data
         if (service.rpc && (data?.jsonrpc !== '2.0' || data.id !== 1 || data.error || !result ||
             result.isError || result.structuredContent?.results?.[0]?.status === 'error')) {
@@ -212,13 +232,17 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
       report?.(cached.value.provider, 'cached')
       return cached.value
     }
+    if (news && disabledUntil.get(id) > now()) {
+      report?.('cache', 'disabled')
+      return null
+    }
     if (misses.get(key) > now()) {
       report?.('cache', 'miss')
       return null
     }
     let job = pending.get(key)
     if (!job) {
-      job = { listeners: new Set(), apify: false, news }
+      job = { listeners: new Set(), apify: false, news, manual: !news }
       pending.set(key, job)
       job.result = retrieve(id, duration, report, job).then(value => {
         cache.delete(key)
@@ -227,7 +251,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
         if (value) {
           if (cache.size >= 64) cache.delete(cache.keys().next().value)
           cache.set(key, { value, until: now() + 6 * hour })
-        } else {
+        } else if (!(disabledUntil.get(id) > now())) {
           if (misses.size >= 128) misses.delete(misses.keys().next().value)
           misses.set(key, now() + minute)
         }
@@ -236,6 +260,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
     }
     // News and a manual summary may share a single in-flight request.
     if (news) job.news = true
+    else job.manual = true
     if (onApify && !job.listeners.has(onApify)) {
       job.listeners.add(onApify)
       if (job.apify) onApify()

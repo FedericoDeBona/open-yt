@@ -193,6 +193,8 @@ async function readNewsVideo(account, id, duration, options) {
 
 export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, onApify, ai, search, describe,
   previous, now, index = newsIndex, documents, progress }) {
+  const started = Date.now()
+  const timings = {}
   const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
   const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
   const hits = new Map()
@@ -223,11 +225,17 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   }
   const story = await buildHighlights({
     roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
-    prefs, rules, search, describe, ai, previous, now, documents, progress,
+    prefs, rules, search, describe, ai, previous, now, documents,
+    progress: progress && ((status, draft) => {
+      if (draft) timings.previewMs ??= Date.now() - started
+      if (status.stage === 'compare') timings.compareAtMs = Date.now() - started
+      progress(status, draft)
+    }),
     lookup: async (...args) => (await lookup)(...args),
     account: { transcript }
   })
-  console.info('News: analisi', JSON.stringify({ videos: hits.size, analyzed, outcomes }))
+  console.info('News: analisi', JSON.stringify({ videos: hits.size, analyzed, outcomes, ...timings,
+    analysisMs: Date.now() - started, multiVideo: story?.clips.filter(c => c.videoIds.length > 1).length }))
   if (!analyzed) throw new AppError(503, 'Ho trovato ' + hits.size + ' video, ma nessuna trascrizione completa. Riprova più tardi.')
   if (!story) throw new AppError(502, outcomes['Ask.ok'] ? 'Nessuna notizia pertinente nei video analizzati.' : 'Trascrizioni disponibili, ma nessun passaggio utilizzabile per il recap.')
   story.id = 'web-' + createHash('sha256').update(JSON.stringify([tag.name, story.id])).digest('hex').slice(0, 20)

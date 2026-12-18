@@ -105,6 +105,22 @@ export function clipVideo(story, clip) {
   if (!clip.videoIds && Number.isInteger(clip.start) && story.videos.length === 1) return story.videos[0]
 }
 
+// Older recaps stored only the primary timestamp and a single citation.
+export function clipReferences(story, clip) {
+  const primary = clipVideo(story, clip)
+  const ids = new Set([primary?.id, ...(clip.videoIds || [])])
+  const videos = [...ids].map(id => story.videos.find(v => v.id === id)).filter(Boolean)
+  const sources = (clip.sources || (clip.source ? [clip.source] : [])).filter(s =>
+    story.sources.some(ref => ref.url === s.url))
+  const channels = new Set(videos.map(v => v.author?.trim().toLowerCase()).filter(Boolean)).size
+  return { videos, sources, channels }
+}
+
+export function clipStart(clip, video) {
+  if (clip?.videoId === video.id) return clip.start || 0
+  return clip?.passages?.find(p => p.videoId === video.id)?.start || 0
+}
+
 function collectionInfo(story) {
   const topic = story.topic || story.title || 'Raccolta'
   const title = topic.charAt(0).toUpperCase() + topic.slice(1)
@@ -194,10 +210,13 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   }
 
   function references(container, story, selected) {
-    if (story.videos.length) container.append(node('h3', '', 'Video della notizia'))
+    if (story.videos.length) {
+      const label = story.channels > 1 ? 'Video da ' + story.channels + ' canali' : 'Video della notizia'
+      container.append(node('h3', '', label))
+    }
     for (const [i, video] of story.videos.entries()) {
       if (!/^[\w-]{11}$/.test(video.id)) continue
-      const start = selected?.videoId === video.id ? selected.start || 0 : i === 0 && !story.clips && story.clip ? story.clip.start : 0
+      const start = selected ? clipStart(selected, video) : i === 0 && !story.clips && story.clip ? story.clip.start : 0
       const b = button('news-source', video.title, 'play', () => {
         if (sheet.open) sheet.close()
         play(video, start, true)
@@ -370,15 +389,16 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (selectedMoment === clip) entry.classList.add('news-selected')
     copy.append(node('strong', '', clipTitle(story, clip)), node('span', 'news-novelty', clip.label))
     const links = node('div', 'news-item-links')
-    if (video) {
-      for (const id of clip.videoIds || []) {
-        const other = story.videos.find(v => v.id === id)
-        if (other && other !== video) links.append(button('news-item-video', other.author, 'play', () => play(other, 0, false)))
-      }
-      if (!clip.source && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
+    const { videos, sources } = clipReferences(story, clip)
+    for (const other of videos) {
+      if (other === video) continue
+      const start = clipStart(clip, other)
+      const label = (other.author || other.title) + (start ? ' · ' + timecode(start) : '')
+      links.append(button('news-item-video', label, 'play', () => play(other, start, true)))
     }
-    const source = clip.source && story.sources.find(s => s.url === clip.source.url)
-    if (source && URL.parse(source.url)?.protocol === 'https:') {
+    if (video && !sources.length && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
+    for (const source of sources) {
+      if (URL.parse(source.url)?.protocol !== 'https:') continue
       const a = node('a', 'news-item-source', new URL(source.url).hostname.replace(/^www\./, ''))
       a.href = source.url
       a.target = '_blank'
@@ -431,10 +451,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function clipDetails(story, clip) {
     dialog('Dettagli della notizia')
     content.append(node('h3', '', clipTitle(story, clip)), node('p', 'news-detail', clip.label))
-    const primary = clipVideo(story, clip)
-    const videos = story.videos.filter(v => v === primary || clip.videoIds?.includes(v.id))
-    const sources = story.sources.filter(s => s.url === clip.source?.url)
-    references(content, { videos, sources }, clip)
+    references(content, clipReferences(story, clip), clip)
   }
 
   function recapRow(story, clip) {
@@ -448,15 +465,17 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (age) meta.append(age)
     const heading = node('h3')
     heading.append(button('news-title', clipTitle(story, clip), null, open))
-    const count = clip.videoIds?.length || (video ? 1 : 0)
+    const { videos, channels, sources } = clipReferences(story, clip)
     const links = node('div', 'news-row-links')
     if (video) {
       const start = clip.start || 0
       const label = start ? 'Apri video a ' + timecode(start) : 'Apri video'
       links.append(button('news-watch', label, 'video', () => play(video, start, true)))
     }
-    const refs = [count > 1 && count + ' video', clip.source && '1 fonte'].filter(Boolean).join(' · ')
-    if (refs) links.append(button('news-references', refs, 'link', open))
+    const reports = channels > 1 ? channels + ' canali' : videos.length && videos.length + ' video'
+    const web = sources.length && sources.length + (sources.length === 1 ? ' articolo' : ' articoli')
+    const refs = [reports, web].filter(Boolean).join(' · ')
+    if (refs) links.append(button('news-references', story.provisional ? 'Fonti provvisorie' : 'Fonti · ' + refs, 'link', open))
     const text = clip.label || ''
     copy.append(meta, heading, node('p', '', text.charAt(0).toUpperCase() + text.slice(1)), links)
     row.append(copy)
@@ -693,7 +712,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (activity.hidden) return
     const { stage, done, total } = edition.progress || {}
     const labels = {
-      search: 'Cerco i video', captions: 'Leggo i video', sources: 'Cerco le fonti',
+      search: 'Cerco i video', captions: edition.progress?.extracting ? 'Leggo i video e seleziono le notizie' : 'Leggo i video', sources: 'Cerco le fonti',
       extract: 'Seleziono le notizie', compare: 'Confronto le notizie', sections: 'Raggruppo le notizie', review: 'Controlli finali'
     }
     const label = active + ' · ' + (labels[stage] || 'Aggiornamento in corso')

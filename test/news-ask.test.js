@@ -85,3 +85,68 @@ test('A scheduled refresh shares a fixed News question across tags only for that
   await news.refresh(tag.name)
   assert.equal(calls.length, 2)
 })
+
+test('A slow video does not block the next reads or a reviewed preview, and final comparison waits for it', async () => {
+  const slow = Promise.withResolvers()
+  const draft = Promise.withResolvers()
+  const videos = Array.from({ length: 10 }, (_, n) => ({ id: 'public_ID-' + n, title: 'Aurora ' + n, duration: 60 }))
+  const read = [], extracted = []
+  let active = 0, peak = 0, compared = false
+  const job = makeTagRecap({
+    tag, settings: {}, rules: [], previous: [], now: 1,
+    search: async () => videos, index: async () => async () => [], documents: async () => [],
+    account: { async askGuide(id) {
+      read.push(id)
+      peak = Math.max(peak, ++active)
+      if (id === videos[0].id) await slow.promise
+      else await Promise.resolve()
+      active--
+      return answer
+    } },
+    ai: { generate: async (_, data) => {
+      if (data.findings) {
+        compared = true
+        return { stories: [{ best: 0, related: [1] }] }
+      }
+      extracted.push(...data.videos.map(v => v.video))
+      return { clips: [{ video: data.videos[0].video, model: 'Aurora', feature: 'Nuove immagini',
+        novelty: 'Fotografie lunari', start: 5, end: 27, evidence: text }] }
+    } },
+    progress(status, partial) {
+      if (partial) draft.resolve({ status, partial })
+    }
+  })
+  const { status, partial } = await draft.promise
+  assert.equal(peak, 4)
+  assert.equal(read.length, 10)
+  assert.ok(status.extracting && status.done < status.total)
+  assert.equal(compared, false)
+  assert.equal(partial.clips[0].videoId, videos[1].id)
+  slow.resolve()
+  const story = await job
+  assert.equal(compared, true)
+  assert.equal(story.analyzed, 10)
+  assert.deepEqual(extracted.sort(), videos.map((_, i) => i))
+  assert.equal(story.clips[0].videoId, videos[0].id)
+})
+
+test('An incomplete model response retries smaller groups without repeating reads or accepting foreign video IDs', async () => {
+  const calls = [], reads = []
+  const videos = ['public_ID-0', 'public_ID-1'].map(id => ({ id, title: 'Aurora', duration: 60 }))
+  const story = await makeTagRecap({
+    tag, settings: {}, rules: [], previous: [], now: 1,
+    search: async () => videos, index: async () => async () => [], documents: async () => [],
+    account: { async askGuide(id) { reads.push(id); return answer } },
+    ai: { generate: async (_, data) => {
+      if (data.findings) return { stories: [{ best: 0 }] }
+      calls.push(data.videos.map(v => v.video))
+      if (data.videos.length > 1 || data.videos[0].video === 0) throw Object.assign(Error(), { code: 'model_error' })
+      return { clips: [0, 1].map(video => ({ video, model: 'Aurora', feature: 'Nuove immagini',
+        novelty: 'Fotografie lunari', start: 5, end: 27, evidence: text })) }
+    } }
+  })
+  assert.deepEqual(reads, videos.map(v => v.id))
+  assert.deepEqual(calls, [[0, 1], [0], [1]])
+  assert.equal(story.incomplete, true)
+  assert.deepEqual(story.clips[0].videoIds, [videos[1].id])
+})

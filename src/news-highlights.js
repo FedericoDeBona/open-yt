@@ -12,7 +12,7 @@ const choose = [
   'Scarta interviste, dibattiti sociali ed economici, timori, cause legali, opinioni, indiscrezioni, previsioni, titoli ingannevoli, pubblicità e tutorial. Segui i limiti degli interessi e le esclusioni. Se mancano video pertinenti restituisci meno titoli o nessuno.',
   'Formato {"selected":[{"title":"titolo originale integrale","release":"nomi dei prodotti o tipo di demo"}]}'
 ].join(' ')
-const schema = object({ clips: { type: 'array', items: object({
+const schema = object({ clips: { type: 'array', maxItems: 12, items: object({
   video: int, model: str, feature: str, section: str, novelty: str, start: int, end: int, demo: str, evidence: str, source: int, quote: str
 }) } })
 const sections = [
@@ -37,7 +37,7 @@ const task = [
   ...extraction
 ].join(' ')
 const tagTask = [
-  'Leggi le note o la trascrizione di ogni video ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Massimo 12 passaggi per richiesta.',
+  'Leggi le note o la trascrizione di ogni video ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Rappresenta tutti i video pertinenti. Quando più video riportano lo stesso fatto conserva un passaggio per ciascun video, con il suo orario e il suo eventuale riscontro esterno. Massimo 12 passaggi per richiesta.',
   'Usa model per il soggetto preciso presente nel parlato (prodotto, luogo, persona, opera o ente). In feature scrivi un titolo giornalistico italiano breve e specifico, comprensibile da solo con soggetto e azione. Il lettore non vedrà il campo model. In novelty riassumi il fatto in 1-2 frasi italiane entro 200 caratteri. Per le tecnologie separa le singole funzioni anche dello stesso modello, con esempi concreti. Per film, serie, corti e videogiochi solo annunci di nuovi titoli e date di uscita.',
   ...extraction
 ].join(' ')
@@ -196,20 +196,47 @@ function batches(records) {
   return batches
 }
 
-const comparison = object({ stories: { type: 'array', items: object({ best: int, feature: str, related: { type: 'array', items: int } }) } })
+const comparison = object({ stories: { type: 'array', maxItems: 16, items: object({ best: int, feature: str, related: { type: 'array', items: int } }) } })
 const compare = [
   'Confronta le novità estratte da diversi video. Ordina fino a 16 novità distinte dando priorità a quelle comuni a più video, dimostrazioni concrete e sviluppi assenti da previous. Mantieni anche singole scoperte interessanti.',
   'Fatti distinti della stessa vicenda hanno ciascuno un best separato. Per ogni novità scegli in best l’indice del passaggio più dimostrativo. In related inserisci solo gli indici delle ripetizioni dello stesso identico fatto, anche in altre lingue. Non inserirvi altri sviluppi, dichiarazioni o decisioni. Non accorpare versioni o prodotti diversi della stessa azienda, né funzionalità diverse dello stesso prodotto. Non ripetere una notizia. Scarta sponsorizzazioni, opinioni e indiscrezioni.',
+  'Scegli best solo tra i findings. In related elenca TUTTI gli altri id pertinenti di findings e mentions, anche con titoli, lingue e parole diverse. Le mentions sono appunti aggiuntivi dei video. Confronta chi ha fatto cosa, dove e quando. Il solo tema o protagonista comune non basta. Non unire smentite, cifre incompatibili o dichiarazioni diverse. Privilegia fatti riportati da canali distinti.',
   'In feature scrivi un titolo italiano di 2-5 parole per distinguere capacità diverse dello stesso modello se model non lo fa già. Altrimenti stringa vuota.',
   'Formato {"stories":[{"best":0,"feature":"","related":[2]}]}'
 ].join(' ')
 
-async function consolidate(ai, rows, previous) {
+// A shared name alone cannot establish that two developments are the same.
+function compatible(lead, candidate) {
+  const subject = item => norm(item.model?.split(' · ')[0])
+  const version = item => subject(item).match(/\d+/g)?.join('.')
+  if (version(candidate) && version(lead) && version(candidate) !== version(lead)) return false
+  if (lead.headline && candidate.headline && lead.demo !== candidate.demo &&
+      norm(lead.headline) !== norm(candidate.headline)) return false
+  const words = item => new Set(norm([item.model, item.label].join(' ')).split(' ').filter(w =>
+    w.length >= 3 && !/^(?:per|con|del|dell|alla|dalla|dal|una|che|nel|nella|della|dei|gli|sul|the|and|for)$/.test(w)))
+  const shared = words(lead).intersection(words(candidate))
+  return shared.size >= 2 && [...shared].some(w => !contains(subject(lead), w))
+}
+
+// A concise extraction may have omitted a second channel's account of
+// the same event. Keep its timed notes available for attribution only.
+async function consolidate(ai, rows, previous, records, prefs, rules) {
   if (!rows.length) return []
+  const channels = new Map(records.map(({ video }) => [video.id, norm(video.author) || video.id]))
   const findings = rows.map(({ model, label, demo, videoId, start, source }, id) => ({
-    id, model, label, demo, timed: start !== undefined, verified: !!source, video: videoId
+    id, model, label, demo, timed: start !== undefined, verified: !!source, video: videoId, channel: channels.get(videoId)
   }))
-  const result = await ai.generate(compare, { findings, previous }, 1600, { schema: comparison }).catch(() => null)
+  const mentions = []
+  const candidates = [...rows]
+  for (const { video, notes, chapters } of records) {
+    for (const [start, label] of notes || []) {
+      if (rows.some(c => c.videoId === video.id && c.start === start) || promo.test(label) ||
+          promo.test(chapters.findLast(([t]) => t <= start)?.[1]) || blocked({ title: label }, prefs, rules)) continue
+      mentions.push({ id: candidates.length, video: video.id, channel: channels.get(video.id), label })
+      candidates.push({ videoId: video.id, start, label })
+    }
+  }
+  const result = await ai.generate(compare, { findings, mentions, previous }, 2200, { schema: comparison }).catch(() => null)
   const groups = Array.isArray(result?.stories) ? [...result.stories] : findings.map(({ id }) => ({ best: id }))
   // A related index is sometimes a distinct development. Keep it when the
   // duplicate checks below reject the merge and it has no lead of its own.
@@ -218,29 +245,36 @@ async function consolidate(ai, rows, previous) {
   }
   const clips = [], used = new Set()
   const key = c => norm(c.model).replaceAll(' ', '')
-  // One video can show several distinct capabilities of the same model.
   const ambiguous = new Set(rows.filter(c => rows.some(other =>
     c !== other && c.videoId === other.videoId && key(c) === key(other) && c.label !== other.label)).map(key))
   const rank = c => Number(c.demo) * 4 + Number(c.start !== undefined) * 2 + Number(!!c.source)
   for (const group of groups) {
     const lead = Number.isInteger(group?.best) && rows[group.best]
     if (!lead || used.has(lead)) continue
-    const ids = Array.isArray(group.related) ? group.related : []
-    const related = rows.filter((c, i) => {
+    const ids = new Set(Array.isArray(group.related) ? group.related : [])
+    const related = candidates.filter((c, i) => {
       if (used.has(c)) return false
-      if (key(c) === key(lead)) return !ambiguous.has(key(c)) || c.label === lead.label || ids.includes(i)
-      if (!ids.includes(i) || c.model.includes(' · ') || lead.model.includes(' · ')) return false
-      return norm(c.model).split(' ').some(w => w.length >= 3 && contains(norm(lead.model), w)) &&
-        norm(c.model).match(/\d+/g)?.join('.') === norm(lead.model).match(/\d+/g)?.join('.')
+      if (c === lead) return true
+      if (c.videoId === lead.videoId) return key(c) === key(lead) && norm(c.label) === norm(lead.label)
+      if (norm(c.label) === norm(lead.label) && key(c) === key(lead)) return true
+      return ids.has(i) && compatible(lead, c)
     })
-    const best = [lead, ...related].sort((a, b) => rank(b) - rank(a))[0]
+    const best = [lead, ...related.filter(c => c.model)].sort((a, b) => rank(b) - rank(a))[0]
     const feature = ambiguous.has(key(best)) && clean(group.feature)
     const model = feature && feature.length < 60 && !promo.test(feature) ? best.model + ' · ' + feature : best.model
-    for (const c of related) used.add(c)
-    clips.push({ ...best, model, videoIds: [...new Set(related.map(c => c.videoId))] })
-    if (clips.length === 16) break
+    const passages = new Map(), sources = new Map()
+    for (const c of [best, ...related]) {
+      used.add(c)
+      if (c.source && !sources.has(c.source.url)) sources.set(c.source.url, c.source)
+      if (!passages.has(c.videoId) || passages.get(c.videoId).start === undefined) {
+        passages.set(c.videoId, { videoId: c.videoId, start: c.start })
+      }
+    }
+    clips.push({ ...best, model, videoIds: [...passages.keys()], passages: [...passages.values()],
+      source: sources.values().next().value, sources: [...sources.values()] })
   }
-  return clips
+  const coverage = clip => new Set(clip.videoIds.map(id => channels.get(id))).size
+  return clips.sort((a, b) => coverage(b) - coverage(a)).slice(0, 16)
 }
 
 const sectionSchema = object({ assignments: { type: 'array', items: object({ id: int, section: str }) } })
@@ -268,38 +302,40 @@ export async function groupHighlights(ai, clips, topic, prefs, rules) {
   return clips.map((clip, id) => ({ ...clip, section: assigned.get(id) ?? clip.section ?? '' }))
 }
 
+// Keep each resource busy without waiting for the slowest video in a pair.
+function limitConcurrency(slots) {
+  const waiting = []
+  return async task => {
+    if (slots) slots--
+    else await new Promise(resolve => waiting.push(resolve))
+    try {
+      return await task()
+    } finally {
+      if (waiting.length) waiting.shift()()
+      else slots++
+    }
+  }
+}
+
 export async function buildHighlights({ roundup, prefs, rules, search, describe, account, ai, previous, now,
   documents = roundupSources, lookup, progress }) {
   if (!roundup || !search) return
   const chosen = roundup.candidates || await chooseVideos({ roundup, prefs, rules, search, ai })
   const instructions = roundup.candidates ? tagTask : task
-  const records = []
-  progress?.({ stage: 'captions', done: 0, total: chosen.length })
-  // Bound simultaneous requests to the caption and metadata services.
-  for (let i = 0; i < chosen.length; i += 2) {
-    const pair = await Promise.all(chosen.slice(i, i + 2).map(async (video, j) => {
-      const transcript = await account.transcript(video.id, video.duration).catch(() => null)
-      const cues = (transcript?.cues || []).map(c => [c.start, clean(c.text).slice(0, 300)]).filter(([, line]) => line)
-      const notes = transcript?.notes
-      if (!cues.length && !notes?.length) return null
-      const { text = '', links = [] } = await describe?.(video.id).catch(() => null) || {}
-      return { video, id: i + j, text, links, cues, notes, chapters: chapters(text, video.duration) }
-    }))
-    records.push(...pair.filter(Boolean))
-    progress?.({ stage: 'captions', done: Math.min(i + 2, chosen.length), total: chosen.length })
+  const read = limitConcurrency(4)
+  const research = limitConcurrency(6)
+  const synthesize = limitConcurrency(2)
+  const linkedPages = new Map()
+  const records = [], ready = [], jobs = []
+  let readCount = 0, done = 0, extracting = false, deadline, readySize = 0
+  function report(partial) {
+    const status = readCount < chosen.length
+      ? { stage: 'captions', done: readCount, total: chosen.length, extracting }
+      : extracting ? { stage: 'extract', done, total: jobs.length } : { stage: 'sources' }
+    progress?.(status, partial)
   }
-  if (!records.length) return
-  progress?.({ stage: 'sources' })
-  const linked = documents(records.flatMap(r => r.links), prefs.international).catch(() => [])
-  const external = await Promise.all(records.map(({ video }) =>
-    lookup(roundup.topic, video.title).catch(() => [])))
-  const sources = [...new Map([...await linked, ...external.flat()].map(s => [s.url, s])).values()].slice(0, 18)
   const recent = previous.flatMap(a => a.clips?.map(c => c.model) || []).slice(0, 20)
   const rows = []
-  const pending = batches(records)
-  const total = pending.length
-  let done = 0
-  progress?.({ stage: 'extract', done, total })
   let incomplete = false
   const preview = new Map()
   const fresh = c => !preview.has(norm(c.model)) && ![...preview.values()].some(p =>
@@ -317,36 +353,85 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
       }
     }
     const clips = [...preview.values()]
-    progress({ stage: 'extract', done: ++done, total }, clips.length ? article(clips) : undefined)
+    report(clips.length ? article(clips) : undefined)
   }
-  async function extract() {
-    while (pending.length) {
-      const videos = pending.shift()
-      const data = { topic: roundup.topic, interests: prefs.interests, exclude: prefs.exclude, previous: recent,
-        videos, sources: sources.map(({ title, text }, id) => ({ id, title, text: text.slice(0, 1400) })) }
-      const result = await ai.generate(instructions, data, 5600, { schema }).catch(() => null)
-      const batch = []
-      if (!Array.isArray(result?.clips)) {
-        incomplete = true
-        if (progress) await publish(batch)
-        continue
+  async function extract(group, videos, sources) {
+    extracting = true
+    report()
+    const data = { topic: roundup.topic, interests: prefs.interests, exclude: prefs.exclude, previous: recent,
+      sources: sources.map(({ title, text }, id) => ({ id, title, text: text.slice(0, 1400) })) }
+    const generate = videos => ai.generate(instructions, { ...data, videos }, 5600, { schema })
+    let result
+    try {
+      result = await generate(videos)
+    } catch (error) {
+      // A truncated model response can lose a whole group. Retry the two
+      // halves once in this same slot, without fetching any videos again.
+      if (error?.code === 'model_error' && videos.length > 1) {
+        const mid = Math.ceil(videos.length / 2)
+        result = { clips: [] }
+        for (const part of [videos.slice(0, mid), videos.slice(mid)]) {
+          const retry = await generate(part).catch(() => null)
+          if (!Array.isArray(retry?.clips)) incomplete = true
+          else result.clips.push(...retry.clips.filter(c => part.some(v => v.video === c?.video)))
+        }
       }
-      for (const record of records) {
-        if (!videos.some(v => v.video === record.id)) continue
-        const clips = selectClips(result.clips.filter(c => c?.video === record.id),
-          { ...record, ...record.video, sources, topic: roundup.topic, tagged: !!roundup.candidates }, prefs, rules)
-        for (const clip of clips) batch.push({ ...clip, videoId: record.video.id })
-      }
-      rows.push(...batch)
-      if (progress) await publish(batch)
+    }
+    const batch = []
+    if (!Array.isArray(result?.clips)) incomplete = true
+    else for (const record of group) {
+      if (!videos.some(v => v.video === record.id)) continue
+      const clips = selectClips(result.clips.filter(c => c?.video === record.id),
+        { ...record, ...record.video, sources, topic: roundup.topic, tagged: !!roundup.candidates }, prefs, rules)
+      for (const clip of clips) batch.push({ ...clip, videoId: record.video.id })
+    }
+    rows.push(...batch)
+    done++
+    if (progress) await publish(batch)
+  }
+  function flush() {
+    clearTimeout(deadline)
+    if (!ready.length) return
+    readySize = 0
+    const group = ready.splice(0).sort((a, b) => a.id - b.id)
+    // Keep source indices local to this group, including for overlapping
+    // chunks of long transcripts. All groups share the same link budget.
+    const linked = documents(group.flatMap(r => r.links), prefs.international, linkedPages).catch(() => [])
+    const sources = Promise.all([linked, ...group.map(r => r.external)]).then(lists =>
+      [...new Map(lists.flat().map(s => [s.url, s])).values()].slice(0, 18))
+    for (const videos of batches(group)) {
+      // Attach the rejection handler now. Other readers can still be active
+      // for several seconds before we await the complete job list.
+      jobs.push(sources.then(list => synthesize(() => extract(group, videos, list)))
+        .catch(() => { incomplete = true }))
     }
   }
-  await Promise.all([extract(), extract()])
+  report()
+  await Promise.all(chosen.map((video, id) => read(async () => {
+    const transcript = await account.transcript(video.id, video.duration).catch(() => null)
+    const cues = (transcript?.cues || []).map(c => [c.start, clean(c.text).slice(0, 300)]).filter(([, line]) => line)
+    const notes = transcript?.notes
+    if (cues.length || notes?.length) {
+      const external = research(() => lookup(roundup.topic, video.title)).catch(() => [])
+      const { text = '', links = [] } = await describe?.(video.id).catch(() => null) || {}
+      const record = { video, id, text, links, cues, notes, external, chapters: chapters(text, video.duration) }
+      records.push(record)
+      ready.push(record)
+      // Bound the wait for a small group when the remaining videos need retries.
+      if (ready.length === 1) deadline = setTimeout(flush, 12000)
+      readySize += JSON.stringify(notes || cues).length
+      if (ready.length >= 8 || readySize >= 26000) flush()
+    }
+    if (++readCount === chosen.length) flush()
+    report()
+  })))
+  if (!records.length) return
+  await Promise.all(jobs)
   // Keep the model's shortlist order independent of request completion order.
   rows.sort((a, b) => chosen.findIndex(v => v.id === a.videoId) - chosen.findIndex(v => v.id === b.videoId) ||
     (a.start ?? Infinity) - (b.start ?? Infinity))
   progress?.({ stage: 'compare' })
-  const clips = await consolidate(ai, rows, recent)
+  const clips = await consolidate(ai, rows, recent, records.sort((a, b) => a.id - b.id), prefs, rules)
   if (clips.length > 1) progress?.({ stage: 'sections' })
   if (clips.length) return article(await groupHighlights(ai, clips, roundup.topic, prefs, rules))
 
@@ -354,7 +439,7 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
     const clip = clips.find(c => c.start !== undefined)
     const ids = new Set([clip?.videoId, ...clips.flatMap(c => c.videoIds)])
     const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean)
-    const references = new Map(clips.filter(c => c.source).map(c => [c.source.url, c.source]))
+    const references = new Map(clips.flatMap(c => c.sources || c.source || []).map(s => [s.url, s]))
     const names = clips.slice(0, 2).map(c => c.model).join(clips.length > 2 ? ', ' : ' e ')
     const id = 'web-' + createHash('sha256').update(JSON.stringify(clips.map(c => norm(c.model)).sort())).digest('hex').slice(0, 20)
     return { id, videos, title: clips.length > 2 ? names + ' e altre novità' : 'Novità · ' + names,
