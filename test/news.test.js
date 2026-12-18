@@ -7,7 +7,7 @@ import { createAI } from '../src/ai.js'
 const settings = { mode: 'daily', hours: 3, times: ['08:00', '19:00'], engine: 'default' }
 const id = 'aBC34567890'
 const video = { videoId: id, title: { simpleText: 'La demo del simulatore' }, ownerText: { simpleText: 'Tech' },
-  lengthText: { simpleText: '4:03' } }
+  viewCountText: { simpleText: '10,000 views' }, lengthText: { simpleText: '4:03' } }
 function feed(...videos) {
   const contents = videos.map(videoRenderer => ({ richItemRenderer: { content: { videoRenderer } } }))
   const shelf = { richSectionRenderer: { content: { richShelfRenderer: { title: 'Notizie su Simulatore', contents } } } }
@@ -21,7 +21,8 @@ const row = { group: 0, title: 'Il simulatore', summary: 'Una nuova mappa.', det
 
 test('News uses the public topic groups, ignores live, shorts and repeated videos', () => {
   const groups = newsGroups(feed({ ...video, lengthText: undefined }, { ...video, navigationEndpoint: { reelWatchEndpoint: {} } },
-    video, video, { ...video, videoId: '01234567890', ownerText: 'Secondo' }))
+    video, video, { ...video, videoId: '01234567890', ownerText: 'Secondo', viewCountText: '16 visualizzazioni' },
+    { ...video, videoId: '01234567890', ownerText: 'Secondo' }))
   assert.equal(groups.length, 1)
   assert.equal(groups[0].topic, 'Simulatore')
   assert.deepEqual(groups[0].videos.map(v => v.id), [id, '01234567890'])

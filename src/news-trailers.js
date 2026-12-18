@@ -1,3 +1,5 @@
+import { newsVideoAllowed } from '../public/news-quality.js'
+
 const numerals = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9' }
 const words = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
   .replace(/\b(?:season|stagione)\s*(\d+)\b/g, 's$1')
@@ -10,7 +12,7 @@ export function chooseTrailer(videos, title, kind) {
   if (!subject.length) return null
   let best = null, score = 0
   for (const [index, video] of videos.entries()) {
-    if (!video.author || !video.duration || video.duration < 15 || video.duration > 540 || video.isMusic) continue
+    if (!newsVideoAllowed(video) || !video.author || !video.duration || video.duration < 15 || video.duration > 540 || video.isMusic) continue
     const name = video.title
     if (!/\b(trailer|teaser)\b/i.test(name) ||
         /\b(reaction\w*|review|recensione|analisi|breakdown|explained|parodia|fan[ -]?(made|dub|trailer)|concept|fake|recap|rumor|leak|commento|tutti i trailer|live stream|ai trailer)\b/i.test(name)) continue

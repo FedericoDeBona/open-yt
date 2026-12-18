@@ -1,3 +1,4 @@
+import { newsViews, newsVideoAllowed } from '../public/news-quality.js'
 import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
 import { newsIndex } from './sources.js'
@@ -60,6 +61,8 @@ export function newsGroups(contents) {
       const id = v?.videoId
       const title = clean(tvText(v?.title), 200)
       const author = clean(tvText(v?.ownerText), 100)
+      const views = newsViews(tvText(v?.viewCountText))
+      if (!newsVideoAllowed({ views })) continue
       const duration = durationSeconds(tvText(v?.lengthText))
       if (!/^[\w-]{11}$/.test(id || '') || !title || !author || duration < 12 || duration > 3600 ||
           seen.has(id) || authors.has(author) || isShort(v, title) || v.navigationEndpoint?.reelWatchEndpoint ||
@@ -67,7 +70,7 @@ export function newsGroups(contents) {
       seen.add(id)
       authors.add(author)
       const avatar = v.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails?.at(-1)?.url
-      videos.push({ id, title, author, duration, thumbnail: youtubeThumb(id),
+      videos.push({ id, title, author, duration, views, thumbnail: youtubeThumb(id),
         avatar: /^https:\/\/yt3\.(googleusercontent\.com|ggpht\.com)\//.test(avatar) ? avatar : undefined,
         description: clean(tvText(v.descriptionSnippet), 480), published: clean(tvText(v.publishedTimeText), 60) })
       if (videos.length === 4) break
@@ -204,10 +207,10 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
     progress?.({ stage: 'search', done, total: queries.length })
     const videos = await search(q, false, true).catch(() => [])
     for (const video of videos) {
-      if (!blocked(video, prefs, rules) && !hits.has(video.id)) hits.set(video.id, video)
+      if (newsVideoAllowed(video) && !blocked(video, prefs, rules) && !hits.has(video.id)) hits.set(video.id, video)
     }
   }
-  if (!hits.size) throw new AppError(502, 'Nessun video recente disponibile per questo tag.')
+  if (!hits.size) throw new AppError(502, 'Nessun video recente con almeno 10.000 visualizzazioni per questo tag.')
   // Build the source index while reading the videos.
   const lookup = index({ international: prefs.international, queries, location: tag.theme === 'Locali' ? tag.name : '',
     sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
@@ -359,12 +362,35 @@ export async function makeEdition({ feed, account, fallback, cache, onApify, ai,
   return { articles: accepted, warning }
 }
 
+// Old editions may contain clips selected before the view-count check.
+// Never transfer a removed video's summary or timestamps to another source.
+export function screenNewsStory(story) {
+  if (!story.videos?.length || story.videos.every(newsVideoAllowed)) return story
+  const videos = story.videos.filter(newsVideoAllowed)
+  if (!story.clips?.length) return videos[0] === story.videos[0] ? { ...story, videos } : null
+  const allowed = new Set(videos.map(v => v.id))
+  const clips = []
+  for (const clip of story.clips) {
+    if (clip.videoId && !allowed.has(clip.videoId)) continue
+    const videoIds = (clip.videoIds || [clip.videoId]).filter(id => allowed.has(id))
+    if (!videoIds.length && !clip.source) continue
+    clips.push({ ...clip, videoIds, passages: clip.passages?.filter(p => allowed.has(p.videoId)) })
+  }
+  if (!clips.length) return null
+  const used = new Set(clips.flatMap(c => [c.videoId, ...c.videoIds]))
+  const urls = new Set(clips.flatMap(c => c.sources || c.source || []).map(s => s.url))
+  const changed = clips.length !== story.clips.length
+  return { ...story, clips, clip: clips.find(c => c.start !== undefined),
+    videos: videos.filter(v => used.has(v.id)), sources: story.sources.filter(s => urls.has(s.url)),
+    ...(changed && { title: story.tag || story.topic || clips[0].model, summary: clips[0].label }) }
+}
+
 export function createNews({ account, feed, search, describe, cache, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
-  state.articles = reconcileLists(state.articles || [])
+  state.articles = reconcileLists(state.articles || []).map(screenNewsStory).filter(Boolean)
   state.rules ||= []
   let pending, preview, retrySettings, activeTag, progress, draft
   const view = () => ({ ...state, ...newsView(preview || state.articles, state.settings, state.rules, now()),

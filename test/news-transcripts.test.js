@@ -165,7 +165,7 @@ test('A tag distinguishes missing captions from no useful findings and falls bac
   } })
   const args = { tag: { name: 'Tema', queries: 'tema' }, settings: {}, rules: [], previous: [], now: 1,
     account: { transcript: async () => { throw Object.assign(Error(), { code: 'caption_limit' }) } },
-    index: async () => async () => [], documents: async () => [], search: async () => [{ id, duration: 60, title: 'Video' }],
+    index: async () => async () => [], documents: async () => [], search: async () => [{ id, views: 10000, duration: 60, title: 'Video' }],
     ai: { generate: async () => ({ clips: [] }) } }
   await assert.rejects(makeTagRecap(args), /nessuna trascrizione completa/)
   await assert.rejects(makeTagRecap({ ...args, fallback }), /Trascrizioni disponibili/)
@@ -174,7 +174,7 @@ test('A tag distinguishes missing captions from no useful findings and falls bac
 })
 
 test('News prefers YouTube and never sends untranscribed public video descriptions to synthesis', async () => {
-  const renderer = { videoId: id, title: { simpleText: 'Un annuncio' }, ownerText: 'Editore', lengthText: '1:00' }
+  const renderer = { videoId: id, title: { simpleText: 'Un annuncio' }, ownerText: 'Editore', viewCountText: '10.000 visualizzazioni', lengthText: '1:00' }
   const contents = [{ richItemRenderer: { content: { videoRenderer: renderer } } }]
   const shelf = { richSectionRenderer: { content: { richShelfRenderer: { title: 'Notizie su Scienza', contents } } } }
   const feed = async () => ({ twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: {

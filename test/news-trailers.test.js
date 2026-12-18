@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { chooseTrailer, trailerFinder } from '../src/news-trailers.js'
 
-const video = (title, author = 'Studio', published = '2 giorni fa') => ({ title, author, published, duration: 123 })
+const video = (title, author = 'Studio', published = '2 giorni fa') => ({ title, author, published, views: 10000, duration: 123 })
 
 test('Game trailers prefer Italian, then subtitles, without matching a TV series or the wrong sequel', () => {
   const candidates = [

@@ -40,11 +40,11 @@ test('A weekly recap reads unique search results including repeated authors and 
   const calls = [], read = []
   const text = 'Aurora misura le nuove orbite con grande precisione'
   const videos = Array.from({ length: 9 }, (_, i) => ({ id: '0123456789' + i, title: 'Aurora ' + i,
-    duration: 40, author: 'Laboratorio' }))
+    duration: 40, views: 10000, author: 'Laboratorio' }))
   const story = await makeTagRecap({
     settings: { ...settings, exclude: 'Sport' }, tag: tags[0], rules: [], previous: [], now: 100,
     index: async () => async () => [], documents: async () => [],
-    search: async (...args) => { calls.push(args); return [...videos, { id: 'skip', title: 'Sport' }] },
+    search: async (...args) => { calls.push(args); return [...videos, { id: 'skip', title: 'Sport', views: 50000 }] },
     account: { transcript: async id => {
       read.push(id)
       return id === videos[0].id ? null : { cues: [{ start: 5, text }] }
@@ -112,7 +112,7 @@ test('News counts Apify requests across tags in the current refresh and resets o
 
 test('A tag publishes reviewed passages while other batches are running, without saving a partial edition', async () => {
   const spoken = 'Aurora misura le nuove orbite con grande precisione'
-  const video = { id: '01234567890', title: 'Aurora', duration: 1200 }
+  const video = { id: '01234567890', title: 'Aurora', views: 10000, duration: 1200 }
   const old = { id: 'previous', tag: 'Ricerca', title: 'Precedente', sources: [], videos: [] }
   const store = { settings: { ...settings, exclude: 'Sport' }, articles: [old] }
   const ready = Promise.withResolvers()

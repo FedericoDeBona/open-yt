@@ -18,7 +18,7 @@ test('News accepts timed notes only in chronological order and within the video'
 })
 
 test('News asks first per video, falls back independently and keeps generated notes out of captions and sources', async () => {
-  const videos = ['Aurora', 'Juno', 'Artemis'].map((title, i) => ({ id: 'public_ID-' + i, title, duration: 120 }))
+  const videos = ['Aurora', 'Juno', 'Artemis'].map((title, i) => ({ id: 'public_ID-' + i, title, views: 10000, duration: 120 }))
   const calls = []
   let input, apify = 0
   const story = await makeTagRecap({
@@ -89,7 +89,7 @@ test('A scheduled refresh shares a fixed News question across tags only for that
 test('A slow video does not block the next reads or a reviewed preview, and final comparison waits for it', async () => {
   const slow = Promise.withResolvers()
   const draft = Promise.withResolvers()
-  const videos = Array.from({ length: 10 }, (_, n) => ({ id: 'public_ID-' + n, title: 'Aurora ' + n, duration: 60 }))
+  const videos = Array.from({ length: 10 }, (_, n) => ({ id: 'public_ID-' + n, title: 'Aurora ' + n, views: 10000, duration: 60 }))
   const read = [], extracted = []
   let active = 0, peak = 0, compared = false
   const job = makeTagRecap({
@@ -132,7 +132,7 @@ test('A slow video does not block the next reads or a reviewed preview, and fina
 
 test('An incomplete model response retries smaller groups without repeating reads or accepting foreign video IDs', async () => {
   const calls = [], reads = []
-  const videos = ['public_ID-0', 'public_ID-1'].map(id => ({ id, title: 'Aurora', duration: 60 }))
+  const videos = ['public_ID-0', 'public_ID-1'].map(id => ({ id, title: 'Aurora', views: 10000, duration: 60 }))
   const story = await makeTagRecap({
     tag, settings: {}, rules: [], previous: [], now: 1,
     search: async () => videos, index: async () => async () => [], documents: async () => [],

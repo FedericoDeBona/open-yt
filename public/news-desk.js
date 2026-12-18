@@ -1,3 +1,4 @@
+import { archivedVideos, newsVideoAllowed } from './news-quality.js'
 import { glyph } from './icons.js'
 import { channelsFor, clipStart, rankNews } from './news-model.js'
 import { clipRange, timecode } from './news-player.js'
@@ -257,7 +258,7 @@ export function newsDesk({ api, node, button, preview, player, play, notify, res
     slot.prepend(status)
     try {
       const { trailer } = await api('/news/trailer', { method: 'POST', signal, body: { title: item.topic, kind: item.kind } })
-      if (signal.aborted || !trailer || slot.querySelector('.news-inline')) return status.remove()
+      if (signal.aborted || !newsVideoAllowed(trailer?.video) || slot.querySelector('.news-inline')) return status.remove()
       const { video, language } = trailer
       const full = button('trailer full-trailer', ['Trailer', language, video.author].filter(Boolean).join(' · '), null, () => {
         if (narrow) closeReader()
@@ -307,7 +308,7 @@ export function newsDesk({ api, node, button, preview, player, play, notify, res
     if (narrow) reader.append(meta(item, true))
     reader.append(node('h2', '', item.title), node('p', '', part.clip.label))
     const media = node('div', 'visual')
-    const video = part.videos[0]
+    const video = part.videos.find(v => v.id === part.clip.videoId) || (!part.clip.videoId && part.videos[0])
     media.addEventListener('click', event => {
       if (!event.target.closest('.news-open, .full-trailer') || isRead(item)) return
       mark(item, true)
@@ -398,7 +399,7 @@ export function newsDesk({ api, node, button, preview, player, play, notify, res
     display()
   }).observe(root)
 
-  function render(entries, tab, old) {
+  function render(entries, tab, old, counts) {
     if (category !== tab) {
       selected = undo = null
       closed = only = expanded = false
@@ -406,7 +407,9 @@ export function newsDesk({ api, node, button, preview, player, play, notify, res
     }
     category = tab
     legacy = old
-    items = category === 'Salvate' ? [...stars.values()].reverse() : rankNews(entries, !category)
+    items = category === 'Salvate' ? [...stars.values()].reverse().map(item => ({
+      ...item, parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))
+    })) : rankNews(entries, !category)
     const current = items.find(item => item.id === selected?.id)
     if (!current || current.version !== selected?.version) partIndex = 0
     selected = current

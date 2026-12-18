@@ -1,3 +1,4 @@
+import { newsViews, newsVideoAllowed } from '../public/news-quality.js'
 import { storyboard } from './storyboards.js'
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
@@ -148,19 +149,30 @@ async function newsClient(international) {
     .catch(error => { delete extractors.worldNews; throw error })
 }
 
+// News uses the exact count before limiting results. Keep the compact labels
+// used elsewhere in the app independent of this selection.
+export function newsVideos(nodes) {
+  return nodes.flatMap(node => {
+    const views = newsViews(labelOf(node.view_count))
+    if (!newsVideoAllowed({ views })) return []
+    const video = normalizeVideo(node)
+    return video ? [{ ...video, views }] : []
+  })
+}
+
 export async function trailerSearch(query) {
   const client = await publicClient()
   const results = await client.search(query, { type: 'video' })
-  return items(results.videos)
+  return newsVideos(results.videos)
 }
 
 export async function newsSearch(query, international = false, weekly = false) {
   const client = await newsClient(international)
   const results = await client.search(query, { type: 'video', upload_date: weekly ? 'week' : 'today' })
   const snippets = new Map(weekly ? results.videos.map(v => [v.id, labelOf(v.description).slice(0, 360)]) : [])
-  return items(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
-    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published, channel }) =>
-      ({ id, title, author, thumbnail, duration, published, avatar: channel?.avatar, ...(weekly && { snippet: snippets.get(id) }) }))
+  return newsVideos(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
+    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published, views, channel }) =>
+      ({ id, title, author, thumbnail, duration, published, views, avatar: channel?.avatar, ...(weekly && { snippet: snippets.get(id) }) }))
 }
 
 // Keep line breaks for chapter times and resolve the author's links locally.

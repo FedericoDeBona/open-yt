@@ -2,6 +2,7 @@ import { glyph } from './icons.js'
 import { clipRange, newsPlayer, timecode } from './news-player.js'
 
 import { storyId, newsTheme, newsTags, tagFeed, newsStatus, clipTitle, clipGroups, clipVideo, clipStart, clipReferences, collectionInfo, deskItems } from './news-model.js'
+import { archivedVideos } from './news-quality.js'
 import { newsDesk } from './news-desk.js'
 export * from './news-model.js'
 
@@ -573,15 +574,18 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     toolbar.append(savedButton)
     cards.setAttribute('aria-label', category || 'Per te')
     showProgress()
+    const counts = savedView && new Map(edition.articles.flatMap(story => story.videos.map(v => [v.id, v.views])))
     const old = savedView ? [...saved.values()].reverse().map(story => {
       const row = node('div', 'news-legacy')
-      row.append(button('news-title', story.title, null, () => openStory(story)), actionsFor(story))
+      const archived = { ...story, id: storyId(story), videos: archivedVideos(story.videos, counts) }
+      if (story.videos[0]?.id !== archived.videos[0]?.id) delete archived.clip
+      row.append(button('news-title', story.title, null, () => openStory(archived)), actionsFor(archived))
       return row
     }) : []
     cards.replaceChildren()
     if (savedView || entries.length || !regular.length) {
       cards.append(desk.root)
-      desk.render(entries, category, old)
+      desk.render(entries, category, old, counts)
     } else desk.stop()
     if (regular.length) cards.append(headlines(regular))
   }
