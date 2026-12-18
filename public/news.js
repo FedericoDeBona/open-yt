@@ -33,7 +33,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   filters.setAttribute('role', 'group')
   filters.setAttribute('aria-label', 'I tuoi tag')
   const topics = node('div', 'news-topics')
-  const moreTopics = button('news-all-topics', 'Tutti gli argomenti', 'down', () => {
+  const moreTopics = button('news-all-topics', 'Altro', 'down', () => {
     dialog('Argomenti')
     for (const tab of filters.children) {
       const action = button('news-source', tab.title, tab.classList.contains('news-add-tag') ? 'plus' : 'right', () => {
@@ -43,11 +43,21 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       action.disabled = tab.disabled
       content.append(action)
     }
-  }, true)
+  })
+  moreTopics.setAttribute('aria-label', moreTopics.title = 'Tutti gli argomenti')
   moreTopics.hidden = true
   topics.append(filters, moreTopics)
   function checkTopics() {
-    moreTopics.hidden = filters.scrollWidth <= topics.clientWidth + 1
+    if (!topics.clientWidth) return
+    const buttons = [...filters.children]
+    for (const tab of buttons) tab.hidden = false
+    moreTopics.hidden = true
+    if (filters.scrollWidth <= topics.clientWidth + 1) return
+    moreTopics.hidden = false
+    for (const tab of buttons.reverse()) {
+      if (filters.scrollWidth <= filters.clientWidth + 1) break
+      if (tab.getAttribute('aria-pressed') !== 'true') tab.hidden = true
+    }
   }
   new ResizeObserver(checkTopics).observe(topics)
   const menus = ['#refresh', '#desktop-refresh'].map(selector => {
@@ -62,8 +72,13 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   const desktop = matchMedia($('link[href="/desktop.css"]').media)
   function placeToolbar() {
     if (!cards.isConnected) return
-    if (desktop.matches) $('#desktop-heading').append(toolbar)
-    else list.prepend(toolbar)
+    if (desktop.matches) {
+      $('#desktop-heading').append(toolbar)
+      toolbar.prepend(apify)
+    } else {
+      $('#refresh').before(toolbar)
+      topics.after(apify)
+    }
   }
   desktop.addEventListener('change', placeToolbar)
   const refresh = button('news-refresh', 'Aggiorna', 'refresh', refreshNews, true)
@@ -451,6 +466,9 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const tag = tags.find(t => t.name === category)
     const story = tagFeed({ ...edition, draft: null }, tag).find(s => s.clips?.length && !s.listing && !s.provisional)
     dialog(tag?.name || 'News')
+    if (!desktop.matches && category !== 'Salvate' && stamp.textContent.startsWith('Aggiornato')) {
+      content.append(node('p', 'muted', stamp.textContent))
+    }
     if (tag) {
       const edit = button('news-source news-edit-tag', 'Modifica tag', 'sliders', () => editTag(tag, tags))
       edit.disabled = edition.updating
@@ -485,7 +503,11 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const when = (edition.updating ? 'in questo aggiornamento' : 'nell’ultimo aggiornamento') +
       (edition.apifyTag ? ' · ' + edition.apifyTag : '')
     const notice = countApify && category !== 'Salvate' && (!category || !edition.apifyTag || edition.apifyTag === category) ? 'Apify · ' + requests + ' ' + when : ''
-    if (apify.textContent !== notice) apify.textContent = notice
+    if (apify.title !== notice) {
+      apify.title = notice
+      apify.setAttribute('aria-label', notice)
+      apify.textContent = notice ? 'Apify · ' + requests + (!category && edition.apifyTag ? ' · ' + edition.apifyTag : '') : ''
+    }
     const active = edition.updating && edition.activeTag
     for (const tab of filters.children) tab.classList.toggle('is-updating', tab.textContent === active)
     activity.hidden = !active || category === 'Salvate'
@@ -563,15 +585,18 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       ...(!today && { day: 'numeric', month: 'short' }), hour: '2-digit', minute: '2-digit'
     }) : 'Aggiorna'
     refresh.setAttribute('aria-label', refresh.title = 'Aggiorna ' + (category || 'News'))
-    const savedButton = button('news-saved', 'Salvate', 'save', () => switchTo(savedView ? undefined : 'Salvate'))
+    const savedButton = button('news-saved', 'Salvate', 'save', () => switchTo(savedView ? undefined : 'Salvate'), true)
+    savedButton.append(node('span', '', 'Salvate'))
     savedButton.setAttribute('aria-pressed', String(savedView))
     toolbar.replaceChildren()
     if (!savedView) toolbar.append(refresh)
-    if (draft && current.length) toolbar.append(button('news-refresh', showDraft ? 'Recap precedente' : 'Anteprima', null, () => {
+    activity.querySelector('button')?.remove()
+    if (draft && current.length) activity.append(button('news-refresh', showDraft ? 'Recap precedente' : 'Anteprima', null, () => {
       showDraft = !showDraft
       renderCards()
     }))
     toolbar.append(savedButton)
+    placeToolbar()
     cards.setAttribute('aria-label', category || 'Per te')
     showProgress()
     const counts = savedView && new Map(edition.articles.flatMap(story => story.videos.map(v => [v.id, v.views])))

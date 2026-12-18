@@ -164,11 +164,11 @@ Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per
 
 ## News
 
-**Per te** alterna i tuoi argomenti e dà più spazio alle notizie recenti e a quelle riprese da più canali. Scegli un tag per vedere solo quell’argomento. Sul telefono puoi scorrere i tag in orizzontale.
+**Per te** alterna i tuoi argomenti e dà più spazio alle notizie recenti e a quelle riprese da più canali. Scegli un tag per leggere le singole notizie in ordine cronologico, dalle più recenti. Nel menu **Altro** trovi anche i tag che non entrano sullo schermo.
 
-Il pallino rosso segnala una notizia da leggere. Il rombo verde indica che è cambiata dall’ultima lettura. Usa **Solo nuove** per filtrarle. Il doppio segno di spunta segna come lette tutte le notizie della vista, comprese quelle sotto **Altre notizie**. Puoi annullare subito. Il segnalibro salva la singola notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
+Il pallino rosso segnala una notizia da leggere. Il rombo verde indica che è cambiata dall’ultima lettura. Scegli **Da leggere** per vedere le novità o **Più canali** per i fatti riportati da almeno due canali distinti. Il doppio segno di spunta segna come lette le notizie del filtro attivo. Puoi annullare subito. Il segnalibro salva la singola notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
 
-Sul computer la prima notizia appare a destra in anteprima. Selezionala per segnarla come letta. Sul telefono tocca un titolo per aprirlo a tutto schermo, scorri verso sinistra per passare alla notizia successiva o verso destra per tornare alla lista. Quando ci sono più passaggi, selezionane uno per cambiare sintesi, video e fonti.
+Sul computer seleziona un titolo per aprire il dettaglio a destra e segnare la notizia come letta. Per tornare alla lista puoi premere di nuovo il titolo o chiudere il pannello. Sul telefono tocca un titolo per aprirlo a tutto schermo, scorri verso sinistra per passare alla notizia successiva o verso destra per tornare alla lista. Quando ci sono più passaggi, selezionane uno per cambiare sintesi, video e fonti.
 
 Per film, serie TV e videogiochi, all’apertura del dettaglio il server cerca su YouTube un trailer del titolo. Dà priorità alle versioni italiane recenti. **Sub ITA** indica sottotitoli italiani dichiarati nel titolo. **Canale italiano** indica solo la provenienza del video. La lingua effettiva può variare. Se la ricerca non trova un trailer adatto, resta visibile il video della rassegna. I canali che riportano la notizia rimangono sotto il video.
 

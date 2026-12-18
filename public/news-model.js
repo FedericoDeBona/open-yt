@@ -145,7 +145,11 @@ export function deskItems(story, tag) {
     : /\b(cinema|film|serie tv|cortometraggi)\b/i.test(theme) ? 'film' : ''
   for (const clip of story.clips) {
     const subject = clip.model.split(' · ')[0].trim()
-    const topic = kind || theme === 'IA' ? subject : clip.section?.trim() || subject
+    // A broad section may contain unrelated events. The server already
+    // consolidates the channels that report the same fact into one clip.
+    const grouped = kind || theme === 'IA'
+    const repeated = story.clips.some(other => other !== clip && other.model.split(' · ')[0].trim() === subject)
+    const topic = grouped || (!clip.section && !repeated) ? subject : clipTitle(story, clip)
     const id = tag.name + '/' + (normalize(topic) || clip.videoId + ':' + clip.start)
     if (!groups.has(id)) groups.set(id, {
       id, topic, tag: tag.name, theme, kind, provisional: !!story.provisional, parts: []
@@ -156,11 +160,10 @@ export function deskItems(story, tag) {
   }
   for (const item of groups.values()) {
     item.parts.sort((a, b) => b.published - a.published)
-    const { parts, topic } = item
+    const { parts } = item
     const first = parts[0]
     item.published = first.published
-    item.title = parts.length === 1 ? first.title : topic.charAt(0).toUpperCase() + topic.slice(1) +
-      ' · ' + parts.length + (parts.every(p => p.clip.demo) ? ' demo' : ' aggiornamenti')
+    item.title = parts.length === 1 ? first.title : item.topic
     item.version = JSON.stringify(parts.map(p => [p.title, p.clip.label, ...p.videos.map(v => v.id).sort()]).sort())
   }
   return [...groups.values()]
@@ -174,10 +177,26 @@ export function channelsFor(item) {
   return [...byName.values()]
 }
 
+// Count channels for a single claim. Two demos reported by two different
+// channels are not two reports of the same event.
+export function coverage(item) {
+  let channels = [], index = 0
+  for (const [i, part] of item.parts.entries()) {
+    const reports = channelsFor({ parts: [part] })
+    if (reports.length > channels.length) {
+      channels = reports
+      index = i
+    }
+  }
+  return { channels, index }
+}
+
 export function rankNews(items, mixed) {
-  const score = item => item.published + 6 * 3600000 * Math.min(3, Math.max(0, channelsFor(item).length - 1))
+  const scores = new Map(items.map(item => [item, item.published +
+    6 * 3600000 * Math.min(3, Math.max(0, coverage(item).channels.length - 1))]))
+  const score = item => scores.get(item)
+  if (!mixed) return items.slice().sort((a, b) => b.published - a.published || score(b) - score(a))
   const ranked = items.slice().sort((a, b) => score(b) - score(a))
-  if (!mixed) return ranked
   // Alternate topics at similar freshness, without promoting stale editions.
   const sorted = []
   while (ranked.length) {

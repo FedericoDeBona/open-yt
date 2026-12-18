@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clipRange, newsPlayer } from '../public/news-player.js'
-import { channelsFor, deskItems, rankNews, clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
+import { channelsFor, coverage, deskItems, rankNews, clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
 
 test('News keeps update messages with the selected tag and out of saved stories', () => {
   const settings = { tags: [{ name: 'Arte' }, { name: 'Cultura' }, { name: 'Viaggi' }] }
@@ -183,4 +183,27 @@ test('Entertainment keeps titles separate even within one roundup, and Per te ro
   const [film] = deskItems(story, { name: 'Film', theme: '' })
   assert.equal(film.kind, 'film')
   assert.deepEqual(rankNews([...games, film], true), [games[0], film, games[1]])
+})
+
+test('A section is not a single event and topic navigation starts with the latest headline', () => {
+  const videos = [
+    { id: 'a', author: 'Uno', published: '8 ore fa' },
+    { id: 'b', author: 'Due', published: '7 ore fa' }
+  ]
+  const story = { videos, sources: [], fetched: 100000000, clips: [
+    { section: 'Esteri', model: 'Trattato', headline: 'Firmato un accordo', videoId: 'a', videoIds: ['a','b'] },
+    { section: 'Esteri', model: 'Negoziati', headline: 'Ripartono le trattative', videoId: 'b' }
+  ] }
+  const items = deskItems(story, { name: 'Esteri', theme: 'Geopolitica' })
+  assert.equal(items.length, 2)
+  assert.equal(rankNews(items, false)[0].title, 'Ripartono le trattative')
+  assert.equal(rankNews(items, true)[0].title, 'Firmato un accordo')
+})
+
+test('Multi-channel navigation only counts sources for the same passage', () => {
+  const a = { author: 'Uno' }, b = { author: 'Due' }
+  const item = { parts: [{ videos: [a] }, { videos: [b, { author: 'DUE' }] }] }
+  assert.equal(coverage(item).channels.length, 1)
+  item.parts[1].videos = [a, b]
+  assert.deepEqual(coverage(item), { channels: [a, b], index: 1 })
 })
