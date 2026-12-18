@@ -1,6 +1,7 @@
 import { createReplayCurve } from './replay.js'
 import { viewCount, publication } from './progress.js'
 import { pullToClose } from './gestures.js'
+import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
 const number = new Intl.NumberFormat('it-IT')
@@ -103,18 +104,62 @@ function commentAvatar(comment) {
   return avatar
 }
 
-function commentRow(comment, seek) {
+function commentRow(comment, seek, visitChannel, likeComment) {
   const row = element('article', 'comment')
   const body = element('div', 'comment-body')
   const byline = element('div', 'byline')
-  byline.append(element('strong', '', comment.author), element('span', '', comment.published))
-  body.append(byline, expandableText(comment.text.trim(), seek))
-  if (comment.likes && comment.likes !== '0') body.append(element('span', 'like-count', comment.likes + ' Mi piace'))
-  row.append(commentAvatar(comment), body)
+  const author = element(comment.channelId ? 'button' : 'span', 'comment-author')
+  author.append(commentAvatar(comment), element('strong', '', comment.author))
+  if (comment.channelId) {
+    author.setAttribute('aria-label', 'Apri canale ' + comment.author)
+    author.onclick = () => visitChannel({ id: comment.channelId, name: comment.author, avatar: comment.avatar })
+  }
+  byline.append(author, element('span', 'comment-time', comment.published))
+  body.append(byline)
+  if (comment.text) body.append(expandableText(comment.text.trim(), seek))
+  if (comment.image) {
+    const image = element('img', 'comment-image')
+    image.alt = comment.image.label + ' di ' + comment.author
+    image.loading = 'lazy'
+    if (comment.image.width && comment.image.height) {
+      image.width = comment.image.width
+      image.height = comment.image.height
+    }
+    image.onerror = () => image.replaceWith(element('span', 'comment-time', 'Allegato non disponibile.'))
+    image.src = comment.image.url
+    body.append(image)
+  }
+  if (comment.likeKey) {
+    const button = element('button', 'comment-like')
+    const error = element('span', 'comment-error')
+    error.setAttribute('role', 'status')
+    function render({ liked, likes }) {
+      const count = likes && likes !== '0' ? likes + ' ' : ''
+      button.replaceChildren(glyph('like'), count + 'Mi piace')
+      button.setAttribute('aria-label', count + 'Mi piace al commento di ' + comment.author)
+      button.setAttribute('aria-pressed', String(liked))
+      button.disabled = liked
+    }
+    render(comment)
+    button.onclick = async () => {
+      button.disabled = true
+      error.textContent = ''
+      try {
+        render(await likeComment(comment.likeKey))
+      } catch (reason) {
+        button.disabled = false
+        error.textContent = reason.status ? reason.message : 'Mi piace non salvato. Riprova.'
+      }
+    }
+    body.append(button, error)
+  } else if (comment.likes && comment.likes !== '0') {
+    body.append(element('span', 'like-count', comment.likes + ' Mi piace'))
+  }
+  row.append(body)
   return row
 }
 
-export function createDetails(api, seek, notify, desktop) {
+export function createDetails(api, seek, notify, desktop, openChannel) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
@@ -160,10 +205,21 @@ export function createDetails(api, seek, notify, desktop) {
   const comments = $('#comments')
   pullToClose(commentsSheet, comments.querySelector('.dialog-heading'))
   const commentPreview = $('#comment-preview')
+  let observer
+  function watchMore() {
+    observer?.disconnect()
+    if (!window.IntersectionObserver) return
+    const root = desktop.matches ? $('#player') : commentsSheet
+    observer = new IntersectionObserver((entries, source) => {
+      if (observer === source && entries.at(-1).isIntersecting && cursor && !more.hidden) loadComments(cursor)
+    }, { root, rootMargin: '0px 0px 320px' })
+    observer.observe(more)
+  }
   function placeComments() {
     commentsSheet.close()
     if (desktop.matches) commentPreview.after(comments)
     else commentsSheet.prepend(comments)
+    if (observer) watchMore()
   }
   desktop.addEventListener('change', placeComments)
   placeComments()
@@ -183,6 +239,10 @@ export function createDetails(api, seek, notify, desktop) {
   function jump(seconds) {
     closeComments()
     seek(seconds)
+  }
+  function visitChannel(channel) {
+    closeComments()
+    openChannel(channel)
   }
 
   const retry = $('#description-retry')
@@ -245,6 +305,8 @@ export function createDetails(api, seek, notify, desktop) {
   }
 
   async function loadComments(next) {
+    observer?.disconnect()
+    observer = null
     commentsRequest?.abort()
     commentsRequest = new AbortController()
     const { signal } = commentsRequest
@@ -257,19 +319,22 @@ export function createDetails(api, seek, notify, desktop) {
     more.hidden = true
     loadingLines(status)
     try {
-      const data = await api('/videos/' + current + '/comments?' + params, { signal })
+      const path = '/videos/' + current + '/comments'
+      const data = await api(path + '?' + params, { signal })
       if (signal.aborted) return
       if (data.count) count.textContent = $('#preview-count').textContent = data.count
       if (!next) {
         const first = data.items[0]
-        if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text))
+        if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text || first.image?.label))
         else preview.textContent = 'Nessun commento disponibile.'
       }
-      list.append(...data.items.map(item => commentRow(item, jump)))
+      const likeComment = key => api(path + '/like', { method: 'POST', body: { key } })
+      list.append(...data.items.map(item => commentRow(item, jump, visitChannel, likeComment)))
       status.textContent = list.childElementCount ? '' : 'Nessun commento disponibile.'
       cursor = data.next
       more.hidden = !cursor
       more.textContent = 'Altri commenti'
+      if (cursor && data.items.length) watchMore()
     } catch (error) {
       if (signal.aborted) return
       if (!next) preview.textContent = 'Commenti non disponibili. Tocca per riprovare.'
@@ -290,6 +355,8 @@ export function createDetails(api, seek, notify, desktop) {
     setReplay(null)
     detailsRequest?.abort()
     commentsRequest?.abort()
+    observer?.disconnect()
+    observer = null
     list.replaceChildren()
     resize.disconnect()
     description.replaceChildren()

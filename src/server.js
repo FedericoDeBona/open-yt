@@ -13,7 +13,7 @@ import { AppError, createSession, getSession, sessionLifetime, signOut } from '.
 import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
-  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, notInterested,
+  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, notInterested,
   feedCollection, history, newsDescription, newsFeed, newsSearch, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
@@ -234,6 +234,10 @@ app.get('/api/videos/:id/related', async (req, res) => {
 app.get('/api/videos/:id/comments', async (req, res) => {
   const sort = req.query.sort === 'new' ? 'NEWEST_FIRST' : 'TOP_COMMENTS'
   res.json(await videoComments(req.params.id, req.sessionId, req.query.cursor, sort))
+})
+app.post('/api/videos/:id/comments/like', async (req, res) => {
+  allow('comment-like', req.sessionId, 20, 60_000)
+  res.json(await commentLike(req.params.id, req.sessionId, req.body?.key))
 })
 
 app.get('/api/feeds/:source', async (req, res) => {

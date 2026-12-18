@@ -177,7 +177,7 @@ function seekFromDetails(seconds) {
   return true
 }
 
-const loadDetails = createDetails(api, seekFromDetails, notify, desktop)
+const loadDetails = createDetails(api, seekFromDetails, notify, desktop, openChannel)
 const reading = createReading(api, desktop, ui.audio, seconds => {
   if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
 })
@@ -671,6 +671,10 @@ async function loadAvatars(videos) {
   }
 }
 
+function openChannel(channel) {
+  pushPage({ section: 'channel', channel, channelTab: 'home', pages: new Map() })
+}
+
 function channelLink(item, copy) {
   if (item.channel) channelByVideo.set(item.id, item.channel)
   const button = node('button', 'channel-link')
@@ -682,10 +686,7 @@ function channelLink(item, copy) {
   tapFeedback(button)
   button.addEventListener('click', () => {
     const channel = channelByVideo.get(item.id)
-    pushPage({
-      section: 'channel', channel: channel || { id: item.id, name: item.author },
-      channelTab: 'home', pages: new Map()
-    })
+    openChannel(channel || { id: item.id, name: item.author })
   })
   return button
 }

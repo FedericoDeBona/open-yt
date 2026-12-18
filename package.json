@@ -11,6 +11,7 @@
     "test": "node --test --test-reporter=spec \"test/**/*.test.js\""
   },
   "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
     "@e965/xlsx": "0.20.3",
     "express": "5.3.0",
     "htmlparser2": "^10.0.0",

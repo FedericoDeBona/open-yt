@@ -1,6 +1,7 @@
 import { storyboard } from './storyboards.js'
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
+import { commentRatings, offerCommentLike, submitCommentLike } from './comment-likes.js'
 import { streamSelection } from './formats.js'
 import { musicCatalog } from './music-shelves.js'
 import { createMusicCatalog } from './music-catalog.js'
@@ -439,27 +440,53 @@ export async function videoDetails(id) {
   }
 }
 
-function formatComments(feed) {
+function commentImage(attachment) {
+  const image = attachment?.image?.find(image => /^https:\/\/i\.ytimg\.com\//.test(image.url))
+  if (!image) return
+  return {
+    url: image.url, width: image.width, height: image.height,
+    label: attachment.image_format_hint === 'IMAGE_FORMAT_ANIMATED_WEBP' ? 'GIF' : 'Immagine'
+  }
+}
+
+async function commentPage(feed, id, sessionId, version, continuation) {
+  const token = continuation || feed.header?.sort_menu?.sub_menu_items?.find(item => item.selected)?.endpoint?.payload?.token
+  const ratings = version && token
+    ? await withAccount(client => commentRatings(client, token)).catch(() => null) : null
+  const next = feed.page?.on_response_received_endpoints?.[1]?.contents?.find(item => item.type === 'ContinuationItem')
   return {
     count: labelOf(feed.header?.comments_count),
+    more: feed.has_continuation ? async () => commentPage(await feed.getContinuation(), id, sessionId, version, next?.endpoint?.payload?.token) : null,
     items: feed.contents.flatMap(({ comment }) => {
-      const text = labelOf(comment?.content)
-      return text ? [{
+      if (!comment) return []
+      // Text.toString() substitutes "N/A" for an empty caption.
+      const text = (comment.content?.text ?? labelOf(comment.content)).trim()
+      const image = commentImage(comment.image_attachment)
+      const liked = ratings?.has(comment.comment_id) || false
+      return [{
         author: comment.author?.name || 'Utente YouTube',
+        ...(validChannel(comment.author?.id) && { channelId: comment.author.id }),
         avatar: channelImage(comment.author?.thumbnails, 64),
-        text,
+        text: text || (image ? '' : comment.voice_reply_container ? 'Messaggio vocale' : 'Allegato non disponibile.'),
+        ...(image && { image }),
         published: labelOf(comment.published_time),
-        likes: labelOf(comment.like_count)
-      }] : []
+        likes: labelOf(liked ? comment.like_count_liked : comment.like_count),
+        ...(version && comment.comment_id && { liked, likeKey: offerCommentLike(sessionId, version, id, comment.comment_id) })
+      }]
     })
   }
 }
 
 export async function videoComments(id, sessionId, cursor, sort) {
+  const account = currentAccount()
   return loadPage(commentPages, id + ':' + sort, sessionId, cursor, async () => {
     const client = await publicClient()
-    return sdkPage(await client.getComments(id, sort), formatComments)
-  })
+    return commentPage(await client.getComments(id, sort), id, sessionId, account?.version)
+  }, undefined, account)
+}
+
+export function commentLike(id, sessionId, key) {
+  return withAccount((client, account) => submitCommentLike(client, sessionId, account.version, id, key))
 }
 
 const feedIds = { home: 'FEwhat_to_watch', subscriptions: 'FEsubscriptions', music: 'FEtopics_music' }

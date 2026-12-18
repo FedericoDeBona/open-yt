@@ -44,7 +44,7 @@ test('only sessions bound to the Google owner can use private routes', async t =
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
   const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
-  for (const path of ['/news/refresh', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', '/session/end']) {
+  for (const path of ['/news/refresh', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', video + '/comments/like', '/session/end']) {
     assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
     assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
   }
@@ -151,6 +151,64 @@ test('video details and comment pages use the public client and keep sort and vi
   assert.equal(second.items[0].text, 'Altro')
   assert.equal(second.next, undefined)
   await assert.rejects(next(), { status: 410 })
+})
+
+test('comments preserve GIFs and literal N/A and only accept likes for the displayed comment and session', async t => {
+  signIn(t)
+  const channelId = 'UC' + 'a'.repeat(22)
+  const image = { url: 'https://i.ytimg.com/c_exp/one.webp', width: 280, height: 498 }
+  const attachment = { image: [image], image_format_hint: 'IMAGE_FORMAT_ANIMATED_WEBP' }
+  const empty = { text: '', toString: () => 'N/A' }
+  const getComments = async () => ({
+    header: { sort_menu: { sub_menu_items: [{ selected: true, endpoint: { payload: { token: 'first' } } }] } },
+    contents: [
+      { comment: { comment_id: 'one', author: { id: channelId }, content: empty, image_attachment: attachment, like_count: '0' } },
+      { comment: { comment_id: 'two', content: { text: 'N/A' }, like_count: '5', like_count_liked: '6' } },
+      { comment: { content: empty, author: { id: 'invalid' }, image_attachment: { image: [{ url: 'https://i.ytimg.com.example.org/test' }] } } }
+    ]
+  })
+  t.mock.method(Innertube.prototype, 'getComments', getComments)
+  const response = contents => ({ data: { continuationContents: { itemSectionContinuation: { contents } } } })
+  const writes = []
+  const command = { action: 'private-vote', clientActions: [{ updateCommentVoteAction: { voteStatus: 'LIKE', voteCount: { simpleText: '1' } } }] }
+  const toggleButtonRenderer = { defaultServiceEndpoint: { performCommentActionEndpoint: command } }
+  const row = { commentId: 'one', actionButtons: { commentActionButtonsRenderer: { likeButton: { toggleButtonRenderer } } } }
+  const execute = async (path, params) => {
+    if (path === '/next') {
+      if (params.continuation === 'first') {
+        return response([{ commentThreadRenderer: { comment: { commentRenderer: { commentId: 'two', isLiked: true } } } }])
+      }
+      return response([{ commentRenderer: row }])
+    }
+    writes.push({ path, params })
+    return { data: { actionResults: [{ status: 'STATUS_SUCCEEDED' }] } }
+  }
+  t.mock.method(Innertube, 'create', async () => ({ getComments, session: { signIn: async () => {} }, actions: { execute } }))
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const endpoint = origin + '/api/videos/dQw4w9WgXcQ/comments'
+  const { items } = await (await fetch(endpoint, { headers })).json()
+  assert.equal(items[0].text, '')
+  assert.deepEqual(items[0].image, { ...image, label: 'GIF' })
+  assert.equal(items[0].channelId, channelId)
+  assert.equal(items[1].text, 'N/A')
+  assert.equal(items[1].liked, true)
+  assert.equal(items[1].likes, '6')
+  assert.equal(items[2].image, undefined)
+  assert.equal(items[2].channelId, undefined)
+  assert.doesNotMatch(JSON.stringify(items), /private-vote/)
+  const post = (key, cookie = headers.Cookie, url = endpoint) => fetch(url + '/like', {
+    method: 'POST', headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ key, action: 'unexpected' })
+  })
+  const key = items[0].likeKey
+  assert.equal((await post(key, sessionCookieFor())).status, 410)
+  assert.equal((await post(key, headers.Cookie, endpoint.replace('dQw4w9WgXcQ', 'aaaaaaaaaaa'))).status, 410)
+  assert.equal((await post(items[1].likeKey)).status, 404)
+  toggleButtonRenderer.isDisabled = true
+  assert.equal((await post(key)).status, 502)
+  assert.deepEqual(writes, [])
+  toggleButtonRenderer.isDisabled = false
+  for (const result of await Promise.all([post(key), post(key)])) assert.deepEqual(await result.json(), { liked: true, likes: '1' })
+  assert.deepEqual(writes, [{ path: '/comment/perform_comment_action', params: { action: 'private-vote' } }])
 })
 
 test('position updates reuse one history entry, respect rewinds and stay bound to the playing account', async t => {
