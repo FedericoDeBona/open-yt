@@ -1,5 +1,7 @@
 const speaker = 'M3 9h4l5-4v14l-5-4H3Z'
 const paths = {
+  plus: 'M12 4v16M4 12h16',
+  checks: 'M2 12l5 5L17 6M12 16l2 2 9-11',
   watched: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
   pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
   gamepad: 'M7 5h10c3 0 4 3 5 10 1 6-2 6-6 1H8c-4 5-7 5-6-1C3 8 4 5 7 5ZM6 10.5h4m-2-2v4m7-1v.2m3-2.4v.2',

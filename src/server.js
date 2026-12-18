@@ -3,6 +3,7 @@ import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
+import { trailerFinder } from './news-trailers.js'
 import { createNews } from './news.js'
 import { transcriptCache } from './transcript-cache.js'
 import { newsTranscriptFallback } from './news-transcripts.js'
@@ -14,7 +15,7 @@ import { beginLogin, completeLogin, currentAccount, loginLifetime } from './goog
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
   activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
-  feedCollection, history, newsDescription, newsFeed, newsSearch, personalFeed, playlist, playlistCover, playlists,
+  feedCollection, history, newsDescription, newsFeed, newsSearch, trailerSearch, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
@@ -138,6 +139,11 @@ app.get('/api/account', (req, res) => res.json(connectionState()))
 const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
 app.get('/api/news', (req, res) => res.json(news.view()))
+const trailer = trailerFinder(trailerSearch)
+app.post('/api/news/trailer', async (req, res) => {
+  allow('news-trailer', req.sessionId, 50, 60_000)
+  res.json({ trailer: await trailer(req.body || {}) })
+})
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
   news.refresh(req.body?.tag).catch(() => console.error('News: salvataggio non riuscito'))

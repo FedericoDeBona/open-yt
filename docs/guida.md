@@ -164,15 +164,21 @@ Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per
 
 ## News
 
-Scegli un tag per leggere il recap. Sotto i tag trovi la data dell’ultimo recap, quante notizie contiene e quanti video sono stati analizzati. Il segnalibro salva il recap sul dispositivo. Lo ritrovi in **Salvate**, insieme alle notizie già archiviate.
+**Per te** alterna i tuoi argomenti e dà più spazio alle notizie recenti e a quelle riprese da più canali. Scegli un tag per vedere solo quell’argomento. Sul telefono puoi scorrere i tag in orizzontale.
 
-**Aggiorna** cerca i video dell’ultima settimana per il solo tag aperto. Gli aggiornamenti programmati elaborano i tag in sequenza. Puoi cambiare tag mentre la barra indica quale si sta aggiornando e a che punto è. Per ogni ricerca News considera fino a 12 risultati, scarta i doppioni e applica le esclusioni.
+Il pallino rosso segnala una notizia da leggere. Il rombo verde indica che è cambiata dall’ultima lettura. Usa **Solo nuove** per filtrarle. Il doppio segno di spunta segna come lette tutte le notizie della vista, comprese quelle sotto **Altre notizie**. Puoi annullare subito. Il segnalibro salva la singola notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
+
+Sul computer la prima notizia appare a destra in anteprima. Selezionala per segnarla come letta. Sul telefono tocca un titolo per aprirlo a tutto schermo, scorri verso sinistra per passare alla notizia successiva o verso destra per tornare alla lista. Quando ci sono più passaggi, selezionane uno per cambiare sintesi, video e fonti.
+
+Per film, serie TV e videogiochi, all’apertura del dettaglio il server cerca su YouTube un trailer del titolo. Dà priorità alle versioni italiane recenti. **Sub ITA** indica sottotitoli italiani dichiarati nel titolo. **Canale italiano** indica solo la provenienza del video. La lingua effettiva può variare. Se la ricerca non trova un trailer adatto, resta visibile il video della rassegna. I canali che riportano la notizia rimangono sotto il video.
+
+Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o aggiornarli tutti. **Aggiorna** cerca i video dell’ultima settimana per il solo tag aperto. Gli aggiornamenti programmati elaborano i tag in sequenza. Puoi cambiare tag mentre la barra indica quale si sta aggiornando e a che punto è. Per ogni ricerca News considera fino a 12 risultati, scarta i doppioni e applica le esclusioni.
 
 Durante l’aggiornamento resta visibile il recap precedente. Appena ci sono nuovi risultati, **Anteprima** mostra la bozza e **Recap precedente** torna alla versione completa. Se è il primo aggiornamento del tag, la bozza appare automaticamente. Al termine, News raggruppa le notizie sulla stessa vicenda. Se hai uno spezzone aperto, chiudilo per vedere il recap definitivo. Se la ricerca fallisce o non produce novità, resta disponibile il recap precedente.
 
 Nella lista trovi il titolo, il tempo trascorso e il numero di fonti. Tocca la notizia per leggere la sintesi e vedere i canali e gli eventuali articoli. Premi **Play** sulla miniatura per vedere lo spezzone nel dettaglio. Chiudendo il dettaglio interrompi la riproduzione. Il lettore aggiunge fino a 5 secondi prima e dopo il passaggio. **Rivedi** riparte dall’inizio dello spezzone. **Apri video** porta al punto indicato nel lettore completo. Nel recap definitivo trovi i video che raccontano lo stesso fatto e gli articoli collegati. Scegli un video per aprirlo al suo minutaggio, quando disponibile. Più video dello stesso canale contano come un solo canale. Canali diversi possono riprendere la stessa fonte e gli articoli possono confermare solo parte delle affermazioni.
 
-Con **+** puoi aggiungere un tag indicando un nome, fino a quattro ricerche pubbliche separate da virgole e cosa includere. Nel menu **⋯** accanto a News trovi **Modifica tag**, **Apri recap** quando disponibile e **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
+Con **+** puoi aggiungere un tag indicando un nome, fino a quattro ricerche pubbliche separate da virgole e cosa includere. Nel menu **⋯** accanto a News trovi **Modifica tag**, **Apri recap** e **Salva recap** quando disponibili e **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
 
 ### Come vengono preparate le News
 

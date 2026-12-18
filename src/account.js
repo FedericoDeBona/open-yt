@@ -148,13 +148,19 @@ async function newsClient(international) {
     .catch(error => { delete extractors.worldNews; throw error })
 }
 
+export async function trailerSearch(query) {
+  const client = await publicClient()
+  const results = await client.search(query, { type: 'video' })
+  return items(results.videos)
+}
+
 export async function newsSearch(query, international = false, weekly = false) {
   const client = await newsClient(international)
   const results = await client.search(query, { type: 'video', upload_date: weekly ? 'week' : 'today' })
   const snippets = new Map(weekly ? results.videos.map(v => [v.id, labelOf(v.description).slice(0, 360)]) : [])
   return items(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
-    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published }) =>
-      ({ id, title, author, thumbnail, duration, published, ...(weekly && { snippet: snippets.get(id) }) }))
+    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published, channel }) =>
+      ({ id, title, author, thumbnail, duration, published, avatar: channel?.avatar, ...(weekly && { snippet: snippets.get(id) }) }))
 }
 
 // Keep line breaks for chapter times and resolve the author's links locally.

@@ -38,7 +38,7 @@ const task = [
 ].join(' ')
 const tagTask = [
   'Leggi le note o la trascrizione di ogni video ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Rappresenta tutti i video pertinenti. Quando più video riportano lo stesso fatto conserva un passaggio per ciascun video, con il suo orario e il suo eventuale riscontro esterno. Massimo 12 passaggi per richiesta.',
-  'Usa model per il soggetto preciso presente nel parlato (prodotto, luogo, persona, opera o ente). In feature scrivi un titolo giornalistico italiano breve e specifico, comprensibile da solo con soggetto e azione. Il lettore non vedrà il campo model. In novelty riassumi il fatto in 1-2 frasi italiane entro 200 caratteri. Per le tecnologie separa le singole funzioni anche dello stesso modello, con esempi concreti. Per film, serie, corti e videogiochi solo annunci di nuovi titoli e date di uscita.',
+  'Usa model per il soggetto preciso presente nel parlato (prodotto, luogo, persona, opera o ente). In feature scrivi un titolo giornalistico italiano di 8-12 parole, specifico, comprensibile da solo con soggetto e azione. Il lettore non vedrà il campo model. In novelty riassumi il fatto in 1-2 frasi italiane entro 200 caratteri. Per le tecnologie separa le singole funzioni anche dello stesso modello, con esempi concreti. Per film, serie, corti e videogiochi solo annunci di nuovi titoli e date di uscita. In questi casi model deve contenere solo il titolo esatto, con eventuale numero o stagione, per cercare il trailer.',
   ...extraction
 ].join(' ')
 

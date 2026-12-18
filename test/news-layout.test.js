@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clipRange, newsPlayer } from '../public/news-player.js'
-import { clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
+import { channelsFor, deskItems, rankNews, clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
 
 test('News keeps update messages with the selected tag and out of saved stories', () => {
   const settings = { tags: [{ name: 'Arte' }, { name: 'Cultura' }, { name: 'Viaggi' }] }
@@ -150,4 +150,37 @@ test('An inline preview plays only on request, replays its own interval and rele
   assert.equal(elements.findLast(e => e.tag === 'input').max, 17)
   player.close()
   assert.ok(elements.filter(e => e.tag === 'video').every(e => !e.src && e.paused))
+})
+
+test('News desk groups related passages, keeps evidence scoped and detects a changed story', () => {
+  const tag = { name: 'IA e modelli', theme: 'IA' }
+  const videos = [{ id: 'a', author: 'Uno', published: '2 ore fa' }, { id: 'b', author: 'Due', published: '1 hour ago' }]
+  const story = { videos, sources: [], fetched: 10000000, clips: [
+    { model: 'Astra · Primo', headline: 'Primo', videoId: 'a', videoIds: ['a', 'b'], start: 5 },
+    { model: 'Astra · Secondo', headline: 'Secondo', videoId: 'b', start: 10 }
+  ] }
+  const [item] = deskItems(story, tag)
+  assert.equal(item.parts.length, 2)
+  assert.equal(item.parts[0].title, 'Secondo')
+  assert.deepEqual(item.parts[0].videos, [videos[1]])
+  assert.equal(channelsFor(item).length, 2)
+  assert.equal(item.published, 6400000)
+  story.clips.pop()
+  const [updated] = deskItems(story, tag)
+  assert.equal(updated.id, item.id)
+  assert.notEqual(updated.version, item.version)
+})
+
+test('Entertainment keeps titles separate even within one roundup, and Per te rotates recent topics', () => {
+  const tag = { name: 'Gaming', theme: 'Videogiochi' }
+  const story = { videos: [], sources: [], fetched: 1, clips: [
+    { model: 'Gioco 1 · Annuncio', section: 'Giochi' }, { model: 'Gioco 2 · Uscita', section: 'Giochi' }
+  ] }
+  const games = deskItems(story, tag)
+  assert.equal(games.length, 2)
+  assert.equal(games[0].topic, 'Gioco 1')
+  assert.equal(games[0].kind, 'game')
+  const [film] = deskItems(story, { name: 'Film', theme: '' })
+  assert.equal(film.kind, 'film')
+  assert.deepEqual(rankNews([...games, film], true), [games[0], film, games[1]])
 })
