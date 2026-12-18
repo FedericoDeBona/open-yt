@@ -1,4 +1,4 @@
-import { parseCaptions } from './transcript.js'
+import { parseCaptions, usablePartial } from './transcript.js'
 
 const minute = 60_000
 const hour = 60 * minute
@@ -91,7 +91,12 @@ function normalize(data, id, duration) {
     events.push({ tStartMs: start * 1000, dDurationMs: length * 1000, segs: [{ utf8: row.text }] })
   }
   const cues = parseCaptions(events)
-  if (!cues.length || cues.at(-1).end < duration - Math.min(45, duration * .2)) return
+  if (!cues.length) return
+  const end = cues.at(-1).end
+  if (end < duration - Math.min(45, duration * .2)) {
+    if (usablePartial(cues, duration)) return { cues, duration, captionsUntil: end }
+    return
+  }
   return { cues, duration }
 }
 
@@ -132,7 +137,10 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
   const pending = new Map()
 
   async function retrieve(id, duration, report, job) {
+    let partial
     for (const service of services) {
+      // Try the free sources for a complete track before accepting a short gap.
+      if (service.name === 'Apify' && partial && !job.news) return partial
       const time = now()
       service.attempts = service.attempts.filter(t => t > time - service.limits.at(-1)[1])
       if (time < service.paused || service.limits.some(([count, window]) => service.attempts.at(-count) > time - window)) {
@@ -181,6 +189,11 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
           continue
         }
         const record = normalize(service.decode ? service.decode(result, id) : result, id, duration)
+        if (record?.captionsUntil) {
+          report?.(service.name, 'partial')
+          if (!partial || record.captionsUntil > partial.captionsUntil) partial = { ...record, provider: service.name }
+          continue
+        }
         report?.(service.name, record ? 'ok' : 'unusable')
         if (record) return { ...record, provider: service.name }
       } catch {
@@ -188,10 +201,10 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
         service.paused = Math.max(service.paused, now() + minute)
       }
     }
-    return null
+    return partial || null
   }
 
-  return async (id, duration, report, onApify) => {
+  return async (id, duration, report, onApify, news = false) => {
     if (!/^[\w-]{11}$/.test(id) || !Number.isFinite(duration) || duration <= 0) return null
     const key = id + ':' + duration
     const cached = cache.get(key)
@@ -205,7 +218,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
     }
     let job = pending.get(key)
     if (!job) {
-      job = { listeners: new Set(), apify: false }
+      job = { listeners: new Set(), apify: false, news }
       pending.set(key, job)
       job.result = retrieve(id, duration, report, job).then(value => {
         cache.delete(key)
@@ -222,6 +235,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
       }).finally(() => pending.delete(key))
     }
     // News and a manual summary may share a single in-flight request.
+    if (news) job.news = true
     if (onApify && !job.listeners.has(onApify)) {
       job.listeners.add(onApify)
       if (job.apify) onApify()

@@ -298,6 +298,11 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     }
     function finish(result) {
       data = result
+      if (data.captionsUntil) {
+        const coverage = node('div', 'reading-note', 'Sintesi parziale · Sottotitoli disponibili fino a ' + timestamp(data.captionsUntil) + '.')
+        coverage.setAttribute('role', 'status')
+        rating.before(coverage)
+      }
       showRating(data.clickbait)
       showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.

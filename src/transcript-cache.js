@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import { dataDir } from './config.js'
+import { usablePartial } from './transcript.js'
 
 const compress = promisify(brotliCompress)
 const decompress = promisify(brotliDecompress)
@@ -60,10 +61,15 @@ export function transcriptCache({ dir = join(dataDir, 'captions'), limit = 32 * 
       if (entry.until <= now()) return discard(id)
       try {
         const raw = await decompress(await readFile(path(id)), { maxOutputLength: maxRaw })
-        const [seconds, provider, lines] = JSON.parse(raw)
+        const [seconds, provider, lines, captionsUntil] = JSON.parse(raw)
         if (!Number.isFinite(seconds) || Math.abs(seconds - duration) > 2 || !lines?.length) return discard(id)
         const cues = lines.map(([start, end, text]) => ({ start, end, text }))
         if (cues.some(c => !Number.isFinite(c.start) || !Number.isFinite(c.end) || typeof c.text !== 'string')) return discard(id)
+        if (captionsUntil != null) {
+          if (captionsUntil !== cues.at(-1).end || !usablePartial(cues, duration)) return discard(id)
+          entry.partial = true
+          return { cues, duration, provider, captionsUntil }
+        }
         return { cues, duration, provider }
       } catch {
         await discard(id)
@@ -72,11 +78,14 @@ export function transcriptCache({ dir = join(dataDir, 'captions'), limit = 32 * 
   }
 
   function put(id, duration, video) {
-    if (!valid.test(id) || !Number.isFinite(duration) || duration <= 0 || !video?.cues?.length || video.captionsUntil) return
+    if (!valid.test(id) || !Number.isFinite(duration) || duration <= 0 || !video?.cues?.length) return
+    const partial = video.captionsUntil != null
+    if (partial && (video.captionsUntil !== video.cues.at(-1).end || !usablePartial(video.cues, duration))) return
     return run(async () => {
-      if (entries.has(id) && entries.get(id).until > now()) return
+      const previous = entries.get(id)
+      if (previous?.until > now() && (!previous.partial || partial)) return
       const lines = video.cues.map(({ start, end, text }) => [start, end, text])
-      const raw = Buffer.from(JSON.stringify([duration, video.provider || 'YouTube', lines]))
+      const raw = Buffer.from(JSON.stringify([duration, video.provider || 'YouTube', lines, video.captionsUntil]))
       if (raw.length > maxRaw) return
       const packed = await compress(raw, { params: { [constants.BROTLI_PARAM_QUALITY]: 4 } })
       const { bsize, bavail } = await statfs(dir)
@@ -87,7 +96,9 @@ export function transcriptCache({ dir = join(dataDir, 'captions'), limit = 32 * 
       try {
         await writeFile(temp, packed, { mode: 0o600, flag: 'wx' })
         await rename(temp, path(id))
-        entries.set(id, { bytes, until: now() + week })
+        if (entries.has(id)) used -= entries.get(id).bytes
+        entries.delete(id)
+        entries.set(id, { bytes, until: now() + week, partial })
         used += bytes
       } finally {
         await rm(temp, { force: true })

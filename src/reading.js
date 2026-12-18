@@ -117,7 +117,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
     topic.canVerify = prepared.length > 0
     plans.set(JSON.stringify(ranges), prepared)
   }
-  return { clickbait, overview, topics }
+  return { clickbait, overview, topics, ...(captionsUntil && { captionsUntil }) }
 }
 
 const answerInstructions = [
@@ -329,7 +329,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       } catch (error) {
         if (entry === cache.get(key)) cache.delete(key)
         if (error instanceof AppError) throw error
-        throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
+        throw new AppError(502, 'Non riesco a recuperare la trascrizione. Riprova tra poco.')
       } finally {
         entry.readers.delete(notify)
         entry.apify = false

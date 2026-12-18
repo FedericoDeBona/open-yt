@@ -553,6 +553,7 @@ test('source search reads an original page, deduplicates scholarly articles and 
 test('missing title or partial captions cannot yield a misleading clickbait rating', async () => {
   const generate = async () => ({ clickbait, overview, topics: [topic('Tema', 4)] })
   const partial = await makeSummary({ ...video, captionsUntil: 215, duration: 450 }, generate)
+  assert.equal(partial.captionsUntil, 215)
   assert.equal(partial.clickbait.level, 'non valutabile')
   assert.equal(partial.topics[0].moments[0].end, 215)
   const untitled = await makeSummary({ ...video, title: undefined }, generate)

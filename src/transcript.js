@@ -85,7 +85,7 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
     if (pending.has(key)) return pending.get(key)
     const result = queue.then(async () => {
       if (now() < pause.all || ((news || automatic) && now() < pause.background)) {
-        throw new AppError(503, 'YouTube limita temporaneamente l’accesso ai sottotitoli.', 'caption_limit')
+        throw new AppError(503, 'Il recupero diretto dei sottotitoli è temporaneamente in pausa.', 'caption_limit')
       }
       if (news && now() < nextNews) await sleep(nextNews - now())
       if (news) nextNews = now() + 2500
@@ -101,11 +101,16 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
   }
 }
 
-// Called for public search results and explicitly requested public summaries.
-// Keep partial YouTube captions as a last resort for manual reading only.
+// Only retain a fallback with a short missing ending, never a small excerpt.
+export function usablePartial(cues, duration) {
+  const end = cues.at(-1)?.end
+  return end < duration && cues[0].start <= 45 && end - cues[0].start >= duration * .9
+}
+
+// News requires full captions. Manual summaries can display a labelled cutoff.
 export async function publicTranscript(account, id, duration, { news = false, fallback, cache, report, published, onApify } = {}) {
   const cached = await cache?.get(id, duration)
-  if (cached) {
+  if (cached && !cached.captionsUntil) {
     report?.(cached.provider, 'cached')
     return cached
   }
@@ -125,12 +130,17 @@ export async function publicTranscript(account, id, duration, { news = false, fa
     return original
   }
   report?.('YouTube', failure?.code === 'caption_limit' ? 'rate_limited' : failure ? 'unavailable' : 'unusable')
-  const alternate = await fallback?.(id, duration, report, onApify)
+  const alternate = cached || await fallback?.(id, duration, report, onApify, news)
   if (alternate) {
-    await cache?.put(id, duration, alternate)
+    if (!cached) await cache?.put(id, duration, alternate)
+    if (alternate.captionsUntil) {
+      if (news) return null
+      if (original?.captionsUntil > alternate.captionsUntil) return original
+    }
     return alternate
   }
   if (news) return null
   if (original?.cues?.length) return original
+  if (fallback) throw new AppError(503, 'Nessuna trascrizione utilizzabile per questo video. Riprova più tardi.', 'transcript_unavailable')
   throw failure || new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
 }

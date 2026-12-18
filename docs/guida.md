@@ -156,7 +156,9 @@ Il modello seleziona i passaggi tramite codici distinti dagli orari del video. N
 
 Per **In breve**, il server usa gli stessi servizi di riserva delle [News](#news) solo quando YouTube conferma che il video è pubblico e la trascrizione manca o è incompleta. Per i video privati, non in elenco o di visibilità incerta usa solo i sottotitoli diretti di YouTube.
 
-Le due funzioni condividono una cache compressa delle trascrizioni pubbliche complete per sette giorni. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
+Se i sottotitoli recuperati da un servizio di riserva iniziano entro i primi 45 secondi e coprono almeno il 90% della durata ma manca il finale, **In breve** indica fino a quale minuto arriva la sintesi. La valutazione del clickbait resta sospesa. Le News escludono le trascrizioni parziali.
+
+Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per sette giorni. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
 
 ## News
 
