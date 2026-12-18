@@ -314,6 +314,18 @@
       <p id="toast" role="status" hidden></p>
     </div>
   </main>
+  <dialog id="brief-dialog" aria-labelledby="brief-heading brief-title">
+    <header>
+      <div class="dialog-heading">
+        <h2 id="brief-heading" data-icon="sparkle">In breve</h2>
+        <button class="icon-button" data-close="brief-dialog" data-icon="close" aria-label="Chiudi" autofocus></button>
+      </div>
+      <h3 id="brief-title"></h3>
+      <div id="brief-author"></div>
+    </header>
+    <div id="brief-preview"></div>
+    <div id="brief-feedback" class="status" role="status"></div>
+  </dialog>
   <dialog id="pip-dialog" aria-labelledby="pip-heading" aria-describedby="pip-info">
     <div class="dialog-heading">
       <h2 id="pip-heading">Picture in Picture</h2>

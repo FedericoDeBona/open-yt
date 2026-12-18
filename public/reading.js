@@ -34,15 +34,15 @@ function sourceLink(source) {
   return link
 }
 
-export function createReading(api, desktop, audio, seek, watchedButton) {
+export function createReading(api, desktop, audio, { seek, watchedButton, playMoment }) {
   const panel = $('#reading')
   const content = $('#reading-content')
   const summary = $('#in-brief')
   const collapse = $('#close-reading')
   const rail = $('#watch-rail')
-  let video, data, request, mode, active, timeline = []
-  let music = false
-  const time = () => Math.floor(audio.currentTime || 0)
+  const dialog = $('#brief-dialog')
+  const preview = $('#brief-preview')
+  let playing, current, browsing
 
   function place() {
     if (desktop.matches) rail.prepend(panel)
@@ -51,27 +51,104 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
   desktop.addEventListener('change', place)
   place()
 
-  function sync() {
-    if (mode !== 'summary') return
-    const t = time()
-    const current = timeline.find(({ moment }) => t >= moment.start && t < moment.end)
-    if (current?.link === active) return
-    active?.removeAttribute('aria-current')
-    active = current?.link
-    active?.setAttribute('aria-current', 'true')
-  }
-  audio.addEventListener('timeupdate', sync)
-  audio.addEventListener('seeked', sync)
-
   function reveal() {
     if (desktop.matches && !$('#player').classList.contains('cinema')) rail.scrollTop = 0
     else panel.scrollIntoView({ block: 'nearest' })
   }
 
-  function display(next) {
-    mode = next
-    summary.setAttribute('aria-expanded', String(next === 'summary' || next === 'topic'))
-    content.hidden = collapse.hidden = !next
+  function display(open) {
+    summary.setAttribute('aria-expanded', String(open))
+    content.hidden = collapse.hidden = !open
+    if (open) $('.watch-sheet[open]')?.close()
+  }
+
+  function close() {
+    if (content.hidden) return
+    if (panel.contains(document.activeElement)) summary.focus({ preventScroll: true })
+    current?.close()
+    display(false)
+  }
+
+  function setVideo(item, isMusic) {
+    if (playing && playing.id === item?.id && !isMusic) return
+    close()
+    playing = isMusic ? null : item
+    current = null
+    content.replaceChildren()
+    panel.hidden = !playing
+  }
+
+  function sync() {
+    if (!content.hidden) current?.sync(Math.floor(audio.currentTime || 0))
+  }
+  audio.addEventListener('timeupdate', sync)
+  audio.addEventListener('seeked', sync)
+
+  function clearPreview() {
+    browsing?.close()
+    browsing = null
+    preview.replaceChildren()
+  }
+
+  function openPreview(item) {
+    clearPreview()
+    $('#brief-feedback').textContent = ''
+    $('#brief-title').textContent = item.title || 'Video YouTube'
+    $('#brief-author').textContent = item.author || ''
+    const guide = createGuide(api, item, desktop, watchedButton, seconds => {
+      if (guide !== browsing) return
+      // Move the live guide, including an unfinished stream and open chapters.
+      browsing = null
+      dialog.close()
+      playMoment(item, seconds)
+      current?.close()
+      current = guide
+      panel.hidden = false
+      content.replaceChildren(guide.root)
+      display(true)
+      guide.attachPlayer(seek, reveal, seconds)
+    }, () => {})
+    browsing = guide
+    preview.replaceChildren(guide.root)
+    dialog.showModal()
+    guide.brief()
+  }
+
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) clearPreview()
+  })
+  summary.onclick = () => {
+    if (!playing) return
+    if (!content.hidden && current?.isSummary()) return close()
+    if (!current) {
+      current = createGuide(api, playing, desktop, watchedButton, seek, reveal)
+      content.append(current.root)
+    }
+    display(true)
+    current.brief()
+    sync()
+  }
+  collapse.onclick = close
+  return { setVideo, close, openPreview }
+}
+
+function createGuide(api, item, desktop, watchedButton, seek, reveal) {
+  const video = item.id
+  const root = node('div', 'reading-guide')
+  const content = node('div', 'reading-body')
+  const watched = watchedButton(item)
+  root.append(content, watched)
+  let data, request, mode, active, timeline = []
+  let position
+
+  function sync(seconds = position) {
+    position = seconds
+    if (mode !== 'summary' || seconds == null) return
+    const current = timeline.find(({ moment }) => seconds >= moment.start && seconds < moment.end)
+    if (current?.link === active) return
+    active?.removeAttribute('aria-current')
+    active = current?.link
+    active?.setAttribute('aria-current', 'true')
   }
 
   function show(next) {
@@ -79,27 +156,19 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
     request = null
     active = null
     timeline = []
-    display(next)
+    mode = next
     content.replaceChildren()
-    if (next) {
-      $('.watch-sheet[open]')?.close()
-      sync()
-    }
+    content.scrollTop = 0
+    root.classList.toggle('has-summary', next === 'summary' && !!data)
   }
 
-  function close() {
-    if (!mode) return
-    if (panel.contains(document.activeElement)) panel.querySelector('[aria-expanded=true]').focus({ preventScroll: true })
-    show(null)
-  }
-
-  function setVideo(id, isMusic) {
-    if (id === video && music === Boolean(isMusic)) return
-    show(null)
-    video = id
-    music = Boolean(isMusic)
-    panel.hidden = !id || music
-    data = null
+  function attachPlayer(playerSeek, playerReveal, seconds) {
+    seek = playerSeek
+    reveal = playerReveal
+    if (mode !== 'summary') brief()
+    sync(seconds)
+    const section = content.querySelector('.reading-topic[open]')
+    if (section) keepChapterVisible(section)
   }
 
   function jump(seconds) {
@@ -143,11 +212,12 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
   function keepChapterVisible(section) {
     if (!section.open || !section.isConnected) return
     const player = $('#player')
-    const scroller = desktop.matches && !player.classList.contains('cinema') ? rail : player
+    const modal = root.closest('dialog')
+    const scroller = modal ? content : desktop.matches && !player.classList.contains('cinema') ? $('#watch-rail') : player
     if (!scroller) return
     const frame = scroller.getBoundingClientRect()
     const stage = $('#stage')
-    const pinned = !desktop.matches && stage && getComputedStyle(stage).position === 'sticky'
+    const pinned = !modal && !desktop.matches && stage && getComputedStyle(stage).position === 'sticky'
     const top = (pinned ? stage.getBoundingClientRect().bottom : frame.top) + 4
     const bounds = section.getBoundingClientRect()
     if (bounds.top < top || bounds.bottom > frame.bottom) {
@@ -157,7 +227,6 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
 
   function chapter(topic) {
     const section = node('details', 'reading-topic')
-    section.setAttribute('name', 'reading-topics')
     const heading = node('summary', '', topic.title)
     heading.append(glyph('down'))
     const body = node('div', 'topic-body')
@@ -176,7 +245,7 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
     section.append(heading, body)
     section.ontoggle = () => {
       if (!section.open || !section.isConnected) return
-      // Older browsers do not support exclusive groups via details[name].
+      // Keep chapters exclusive within this guide, independently of other views.
       for (const other of content.querySelectorAll('.reading-topic[open]')) {
         if (other !== section) other.open = false
       }
@@ -263,7 +332,7 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
         if (topic === reopen) section.open = true
       }
       for (const extra of sections.slice(data.topics.length)) extra.section.remove()
-      content.append(watchedButton(video))
+      root.classList.add('has-summary')
       sync()
     }
     if (data) {
@@ -311,7 +380,5 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
     })
   }
 
-  summary.onclick = () => mode === 'summary' ? close() : brief()
-  collapse.onclick = close
-  return { setVideo, close }
+  return { root, brief, sync, attachPlayer, close: () => show(null), isSummary: () => mode === 'summary' }
 }

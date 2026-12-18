@@ -130,6 +130,8 @@ I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e posson
 
 Premi **In breve** per riassumere il video. La lettura dei sottotitoli e il riassunto partono solo al tuo comando. Per un problema temporaneo puoi toccare **Riprova** senza chiudere il video.
 
+Su desktop, passa il mouse sulla miniatura e premi **In breve** accanto al pulsante della coda. Puoi leggere la sintesi e premere **Segna come visto su YouTube** senza avviare il video. Se scegli un minutaggio, il lettore si apre in quel punto con la stessa sintesi e il capitolo aperto.
+
 Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Seguono un breve sunto del video e i temi, uno alla volta. Apri un tema per leggere i dettagli, gli esempi o le obiezioni e saltare al punto che ti interessa. Aprendo un altro tema si chiude il precedente. Riaprire il pannello durante la generazione recupera i risultati già disponibili.
 
 Alla fine dell’analisi **Verifica argomento** compare solo nei temi con almeno un’affermazione da controllare. Una linea verticale unisce gli orari consecutivi dello stesso tema. Quando la linea si interrompe, nel video si passa ad altri argomenti prima di tornare al tema. Il tema corrente si evidenzia senza aprirsi automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.

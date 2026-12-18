@@ -178,12 +178,16 @@ function seekFromDetails(seconds) {
 }
 
 const loadDetails = createDetails(api, seekFromDetails, notify, desktop, openChannel)
-const reading = createReading(api, desktop, ui.audio, seconds => {
-  if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
-}, readingWatchedButton)
+const reading = createReading(api, desktop, ui.audio, {
+  seek(seconds) {
+    if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
+  },
+  watchedButton: readingWatchedButton,
+  playMoment: playItem
+})
 
 function showDetails(id) {
-  reading.setVideo(id, id && positions.isMusic(state.now.item))
+  reading.setVideo(id && state.now.item, id && positions.isMusic(state.now.item))
   loadDetails(id)
   const related = $('#related')
   if (!id) {
@@ -899,6 +903,14 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     swipeToRemove(row, remove)
     row.append(icon('close', 'Rimuovi dalla coda', remove))
   } else {
+    if (state.connected && !positions.isMusic(item)) {
+      const brief = icon('sparkle', 'In breve', () => reading.openPreview(item))
+      brief.classList.add('desktop-only', 'preview-brief')
+      brief.setAttribute('aria-label', 'In breve · ' + item.title)
+      brief.setAttribute('aria-haspopup', 'dialog')
+      brief.setAttribute('aria-controls', 'brief-dialog')
+      row.append(brief)
+    }
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
     row.append(add)
@@ -1533,7 +1545,7 @@ $('#minimize').addEventListener('click', () => {
   settlePlayer(0, true)
 })
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return
+  if (event.key !== 'Escape' || $('#brief-dialog').open) return
   if (actions.open && actions.classList.contains('contextual')) return actions.close()
   if (event.target.closest('#reading') && !$('#reading-content').hidden) return reading.close()
   if (controls.closeSettings()) return
@@ -2975,10 +2987,9 @@ function showWatchedButton(button, item) {
   button.querySelector('span').textContent = pending ? 'Verifica su YouTube…' : watched ? 'Già visto' : 'Segna come visto su YouTube'
 }
 
-function readingWatchedButton(id) {
-  const item = state.now.item
+function readingWatchedButton(item) {
   const button = node('button', 'reading-watched')
-  button.dataset.video = id
+  button.dataset.video = item.id
   button.append(glyph('watched'), node('span'))
   showWatchedButton(button, item)
   button.onclick = () => markWatched(item)
@@ -3001,6 +3012,12 @@ async function markWatched(item) {
   // Keep the current player where it is. A pause, queue change or pagehide
   // must not replace the explicit end bookmark with the old playhead.
   if (now) now.markedWatched = true
+  const feedback = (message, error = false) => {
+    const button = $('#brief-dialog[open] .reading-watched')
+    if (button?.dataset.video === id) status($('#brief-feedback'), message, error)
+    else if (message) notify(message)
+  }
+  feedback('')
   markingWatched.add(id)
   refreshProgress(item)
   try {
@@ -3010,10 +3027,10 @@ async function markWatched(item) {
     if (positions.key !== key) return
     if (result?.id !== id || !positions.confirmWatched(result)) throw new Error()
     if (now && state.now === now) status(ui.historyStatus)
-    notify('Video al 100% nella Cronologia di YouTube.')
+    feedback('Video al 100% nella Cronologia di YouTube.')
   } catch (error) {
     if (now) now.markedWatched = false
-    if (positions.key === key) notify(error.status ? error.message : 'YouTube non ha confermato la visione. Riprova tra poco.')
+    if (positions.key === key) feedback(error.status ? error.message : 'YouTube non ha confermato la visione. Riprova tra poco.', true)
   } finally {
     if (positions.key === key) {
       markingWatched.delete(id)
@@ -3059,8 +3076,9 @@ function refreshProgress(item) {
     if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
   if (positions.watched(item)) removeFromHome(item)
-  const button = $('.reading-watched')
-  if (button?.dataset.video === item.id) showWatchedButton(button, item)
+  for (const button of $$('.reading-watched')) {
+    if (button.dataset.video === item.id) showWatchedButton(button, item)
+  }
   if (actions.open && selectedItem?.id === item.id) showWatchedButton($('#mark-watched'), item)
 }
 
@@ -3093,10 +3111,11 @@ function activePlaylist() {
   return state.currentList ? { id: state.currentList, title: ui.title.textContent || 'Playlist' } : null
 }
 
-function playItem(item) {
-  const mode = state.browseMode
+function playItem(item, seconds) {
+  const fromMoment = Number.isFinite(seconds)
+  const mode = fromMoment ? 'video' : state.browseMode
   const sameVideo = state.now?.item.id === item.id && !positions.isMusic(item) && !positions.isMusic(state.now.item)
-  if (sameVideo && !state.now.restored && !activeMedia().error) {
+  if (sameVideo && !state.now.restored && !activeMedia().error && (!fromMoment || jumpTo(seconds))) {
     expandPlayer(true)
     switchMode(mode)
     if (activeMedia().paused) activeMedia().play().catch(() => {})
@@ -3105,7 +3124,7 @@ function playItem(item) {
   if (state.now?.item.id !== item.id) rememberCurrent()
   const station = state.page.collection?.discovery && state.items.includes(item)
     ? state.items.slice(state.items.indexOf(item) + 1) : undefined
-  start(item, { mode, expand: !item.fromMusic, resume: true, station })
+  start(item, { mode, expand: !item.fromMusic, resume: !fromMoment, keepPosition: seconds, station })
 }
 
 function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(), mode = state.browseMode) {
@@ -4143,6 +4162,7 @@ async function refreshConnection(reset = false, connection = null) {
     quick.connect('openyt-quick-' + key)
     positions.open(key)
     markingWatched.clear()
+    $('#brief-dialog').close()
     previews.clear()
     channelByVideo.clear()
     pendingAvatars.clear()
@@ -4168,7 +4188,7 @@ async function openAccount() {
 }
 ui.accountOpen.addEventListener('click', openAccount)
 $$('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()))
-for (const dialog of [queueDialog, ui.saveDialog, safariDialog, actions, ...$$('.watch-sheet')]) {
+for (const dialog of [queueDialog, $('#brief-dialog'), ui.saveDialog, safariDialog, actions, ...$$('.watch-sheet')]) {
   dialog.addEventListener('click', event => {
     if (event.target !== dialog) return
     const box = dialog.getBoundingClientRect()
