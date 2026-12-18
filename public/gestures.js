@@ -126,7 +126,7 @@ function ownsHorizontalGesture(target, touch = false) {
 const touchStart = 36
 
 // Wheel events have no finger-up phase. Give the document actual horizontal
-// travel while keeping the app pinned. Only the browser can end the scroll.
+// travel while keeping the app pinned. Let scrollend delimit each swipe.
 export function trackpadHistory(view, navigation, commit, enabled, preview) {
   const doc = view.document
   if (!('onscrollend' in doc)) return
@@ -135,17 +135,24 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   const threshold = 24
   const travel = 120
   // WebKit bug 336120: a snap gesture followed by a scrollbar change can
-  // crash WebContent. Keep the viewport unsnapped and wait for scrollend.
+  // crash WebContent. Keep the viewport unsnapped.
   const webkit = !!view.GestureEvent
-  let origin, gesture
+  // Safari reports scrollend only after inertia. Show the arrow early and
+  // navigate as soon as the pull crosses the existing activation threshold.
+  const previewStart = webkit ? 6 : threshold
+  const previewEnd = webkit ? threshold : travel
+  let origin, gesture, lastWheel
 
   function reset() {
-    if (gesture?.progress) preview?.(gesture.direction, 0)
+    if (gesture?.progress && !gesture.committed) preview?.(gesture.direction, 0)
     gesture = null
     if (view.scrollX !== origin) view.scrollTo({ left: origin, behavior: 'instant' })
   }
 
   function sync() {
+    // WebKit has the same travel on every page. A popstate during a fling
+    // must not recenter the viewport or arm a second navigation.
+    if (webkit && desktop.matches && gesture?.committed) return
     // WebKit can start its own swipe when the viewport is pinned to an
     // edge. Keep both sides scrollable even at the ends of app history.
     origin = desktop.matches && (webkit || navigation.previous) ? travel : 0
@@ -159,45 +166,60 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   desktop.addEventListener('change', sync)
   sync()
 
+  function activate() {
+    if (gesture.entry !== navigation.current || !enabled() || !navigation.canMove(gesture.direction)) return
+    gesture.committed = true
+    commit(gesture.direction)
+  }
+
   function release() {
-    const pull = gesture
-    if (pull?.progress && pull.entry === navigation.current && enabled() &&
-        navigation.canMove(pull.direction)) {
-      gesture = null
-      commit(pull.direction)
-    }
+    if (!webkit && gesture?.progress) activate()
     reset()
   }
 
+  function follow(offset) {
+    const progress = Math.max(0, Math.min(1, (offset - previewStart) / (previewEnd - previewStart)))
+    if (progress !== gesture.progress) preview?.(gesture.direction, progress)
+    gesture.progress = progress
+    if (webkit && offset >= threshold) activate()
+  }
+
   view.addEventListener('wheel', event => {
-    // A native inertia event confirms finger-up. Do not wait for the fling
-    // to run out, or let its remaining deltas activate another destination.
+    // A page change can cancel native scrolling before the viewport moves.
+    // In that case there is no scrollend. A fresh burst can start immediately.
+    const gap = event.timeStamp - lastWheel
+    lastWheel = event.timeStamp
+    if (webkit && gesture?.committed && gap > 150 && view.scrollX === origin) gesture = null
     if (event.momentum) {
       if (gesture && !webkit) release()
       return
     }
     const { deltaX, deltaY } = event
-    if (gesture || !desktop.matches || !deltaX) return
+    if (!desktop.matches || !deltaX || gesture?.committed || (gesture && !webkit)) return
     if (Math.abs(deltaX) <= Math.abs(deltaY) * 1.3 ||
         event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.deltaMode ||
         event.defaultPrevented || ownsHorizontalGesture(event.target)) return
-    const direction = Math.sign(deltaX)
-    if (!navigation.canMove(direction)) {
-      // Only cancel unclaimed horizontal swipes. Valid pulls need native
-      // scrolling for the release signal and must never be prevented.
-      if (webkit && event.cancelable) event.preventDefault()
-      return
+    if (!gesture) {
+      const direction = Math.sign(deltaX)
+      if (!navigation.canMove(direction)) {
+        // Only cancel unclaimed horizontal swipes. Valid pulls need native
+        // scrolling for the release signal and must never be prevented.
+        if (webkit && event.cancelable) event.preventDefault()
+        return
+      }
+      if (!enabled()) return
+      gesture = { direction, entry: navigation.current, progress: 0, distance: 0 }
     }
-    if (!enabled()) return
-    gesture = { direction, entry: navigation.current, progress: 0 }
+    if (webkit) {
+      // WebKit can deliver the actual scroll position several frames late.
+      // Count input directly, including reversals, without also counting scroll.
+      gesture.distance += deltaX * gesture.direction
+      follow(gesture.distance)
+    }
   }, { capture: webkit, passive: !webkit })
 
   doc.addEventListener('scroll', () => {
-    if (!gesture) return
-    const offset = (view.scrollX - origin) * gesture.direction
-    const progress = Math.max(0, Math.min(1, (offset - threshold) / (travel - threshold)))
-    if (progress !== gesture.progress) preview?.(gesture.direction, progress)
-    gesture.progress = progress
+    if (!webkit && gesture) follow((view.scrollX - origin) * gesture.direction)
   })
   doc.addEventListener('scrollend', () => {
     if (desktop.matches) release()
