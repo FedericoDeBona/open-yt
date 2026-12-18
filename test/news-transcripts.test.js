@@ -203,6 +203,19 @@ test('News prefers YouTube and never sends untranscribed public video descriptio
   args.fallback = async () => null
   await assert.rejects(makeEdition(args))
   assert.equal(syntheses, 2)
+
+  const note = 'Aurora pubblica nuove immagini della superficie della Luna'
+  args.account.askGuide = async () => 'NEWS|00:12|' + note
+  let received
+  args.ai.generate = async (_, data) => {
+    if (data.headlines) return { events: [{ items: [0], topic: 'Scienza' }] }
+    received = data.groups[0].videos[0]
+    return { articles: [{ group: 0, title: 'Aurora', summary: 'Nuove immagini lunari', video: id }] }
+  }
+  const { articles } = await makeEdition(args)
+  assert.deepEqual(received.notes, [[12, note]])
+  assert.equal(received.cues, undefined)
+  assert.equal(articles[0].videos[0].notes, undefined)
 })
 
 test('An unavailable transcript cannot create a topic roundup from release articles', async () => {

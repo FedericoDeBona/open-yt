@@ -26,6 +26,7 @@ const extraction = [
   'Cerca il punto in cui viene mostrato o ascoltato il risultato. start è un secondo esatto di cues [secondo, parlato]. In demo copia 4-10 parole consecutive del parlato lì che segnalano la prova. end è il primo secondo dopo il risultato, da 8 a 35 secondi dopo start. Fermati prima di sponsor e cambi di argomento.',
   'Per una novità spiegata a voce senza demo imposta demo a stringa vuota, start all’esatto secondo iniziale del passaggio citato in evidence, end tra 8 e 35 secondi dopo. I capitoli aiutano solo a orientarti e a evitare pubblicità. Mai inventare secondi.',
   'In evidence copia SEMPRE 8-16 parole consecutive del parlato in cues in lingua originale che descrivono questa novità. Puoi unire righe consecutive. Mai usare titolo, capitoli o fonti come prova del parlato. Senza prova ometti la voce.',
+  'Per i soli video con notes al posto di cues usa questa regola alternativa. Sono sintesi automatiche [secondo, testo], non trascrizioni. Seleziona soltanto fatti pertinenti, conserva attribuzione e incertezza. Copia start esattamente dalla nota scelta, in evidence copia 8-16 parole consecutive della stessa nota, demo sempre vuoto. Non presentare una nota come citazione o conferma esterna.',
   'In source indica l’id di una fonte che documenta la novità e in quote copia 6-12 parole consecutive esatte da text, in lingua originale. Senza riscontro usa -1 e stringa vuota e conserva solo fatti concreti documentati nel parlato, senza presentarli come verificati.',
   sections,
   'Formato {"clips":[{"video":0,"model":"...","feature":"","section":"...","novelty":"...","start":120,"end":141,"demo":"...","evidence":"...","source":0,"quote":"..."}]}'
@@ -36,7 +37,7 @@ const task = [
   ...extraction
 ].join(' ')
 const tagTask = [
-  'Leggi ogni trascrizione ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Massimo 12 passaggi per richiesta.',
+  'Leggi le note o la trascrizione di ogni video ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Massimo 12 passaggi per richiesta.',
   'Usa model per il soggetto preciso presente nel parlato (prodotto, luogo, persona, opera o ente). In feature scrivi un titolo giornalistico italiano breve e specifico, comprensibile da solo con soggetto e azione. Il lettore non vedrà il campo model. In novelty riassumi il fatto in 1-2 frasi italiane entro 200 caratteri. Per le tecnologie separa le singole funzioni anche dello stesso modello, con esempi concreti. Per film, serie, corti e videogiochi solo annunci di nuovi titoli e date di uscita.',
   ...extraction
 ].join(' ')
@@ -67,7 +68,7 @@ function sectionTitle(value, topic, prefs, rules) {
   return title.charAt(0).toUpperCase() + title.slice(1)
 }
 
-export function selectClips(rows, { duration, chapters, cues, sources, text, title = '', topic, tagged }, prefs, rules) {
+export function selectClips(rows, { duration, chapters, cues = [], notes, sources, text, title = '', topic, tagged }, prefs, rules) {
   const clips = []
   const ads = text.replace(/https?:\S+/g, '').split(/\n|[.!?]\s+/).filter(line => promo.test(line)).map(norm)
   const body = norm(cues.map(([, line]) => line).join(' '))
@@ -89,7 +90,7 @@ export function selectClips(rows, { duration, chapters, cues, sources, text, tit
     if (chapter && (promo.test(chapter[1]) || ads.some(line => line.includes(norm(chapter[1]))))) continue
     const passage = cues.filter(([t]) => t >= start && t < Math.min(next, start + 12)).map(([, line]) => line).join(' ')
     const evidence = norm(row.demo)
-    const demo = evidence.split(' ').length >= 4 && cues.some(([t]) => t === start) &&
+    const demo = !notes && evidence.split(' ').length >= 4 && cues.some(([t]) => t === start) &&
       norm(passage).includes(evidence) && demonstration.test(passage)
     const source = Number.isInteger(row.source) && sources[row.source]
     const quote = clean(row.quote)
@@ -108,11 +109,18 @@ export function selectClips(rows, { duration, chapters, cues, sources, text, tit
     const documented = excerpt.split(' ').length >= 6 && excerpt.length <= 600 &&
       !promo.test(excerpt) && contains(body, excerpt) &&
       (matchesModel(context) || (anchored && matchesModel(chapter?.[1])) || contains(norm(title), key))
-    if (!demo && !documented) continue
+    // A generated note can locate a clip but cannot supply a verbatim
+    // quotation, proof of a demo or independent web corroboration.
+    if (notes) {
+      const note = notes.find(([time]) => time === start)?.[1]
+      if (!note || !matchesModel(note) || promo.test(note) || !contains(norm(note), excerpt) ||
+          excerpt.split(' ').length < 6 || excerpt.length > 600) continue
+    } else if (!demo && !documented) continue
     const timing = {}
     if (start !== -1) {
-      if (!demo && !anchored) continue
-      const stop = Number.isInteger(end) && end > start ? Math.min(next, end, start + 35) : Math.min(next, start + 35)
+      if (!notes && !demo && !anchored) continue
+      const boundary = notes?.find(([time]) => time > start)?.[0] ?? duration
+      const stop = Math.min(next, boundary, start + 35, Number.isInteger(end) && end > start ? end : start + 35)
       if (stop - start < 8 || clips.some(c => c.start < stop && start < c.end) ||
           cues.some(([t, line]) => t >= start && t < stop && promo.test(line))) continue
       Object.assign(timing, { start, end: stop })
@@ -149,8 +157,20 @@ export async function chooseVideos({ roundup, prefs, rules, search, ai }) {
 function batches(records) {
   const batches = []
   let current = [], size = 0
-  for (const { video, chapters, cues, id } of records) {
+  for (const { video, chapters, cues, notes, id } of records) {
     const header = { video: id, title: video.title, chapters }
+    if (notes) {
+      const item = { ...header, notes }
+      const length = JSON.stringify(item).length
+      if (current.length && size + length > 26000) {
+        batches.push(current)
+        current = []
+        size = 0
+      }
+      current.push(item)
+      size += length
+      continue
+    }
     const overhead = JSON.stringify(header).length
     let part
     for (const cue of cues) {
@@ -260,9 +280,10 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
     const pair = await Promise.all(chosen.slice(i, i + 2).map(async (video, j) => {
       const transcript = await account.transcript(video.id, video.duration).catch(() => null)
       const cues = (transcript?.cues || []).map(c => [c.start, clean(c.text).slice(0, 300)]).filter(([, line]) => line)
-      if (!cues.length) return null
+      const notes = transcript?.notes
+      if (!cues.length && !notes?.length) return null
       const { text = '', links = [] } = await describe?.(video.id).catch(() => null) || {}
-      return { video, id: i + j, text, links, cues, chapters: chapters(text, video.duration) }
+      return { video, id: i + j, text, links, cues, notes, chapters: chapters(text, video.duration) }
     }))
     records.push(...pair.filter(Boolean))
     progress?.({ stage: 'captions', done: Math.min(i + 2, chosen.length), total: chosen.length })
@@ -339,6 +360,6 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
     return { id, videos, title: clips.length > 2 ? names + ' e altre novità' : 'Novità · ' + names,
       summary: clips[0].label, category: roundup.category, topic: roundup.topic, firstSeen: previous.find(a => a.id === id)?.firstSeen || now,
       importance: 83, interest: 100, clip, clips, sources: [...references.values()],
-      compared: chosen.length, transcribed: records.length, incomplete }
+      compared: chosen.length, analyzed: records.length, transcribed: records.filter(r => r.cues.length).length, incomplete }
   }
 }
