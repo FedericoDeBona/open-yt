@@ -35,6 +35,27 @@ test('a previously doubled duration does not resume a finished item halfway thro
   assert.deepEqual(positions.get(item), { time: 63, percent: 50 })
 })
 
+test('finished and explicitly marked videos leave recommendations without suppressing Music, playlists or partial plays', () => {
+  const positions = new WatchPositions()
+  const video = { id: 'video', duration: 500, resumeSeconds: 100 }
+  positions.open('marked')
+  assert.equal(positions.watched(video), false)
+  positions.save(video.id, 500, 500)
+  assert.equal(positions.watched(video), true)
+  assert.equal(positions.watched({ ...video, fromMusic: true }), false)
+  assert.equal(positions.watched({ ...video, kind: 'playlist' }), false)
+  positions.open('reader', { video: Date.now() - 1000 })
+  assert.deepEqual(positions.get(video), { time: 0, percent: 100 })
+  positions.save(video.id, 31, 500)
+  assert.equal(positions.watched(video), true)
+  assert.equal(positions.get(video).time, 31)
+  positions.markWatched(video.id, Date.now())
+  assert.deepEqual(positions.get(video), { time: 0, percent: 100 })
+  positions.open('other-reader')
+  assert.equal(positions.watched(video), false)
+  assert.equal(positions.watched({ ...video, watchedPercent: 100 }), true)
+})
+
 test('retain multiple positions and rewinds across reloads, isolated by account', () => {
   const positions = new WatchPositions()
   localStorage.setItem('openyt-position', 'old:12')

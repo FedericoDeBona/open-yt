@@ -86,6 +86,8 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 
 ### Cronologia e ripresa
 
+- **Home → Per te** nasconde i video finiti e quelli che segni come visti. Puoi ancora trovarli nella ricerca, nei canali, nelle iscrizioni e nelle playlist. I Rapidi e Music restano invariati.
+- Dopo il riassunto, in fondo a **In breve**, tocca **Segna come visto**. Trovi lo stesso comando nel menu con i tre puntini o tenendo premuta una copertina. Il lettore resta al punto attuale. NanniTube salva la scelta per il tuo account e prova a inviare a YouTube la posizione finale del video. Il messaggio indica se l’invio è riuscito. YouTube decide come aggiornare la cronologia e i consigli.
 - Le miniature mostrano una barra rossa per la parte già vista. Nella Home e nei risultati di ricerca, tocca il nome sulla copertina per aprire il canale. Sotto il titolo trovi le visualizzazioni e la data di pubblicazione, quando disponibili. Tocca un video per riprendere da dove ti eri fermato. I video finiti ricominciano da zero.
 - Quando scegli di nuovo un brano, parte da 0:00. Vale per i contenuti aperti da Music e per quelli che YouTube identifica come musica anche nelle altre viste. Pausa, mini-player e **Passa qui** mantengono il punto di ascolto.
 - NanniTube conserva nel browser fino a 200 posizioni per account collegato. Se YouTube fornisce solo la percentuale vista, l'app stima il punto di ripresa dalla durata.

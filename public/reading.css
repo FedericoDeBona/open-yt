@@ -31,6 +31,12 @@
 .reading-rating strong::before { content: ''; width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
 .reading-rating p { margin: 0 var(--pad) 12px; padding-left: 12px; border-left: 2px solid var(--rating); }
 .reading-overview { padding: 0 var(--pad) 14px; }
+.reading-watched {
+  width: 100%; padding: 10px var(--pad); border-top: 1px solid var(--line);
+  color: var(--accent-text); font-size: 14px; font-weight: 650;
+}
+.reading-watched:disabled { color: var(--muted); opacity: 1; }
+.reading-watched:disabled .glyph { color: #82dfb9; }
 #reading-content details > summary {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer;
   padding: 11px var(--pad); min-height: 48px; font-size: 14.5px; font-weight: 650;

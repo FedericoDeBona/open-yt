@@ -180,7 +180,7 @@ function seekFromDetails(seconds) {
 const loadDetails = createDetails(api, seekFromDetails, notify, desktop, openChannel)
 const reading = createReading(api, desktop, ui.audio, seconds => {
   if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
-})
+}, readingWatchedButton)
 
 function showDetails(id) {
   reading.setVideo(id, id && positions.isMusic(state.now.item))
@@ -2461,7 +2461,7 @@ function resumePictureAfterAudio(now) {
 }
 
 async function sendHistory(now, flush = false) {
-  if (!state.connected || now.progressKey !== positions.key || now.reportFailed || state.playableSeconds < 4) return
+  if (!state.connected || now.progressKey !== positions.key || now.reportFailed || now.markedWatched || state.playableSeconds < 4) return
   const media = activeMedia()
   // Music still counts as a listen, without overwriting the video's bookmark.
   let position
@@ -2476,9 +2476,10 @@ async function sendHistory(now, flush = false) {
   now.nextReport = state.playableSeconds + 30
   const sequence = now.reportSequence = (now.reportSequence || 0) + 1
   try {
-    const result = await api('/media/watched', {
+    now.sending = api('/media/watched', {
       method: 'POST', keepalive: flush, body: { ticket: now.ticket, position }
     })
+    const result = await now.sending
     if (now.progressKey !== positions.key || sequence !== now.reportSequence) return
     if (result.positionSent) positions.sent(now.item.id, position)
     else if (result.positionSent === false) now.lastReport = null
@@ -2963,6 +2964,62 @@ document.addEventListener('touchcancel', cancelPull, { passive: true })
 
 const positions = new WatchPositions()
 const resumePosition = item => positions.get(item).time
+const markingWatched = new Set()
+
+function showWatchedButton(button, item) {
+  button.hidden = !state.connected || item.kind === 'playlist' || positions.isMusic(item)
+  if (button.hidden) return
+  const pending = markingWatched.has(item.id)
+  const watched = positions.watched(item)
+  button.disabled = pending || watched
+  button.querySelector('span').textContent = pending ? 'Salvataggio…' : watched ? 'Già visto' : 'Segna come visto'
+}
+
+function readingWatchedButton(id) {
+  const item = state.now.item
+  const button = node('button', 'reading-watched')
+  button.dataset.video = id
+  button.append(glyph('watched'), node('span'))
+  showWatchedButton(button, item)
+  button.onclick = () => markWatched(item)
+  return button
+}
+
+function removeFromHome(item) {
+  if (state.page !== homePages.home) return
+  for (const poster of ui.list.querySelectorAll('.poster[data-video]')) {
+    if (poster.dataset.video === item.id) poster.closest('.result')?.remove()
+  }
+  state.items = state.items.filter(other => other.id !== item.id)
+}
+
+async function markWatched(item) {
+  const { id } = item
+  if (markingWatched.has(id) || positions.watched(item)) return
+  const key = positions.key
+  const now = state.now?.item.id === id ? state.now : null
+  // Keep the current player where it is. A pause, queue change or pagehide
+  // must not replace the explicit end bookmark with the old playhead.
+  if (now) now.markedWatched = true
+  markingWatched.add(id)
+  refreshProgress(item)
+  try {
+    await now?.sending?.catch(() => {})
+    if (positions.key !== key) return
+    const result = await api('/videos/' + id + '/watched', { method: 'POST', keepalive: true })
+    if (positions.key !== key) return
+    positions.markWatched(id, result.at)
+    invalidatePreview('/library/history')
+    notify(result.positionSent ? 'Segnato come visto. Posizione finale inviata a YouTube.' :
+      'Segnato come visto su NanniTube. Invio a YouTube non confermato.')
+  } catch (error) {
+    if (now) now.markedWatched = false
+    if (positions.key === key) notify(error.status ? error.message : 'Impossibile salvare il video come visto.')
+  } finally {
+    markingWatched.delete(id)
+    if (positions.key === key) refreshProgress(item)
+  }
+}
 
 function updateProgress(poster, item) {
   const { percent, time } = positions.get(item)
@@ -2981,7 +3038,10 @@ function rememberProgress(items, container) {
   const byId = new Map(items.map(item => [item.id, item]))
   for (const poster of posters) {
     const item = byId.get(poster.dataset.video)
-    if (item) updateProgress(poster, item)
+    if (item) {
+      updateProgress(poster, item)
+      if (ui.list.contains(poster) && positions.watched(item)) removeFromHome(item)
+    }
   }
 }
 
@@ -2989,12 +3049,16 @@ function refreshProgress(item) {
   for (const poster of $$('#library-view .poster[data-video], #related .poster[data-video]')) {
     if (poster.dataset.video === item.id) updateProgress(poster, item)
   }
+  if (positions.watched(item)) removeFromHome(item)
+  const button = $('.reading-watched')
+  if (button?.dataset.video === item.id) showWatchedButton(button, item)
+  if (actions.open && selectedItem?.id === item.id) showWatchedButton($('#mark-watched'), item)
 }
 
 function savePosition(flush = true) {
   const media = activeMedia()
   const now = state.now
-  if (!now || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
+  if (!now || now.markedWatched || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
   if (!media.currentTime && !now.previousTime) return
   const duration = currentDuration()
   const time = now.finished || media.ended ? Math.ceil(duration) : Math.floor(media.currentTime)
@@ -3007,7 +3071,7 @@ function savePosition(flush = true) {
 window.addEventListener('pagehide', () => {
   const now = state.now
   const media = activeMedia()
-  if (state.expanded && now?.visual && now.progressKey === positions.key && !now.finished && !media.ended) {
+  if (state.expanded && now?.visual && now.progressKey === positions.key && !now.markedWatched && !now.finished && !media.ended) {
     positions.rememberReload(now.item, {
       time: now.initialPosition || media.currentTime, playing: now.wantsPlayback,
       fullscreen: ui.player.classList.contains('theater'), cinema: ui.player.classList.contains('cinema')
@@ -3408,6 +3472,7 @@ function showFeed(data) {
   const music = state.section === 'music'
   const fromMusic = state.tab === 'music'
   const fresh = item => {
+    if (page === homePages.home && positions.watched(item)) return false
     const key = (item.kind || 'video') + ':' + item.id
     if (page.seen.has(key)) return false
     page.seen.add(key)
@@ -3444,7 +3509,7 @@ function showFeed(data) {
     if (state.connected) loadAvatars(videos)
   }
   if (!page.seen.size && page.section === 'search') status(ui.status, 'Nessun risultato.')
-  else if (!page.seen.size) status(ui.status, page.source === 'subscriptions'
+  else if (!page.seen.size && !data.next) status(ui.status, page.source === 'subscriptions'
     ? 'Nessun video disponibile dai canali a cui sei iscritto.' : 'YouTube non ha proposto contenuti. Riprova più tardi.')
 }
 
@@ -3835,6 +3900,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     const playlist = item.kind === 'playlist'
     updateQuickToggle(item)
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
+    showWatchedButton($('#mark-watched'), item)
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     $('#enqueue-item').hidden = playlist || !!element.closest('#queue-content') || element === $('#surface') || element === ui.nowTitle
@@ -3907,6 +3973,7 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   if (button.id === 'copy-link') return copyLink(item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
+  if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'not-interested') return dismissSuggestion(item)
   if (button.id === 'choose-playlist') return choosePlaylist(item)
   if (button.id === 'watch-later') {
@@ -4065,7 +4132,8 @@ async function refreshConnection(reset = false, connection = null) {
   if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
     state.progressKey = key
     quick.connect('openyt-quick-' + key)
-    positions.open(key)
+    positions.open(key, connection.watched)
+    markingWatched.clear()
     previews.clear()
     channelByVideo.clear()
     pendingAvatars.clear()

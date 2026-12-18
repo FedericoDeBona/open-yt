@@ -44,7 +44,7 @@ test('only sessions bound to the Google owner can use private routes', async t =
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
   const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
-  for (const path of ['/news/refresh', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', video + '/comments/like', '/session/end']) {
+  for (const path of ['/news/refresh', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
     assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
     assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
   }
@@ -209,6 +209,54 @@ test('comments preserve GIFs and literal N/A and only accept likes for the displ
   toggleButtonRenderer.isDisabled = false
   for (const result of await Promise.all([post(key), post(key)])) assert.deepEqual(await result.json(), { liked: true, likes: '1' })
   assert.deepEqual(writes, [{ path: '/comment/perform_comment_action', params: { action: 'private-vote' } }])
+})
+
+test('mark watched sends only the end bookmark and filters cached Home recommendations even if YouTube fails', async t => {
+  signIn(t, 'mark-watched')
+  const id = 'a'.repeat(11)
+  const other = 'b'.repeat(11)
+  const done = 'c'.repeat(11)
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const calls = []
+  let loads = 0
+  const tile = (contentId, percentDurationWatched) => ({ tileRenderer: {
+    contentId, contentType: 'TILE_CONTENT_TYPE_VIDEO',
+    header: { tileHeaderRenderer: { thumbnailOverlays: [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched } }] } }
+  } })
+  const url = 'https://s.youtube.com/api/stats/watchtime'
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {}, client_name: 'TV', client_version: '1' },
+    getBasicInfo: async video => ({
+      basic_info: { duration: 2428 }, cpn: 'test',
+      page: [{ playback_tracking: { videostats_watchtime_url: video === id ? url : 'https://example.com/api/stats/watchtime' } }]
+    }),
+    actions: {
+      execute: async path => {
+        assert.equal(path, '/browse')
+        loads++
+        return { data: { continuationContents: { horizontalListContinuation: { items: [tile(id, 50), tile(done, 100), tile(other, 0)] } } } }
+      },
+      stats: async (target, client, params) => { calls.push({ target, params }); return { ok: true } }
+    }
+  }))
+  const home = async () => {
+    const res = await fetch(origin + '/api/feeds/home', { headers })
+    return (await res.json()).shelves[0].items.map(item => item.id)
+  }
+  const mark = async video => (await fetch(origin + '/api/videos/' + video + '/watched', {
+    headers, method: 'POST', body: JSON.stringify({ duration: 9876 })
+  })).json()
+  assert.deepEqual(await home(), [id, other])
+  const result = await mark(id)
+  assert.equal(result.positionSent, true)
+  assert.deepEqual(await home(), [other])
+  assert.equal((await mark(other)).positionSent, false)
+  assert.deepEqual(await home(), [])
+  assert.equal(loads, 1)
+  const account = await (await fetch(origin + '/api/account', { headers })).json()
+  assert.equal(account.watched[id], result.at)
+  assert.deepEqual(calls, [{ target: 'https://www.youtube.com/api/stats/watchtime',
+    params: { cpn: 'test', st: '2428.000', et: '2428.000', cmt: '2428.000', final: '1' } }])
 })
 
 test('position updates reuse one history entry, respect rewinds and stay bound to the playing account', async t => {

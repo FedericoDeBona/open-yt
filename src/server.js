@@ -13,7 +13,7 @@ import { AppError, createSession, getSession, sessionLifetime, signOut } from '.
 import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
-  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, notInterested,
+  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
   feedCollection, history, newsDescription, newsFeed, newsSearch, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
@@ -223,6 +223,10 @@ app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req
 app.post('/api/videos/:id/like', async (req, res) => {
   allow('like-write', req.sessionId, 20, 60_000)
   res.json(await videoLike(req.params.id, true))
+})
+app.post('/api/videos/:id/watched', async (req, res) => {
+  allow('mark-watched', req.sessionId, 15, 60_000)
+  res.json(await markWatched(req.params.id))
 })
 app.post('/api/videos/:id/not-interested', async (req, res) => {
   allow('feedback', req.sessionId, 20, 60_000)

@@ -11,6 +11,7 @@ import { createMusicHistory, musicSources, musicHighlights, song, discoveryTrack
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Misc, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createHash } from 'node:crypto'
 import { AppError, read, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
@@ -58,9 +59,12 @@ function options(extra = {}) {
   }
 }
 
+const watchedFile = account => 'watched-' + createHash('sha256').update(account.sub).digest('hex') + '.json'
+
 export function connectionState() {
   const account = currentAccount()
-  return { connected: Boolean(account), name: account?.email, progressKey: account?.progressKey }
+  const watched = account && read(watchedFile(account))
+  return { connected: Boolean(account), name: account?.email, progressKey: account?.progressKey, ...(watched && { watched }) }
 }
 
 async function refresh(account) {
@@ -85,12 +89,12 @@ async function clientFor(account, retrievePlayer = false, clientType = ClientTyp
   return client
 }
 
-async function withAccount(action, { player = false } = {}) {
+async function withAccount(action, { player = false, clientType } = {}) {
   let account = currentAccount()
   if (!account) throw authError()
   try {
     account = await refresh(account)
-    const result = await action(await clientFor(account, player), account)
+    const result = await action(await clientFor(account, player, clientType), account)
     if (account.version !== currentAccount()?.version) throw authError()
     return result
   } catch (error) {
@@ -343,6 +347,14 @@ async function loadPage(pages, scope, sessionId, cursor, load, client, account) 
 function libraryPage(scope, sessionId, cursor, load) {
   return withAccount(async (client, account) => {
     const page = await loadPage(libraryPages, scope, sessionId, cursor, load, client, account)
+    if (scope === 'feed:home') {
+      // Apply after the cache lookup so an explicit mark takes effect on every device.
+      const watched = read(watchedFile(account)) || {}
+      page.shelves = page.shelves.map(shelf => ({
+        ...shelf, items: shelf.items.filter(item => item.kind === 'playlist' || item.isMusic ||
+          (item.watchedPercent !== 100 && !Object.hasOwn(watched, item.id)))
+      }))
+    }
     if (!scope.startsWith('music:')) {
       const entries = scope === 'feed:subscriptions' ? page.shelves.flatMap(row => row.items) : page.items
       if (entries) {
@@ -780,15 +792,43 @@ export async function reportHistory(id, mode) {
 
 // Use the original playback nonce across checkpoints, just like
 // youtubei.js updateWatchTime, without retaining a player or account tokens.
-export function reportPosition(tracking, seconds, version) {
-  return withAccount(async (client, account) => {
-    if (account.version !== version) throw authError()
-    const time = Math.min(seconds, tracking.duration || seconds).toFixed(3)
-    const result = await client.actions.stats(trackingUrl(tracking.url), tracking, {
-      cpn: tracking.cpn, st: time, et: time, cmt: time, final: '1'
-    })
-    return result.ok
+async function sendPosition(client, tracking, seconds) {
+  const time = Math.min(seconds, tracking.duration || seconds).toFixed(3)
+  const result = await client.actions.stats(trackingUrl(tracking.url), tracking, {
+    cpn: tracking.cpn, st: time, et: time, cmt: time, final: '1'
   })
+  return result.ok
+}
+
+export function reportPosition(tracking, seconds, version) {
+  return withAccount((client, account) => {
+    if (account.version !== version) throw authError()
+    return sendPosition(client, tracking, seconds)
+  })
+}
+
+// An explicit bookmark can follow a summary with no playback. Only submit a
+// zero-length checkpoint at the server-provided end, never a playback event.
+export async function markWatched(id) {
+  const account = currentAccount()
+  if (!account) throw authError()
+  const file = watchedFile(account)
+  const watched = read(file) || {}
+  const at = Date.now()
+  watched[id] = at
+  write(file, watched)
+  const positionSent = await withAccount(async (client, latest) => {
+    if (latest.version !== account.version) throw authError()
+    const info = await client.getBasicInfo(id)
+    const duration = Number(info.basic_info?.duration)
+    const url = info.page[0]?.playback_tracking?.videostats_watchtime_url
+    if (!url || !info.cpn || info.basic_info?.is_live || !Number.isFinite(duration) || duration <= 0) return false
+    if (currentAccount()?.version !== account.version) throw authError()
+    return sendPosition(client, {
+      url, cpn: info.cpn, duration, client_name: client.session.client_name, client_version: client.session.client_version
+    }, duration)
+  }, { player: true, clientType: ClientType.TV_SIMPLY }).catch(() => false)
+  return { at, positionSent }
 }
 
 // Audio and picture normally start together. Share the in-flight metadata

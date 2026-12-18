@@ -13,6 +13,7 @@ google-account.json
 owner.json
 session-*.json
 quick-*.json
+watched-*.json
 playback.json
 news.json
 .data/

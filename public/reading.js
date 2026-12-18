@@ -34,7 +34,7 @@ function sourceLink(source) {
   return link
 }
 
-export function createReading(api, desktop, audio, seek) {
+export function createReading(api, desktop, audio, seek, watchedButton) {
   const panel = $('#reading')
   const content = $('#reading-content')
   const summary = $('#in-brief')
@@ -257,6 +257,7 @@ export function createReading(api, desktop, audio, seek) {
         if (topic === reopen) section.open = true
       }
       for (const extra of sections.slice(data.topics.length)) extra.section.remove()
+      content.append(watchedButton(video))
       sync()
     }
     if (data) {

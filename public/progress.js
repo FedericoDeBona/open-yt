@@ -25,8 +25,10 @@ export class WatchPositions {
   local = new Map()
   remote = new Map()
   music = new Set()
+  marked = new Map()
 
-  open(key) {
+  open(key, watched = {}) {
+    this.marked = new Map(Object.entries(watched))
     this.key = 'openyt-positions-' + key
     this.playerKey = 'openyt-player-' + key
     this.remote.clear()
@@ -110,9 +112,21 @@ export class WatchPositions {
       ? { ...item, isMusic: true } : item
   }
 
+  watched(item) {
+    return item.kind !== 'playlist' && !this.isMusic(item) &&
+      (this.marked.has(item.id) || item.watchedPercent === 100 || this.get(item).percent === 100)
+  }
+
+  markWatched(id, at) {
+    this.marked.set(id, at)
+    if (this.local.delete(id)) this.persist()
+  }
+
   get(item) {
     if (this.isMusic(item)) return { time: 0, percent: 0 }
     const saved = this.local.get(item.id)
+    // A deliberate later replay can have its own resume point.
+    if (this.marked.has(item.id) && (!saved || saved.at <= this.marked.get(item.id))) return { time: 0, percent: 100 }
     const remote = this.remote.get(item.id) || item
     const duration = checkedDuration(saved?.duration, item.duration || remote.duration) || item.duration || remote.duration
     // A cached shelf can predate our last seek. Prefer recent local changes,
