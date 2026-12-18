@@ -11,7 +11,6 @@ import { createMusicHistory, musicSources, musicHighlights, song, discoveryTrack
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Misc, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createHash } from 'node:crypto'
 import { AppError, read, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
@@ -59,12 +58,9 @@ function options(extra = {}) {
   }
 }
 
-const watchedFile = account => 'watched-' + createHash('sha256').update(account.sub).digest('hex') + '.json'
-
 export function connectionState() {
   const account = currentAccount()
-  const watched = account && read(watchedFile(account))
-  return { connected: Boolean(account), name: account?.email, progressKey: account?.progressKey, ...(watched && { watched }) }
+  return { connected: Boolean(account), name: account?.email, progressKey: account?.progressKey }
 }
 
 async function refresh(account) {
@@ -89,12 +85,12 @@ async function clientFor(account, retrievePlayer = false, clientType = ClientTyp
   return client
 }
 
-async function withAccount(action, { player = false, clientType } = {}) {
+async function withAccount(action, { player = false } = {}) {
   let account = currentAccount()
   if (!account) throw authError()
   try {
     account = await refresh(account)
-    const result = await action(await clientFor(account, player, clientType), account)
+    const result = await action(await clientFor(account, player), account)
     if (account.version !== currentAccount()?.version) throw authError()
     return result
   } catch (error) {
@@ -348,11 +344,8 @@ function libraryPage(scope, sessionId, cursor, load) {
   return withAccount(async (client, account) => {
     const page = await loadPage(libraryPages, scope, sessionId, cursor, load, client, account)
     if (scope === 'feed:home') {
-      // Apply after the cache lookup so an explicit mark takes effect on every device.
-      const watched = read(watchedFile(account)) || {}
       page.shelves = page.shelves.map(shelf => ({
-        ...shelf, items: shelf.items.filter(item => item.kind === 'playlist' || item.isMusic ||
-          (item.watchedPercent !== 100 && !Object.hasOwn(watched, item.id)))
+        ...shelf, items: shelf.items.filter(item => item.kind === 'playlist' || item.isMusic || item.watchedPercent !== 100)
       }))
     }
     if (!scope.startsWith('music:')) {
@@ -765,23 +758,35 @@ async function recordTvHistory(info, client, mode) {
   }, { cpn: info.cpn, ...(format && { fmt: format.itag }), rtn: 0, rt: 0 })
 }
 
+async function startHistory(client, account, id, mode, { complete = false } = {}) {
+  let playbackClient = client
+  let info = await client.getBasicInfo(id)
+  if (!info.page[0]?.playback_tracking?.videostats_playback_url) {
+    playbackClient = await clientFor(account, true, ClientType.TV_SIMPLY)
+    info = await playbackClient.getBasicInfo(id)
+  }
+  const url = info.page[0]?.playback_tracking?.videostats_watchtime_url
+  const tracking = url && {
+    url, cpn: info.cpn, duration: Number(info.basic_info?.duration),
+    client_name: playbackClient.session.client_name, client_version: playbackClient.session.client_version
+  }
+  if (complete) {
+    if (!tracking?.cpn || info.basic_info?.is_live || !Number.isFinite(tracking.duration) || tracking.duration <= 0) {
+      throw new AppError(502, 'YouTube non ha fornito i dati per segnare il video come visto.')
+    }
+    trackingUrl(tracking.url)
+  }
+  if (account.version !== currentAccount()?.version) throw authError()
+  const result = await recordTvHistory(info, playbackClient, mode)
+  if (!result.ok) throw new Error('YouTube ha rifiutato la registrazione')
+  return tracking
+}
+
 export async function reportHistory(id, mode) {
   return withAccount(async (client, account) => {
     const position = async () => (await tvHistory(client)).items.findIndex(item => item.id === id)
     const before = await position().catch(() => null)
-    let playbackClient = client
-    let info = await client.getBasicInfo(id)
-    if (!info.page[0]?.playback_tracking?.videostats_playback_url) {
-      playbackClient = await clientFor(account, true, ClientType.TV_SIMPLY)
-      info = await playbackClient.getBasicInfo(id)
-    }
-    const result = await recordTvHistory(info, playbackClient, mode)
-    if (!result.ok) throw new Error('YouTube ha rifiutato la registrazione')
-    const url = info.page[0]?.playback_tracking?.videostats_watchtime_url
-    const tracking = url && {
-      url, cpn: info.cpn, duration: Number(info.basic_info?.duration),
-      client_name: playbackClient.session.client_name, client_version: playbackClient.session.client_version
-    }
+    const tracking = await startHistory(client, account, id, mode)
     if (before === null || before === 0) return { submitted: true, verified: false, tracking }
     await delay(800)
     const after = await position().catch(() => null)
@@ -807,28 +812,35 @@ export function reportPosition(tracking, seconds, version) {
   })
 }
 
-// An explicit bookmark can follow a summary with no playback. Only submit a
-// zero-length checkpoint at the server-provided end, never a playback event.
-export async function markWatched(id) {
-  const account = currentAccount()
-  if (!account) throw authError()
-  const file = watchedFile(account)
-  const watched = read(file) || {}
-  const at = Date.now()
-  watched[id] = at
-  write(file, watched)
-  const positionSent = await withAccount(async (client, latest) => {
-    if (latest.version !== account.version) throw authError()
-    const info = await client.getBasicInfo(id)
-    const duration = Number(info.basic_info?.duration)
-    const url = info.page[0]?.playback_tracking?.videostats_watchtime_url
-    if (!url || !info.cpn || info.basic_info?.is_live || !Number.isFinite(duration) || duration <= 0) return false
-    if (currentAccount()?.version !== account.version) throw authError()
-    return sendPosition(client, {
-      url, cpn: info.cpn, duration, client_name: client.session.client_name, client_version: client.session.client_version
-    }, duration)
-  }, { player: true, clientType: ClientType.TV_SIMPLY }).catch(() => false)
-  return { at, positionSent }
+export function markWatched(id) {
+  return withAccount(async (client, account) => {
+    const lookup = async () => (await tvHistory(client)).items.find(item => item.id === id)
+    const confirmed = { id, verified: true, watchedPercent: 100 }
+    const before = await lookup()
+    if (before?.watchedPercent === 100) return confirmed
+
+    // A final position alone does not add a video to FEhistory. Use the same
+    // playback nonce for both requests and wait for YouTube's own progress.
+    const tracking = await startHistory(client, account, id, 'video', { complete: true })
+    if (account.version !== currentAccount()?.version) throw authError()
+    if (!await sendPosition(client, tracking, tracking.duration)) {
+      throw new AppError(502, 'YouTube ha rifiutato la posizione finale del video. Riprova tra poco.')
+    }
+    let inHistory = false
+    for (const wait of [0, 1000, 2500, 4000]) {
+      if (wait) await delay(wait)
+      if (account.version !== currentAccount()?.version) throw authError()
+      const entry = await lookup()
+      if (entry?.watchedPercent === 100) {
+        feeds.clear()
+        return confirmed
+      }
+      if (entry) inHistory = true
+    }
+    throw new AppError(502, inHistory
+      ? 'Il video è in Cronologia, ma YouTube non ha ancora confermato il 100%. Riprova tra poco.'
+      : 'Il video non risulta nella Cronologia di YouTube. Verifica che sia attiva e riprova.')
+  }, { player: true })
 }
 
 // Audio and picture normally start together. Share the in-flight metadata

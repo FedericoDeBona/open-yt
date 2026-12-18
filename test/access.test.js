@@ -211,7 +211,7 @@ test('comments preserve GIFs and literal N/A and only accept likes for the displ
   assert.deepEqual(writes, [{ path: '/comment/perform_comment_action', params: { action: 'private-vote' } }])
 })
 
-test('mark watched sends only the end bookmark and filters cached Home recommendations even if YouTube fails', async t => {
+test('mark watched requires YouTube history at 100%, reuses the playback nonce and skips confirmed retries', async t => {
   signIn(t, 'mark-watched')
   const id = 'a'.repeat(11)
   const other = 'b'.repeat(11)
@@ -223,18 +223,27 @@ test('mark watched sends only the end bookmark and filters cached Home recommend
     contentId, contentType: 'TILE_CONTENT_TYPE_VIDEO',
     header: { tileHeaderRenderer: { thumbnailOverlays: [{ thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched } }] } }
   } })
-  const url = 'https://s.youtube.com/api/stats/watchtime'
+  const base = 'https://s.youtube.com/api/stats/'
+  let percent = 50
+  let checks = 0
   t.mock.method(Innertube, 'create', async () => ({
     session: { signIn: async () => {}, client_name: 'TV', client_version: '1' },
     getBasicInfo: async video => ({
       basic_info: { duration: 2428 }, cpn: 'test',
-      page: [{ playback_tracking: { videostats_watchtime_url: video === id ? url : 'https://example.com/api/stats/watchtime' } }]
+      page: [{ playback_tracking: {
+        videostats_playback_url: base + 'playback',
+        videostats_watchtime_url: video === id ? base + 'watchtime' : 'https://example.com/api/stats/watchtime'
+      } }]
     }),
     actions: {
-      execute: async path => {
+      execute: async (path, { browseId }) => {
         assert.equal(path, '/browse')
+        if (browseId === 'FEhistory') {
+          if (calls.length === 2 && ++checks >= 2) percent = 100
+          return { data: { continuationContents: { gridContinuation: { items: [tile(id, percent)] } } } }
+        }
         loads++
-        return { data: { continuationContents: { horizontalListContinuation: { items: [tile(id, 50), tile(done, 100), tile(other, 0)] } } } }
+        return { data: { continuationContents: { horizontalListContinuation: { items: [tile(id, percent), tile(done, 100), tile(other, 0)] } } } }
       },
       stats: async (target, client, params) => { calls.push({ target, params }); return { ok: true } }
     }
@@ -247,16 +256,46 @@ test('mark watched sends only the end bookmark and filters cached Home recommend
     headers, method: 'POST', body: JSON.stringify({ duration: 9876 })
   })).json()
   assert.deepEqual(await home(), [id, other])
-  const result = await mark(id)
-  assert.equal(result.positionSent, true)
+  assert.deepEqual(await mark(id), { id, verified: true, watchedPercent: 100 })
+  assert.equal(checks, 2)
   assert.deepEqual(await home(), [other])
-  assert.equal((await mark(other)).positionSent, false)
-  assert.deepEqual(await home(), [])
-  assert.equal(loads, 1)
+  assert.deepEqual(await mark(id), { id, verified: true, watchedPercent: 100 })
+  assert.match((await mark(other)).error, /destinazione non valida/)
+  assert.deepEqual(await home(), [other])
+  assert.equal(loads, 2)
   const account = await (await fetch(origin + '/api/account', { headers })).json()
-  assert.equal(account.watched[id], result.at)
-  assert.deepEqual(calls, [{ target: 'https://www.youtube.com/api/stats/watchtime',
-    params: { cpn: 'test', st: '2428.000', et: '2428.000', cmt: '2428.000', final: '1' } }])
+  assert.equal(account.watched, undefined)
+  assert.deepEqual(calls, [
+    { target: 'https://www.youtube.com/api/stats/playback', params: { cpn: 'test', rtn: 0, rt: 0 } },
+    { target: 'https://www.youtube.com/api/stats/watchtime',
+      params: { cpn: 'test', st: '2428.000', et: '2428.000', cmt: '2428.000', final: '1' } }
+  ])
+})
+
+test('accepted tracking requests without a matching completed history entry do not confirm a mark', async t => {
+  signIn(t, 'unconfirmed')
+  const id = 'a'.repeat(11)
+  const base = 'https://s.youtube.com/api/stats/'
+  let writes = 0
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    getBasicInfo: async () => ({
+      basic_info: { duration: 60 }, cpn: 'test',
+      page: [{ playback_tracking: { videostats_playback_url: base + 'playback', videostats_watchtime_url: base + 'watchtime' } }]
+    }),
+    actions: {
+      execute: async () => ({ data: { continuationContents: { gridContinuation: {
+        items: writes ? [{ tileRenderer: { contentId: id } }] : []
+      } } } }),
+      stats: async () => { writes++; return { ok: true } }
+    }
+  }))
+  const res = await fetch(origin + '/api/videos/' + id + '/watched', {
+    headers: { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }, method: 'POST'
+  })
+  assert.equal(writes, 2)
+  assert.equal(res.status, 502)
+  assert.match((await res.json()).error, /non ha ancora confermato il 100%/)
 })
 
 test('position updates reuse one history entry, respect rewinds and stay bound to the playing account', async t => {

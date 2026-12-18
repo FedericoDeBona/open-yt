@@ -2970,9 +2970,9 @@ function showWatchedButton(button, item) {
   button.hidden = !state.connected || item.kind === 'playlist' || positions.isMusic(item)
   if (button.hidden) return
   const pending = markingWatched.has(item.id)
-  const watched = positions.watched(item)
+  const watched = positions.watchedOnYouTube(item)
   button.disabled = pending || watched
-  button.querySelector('span').textContent = pending ? 'Salvataggio…' : watched ? 'Già visto' : 'Segna come visto'
+  button.querySelector('span').textContent = pending ? 'Verifica su YouTube…' : watched ? 'Già visto' : 'Segna come visto su YouTube'
 }
 
 function readingWatchedButton(id) {
@@ -2995,7 +2995,7 @@ function removeFromHome(item) {
 
 async function markWatched(item) {
   const { id } = item
-  if (markingWatched.has(id) || positions.watched(item)) return
+  if (markingWatched.has(id) || positions.watchedOnYouTube(item)) return
   const key = positions.key
   const now = state.now?.item.id === id ? state.now : null
   // Keep the current player where it is. A pause, queue change or pagehide
@@ -3008,16 +3008,25 @@ async function markWatched(item) {
     if (positions.key !== key) return
     const result = await api('/videos/' + id + '/watched', { method: 'POST', keepalive: true })
     if (positions.key !== key) return
-    positions.markWatched(id, result.at)
-    invalidatePreview('/library/history')
-    notify(result.positionSent ? 'Segnato come visto. Posizione finale inviata a YouTube.' :
-      'Segnato come visto su NanniTube. Invio a YouTube non confermato.')
+    if (result?.id !== id || !positions.confirmWatched(result)) throw new Error()
+    if (now && state.now === now) status(ui.historyStatus)
+    notify('Video al 100% nella Cronologia di YouTube.')
   } catch (error) {
     if (now) now.markedWatched = false
-    if (positions.key === key) notify(error.status ? error.message : 'Impossibile salvare il video come visto.')
+    if (positions.key === key) notify(error.status ? error.message : 'YouTube non ha confermato la visione. Riprova tra poco.')
   } finally {
-    markingWatched.delete(id)
-    if (positions.key === key) refreshProgress(item)
+    if (positions.key === key) {
+      markingWatched.delete(id)
+      refreshProgress(item)
+      // A partial update can also change the order of YouTube history.
+      previews.delete('/library/history')
+      for (const page of Object.values(stacks).flat()) {
+        if (page.section !== 'history') continue
+        delete page.responses
+        firstPages.delete(page)
+      }
+      if (state.section === 'account' || state.section === 'history') drawView()
+    }
   }
 }
 
@@ -4132,7 +4141,7 @@ async function refreshConnection(reset = false, connection = null) {
   if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
     state.progressKey = key
     quick.connect('openyt-quick-' + key)
-    positions.open(key, connection.watched)
+    positions.open(key)
     markingWatched.clear()
     previews.clear()
     channelByVideo.clear()
