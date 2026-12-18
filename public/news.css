@@ -284,11 +284,24 @@
 .news-recap { max-width: 1100px; }
 .news-recap-head { justify-content: space-between; font-size: 13px; color: var(--muted); }
 .news-recap-row {
-  border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0,1fr) 26%;
-  gap: 26px; align-items: center; padding: 20px 0;
+  border-top: 1px solid var(--line); margin: 0;
+  font-size: clamp(18px,2.1cqw,24px); letter-spacing: -.035em; line-height: 1.2;
 }
-.news-recap-row:not(:has(.news-cover)) { grid-template-columns: minmax(0,1fr); }
-.news-recap-meta { font-size: 13px; color: var(--muted); flex-wrap: wrap; }
+.news-recap-row .news-title {
+  display: grid; width: 100%; padding: 16px 0; gap: 7px 14px;
+  grid-template-columns: minmax(0,1fr) auto;
+}
+.news-recap-row .news-title > .glyph {
+  grid-area: 1 / 2 / 3; color: var(--muted); width: 17px; height: 17px;
+}
+.news-recap-meta {
+  font-size: 13px; font-weight: 550; letter-spacing: normal; color: var(--muted);
+  flex-wrap: wrap; gap: 5px 16px;
+}
+.news-recap-meta .news-references { display: inline-flex; gap: 5px; align-items: center; }
+.news-recap-meta .glyph { width: 15px; height: 15px; }
+.news-source .news-watch { color: #83dccd; font-weight: 620; }
+#news-content .news-playable { margin-bottom: 12px; }
 .news-cluster { min-width: 0; }
 .news-cluster:has(.news-cluster-title:not([hidden])) {
   border-left: 2px solid #70dcce45; padding-left: clamp(12px, 2cqw, 24px); margin-block: 20px;
@@ -303,18 +316,10 @@
   font-size: 13px; font-weight: 620; color: #a4e7de; background: #70dcce17;
   padding: 3px 8px; border-radius: 8px; letter-spacing: normal;
 }
-.news-cluster-title:not([hidden]) + :is(.news-recap-row, .news-moment) { border-top: 0; padding-top: 12px; }
-.news-cluster:has(.news-cluster-title:not([hidden])) > .news-recap-row:last-child { padding-bottom: 0; }
+.news-cluster-title:not([hidden]) + .news-moment { border-top: 0; padding-top: 12px; }
+.news-cluster-title:not([hidden]) + .news-recap-row { border-top: 0; }
+.news-cluster:has(.news-cluster-title:not([hidden])) > .news-recap-row:last-child .news-title { padding-bottom: 0; }
 .news-cluster .news-moment + .news-moment { margin-top: 16px; }
-.news-recap-row h3 { margin: 6px 0; font-size: clamp(18px,2.1cqw,24px); letter-spacing: -.035em; line-height: 1.15; }
-.news-recap-row p { font-size: clamp(15px,1.55cqw,17px); line-height: 1.5; color: #bacbce; text-wrap: pretty; }
-.news-recap-meta strong { color: #9cbbb9; max-width: 70%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 610; }
-.news-recap-meta strong + span::before { content: '·'; margin-right: 7px; }
-.news-row-links { display: flex; flex-wrap: wrap; gap: 0 18px; margin-top: 6px; }
-.news-row-links button { color: var(--muted); font-size: 13px; min-height: 32px; font-weight: 600; gap: 6px; }
-.news-row-links .news-watch { color: #83dccd; }
-.news-row-links .glyph { width: 16px; height: 16px; }
-.news-row-links button:hover { color: var(--bright); }
 .news-playable .news-open {
   inset: 0; width: 100%; height: 100%; background: linear-gradient(transparent 65%, #03080c7a);
   border-radius: 0; box-shadow: none; backdrop-filter: none;
@@ -326,21 +331,6 @@
 .news-interval {
   position: absolute; bottom: 7px; right: 7px; pointer-events: none; border-radius: 6px; z-index: 1;
   background: #071114e6; padding: 3px 6px; font-size: 12px; font-weight: 630; font-variant-numeric: tabular-nums;
-}
-.news-recap-row:has(.news-inline) { grid-template-columns: minmax(0,1fr); gap: 10px; }
-.news-recap-row .news-cover:has(.news-inline) { width: min(100%,720px); justify-self: center; }
-@container (max-width: 580px) {
-  .news-recap-row { grid-template-columns: minmax(0,1fr) 31%; gap: 9px 13px; padding: 16px 0; }
-  .news-recap-copy { display: contents; }
-  .news-recap-row h3 { grid-area: 2 / 1; margin: 0; align-self: start; }
-  .news-recap-row .news-cover { grid-area: 1 / 2 / 3 / 3; aspect-ratio: 1.35; }
-  .news-recap-meta { grid-area: 1 / 1; gap: 5px; font-size: 12px; }
-  .news-recap-row p, .news-row-links { grid-column: 1/-1; }
-  .news-row-links { margin-top: -3px; }
-  .news-row-links button { min-height: 37px; }
-  .news-playable .news-open .glyph { width: 32px; height: 32px; padding: 9px 7px 9px 10px; }
-  .news-interval { bottom: 3px; right: 4px; font-size: 10px; padding: 1px 5px; }
-  .news-recap-row .news-cover:has(.news-inline) { grid-area: 4 / 1 / 5 / -1; aspect-ratio: 16/9; }
 }
 
 /* Player riservato ai soli spezzoni con inizio e fine. */

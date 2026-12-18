@@ -134,12 +134,19 @@ function collectionInfo(story) {
 }
 
 export function createNewsView({ api, node, notify, list, play, stream, pauseMain, openStory, showFeed }) {
-  const player = newsPlayer({ node, button, stream, pauseMain, onClose() {
-    if (deferred && cards.isConnected && !cards.querySelector('.news-inline')) renderCards()
-  } })
+  const player = newsPlayer({ node, button, stream, pauseMain, onClose: resumeFeed })
+  function resumeFeed() {
+    if (deferred && cards.isConnected && !sheet.open && !cards.querySelector('.news-inline')) renderCards()
+  }
   const settings = $('#news-settings')
   const sheet = $('#news-sheet')
   const content = $('#news-content')
+  sheet.addEventListener('close', () => {
+    if (sheet.open) return
+    if (content.querySelector('.news-inline')) player.close()
+    if (content.querySelector('.news-detail')) content.replaceChildren()
+    resumeFeed()
+  })
   const form = settings.querySelector('form')
   const mode = $('#news-mode')
   const hours = $('#news-hours')
@@ -217,13 +224,21 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     for (const [i, video] of story.videos.entries()) {
       if (!/^[\w-]{11}$/.test(video.id)) continue
       const start = selected ? clipStart(selected, video) : i === 0 && !story.clips && story.clip ? story.clip.start : 0
+      if (selected && i === 0 && clipRange(video, selected)) container.append(preview(video, selected, true, true))
       const b = button('news-source', video.title, 'play', () => {
+        if (content.querySelector('.news-inline')) player.close()
         if (sheet.open) sheet.close()
         play(video, start, true)
       })
-      const label = start ? ' · Da ' + timecode(start) : ''
       const text = node('span', '', video.title)
-      text.append(node('small', '', video.author + ' · ' + timecode(video.duration) + label))
+      const info = [video.author, video.duration && timecode(video.duration)].filter(Boolean)
+      if (!selected && start) info.push('Da ' + timecode(start))
+      text.append(node('small', '', info.join(' · ')))
+      if (selected) {
+        const label = start ? 'Apri video a ' + timecode(start) : 'Apri video'
+        text.append(node('small', 'news-watch', label))
+        b.setAttribute('aria-label', [video.title, video.author, label].filter(Boolean).join(' · '))
+      }
       b.lastChild.replaceWith(text)
       container.append(b)
     }
@@ -456,34 +471,27 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function recapRow(story, clip) {
     const video = clipVideo(story, clip)
-    const row = node('div', 'news-recap-row')
-    const copy = node('div', 'news-recap-copy')
-    const open = () => clipDetails(story, clip)
-    const meta = node('div', 'news-recap-meta')
+    const row = node('h3', 'news-recap-row')
+    const open = node('button', 'news-title')
+    open.type = 'button'
+    open.setAttribute('aria-haspopup', 'dialog')
+    open.onclick = () => clipDetails(story, clip)
+    open.append(node('span', '', clipTitle(story, clip)))
+    const meta = node('span', 'news-recap-meta')
     const age = video && metadata({ ...story, videos: [video] }).querySelector('span')
-    if (video?.author) meta.append(node('strong', '', video.author))
     if (age) meta.append(age)
-    const heading = node('h3')
-    heading.append(button('news-title', clipTitle(story, clip), null, open))
     const { videos, channels, sources } = clipReferences(story, clip)
-    const links = node('div', 'news-row-links')
-    if (video) {
-      const start = clip.start || 0
-      const label = start ? 'Apri video a ' + timecode(start) : 'Apri video'
-      links.append(button('news-watch', label, 'video', () => play(video, start, true)))
-    }
     const reports = channels > 1 ? channels + ' canali' : videos.length && videos.length + ' video'
     const web = sources.length && sources.length + (sources.length === 1 ? ' articolo' : ' articoli')
     const refs = [reports, web].filter(Boolean).join(' · ')
-    if (refs) links.append(button('news-references', story.provisional ? 'Fonti provvisorie' : 'Fonti · ' + refs, 'link', open))
-    const text = clip.label || ''
-    copy.append(meta, heading, node('p', '', text.charAt(0).toUpperCase() + text.slice(1)), links)
-    row.append(copy)
-    if (video && clipRange(video, clip)) row.append(preview(video, clip, true, true))
-    row.onclick = event => {
-      event.stopPropagation()
-      if (!event.target.closest('button, a, .news-inline') && window.getSelection()?.isCollapsed) open()
+    if (refs) {
+      const link = node('span', 'news-references', story.provisional ? 'Fonti provvisorie' : 'Fonti · ' + refs)
+      link.prepend(glyph('link'))
+      meta.append(link)
     }
+    if (meta.childElementCount) open.append(meta)
+    open.append(glyph('right'))
+    row.append(open)
     return row
   }
 
@@ -834,7 +842,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       }
       if (dirty) try { localStorage.setItem(storage, JSON.stringify([...saved.values()])) } catch {}
       if (cards.isConnected) {
-        if (cards.querySelector('.news-inline')) deferred = true
+        if (cards.querySelector('.news-inline') || (sheet.open && content.querySelector('.news-detail'))) deferred = true
         else renderCards()
       }
     }
