@@ -17,6 +17,7 @@ import { videoId, youtubeThumb } from './media.js'
 import { createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions, transcriptQueue } from './transcript.js'
+import { askYouTube } from './youtube-guide.js'
 import { cover, durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoDescription, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
@@ -868,6 +869,13 @@ export function activeMediaAccount() {
   if (!account) return undefined
   return {
     version: account.version,
+    async askGuide(id) {
+      const client = await clientFor(await refresh(account))
+      if (currentAccount()?.version !== account.version) throw authError()
+      const answer = await askYouTube(client, id)
+      if (currentAccount()?.version !== account.version) throw authError()
+      return answer
+    },
     async summaryMetadata(id) {
       // Only YouTube may establish visibility. Never trust a client-supplied duration or public flag.
       const data = await refresh(account).then(latest => youtubeData(latest, 'videos', {

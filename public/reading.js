@@ -184,12 +184,17 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     const status = node('div', 'reading-note', message)
     status.setAttribute('role', 'status')
     status.prepend(glyph('loading'))
+    const apify = node('div', 'apify-notice')
+    apify.setAttribute('role', 'status')
+    target.prepend(apify)
     target.append(status)
     reveal()
     try {
-      const onUpdate = progress && (event => {
-        if (!controller.signal.aborted) progress(event, status)
-      })
+      const onUpdate = event => {
+        if (controller.signal.aborted) return
+        if (event.type === 'apify') apify.textContent = 'Apify · Richiesta di trascrizione inviata'
+        else progress?.(event, status)
+      }
       const result = await api('/videos/' + video + '/reading', { method: 'POST', body, signal: controller.signal, onUpdate })
       if (controller.signal.aborted) return
       done(result)
@@ -256,8 +261,6 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
 
   function brief(reopen) {
     show('summary')
-    const apify = node('div', 'apify-notice')
-    apify.setAttribute('role', 'status')
     const rating = node('details', 'reading-rating')
     const toggle = node('summary', '')
     const levelText = node('strong', '')
@@ -266,7 +269,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     rating.append(toggle, explanation)
     const overview = node('p', 'reading-overview')
     rating.hidden = overview.hidden = true
-    content.append(apify, rating, overview)
+    content.append(rating, overview)
     const sections = []
     function showRating({ level, reason }) {
       rating.hidden = false
@@ -279,10 +282,6 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       overview.hidden = !text
     }
     function progress(event, status) {
-      if (event.type === 'apify') {
-        apify.textContent = 'Apify · Richiesta di trascrizione inviata'
-        return
-      }
       if (event.type === 'clickbait') showRating(event.clickbait)
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {

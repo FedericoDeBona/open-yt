@@ -1,5 +1,6 @@
 import { attribution, speakerContext } from './guide.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
+import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
@@ -72,6 +73,17 @@ function visibleTopic(topic, starts, duration) {
   return { title, summary, moments }
 }
 
+function setMomentEnds(topics, end) {
+  // Presentation order is thematic. Playback and verification use the next
+  // timestamp across all topics, including returns to an earlier subject.
+  const timeline = topics.flatMap(topic => topic.moments).sort((a, b) => a.start - b.start)
+  for (const [i, moment] of timeline.entries()) moment.end = timeline[i + 1]?.start ?? end
+}
+
+function topicRanges(topic) {
+  return topic.moments.map(m => [m.start, m.end])
+}
+
 export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit) {
   const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
@@ -92,27 +104,20 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   const overview = visibleOverview(guide?.overview)
   if (!clickbait || !overview || !Array.isArray(guide.topics)) throw invalidGuide()
 
-  // Presentation order is thematic. Playback and verification use the next
-  // timestamp across all topics, including returns to an earlier subject.
-  const timeline = []
   const topics = []
   const candidates = []
   for (const topic of guide.topics) {
     const visible = visibleTopic(topic, starts, duration)
     if (!visible) continue
-    timeline.push(...visible.moments)
     topics.push(visible)
     candidates.push(topic.claims)
   }
   if (!topics.length) throw invalidGuide()
-  timeline.sort((a, b) => a.start - b.start)
-  for (const [i, moment] of timeline.entries()) {
-    moment.end = timeline[i + 1]?.start ?? captionsUntil ?? duration
-  }
+  setMomentEnds(topics, captionsUntil ?? duration)
   // Only the visible guide is returned. The exact ranges identify a topic
   // within this account, video and model's in-memory guide.
   for (const [i, topic] of topics.entries()) {
-    const ranges = topic.moments.map(m => [m.start, m.end])
+    const ranges = topicRanges(topic)
     const prepared = prepareClaims(candidates[i], lines, ranges)
     topic.canVerify = prepared.length > 0
     plans.set(JSON.stringify(ranges), prepared)
@@ -255,9 +260,9 @@ export function verificationContext(video, start, end, lines) {
 // A topic can resume after an unrelated discussion. Partition the original
 // track once, keeping the breaks explicit even when the ranges are adjacent.
 async function checkTopic(video, ranges, check, candidates, generate, emit) {
-  if (!candidates.length) return { checks: [] }
+  if (candidates && !candidates.length) return { checks: [] }
   // Reveal only the selected statements on demand. Search terms stay private.
-  emit?.({
+  if (candidates) emit?.({
     type: 'claims',
     claims: candidates.map(({ start, claim }) => ({ start, claim })).sort((a, b) => a.start - b.start)
   })
@@ -270,16 +275,35 @@ async function checkTopic(video, ranges, check, candidates, generate, emit) {
     if (i < ranges.length && row[0] >= ranges[i][0]) target.push(row)
     else context.push(row)
   }
+  if (!target.length) throw new AppError(422, 'Nessun sottotitolo in questo intervallo.')
   const checks = await check(target, {
     intervalli: ranges, contesto: context, video: { published: video.published }, candidates
   }, generate)
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
-async function summaryTranscript(account, id, transcripts) {
-  const metadata = await account.summaryMetadata?.(id).catch(error => {
+async function optionalYouTube(request) {
+  try {
+    return await request()
+  } catch (error) {
     if (error?.status === 401 || error?.code === 'youtube_login') throw error
-  })
+  }
+}
+
+async function preferredGuide(account, id) {
+  const metadata = await optionalYouTube(() => account.summaryMetadata?.(id))
+  if (metadata?.duration && account.askGuide) {
+    const text = await optionalYouTube(() => account.askGuide(id))
+    const guide = parseYouTubeGuide(text, metadata.duration)
+    if (guide) {
+      setMomentEnds(guide.topics, metadata.duration)
+      return { guide }
+    }
+  }
+  return { metadata }
+}
+
+async function summaryTranscript(account, id, metadata, transcripts) {
   if (!metadata?.duration) return account.transcript(id)
   const video = await publicTranscript(account, id, metadata.duration, { ...transcripts, published: metadata.published })
   return { ...video, ...metadata }
@@ -299,18 +323,23 @@ export function createReader(complete, check = verify, summarize, lookup = searc
     try {
       for (const [k, item] of cache) if (item.until < Date.now()) cache.delete(k)
       let entry = cache.get(key)
-      if (body.action === 'topic' && !entry?.summary) throw expiredGuide()
+      const isSummary = body.action === 'summary'
+      const isTopic = body.action === 'topic'
+      if (isSummary && entry?.youtube) return entry.youtube
+      if (isTopic && !entry?.summary && !entry?.youtube) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
         entry = { until: Date.now() + 3600000, readers: new Set() }
-        entry.video = body.action === 'summary' ? summaryTranscript(account, id, {
-          ...transcripts,
-          onApify() {
-            entry.apify = true
-            for (const notify of entry.readers) notify()
-          }
-        }) : account.transcript(id)
         cache.set(key, entry)
+      }
+
+      // Never use a generated guide as a transcript. Validate the selected
+      // ranges before a verification can start a potentially paid retrieval.
+      if (isTopic && entry.youtube) {
+        const ranges = JSON.stringify(body.ranges)
+        const selected = entry.youtube.topics.find(t => JSON.stringify(topicRanges(t)) === ranges)
+        if (!selected) throw expiredGuide()
+        if (!selected.canVerify) return { checks: [] }
       }
       let video
       const notify = () => {
@@ -319,22 +348,44 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         try { emit({ type: 'apify' }) } catch {}
       }
       try {
-        if (emit && body.action === 'summary') {
+        if (emit && (isSummary || isTopic)) {
           entry.readers.add(notify)
           if (entry.apify) notify()
         }
+        let metadata
+        if (isSummary && !entry.summary) {
+          entry.preferred ??= preferredGuide(account, id)
+          const preferred = await entry.preferred
+          if (preferred.guide) {
+            entry.youtube = preferred.guide
+            return entry.youtube
+          }
+          metadata = preferred.metadata
+        }
+        if (!entry.video && isTopic && entry.youtube) {
+          // Recheck public visibility when the user requests captions later.
+          metadata = await optionalYouTube(() => account.summaryMetadata(id))
+        }
+        entry.video ??= (isSummary || isTopic) ? summaryTranscript(account, id, metadata, {
+          ...transcripts,
+          onApify() {
+            entry.apify = true
+            for (const notify of entry.readers) notify()
+          }
+        }) : account.transcript(id)
         video = await entry.video
         // A partial native track fetched for another action must not suppress a later summary fallback.
-        if (video.captionsUntil && body.action !== 'summary' && !entry.summary && entry === cache.get(key)) cache.delete(key)
+        if (video.captionsUntil && !isSummary && !entry.summary) delete entry.video
       } catch (error) {
-        if (entry === cache.get(key)) cache.delete(key)
+        if (entry.youtube) delete entry.video
+        else if (entry === cache.get(key)) cache.delete(key)
         if (error instanceof AppError) throw error
         throw new AppError(502, 'Non riesco a recuperare la trascrizione. Riprova tra poco.')
       } finally {
         entry.readers.delete(notify)
-        entry.apify = false
+        if (!entry.readers.size) entry.apify = false
       }
-      if (body.action === 'summary') {
+      if (isSummary) {
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
         if (entry.summary?.id !== id) {
           const plans = new Map()
@@ -345,7 +396,10 @@ export function createReader(complete, check = verify, summarize, lookup = searc
             for (const listener of listeners) listener(event)
           })
           const result = makeSummary(video, guide, plans, publish).catch(error => {
-            if (entry.summary?.result === result) delete entry.summary
+            if (entry.summary?.result === result) {
+              delete entry.summary
+              delete entry.preferred
+            }
             throw error
           }).finally(() => {
             events.length = 0
@@ -363,7 +417,11 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         try { return await result } finally { listeners.delete(emit) }
       }
       if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate, emit, signal, lookup)
-      if (body.action === 'topic') {
+      if (isTopic) {
+        if (entry.youtube) {
+          // Extract claims from the original passages only, on demand.
+          return await checkTopic(video, body.ranges, check, undefined, complete, emit)
+        }
         const summary = entry.summary
         const engine = summarize ? { id: 'custom' } : createAI()
         if (summary?.id !== engine.id) throw expiredGuide()
