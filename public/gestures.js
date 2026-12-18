@@ -137,10 +137,9 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   // WebKit bug 336120: a snap gesture followed by a scrollbar change can
   // crash WebContent. Keep the viewport unsnapped.
   const webkit = !!view.GestureEvent
-  // Safari reports scrollend only after inertia. Show the arrow early and
-  // navigate as soon as the pull crosses the existing activation threshold.
-  const previewStart = webkit ? 6 : threshold
-  const previewEnd = webkit ? threshold : travel
+  // Only a brisk initial flick skips scrollend. A pause is never a release.
+  const flickWindow = 40
+  const flickDelta = 12
   let origin, gesture, lastWheel
 
   function reset() {
@@ -173,15 +172,14 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
   }
 
   function release() {
-    if (!webkit && gesture?.progress) activate()
+    if (gesture?.progress && !gesture.committed) activate()
     reset()
   }
 
   function follow(offset) {
-    const progress = Math.max(0, Math.min(1, (offset - previewStart) / (previewEnd - previewStart)))
+    const progress = Math.max(0, Math.min(1, (offset - threshold) / (travel - threshold)))
     if (progress !== gesture.progress) preview?.(gesture.direction, progress)
     gesture.progress = progress
-    if (webkit && offset >= threshold) activate()
   }
 
   view.addEventListener('wheel', event => {
@@ -208,12 +206,28 @@ export function trackpadHistory(view, navigation, commit, enabled, preview) {
         return
       }
       if (!enabled()) return
-      gesture = { direction, entry: navigation.current, progress: 0, distance: 0 }
+      gesture = {
+        direction, entry: navigation.current, progress: 0,
+        started: event.timeStamp, distance: 0, peak: 0, dragging: false
+      }
     }
     if (webkit) {
       // WebKit can deliver the actual scroll position several frames late.
       // Count input directly, including reversals, without also counting scroll.
-      gesture.distance += deltaX * gesture.direction
+      const delta = deltaX * gesture.direction
+      // Match the viewport's travel so reversing still works after a long pull.
+      gesture.distance = Math.max(-travel, Math.min(travel, gesture.distance + delta))
+      gesture.peak = Math.max(gesture.peak, delta)
+      if (delta < 0 || event.timeStamp - gesture.started > flickWindow) gesture.dragging = true
+      if (!gesture.dragging && gesture.distance >= threshold) {
+        // Decide once. A slow drag must remain reversible even if it speeds up.
+        gesture.dragging = true
+        if (gesture.peak >= flickDelta) {
+          follow(travel)
+          activate()
+          return
+        }
+      }
       follow(gesture.distance)
     }
   }, { capture: webkit, passive: !webkit })

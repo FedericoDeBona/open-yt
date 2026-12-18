@@ -235,16 +235,21 @@ function trackpad(t, { supported = true, safari = false } = {}) {
     view.scrollX += delta
     document.dispatchEvent(new Event('scroll'))
   }
-  function wheel(deltaX, keys = {}, prevented = false) {
+  function input(deltaX, { timeStamp, ...keys } = {}) {
     const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaX, deltaY: 0, ...keys })
+    if (timeStamp !== undefined) Object.defineProperty(event, 'timeStamp', { value: timeStamp })
     view.dispatchEvent(event)
+    return event
+  }
+  function wheel(deltaX, keys, prevented = false) {
+    const event = input(deltaX, keys)
     assert.equal(event.defaultPrevented, prevented)
     if (event.defaultPrevented) return
     view.scrollX = Math.max(0, Math.min(span, view.scrollX + deltaX))
     document.dispatchEvent(new Event('scroll'))
   }
   const end = () => document.dispatchEvent(new Event('scrollend'))
-  return { view, desktop, classes, steps, pulls, nav, wheel, scroll, end }
+  return { view, desktop, classes, steps, pulls, nav, input, wheel, scroll, end }
 }
 
 test('trackpad pauses and deceleration cannot commit before the browser signals release', t => {
@@ -340,18 +345,15 @@ test('Safari uses an unsnapped viewport and limits the rail workaround to deskto
 })
 
 test('Safari responds to wheel input before layout reports any movement and never counts a delta twice', t => {
-  const { view, scroll, steps, end } = trackpad(t, { safari: true })
-  function input(deltaX) {
-    view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX, deltaY: 0 }))
-  }
-  input(-15)
+  const { input, scroll, steps, end } = trackpad(t, { safari: true })
+  input(-15, { timeStamp: 10 })
   scroll(-15)
   assert.deepEqual(steps, [])
-  input(-10)
+  input(-10, { timeStamp: 20 })
   assert.deepEqual(steps, [-1])
   scroll(-10)
   end()
-  input(160)
+  input(160, { timeStamp: 300 })
   assert.deepEqual(steps, [-1, 1])
   scroll(120)
   end()
@@ -359,53 +361,76 @@ test('Safari responds to wheel input before layout reports any movement and neve
 })
 
 test('Safari accepts a new swipe if popstate cancelled scrolling before any scrollend', t => {
-  const { view, nav, steps } = trackpad(t, { safari: true })
-  function input(deltaX, timeStamp) {
-    const event = Object.assign(new Event('wheel'), { deltaX, deltaY: 0 })
-    view.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value: timeStamp }))
-  }
-  input(-70, 10)
+  const { input, nav, steps } = trackpad(t, { safari: true })
+  input(-70, { timeStamp: 10 })
   nav.current = {}
   nav.sync()
-  input(-40, 30)
-  input(-32, 50)
+  input(-40, { timeStamp: 30 })
+  input(-32, { timeStamp: 50 })
   assert.deepEqual(steps, [-1])
-  input(65, 290)
+  input(65, { timeStamp: 290 })
   assert.deepEqual(steps, [-1, 1])
 })
 
-test('Safari slow pulls navigate on the threshold without waiting for scrollend', t => {
-  const { wheel, pulls, steps, end, view } = trackpad(t, { safari: true })
+test('Safari distinguishes identical quick and slow pulls by timing, in both directions', t => {
+  const { wheel, pulls, steps, end } = trackpad(t, { safari: true })
   for (const dir of [-1, 1]) {
     const before = steps.length
-    for (let i = 0; i < 5; i++) {
-      wheel(4 * dir)
-      t.mock.timers.tick(1500)
-    }
-    const arrow = pulls.at(-1)
-    assert.ok(arrow[1] > 0 && arrow[1] < 1)
-    assert.equal(steps.length, before)
-    wheel(4 * dir)
-    assert.deepEqual(pulls.at(-1), [dir, 1])
+    wheel(14 * dir, { timeStamp: 10 })
+    wheel(18 * dir, { timeStamp: 26 })
     assert.equal(steps.length, before + 1)
-    assert.equal(view.scrollX, 120 + 24 * dir)
     end()
-    assert.equal(view.scrollX, 120)
+    wheel(14 * dir, { timeStamp: 200 })
+    wheel(18 * dir, { timeStamp: 350 })
+    assert.ok(pulls.at(-1)[1] > 0 && pulls.at(-1)[1] < 1)
+    t.mock.timers.tick(60000)
     assert.equal(steps.length, before + 1)
+    end()
+    end()
+    assert.equal(steps.length, before + 2)
   }
-  assert.deepEqual(steps, [-1, 1])
+  assert.deepEqual(steps, [-1, -1, 1, 1])
+})
+
+test('Safari keeps a slow pull reversible past full travel, even after a pause or acceleration', t => {
+  const { wheel, steps, pulls, end, view } = trackpad(t, { safari: true })
+  for (const dir of [-1, 1]) {
+    for (let i = 0; i < 40; i++) wheel(dir * 5, { timeStamp: i * 25 })
+    assert.deepEqual(pulls.at(-1), [dir, 1])
+    t.mock.timers.tick(60000)
+    assert.deepEqual(steps, [])
+    wheel(-dir * 100, { timeStamp: 61000 })
+    assert.deepEqual(pulls.at(-1), [dir, 0])
+    wheel(dir * 78, { timeStamp: 61008 })
+    assert.ok(pulls.at(-1)[1] > 0)
+    wheel(-dir * 90, { timeStamp: 61024 })
+    assert.deepEqual(pulls.at(-1), [dir, 0])
+    end()
+    assert.deepEqual(steps, [])
+    assert.equal(view.scrollX, 120)
+  }
+})
+
+test('Safari small deltas delivered together never trigger a flick, and partial reversals stay armed', t => {
+  const { wheel, steps, pulls, end } = trackpad(t, { safari: true })
+  for (let i = 0; i < 12; i++) wheel(-4, { timeStamp: 10 + i })
+  const arrow = pulls.at(-1)[1]
+  wheel(12, { timeStamp: 25 })
+  assert.ok(pulls.at(-1)[1] > 0 && pulls.at(-1)[1] < arrow)
+  assert.deepEqual(steps, [])
+  end()
+  assert.deepEqual(steps, [-1])
 })
 
 test('Safari slow manual reversals can cancel with either wheel/scroll event order', t => {
   const { view, wheel, scroll, pulls, steps, end } = trackpad(t, { safari: true })
   for (const scrollFirst of [true, false]) {
-    wheel(-21)
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) wheel(-5, { timeStamp: i * 20 })
+    for (let i = 0; i < 10; i++) {
       if (scrollFirst) {
         scroll(3)
         view.dispatchEvent(Object.assign(new Event('wheel'), { deltaX: 3, deltaY: 0 }))
       } else wheel(3)
-      t.mock.timers.tick(500)
     }
     assert.deepEqual(pulls.at(-1), [-1, 0])
     end()
@@ -413,12 +438,11 @@ test('Safari slow manual reversals can cancel with either wheel/scroll event ord
   }
 })
 
-test('Safari hides a partial arrow on release without navigating', t => {
+test('Safari ignores short pulls that never reveal the arrow', t => {
   const { wheel, pulls, steps, end, view } = trackpad(t, { safari: true })
   wheel(-23)
-  assert.ok(pulls.at(-1)[1] > 0)
   end()
-  assert.deepEqual(pulls.at(-1), [-1, 0])
+  assert.deepEqual(pulls, [])
   assert.deepEqual(steps, [])
   assert.equal(view.scrollX, 120)
 })
@@ -449,7 +473,8 @@ test('Safari commits a fast flick immediately and ignores its tail across popsta
 
 test('Safari cancels a partial gesture if the page changes before activation', t => {
   const { view, wheel, nav, pulls, steps, end } = trackpad(t, { safari: true })
-  wheel(-16)
+  wheel(-16, { timeStamp: 10 })
+  wheel(-20, { timeStamp: 120 })
   nav.current = {}
   nav.sync()
   end()
@@ -458,11 +483,11 @@ test('Safari cancels a partial gesture if the page changes before activation', t
   assert.deepEqual(steps, [])
 })
 
-test('Safari rechecks the destination when the arrow reaches full size', t => {
+test('Safari rechecks the destination on release of a slow pull', t => {
   const { wheel, nav, steps, end } = trackpad(t, { safari: true })
-  wheel(-15)
+  wheel(-15, { timeStamp: 10 })
+  wheel(-60, { timeStamp: 160 })
   nav.previous = null
-  wheel(-60)
   end()
   assert.deepEqual(steps, [])
 })
