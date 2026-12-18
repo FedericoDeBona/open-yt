@@ -143,6 +143,8 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   })
   const info = node('p', 'status')
   info.setAttribute('role', 'status')
+  const apify = node('div', 'apify-notice')
+  apify.setAttribute('role', 'status')
   const cards = node('div', 'news-grid')
   cards.setAttribute('role', 'region')
   const activity = node('div', 'news-activity')
@@ -667,6 +669,11 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function showProgress() {
     info.textContent = newsStatus(edition, category)
+    const countApify = edition.apifyRequests
+    const requests = countApify === 1 ? '1 richiesta' : countApify + ' richieste'
+    const when = edition.updating ? 'in questo aggiornamento' : 'nell’ultimo aggiornamento'
+    const notice = countApify && category !== 'Salvate' ? 'Apify · ' + requests + ' ' + when : ''
+    if (apify.textContent !== notice) apify.textContent = notice
     const active = edition.updating && edition.activeTag
     for (const tab of filters.children) tab.classList.toggle('is-updating', tab.textContent === active)
     activity.hidden = active !== category || !active
@@ -779,7 +786,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function enter(story) {
     if (story) return reader(story)
-    list.replaceChildren(filters, info, cards)
+    list.replaceChildren(filters, apify, info, cards)
     if (edition) renderCards()
     else info.textContent = 'Carico…'
     return load()

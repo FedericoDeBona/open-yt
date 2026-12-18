@@ -103,7 +103,7 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
 
 // Called for public search results and explicitly requested public summaries.
 // Keep partial YouTube captions as a last resort for manual reading only.
-export async function publicTranscript(account, id, duration, { news = false, fallback, cache, report, published } = {}) {
+export async function publicTranscript(account, id, duration, { news = false, fallback, cache, report, published, onApify } = {}) {
   const cached = await cache?.get(id, duration)
   if (cached) {
     report?.(cached.provider, 'cached')
@@ -125,7 +125,7 @@ export async function publicTranscript(account, id, duration, { news = false, fa
     return original
   }
   report?.('YouTube', failure?.code === 'caption_limit' ? 'rate_limited' : failure ? 'unavailable' : 'unusable')
-  const alternate = await fallback?.(id, duration, report)
+  const alternate = await fallback?.(id, duration, report, onApify)
   if (alternate) {
     await cache?.put(id, duration, alternate)
     return alternate

@@ -39,7 +39,9 @@ test('Unconfirmed or paid plans prevent any Actor runs and logs do not include c
       calls.push(url)
       return response
     } })
-    assert.equal(await get(id, 10, (...args) => reports.push(args)), null)
+    let runs = 0
+    assert.equal(await get(id, 10, (...args) => reports.push(args), () => runs++), null)
+    assert.equal(runs, 0)
     assert.deepEqual(calls, [account])
     assert.deepEqual(reports.at(-1), ['Apify', response.ok ? 'free_plan_unconfirmed' : 'account_http_401'])
     assert.equal(JSON.stringify(reports).includes(apifyToken), false)
@@ -81,4 +83,31 @@ test('Apify is last, capped, validates segments and never forwards credentials t
   const used = runCount()
   await get('public_ID-4', 10)
   assert.equal(runCount(), used)
+})
+
+test('Only dispatched Actor runs notify each live consumer once, including failures but excluding cache hits', async () => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  let runs = 0
+  const get = newsTranscriptFallback({ apifyToken, request: async url => {
+    if (url === account) return free()
+    if (!url.startsWith('https://api.apify.com/')) return missing()
+    runs++
+    return runs === 1 ? finish.promise : missing()
+  } })
+  let news = 0, summaries = 0
+  const onNews = () => { news++; started.resolve() }
+  const onSummary = () => { summaries++ }
+  const first = get(id, 10, undefined, onNews)
+  await started.promise
+  assert.equal(runs, 1)
+  const shared = get(id, 10, undefined, onSummary)
+  const same = get(id, 10, undefined, onNews)
+  assert.deepEqual([news, summaries], [1, 1])
+  finish.resolve(rows(id))
+  await Promise.all([first, shared, same])
+  assert.equal((await get(id, 10, undefined, onSummary)).provider, 'Apify')
+  assert.deepEqual([runs, news, summaries], [1, 1, 1])
+  assert.equal(await get('public_ID-2', 10, undefined, onNews), null)
+  assert.deepEqual([runs, news, summaries], [2, 2, 1])
 })

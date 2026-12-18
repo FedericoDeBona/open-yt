@@ -168,6 +168,8 @@ Per i video pubblici il server cerca prima i sottotitoli su YouTube. Se mancano,
 
 Se il server è configurato per Apify Free, come ultimo tentativo invia il link pubblico a OpenKrill tramite Apify. Ogni tentativo può usare fino a 0,003 $ del credito incluso. Se il server non riesce a confermare il piano Free, salta il tentativo.
 
+Quando parte una richiesta di trascrizione ad Apify, compare un avviso color ambra nel pannello **In breve** o nelle **News**. Nelle News il contatore include tutti i tag elaborati nello stesso aggiornamento e si azzera al successivo. Conta le richieste inviate, anche se la trascrizione fallisce. Il controllo del piano e il riutilizzo di trascrizioni salvate non fanno scattare l’avviso.
+
 Premi **Play** su un’anteprima per riprodurre lo spezzone nella pagina. Il lettore aggiunge fino a 5 secondi prima e 5 dopo il passaggio individuato nel testo, entro i limiti del video. **Rivedi** riparte dall’inizio del passaggio. I video interi si aprono nel mini player. Premi il titolo o **Approfondisci** per leggere il dettaglio e consultare eventuali riscontri esterni. Le fonti possono confermare solo una parte delle affermazioni.
 
 In **Fonti, orari e motore AI** scegli tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). In modalità manuale premi Aggiorna per avviare le nuove ricerche. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.

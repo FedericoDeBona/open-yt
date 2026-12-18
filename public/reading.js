@@ -187,6 +187,8 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
 
   function brief(reopen) {
     show('summary')
+    const apify = node('div', 'apify-notice')
+    apify.setAttribute('role', 'status')
     const rating = node('details', 'reading-rating')
     const toggle = node('summary', '')
     const levelText = node('strong', '')
@@ -195,7 +197,7 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
     rating.append(toggle, explanation)
     const overview = node('p', 'reading-overview')
     rating.hidden = overview.hidden = true
-    content.append(rating, overview)
+    content.append(apify, rating, overview)
     const sections = []
     function showRating({ level, reason }) {
       rating.hidden = false
@@ -208,6 +210,10 @@ export function createReading(api, desktop, audio, seek, watchedButton) {
       overview.hidden = !text
     }
     function progress(event, status) {
+      if (event.type === 'apify') {
+        apify.textContent = 'Apify · Richiesta di trascrizione inviata'
+        return
+      }
       if (event.type === 'clickbait') showRating(event.clickbait)
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {

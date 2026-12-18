@@ -133,6 +133,32 @@ test('manual summaries recover missing or partial public captions and keep trust
   assert.equal(calls, 2)
 })
 
+test('Apify is announced while waiting for captions, including a reopened stream but never a cached summary', async () => {
+  const started = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  const account = { version: 'a', transcript: async () => null, summaryMetadata: async () => ({ duration: video.duration }) }
+  const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, overview, topics: [topic('Tema', 4)] }),
+    assert.fail, { fallback: async (target, seconds, report, onApify) => {
+      onApify()
+      started.resolve()
+      await finish.promise
+      return { ...video, provider: 'Apify' }
+    } })
+  const updates = []
+  const open = () => read(account, id, { action: 'summary' }, event => updates.push(event))
+  const first = open()
+  await started.promise
+  assert.deepEqual(updates, [{ type: 'apify' }])
+  const second = open()
+  assert.deepEqual(updates, [{ type: 'apify' }, { type: 'apify' }])
+  finish.resolve()
+  const [result] = await Promise.all([first, second])
+  assert.equal(result.provider, undefined)
+  updates.length = 0
+  assert.deepEqual(await open(), result)
+  assert.deepEqual(updates, [])
+})
+
 test('long transcripts reach the last cue in a single request', async () => {
   const long = { ...video, cues: cues.map(cue => ({ ...cue, text: 'a'.repeat(14000) })) }
   let calls = 0

@@ -131,7 +131,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
   const misses = new Map()
   const pending = new Map()
 
-  async function retrieve(id, duration, report) {
+  async function retrieve(id, duration, report, job) {
     for (const service of services) {
       const time = now()
       service.attempts = service.attempts.filter(t => t > time - service.limits.at(-1)[1])
@@ -148,7 +148,13 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
           continue
         }
         const [url, options] = prepared
-        const response = await request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(service.timeout || 12000) })
+        const responseTask = request(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(service.timeout || 12000) })
+        // Only the Actor POST can consume credit. The plan check above is free.
+        if (service.name === 'Apify') {
+          job.apify = true
+          for (const notify of job.listeners) notify()
+        }
+        const response = await responseTask
         if (!response.ok) {
           report?.(service.name, 'http_' + response.status)
           if (service.name === 'Apify' && [400, 401, 403].includes(response.status)) {
@@ -185,7 +191,7 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
     return null
   }
 
-  return async (id, duration, report) => {
+  return async (id, duration, report, onApify) => {
     if (!/^[\w-]{11}$/.test(id) || !Number.isFinite(duration) || duration <= 0) return null
     const key = id + ':' + duration
     const cached = cache.get(key)
@@ -197,8 +203,11 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
       report?.('cache', 'miss')
       return null
     }
-    if (!pending.has(key)) {
-      pending.set(key, retrieve(id, duration, report).then(value => {
+    let job = pending.get(key)
+    if (!job) {
+      job = { listeners: new Set(), apify: false }
+      pending.set(key, job)
+      job.result = retrieve(id, duration, report, job).then(value => {
         cache.delete(key)
         misses.delete(key)
         // A tag may contain 48 distinct videos. Misses must not evict usable captions.
@@ -210,8 +219,13 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
           misses.set(key, now() + minute)
         }
         return value
-      }).finally(() => pending.delete(key)))
+      }).finally(() => pending.delete(key))
     }
-    return pending.get(key)
+    // News and a manual summary may share a single in-flight request.
+    if (onApify && !job.listeners.has(onApify)) {
+      job.listeners.add(onApify)
+      if (job.apify) onApify()
+    }
+    return job.result
   }
 }

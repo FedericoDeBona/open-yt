@@ -302,12 +302,27 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       if (body.action === 'topic' && !entry?.summary) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
-        const video = body.action === 'summary' ? summaryTranscript(account, id, transcripts) : account.transcript(id)
-        entry = { until: Date.now() + 3600000, video }
+        entry = { until: Date.now() + 3600000, readers: new Set() }
+        entry.video = body.action === 'summary' ? summaryTranscript(account, id, {
+          ...transcripts,
+          onApify() {
+            entry.apify = true
+            for (const notify of entry.readers) notify()
+          }
+        }) : account.transcript(id)
         cache.set(key, entry)
       }
       let video
+      const notify = () => {
+        if (signal?.aborted) return
+        // A disconnected reader must not interrupt a shared Actor request.
+        try { emit({ type: 'apify' }) } catch {}
+      }
       try {
+        if (emit && body.action === 'summary') {
+          entry.readers.add(notify)
+          if (entry.apify) notify()
+        }
         video = await entry.video
         // A partial native track fetched for another action must not suppress a later summary fallback.
         if (video.captionsUntil && body.action !== 'summary' && !entry.summary && entry === cache.get(key)) cache.delete(key)
@@ -315,6 +330,9 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         if (entry === cache.get(key)) cache.delete(key)
         if (error instanceof AppError) throw error
         throw new AppError(502, 'Non riesco a recuperare i sottotitoli da YouTube. Riprova.')
+      } finally {
+        entry.readers.delete(notify)
+        entry.apify = false
       }
       if (body.action === 'summary') {
         const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()

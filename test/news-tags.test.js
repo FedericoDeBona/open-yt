@@ -92,6 +92,24 @@ test('Manual updates replace only one tag, failed searches retain results, and s
   assert.deepEqual(news.view().articles, [story('Città')])
 })
 
+test('News counts Apify requests across tags in the current refresh and resets on the next one', async () => {
+  let useApify = true
+  const news = createNews({
+    account: () => ({ version: 1 }), engine: () => ({}), load: () => ({ settings, articles: [] }), persist() {},
+    recap: async ({ onApify }) => {
+      if (useApify) onApify()
+      throw new Error('offline')
+    }
+  })
+  const job = news.refresh()
+  assert.equal(news.view().apifyRequests, 1)
+  await job
+  assert.equal(news.view().apifyRequests, 2)
+  useApify = false
+  await news.refresh('Ricerca')
+  assert.equal(news.view().apifyRequests, undefined)
+})
+
 test('A tag publishes reviewed passages while other batches are running, without saving a partial edition', async () => {
   const spoken = 'Aurora misura le nuove orbite con grande precisione'
   const video = { id: '01234567890', title: 'Aurora', duration: 1200 }

@@ -172,7 +172,7 @@ export function normalizeTags(tags) {
   })
 }
 
-export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, ai, search, describe,
+export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, onApify, ai, search, describe,
   previous, now, index = newsIndex, documents, progress }) {
   const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
   const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
@@ -198,7 +198,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
     outcomes[key] = (outcomes[key] || 0) + 1
   }
   async function transcript(id, duration) {
-    const record = await publicTranscript(account, id, duration, { news: true, fallback, cache, report })
+    const record = await publicTranscript(account, id, duration, { news: true, fallback, cache, report, onApify })
     if (record?.cues?.length) transcribed++
     return record
   }
@@ -221,7 +221,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   return accepted
 }
 
-export async function makeEdition({ feed, account, fallback, cache, ai, index, progress, search, describe, documents, settings = defaults,
+export async function makeEdition({ feed, account, fallback, cache, onApify, ai, index, progress, search, describe, documents, settings = defaults,
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
   if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
@@ -236,7 +236,7 @@ export async function makeEdition({ feed, account, fallback, cache, ai, index, p
     // use their linked reports when transcripts aren't available.
     if (captions.size >= 10 || (!priority && ordinary >= 4)) return null
     if (!priority) ordinary++
-    const request = publicTranscript(account, id, duration, { news: true, fallback, cache }).catch(() => null)
+    const request = publicTranscript(account, id, duration, { news: true, fallback, cache, onApify }).catch(() => null)
     captions.set(id, request)
     return request
   }
@@ -364,7 +364,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     persist(file, state)
     return view()
   }
-  async function refreshTags(tags, owner, ai) {
+  async function refreshTags(tags, owner, ai, onApify) {
     const issues = []
     const { settings, rules } = state
     for (const tag of tags) {
@@ -374,7 +374,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       try {
         const previous = state.articles.filter(a => a.tag === tag.name)
         const started = now()
-        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, cache, previous, now: started,
+        const story = await recap({ tag, settings, rules, account: owner, ai, search, describe, fallback, cache, onApify, previous, now: started,
           progress(status, partial) {
             if (retrySettings || owner.version !== account()?.version || activeTag !== tag.name) return
             progress = status
@@ -403,9 +403,11 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     const ai = engine(state.settings.engine)
     state.since = now()
     delete state.error
+    delete state.apifyRequests
+    const onApify = () => { state.apifyRequests = (state.apifyRequests || 0) + 1 }
     persist(file, state)
     if (tags) delete state.warning
-    const job = tags ? refreshTags(tags, owner, ai) : build({ feed, search, describe, fallback, cache, account: owner, ai, index: newsIndex,
+    const job = tags ? refreshTags(tags, owner, ai, onApify) : build({ feed, search, describe, fallback, cache, onApify, account: owner, ai, index: newsIndex,
       settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
       progress: items => { if (!state.articles.length) preview = items }
     }).then(({ articles, warning }) => {
