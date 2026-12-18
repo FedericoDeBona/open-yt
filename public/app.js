@@ -903,7 +903,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     swipeToRemove(row, remove)
     row.append(icon('close', 'Rimuovi dalla coda', remove))
   } else {
-    if (state.connected && !positions.isMusic(item)) {
+    if (canReadVideo(item)) {
       const brief = icon('sparkle', 'In breve', () => reading.openPreview(item))
       brief.classList.add('desktop-only', 'preview-brief')
       brief.setAttribute('aria-label', 'In breve · ' + item.title)
@@ -2978,8 +2978,12 @@ const positions = new WatchPositions()
 const resumePosition = item => positions.get(item).time
 const markingWatched = new Set()
 
+function canReadVideo(item) {
+  return state.connected && item.kind !== 'playlist' && !positions.isMusic(item)
+}
+
 function showWatchedButton(button, item) {
-  button.hidden = !state.connected || item.kind === 'playlist' || positions.isMusic(item)
+  button.hidden = !canReadVideo(item)
   if (button.hidden) return
   const pending = markingWatched.has(item.id)
   const watched = positions.watchedOnYouTube(item)
@@ -3079,7 +3083,7 @@ function refreshProgress(item) {
   for (const button of $$('.reading-watched')) {
     if (button.dataset.video === item.id) showWatchedButton(button, item)
   }
-  if (actions.open && selectedItem?.id === item.id) showWatchedButton($('#mark-watched'), item)
+  if (actions.open && selectedItem?.id === item.id) updateVideoActions(selectedItem)
 }
 
 function savePosition(flush = true) {
@@ -3906,6 +3910,11 @@ function updateQuickToggle(item) {
   quickToggle.classList.toggle('pinned', pinned)
 }
 
+function updateVideoActions(item) {
+  $('#brief-action').hidden = !canReadVideo(item)
+  showWatchedButton($('#mark-watched'), item)
+}
+
 function enableItemActions(element, getItem, reorderable = false) {
   if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
@@ -3928,10 +3937,9 @@ function enableItemActions(element, getItem, reorderable = false) {
     const playlist = item.kind === 'playlist'
     updateQuickToggle(item)
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
-    showWatchedButton($('#mark-watched'), item)
+    updateVideoActions(item)
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
-    $('#enqueue-item').hidden = playlist || !!element.closest('#queue-content') || element === $('#surface') || element === ui.nowTitle
     awaitingRelease = !anchor
     actions.classList.toggle('contextual', !!anchor)
     if (anchor) showActionMenu(actions, anchor)
@@ -3980,13 +3988,9 @@ function enableItemActions(element, getItem, reorderable = false) {
 for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
-queuePress($('#enqueue-item'), next => {
-  actions.close()
-  return addToQueue(selectedItem, next)
-})
 actions.querySelector('.action-list').addEventListener('click', async event => {
   const button = event.target.closest('button')
-  if (!button || button.id === 'enqueue-item') return
+  if (!button) return
   const item = selectedItem
   actions.close()
   if (queueDialog.open) queueDialog.close()
@@ -4001,6 +4005,7 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   if (button.id === 'copy-link') return copyLink(item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
+  if (button.id === 'brief-action') return reading.openPreview(item)
   if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'not-interested') return dismissSuggestion(item)
   if (button.id === 'choose-playlist') return choosePlaylist(item)

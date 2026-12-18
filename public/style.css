@@ -894,11 +894,6 @@ button.comment-author:hover { color: var(--accent-text); }
 }
 .action-list button + button { border-top: 1px solid var(--line); }
 .action-list .glyph { color: var(--rose); }
-#enqueue-item { padding-block: 7px; }
-#enqueue-item small { display: block; margin-top: 2px; color: var(--muted); font-size: .79em; font-weight: 480; }
-#enqueue-item.queue-press span { translate: 31px calc(50% - .675em); }
-.contextual #enqueue-item.queue-press span { translate: 16px calc(50% - .675em); }
-#enqueue-item.queue-press small { visibility: hidden; }
 .queue-hold {
   position: fixed; inset: auto; z-index: 40; translate: -50% -50%; rotate: var(--turn, 0deg);
   margin: 0; padding: 0; border: 0; aspect-ratio: 1; border-radius: 50%;
@@ -918,7 +913,6 @@ button.comment-author:hover { color: var(--accent-text); }
 .queue-hold.complete .glyph { visibility: hidden; }
 @keyframes hold-progress { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  #enqueue-item span { transition: translate .16s ease-out; }
   .queue-hold { animation: hold-grow 170ms var(--spring) both; }
   .queue-hold.complete { animation: hold-done 340ms ease-out both; }
   @keyframes hold-grow { from { scale: var(--hold-start); } to { scale: 1; } }

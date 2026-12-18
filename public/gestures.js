@@ -408,7 +408,7 @@ const queueFeedbackMs = 200
 const queueHoldHint = 'Premi ' + (queueHoldMs / 1000).toLocaleString('it-IT') + ' s per metterlo in cima'
 
 // Grow from the control itself. The top layer keeps the outer ring visible
-// even inside a horizontally scrolling shelf or a modal menu.
+// even inside a horizontally scrolling shelf.
 function showQueueHold(button, event, started) {
   const template = button.ownerDocument?.getElementById('queue-hold')
   if (!template) return
@@ -435,7 +435,6 @@ function showQueueHold(button, event, started) {
 // Leave short taps and keyboard activation to the native click. A completed
 // hold or a drag consumes the pointer's follow-up click, even on touchscreens.
 export function queuePress(button, enqueue) {
-  if (button.id === 'enqueue-item') button.querySelector('small').textContent = queueHoldHint
   button.removeAttribute('title')
   button.setAttribute('aria-description', queueHoldHint)
   let press, consumed = false
