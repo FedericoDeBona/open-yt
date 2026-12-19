@@ -558,6 +558,7 @@ function addReleaseDate(copy, item) {
   const date = node('time', 'release-date', releaseDate.format(new Date(item.released)))
   date.dateTime = item.released
   copy.append(date)
+  if (item.reason) copy.append(node('span', 'release-reason', item.reason))
 }
 
 function itemContent(item, duration = true, size) {
@@ -3281,6 +3282,9 @@ function collectionTile(item) {
       const tracks = item.tracks.slice(0, limit).map(forCurrentView)
       return playSelection(false, tracks, { id: item.id, title: item.title })
     }
+    if (source === 'music' && !publicList && event.target.closest('.poster')) {
+      return playQuickPlaylist(collection, false, button.querySelector('.collection-type'))
+    }
     setSection('library', item.id, collection)
   })
   return button
@@ -3422,11 +3426,15 @@ function musicStations(items) {
     const collection = { ...item, source: 'music' }
     const card = node('article', 'station')
     const open = node('button', 'station-open')
-    const label = { similar: 'Nuovi per te', explore: 'Esplora' }[item.discovery]
+    const label = { youtube: 'YouTube Music', similar: 'Nuovi per te', explore: 'Esplora' }[item.discovery]
     const type = label || (item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist')
     if (label) {
       card.dataset.discovery = item.discovery
-      open.title = item.discovery === 'similar' ? 'Scoperte vicine ai tuoi ascolti' : 'Artisti affini, meno frequenti nelle tue radio'
+      open.title = {
+        youtube: 'Il mix originale di YouTube Music',
+        similar: 'Scoperte vicine ai tuoi ascolti',
+        explore: 'Artisti affini, meno frequenti nelle tue radio'
+      }[item.discovery]
     }
     open.setAttribute('aria-label', 'Apri ' + type + ' · ' + item.title)
     const cover = collectionPoster(collection)
@@ -3472,12 +3480,6 @@ function musicRow(title, entries) {
   const caption = node('div', 'item-copy')
   caption.append(node('h2', '', title))
   header.append(caption)
-  if (!entries.length) {
-    group.append(header, node('p', 'item-subtitle', title === 'Novità'
-      ? 'Nessuna nuova uscita per i tuoi ascolti al momento.' : 'Nessuna playlist disponibile al momento.'))
-    ui.list.append(group)
-    return
-  }
   const tracks = entries.filter(item => item.kind !== 'playlist')
   if (tracks.length > 1) {
     header.append(icon('play', 'Riproduci ' + title, () => playSelection(false, tracks)),
@@ -3514,8 +3516,8 @@ function showFeed(data) {
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
   if (music && data.highlights) musicStations(entriesForTab(data.highlights))
   const shelves = (data.shelves || [data]).map(row => {
-    // A feed without matching albums can still include dated tracks.
-    if (music && row.items.some(item => item.kind === 'video') && !row.picks) {
+    // Keep YouTube's Discover Mix in its original order, including repeat artists.
+    if (music && !row.native && row.items.some(item => item.kind === 'video') && !row.picks) {
       row.picks = musicPicks(row.items, new Set(recentMusic('played')), recentMusic('shown'), positions)
       rememberMusic('shown', row.picks.map(item => item.id), 39)
     }
@@ -3526,7 +3528,8 @@ function showFeed(data) {
   if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
   if (music) {
-    for (const row of shelves) musicRow(row.title, row.items)
+    for (const row of shelves) if (row.items.length) musicRow(row.title, row.items)
+    if (!ui.list.childElementCount) status(ui.status, 'Nessuna proposta musicale disponibile. Aggiorna Music per riprovare.')
   } else {
     const initial = !ui.list.childElementCount
     const tiles = entries.map(feedTile)

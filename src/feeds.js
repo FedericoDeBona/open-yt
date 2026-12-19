@@ -14,7 +14,7 @@ function tvFeedItem(row, source, remember) {
     const metadata = tile.metadata?.tileMetadataRenderer
     const album = source === 'music' && id.startsWith('OLAK')
     const format = album && tvText(metadata?.lines?.[1]?.lineRenderer?.items?.[0]?.lineItemRenderer?.text)
-    const artwork = album && thumbnails?.find(t => t.width >= 300 && t.width === t.height &&
+    const artwork = source === 'music' && thumbnails?.find(t => t.width >= 300 && t.width === t.height &&
       t.url?.startsWith('https://i9.ytimg.com/s_p/' + id + '/'))?.url
     if (isShort(tile, tvText(metadata?.title))) return null
     const seed = videoId(watch?.videoId)

@@ -91,3 +91,16 @@ test('a cached card never restores played songs and is retitled when the device 
   assert.equal(freshStation(item, played, artists, positions), null)
   assert.equal(item.selection.length, 5)
 })
+
+test('agreement across seeds outranks low views and single-radio tails are excluded', async () => {
+  const second = song('second')
+  const shared = song('shared')
+  const other = song('other')
+  const tail = song('tail')
+  const radios = await discoveryRadios({ ...input, sources: [seed, second], stations: [[], []] },
+    async id => id === seed.id ? [seed, other, shared, ...songs.slice(0, 10), tail]
+      : id === second.id ? [second, shared, ...songs.slice(11, 22)] : [],
+    async ids => new Map(ids.map(id => [id, id === 'shared' ? 2000000 : 100])))
+  assert.equal(radios[0].seed, shared.id)
+  assert.ok(!radios.flatMap(row => row.selection).includes(tail))
+})

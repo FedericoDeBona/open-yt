@@ -47,15 +47,20 @@ export async function discoveryRadios({ shelves, history, liked, sources, statio
   const ids = new Set(familiar.map(item => item.id))
   const songs = new Set(familiar.map(item => musicIdentity(item).key))
   const support = pools.map(names)
+  const primary = support.slice(0, direct.length)
   const choices = new Map()
   pools.forEach((pool, index) => pool.forEach((track, rank) => {
     const { key } = musicIdentity(track)
     if (ids.has(track.id) || songs.has(key) || matches(known, track) || choices.has(key)) return
+    const primaryVotes = primary.filter(set => matches(set, track)).length
+    // With several seeds, don't promote isolated results from a radio's tail
+    // just because they have fewer views.
+    if (direct.length > 1 && index < direct.length && primaryVotes === 1 && rank >= 12) return
     const votes = support.filter(set => matches(set, track)).length
     // Require a direct link or agreement between both neighbouring radios.
     if (index >= direct.length && votes < 2) return
     choices.set(key, {
-      track, votes, popularity: 1, direct: index < direct.length,
+      track, votes, primaryVotes, popularity: 1, direct: index < direct.length,
       recent: matches(previous, track),
       rank: Math.floor(rank / 6) * 6 + (rank + round) % 6
     })
@@ -74,7 +79,8 @@ export async function discoveryRadios({ shelves, history, liked, sources, statio
     }
   }
   const close = options.filter(row => row.direct)
-    .sort((a, b) => a.recent - b.recent || a.popularity - b.popularity || b.votes - a.votes || a.rank - b.rank)
+    .sort((a, b) => a.recent - b.recent || b.primaryVotes - a.primaryVotes ||
+      a.popularity - b.popularity || b.votes - a.votes || a.rank - b.rank)
   const explore = options
     .sort((a, b) => a.recent - b.recent || a.direct - b.direct || a.votes - b.votes || a.popularity - b.popularity || a.rank - b.rank)
   const selections = [[], []]

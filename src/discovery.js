@@ -12,7 +12,7 @@ export function replays(row) {
 }
 
 const watched = item => Boolean(item.watchedPercent || item.resumeSeconds)
-const listened = item => item.watchedPercent >= 50 || item.resumeSeconds >= 90
+export const listened = item => item.watchedPercent >= 50 || item.resumeSeconds >= 90
 
 // Keep the full history for exclusion. Only classify plausible, substantial
 // listens as potential seeds, in one batch within the Data API limit.
@@ -52,7 +52,7 @@ export function createMusicHistory() {
 
 // A history entry is evidence that a video was seen, not that the viewer
 // likes its channel. Only verified music and Music replays can start a radio.
-export function musicSources(shelves, history, round = 0) {
+export function musicSources(shelves, history, round = 0, favourites = []) {
   const artists = new Map()
   for (const track of history) {
     if (!track.isMusic || !song(track) || !listened(track)) continue
@@ -62,7 +62,15 @@ export function musicSources(shelves, history, round = 0) {
   }
   // Keep the most listened-to artists and vary the songs that start their
   // radios on subsequent requests, even when history hasn't changed.
-  const ranked = [...artists.values()].sort((a, b) => b.size - a.size)
+  const preferred = new Set()
+  for (const track of favourites) {
+    const { name, key } = identity(track)
+    preferred.add(name)
+    if (!artists.has(name)) artists.set(name, new Map())
+    if (!artists.get(name).has(key)) artists.get(name).set(key, track)
+  }
+  const ranked = [...artists].sort(([a, first], [b, second]) =>
+    preferred.has(b) - preferred.has(a) || second.size - first.size).map(([, songs]) => songs)
   const sources = ranked.map(songs => [...songs.values()][round % songs.size])
   const used = new Set(artists.keys())
   const ids = new Set(history.map(item => item.id))

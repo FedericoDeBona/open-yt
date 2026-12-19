@@ -1,6 +1,5 @@
-import { musicArtists } from '../public/music.js'
 import { musicItem } from './feeds.js'
-import { musicShelvesForYou, releaseWindow } from './music-shelves.js'
+import { artistKey, musicShelvesForYou, releaseWindow } from './music-shelves.js'
 import { youtubeData } from './youtube-library.js'
 
 // A missing artist or a private playlist must not take down the other cards.
@@ -15,15 +14,21 @@ async function collect(items, load) {
 }
 
 async function discography(music, artist) {
-  const page = await music.getArtist(artist.id)
+  // Resolve only the actual recording. A queue can start on a different
+  // song, and credits on videos can point to the label instead of the band.
+  const queue = await music.getUpNext(artist.track.id, false)
+  const first = queue.contents[0]
+  const credit = first?.artists?.[0]
+  if (first?.video_id !== artist.track.id || !credit?.channel_id || artistKey(credit.name) !== artistKey(artist.name)) return []
+  const page = await music.getArtist(credit.channel_id)
   const year = new Date(Date.now() - releaseWindow).getUTCFullYear()
   // First album and first single/EP on the artist's official Music page.
   return page.sections.map(section => section.contents?.[0])
     .filter(entry => entry?.id?.startsWith('MPRE') && Number(entry.year) >= year)
     .slice(0, 2).flatMap(entry => {
       const id = entry.menu?.items.map(item => item.endpoint?.payload?.playlistId).find(id => id?.startsWith('OLAK'))
-      if (!id) return []
-      return [{ ...musicItem(entry), kind: 'playlist', id, author: artist.name, title: entry.title.toString() }]
+      if (!id || (entry.artists?.length && entry.artists[0].channel_id !== credit.channel_id)) return []
+      return [{ ...musicItem(entry), kind: 'playlist', id, author: credit.name, title: entry.title.toString() }]
     })
 }
 
@@ -40,7 +45,8 @@ async function readPlaylist(music, item) {
 }
 
 async function communityLists(music, artists, native) {
-  const queries = artists.slice(1, 3).map(other => artists[0].name + ' ' + other.name)
+  const queries = artists.slice(0, 3).map(artist => artist.name)
+  if (queries.length > 1) queries.unshift(queries.slice(0, 2).join(' '))
   const searches = await collect(queries, async query => {
     const results = await music.search(query, { type: 'playlist' })
     return [results.contents.flatMap(row => row.contents || [])
@@ -48,18 +54,18 @@ async function communityLists(music, artists, native) {
   })
   // Alternate search results so a single pair of bands can't fill the row.
   const candidates = new Map()
-  for (let i = 0; i < 6; i++) {
+  for (const item of native.slice(0, 6)) if (item.id.startsWith('PL')) candidates.set(item.id, item)
+  for (let i = 0; i < 3; i++) {
     for (const list of searches) if (list[i]) candidates.set(list[i].id, list[i])
   }
-  for (const item of native.slice(0, 3)) if (item.id.startsWith('PL')) candidates.set(item.id, item)
   return collect([...candidates.values()], item => readPlaylist(music, item))
 }
 
 async function newReleases(music, account, artists, native, tracks) {
   const fresh = await collect(artists.slice(0, 22), artist => discography(music, artist))
-  const ids = new Set(artists.flatMap(artist => musicArtists({ author: artist.name })))
+  const ids = new Set(artists.map(artist => artistKey(artist.name)))
   const matched = native.filter(item => item.id.startsWith('OLAK') &&
-    musicArtists({ author: item.author }).some(name => ids.has(name)))
+    ids.has(artistKey(item.author)))
   const unique = new Map([...matched, ...fresh].map(item => [item.id, item]))
   const albums = await collect([...unique.values()].slice(0, 24), item => readPlaylist(music, item))
   // Singles released before the album can appear at the beginning. Sample
@@ -79,34 +85,22 @@ async function newReleases(music, account, artists, native, tracks) {
 
 export function createMusicCatalog() {
   let cache
-  return async ({ account, sources, stations, queues, native, tracks, client }) => {
-    const key = sources.map(item => musicArtists(item).join(',')).sort().join('|')
+  return async ({ account, profile, stations, native, tracks, client }) => {
+    const key = JSON.stringify([...profile].map(([key, artist]) => [key, artist.reason]))
     if (cache?.version === account.version && cache.key === key && cache.expires > Date.now()) return cache.request
     const entry = { version: account.version, key, expires: Date.now() + 30 * 60_000 }
     cache = entry
-    entry.request = (async () => {
-      const artists = new Map()
-      for (let i = 0; i < 36; i++) {
-        for (const queue of queues) {
-          const artist = queue[i]?.artists?.[0]
-          if (artist?.channel_id && artist.name && !artists.has(artist.channel_id)) {
-            artists.set(artist.channel_id, { id: artist.channel_id, name: artist.name })
-          }
-        }
-      }
-      const profile = [...artists.values()]
-      const [albums, community] = await native
-      const [releases, playlists] = await Promise.all([
-        newReleases(client?.music, account, profile, albums, tracks).catch(() => ({})),
-        communityLists(client?.music, profile, community).catch(() => [])
-      ])
-      const shelves = musicShelvesForYou({ ...releases, playlists, sources, stations,
-        related: profile.map(artist => ({ author: artist.name })) })
+    const artists = [...profile.values()]
+    entry.request = Promise.all([
+      newReleases(client?.music, account, artists, native.albums, tracks).catch(() => ({})),
+      communityLists(client?.music, artists, native.community).catch(() => [])
+    ]).then(([releases, playlists]) => {
+      const shelves = musicShelvesForYou({ ...releases, playlists, profile, stations })
       if (shelves.some(row => !row.items.length)) entry.expires = Date.now() + 120_000
       return shelves
-    })().catch(() => {
+    }).catch(() => {
       if (cache === entry) cache = null
-      return musicShelvesForYou({ sources: [], stations: [], playlists: [] })
+      return []
     })
     return entry.request
   }

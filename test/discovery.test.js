@@ -132,3 +132,9 @@ test('a failed radio never lets a generic shelf fill Scopri', () => {
     { title: 'Video musicali consigliati', items: [fresh, fresh] }]
   assert.deepEqual(discoveryTracks(rows, [], [], [[], []]), [])
 })
+
+test('favourite artists can anchor radios ahead of isolated history entries', () => {
+  const history = [listened('once', 'Other'), listened('a', 'Band')]
+  const sources = musicSources([], history, 0, [song('b', 'Band - Topic'), song('c', 'Favourite')])
+  assert.deepEqual(sources.map(t => t.id), ['a', 'c', 'once'])
+})
