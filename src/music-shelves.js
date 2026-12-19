@@ -1,4 +1,4 @@
-import { musicIdentity } from '../public/music.js'
+import { musicIdentity, recentRelease } from '../public/music.js'
 import { listened, replays, song } from './discovery.js'
 
 const sections = {
@@ -107,15 +107,12 @@ export function listeningProfile({ history, liked, replay, shelves }) {
   return profile
 }
 
-export const releaseWindow = 90 * 86400000
-
 function releaseDates(details, now) {
   const dates = new Map()
   for (const { id, snippet } of details) {
     if (snippet?.categoryId !== '10') continue
     const date = snippet.description?.match(/^Released on: (\d{4}-\d{2}-\d{2})\s*$/m)?.[1]
-    const age = now - Date.parse(date)
-    if (age >= 0 && age < releaseWindow && new Date(date).toISOString().startsWith(date)) dates.set(id, date)
+    if (date && recentRelease(date, now)) dates.set(id, date)
   }
   return dates
 }

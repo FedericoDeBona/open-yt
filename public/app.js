@@ -12,7 +12,7 @@ import {
   catchUpRate, preferNativeHls, sourcePath, supportedCodecs
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
-import { freshStation, musicArtists, musicPicks } from './music.js'
+import { freshStation, musicArtists, musicPicks, recentRelease } from './music.js'
 import { createNewsView } from './news.js'
 import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
@@ -3506,6 +3506,7 @@ function showFeed(data) {
   const music = state.section === 'music'
   const fromMusic = state.tab === 'music'
   const fresh = item => {
+    if (music && item.released && !recentRelease(item.released)) return false
     if (page === homePages.home && positions.watched(item)) return false
     const key = (item.kind || 'video') + ':' + item.id
     if (page.seen.has(key)) return false

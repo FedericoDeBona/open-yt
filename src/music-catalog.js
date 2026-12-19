@@ -1,5 +1,6 @@
+import { releaseWindow } from '../public/music.js'
 import { musicItem } from './feeds.js'
-import { artistKey, musicShelvesForYou, releaseWindow } from './music-shelves.js'
+import { artistKey, musicShelvesForYou } from './music-shelves.js'
 import { youtubeData } from './youtube-library.js'
 
 // A missing artist or a private playlist must not take down the other cards.

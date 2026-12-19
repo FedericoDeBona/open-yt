@@ -118,7 +118,7 @@ In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. To
 
 **Playlist di YouTube** raccoglie le playlist consigliate al tuo account. In **I tuoi mix di YouTube** trovi gli altri mix personali. Tocca la copertina per avviare la raccolta o il titolo per sfogliarla.
 
-**Novità** mostra singoli e album degli ultimi 90 giorni. L’app cerca gli artisti del tuo mix dei brani più ascoltati, dei tuoi Mi piace musicali e quelli di cui hai ascoltato più brani diversi. Ogni uscita riporta il motivo della scelta e la data indicata dal distributore. Tocca un singolo o un album per riprodurlo dal primo brano. Se mancano uscite con una data verificabile, la sezione resta nascosta.
+**Novità** mostra singoli e album usciti da non più di 20 giorni. L’app cerca gli artisti del tuo mix dei brani più ascoltati, dei tuoi Mi piace musicali e quelli di cui hai ascoltato più brani diversi. Ogni uscita riporta il motivo della scelta e la data indicata dal distributore. Tocca un singolo o un album per riprodurlo dal primo brano. Se mancano uscite con una data verificabile, la sezione resta nascosta.
 
 **Playlist della community** confronta i brani delle playlist pubbliche con i tuoi ascolti. Sotto il nome del curatore vedi alcuni artisti in comune. Almeno uno deve provenire dai tuoi ascolti o Mi piace. Possono contribuire anche artisti suggeriti da più radio.
 

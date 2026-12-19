@@ -1,3 +1,15 @@
+export const releaseWindow = 20 * 86_400_000
+const italianDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome' })
+
+// Distributor dates have no time of day. Keep the whole twentieth day,
+// including when the clocks change or a cached feed crosses midnight.
+export function recentRelease(date, now = Date.now()) {
+  const released = Date.parse(date)
+  if (!Number.isFinite(released) || !new Date(released).toISOString().startsWith(date)) return false
+  const age = Date.parse(italianDate.format(now)) - released
+  return age >= 0 && age <= releaseWindow
+}
+
 function artist(name) {
   return (name || '').toLowerCase().replace(/(?:\s*-\s*topic|vevo)$/i, '').trim()
 }

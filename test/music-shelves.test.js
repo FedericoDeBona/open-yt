@@ -86,6 +86,18 @@ test('only primary artists with direct evidence can supply releases, even when r
   assert.equal(releases[0].tracks[0].author, 'Known')
 })
 
+test('albums and individual tracks expire at Italian midnight after day 20', () => {
+  const tracks = [track('single', 'Known')]
+  const albums = [{ ...album('OLAKnew', 'Known'), tracks }]
+  const details = [detail('single', '2026-03-15')]
+  // The change to summer time falls between the release and the cutoff.
+  for (const items of [{ tracks }, { albums }]) {
+    const releases = time => musicShelvesForYou({ ...input, ...items, details }, Date.parse(time))[0].items
+    assert.equal(releases('2026-04-04T21:59:59Z').length, 1)
+    assert.deepEqual(releases('2026-04-04T22:00:00Z'), [])
+  }
+})
+
 test('old, invalid, future or unknown dates cannot be replaced by upload dates', () => {
   const tracks = ['old', 'unknown', 'future', 'wrong', 'fresh', 'invalid', 'unrelated'].map(id =>
     track(id, id === 'unrelated' ? 'Other' : 'Known'))
