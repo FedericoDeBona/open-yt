@@ -2698,7 +2698,7 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination })
+setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination, refreshView })
 
 const desktopTitles = {
   home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',

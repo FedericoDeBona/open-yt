@@ -90,10 +90,23 @@ export function setupVolume(audio, group, isIOS) {
   group.hidden = false
 }
 
-export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination }) {
+export function setupPlaybackRefresh(audio, state, refreshView) {
+  // Cmd+R also applies with focus in search. Leave Cmd+Shift+R to the browser.
+  document.addEventListener('keydown', event => {
+    if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey || event.key.toLowerCase() !== 'r' ||
+        !desktop.matches || !event.cancelable || event.defaultPrevented || event.isComposing) return
+    // Audio can be temporarily paused while the picture catches up.
+    if (!state.now || audio.ended || (audio.paused && !state.now.alignTimer)) return
+    event.preventDefault()
+    if (!event.repeat) refreshView()
+  })
+}
+
+export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination, refreshView }) {
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
+  if (!isIOS) setupPlaybackRefresh(audio, state, refreshView)
   const compact = matchMedia('(max-width: 1199px)')
   const applyWidth = () => {
     const pref = localStorage.getItem('nt-nav')

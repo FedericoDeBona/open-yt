@@ -20,6 +20,8 @@ Premi `,` per tornare indietro di un fotogramma e `.` per avanzare di uno. Se il
 
 Premi `T` o scegli **Modalità cinema** accanto a **Schermo intero** per allargare il lettore fino ai bordi della pagina. La barra superiore resta disponibile e il titolo appare subito sotto il video. Scorri verso il basso per leggere i commenti. Premi `T` o `Esc` per tornare alla vista normale. Con `F` attivi o disattivi lo schermo intero.
 
+Su Mac, durante la riproduzione, premi `⌘R` nella pagina per aggiornare il catalogo senza interrompere il video, anche nel mini-player. Funziona se il browser consente alla pagina di gestire la scorciatoia. In pausa, `⌘R` mantiene il comportamento del browser. Per una ricarica completa usa il pulsante di ricarica del browser o `⌘⇧R` nei browser che lo supportano.
+
 Se ricarichi la scheda con un video aperto, il lettore torna alla stessa vista e allo stesso punto. Se avevi messo in pausa, resta in pausa. A schermo intero il video riempie subito la finestra. Se il browser richiede un gesto per ripartire, scegli **Riprendi** o premi `Spazio`. Se il video è già in riproduzione e vedi ancora le barre del browser, premi `F`.
 
 Apri NanniTube con lo stesso account sul secondo dispositivo e scegli **Passa qui**. Il lettore riprende dalla posizione condivisa, anche in Music. Su desktop riparte sempre in video, anche se sul telefono ascoltavi solo l’audio. Trasferisce la playlist e gli elementi già caricati in coda (fino a 100), la cronologia della coda, l’ordine casuale, la ripetizione e la riproduzione automatica.
