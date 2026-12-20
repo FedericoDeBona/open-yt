@@ -1602,8 +1602,11 @@ document.addEventListener('keydown', event => {
   if ($('dialog[open]')) return
   if (state.expanded && controls.exitFullscreen()) return
   if (ui.player.classList.contains('cinema')) return controls.setCinema(false, true)
-  if (!state.expanded && miniOpen) return setQueueOpen(false)
-  if (state.expanded) expandPlayer(false)
+  if (state.expanded) return expandPlayer(false)
+  if (!state.now || event.repeat || event.defaultPrevented || event.isComposing) return
+  if (miniOpen && !queuePanel.hidden) return setQueueOpen(false)
+  if (event.target.closest('input:not([type=range]), textarea, select, [contenteditable=true]')) return
+  dismissMiniPlayer()
 })
 
 // Pulling the media or title dismisses the player. In the recommendations
@@ -1725,11 +1728,12 @@ ui.player.addEventListener('touchend', event => {
   finishDrag(true, event.timeStamp)
 }, { passive: false, capture: true })
 ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
-for (const stop of $$('#stop, #song-stop')) stop.addEventListener('click', () => {
+function dismissMiniPlayer() {
   queue.clear()
   closePlayer(floating.exit())
   localStorage.removeItem(positions.playerKey)
-})
+}
+for (const stop of $$('#stop, #song-stop')) stop.addEventListener('click', dismissMiniPlayer)
 function closePlayer(exit) {
   handoff.clear()
   stopPlayer(exit)
