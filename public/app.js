@@ -25,6 +25,7 @@ import { createReading } from './reading.js'
 import { readUpdates } from './stream.js'
 import { createNavigation, navigationProgress } from './navigation.js'
 import { phoneOrientation, browseScroll, uiPoint, uiRect } from './orientation.js'
+import { loadingCards, loadingLayout } from './loading.js'
 import { readPage, skipLoaded, watchEnd } from './pagination.js'
 import { glyph } from './icons.js'
 
@@ -198,7 +199,7 @@ function showDetails(id) {
   const now = state.now
   if (now.showingRelated) return
   now.showingRelated = true
-  showLoading(related)
+  related.replaceChildren(...loadingCards('related'))
   suggestNext(now).then(() => {
     if (state.now !== now) return
     const videos = now.suggestions || []
@@ -329,20 +330,6 @@ function preview(path, refresh = false) {
 function invalidatePreview(path) {
   const entry = previews.get(path)
   if (entry) entry.expires = 0
-}
-
-function showLoading(target, compact = false, rows = false) {
-  target.classList.remove('error')
-  const loader = node('span', 'loading-cards' + (compact ? ' compact' : ''))
-  if (rows) loader.classList.add('rows')
-  loader.setAttribute('role', 'status')
-  loader.setAttribute('aria-label', 'Caricamento')
-  for (let i = 0; i < (compact ? 2 : 4); i++) {
-    const card = node('span', 'placeholder-card')
-    card.append(node('span', 'placeholder-art'), node('span', 'placeholder-lines'))
-    loader.append(card)
-  }
-  target.replaceChildren(loader)
 }
 
 function warmCovers(data, path) {
@@ -3214,7 +3201,7 @@ async function drawAccount(epoch, refresh) {
     return
   }
   await Promise.all([['history', history], ['playlists', lists]].map(async ([path, target]) => {
-    showLoading(target, true)
+    target.replaceChildren(...loadingCards(path === 'history' ? 'rail' : 'playlists'))
     try {
       const data = await preview('/library/' + path, refresh)
       if (epoch !== state.viewRequest) return
@@ -3783,15 +3770,14 @@ async function renderView(cursor, restore) {
     pagination(page.responses.at(-1)?.next)
     return
   }
-  if (cursor) moreStatus.hidden = false
-  const rows = section === 'history' || (section === 'library' && page.listId) ||
-    (section === 'channel' && ['home', 'videos', 'live_streams'].includes(page.channelTab))
-  showLoading(cursor ? moreStatus : ui.status, Boolean(cursor), rows)
+  const placeholders = loadingCards(loadingLayout(page), Boolean(cursor))
+  ui.list.append(...placeholders)
   try {
     const path = pagePath(page)
     const response = cursor ? await loadContinuation(page, cursor)
       : feed ? await preview(path, !restore) : await firstPage(page, pageUrl(page), !restore)
     if (epoch !== state.viewRequest) return
+    for (const placeholder of placeholders) placeholder.remove()
     status(ui.status)
     if (!cursor) {
       firstPages.delete(page)
@@ -3814,6 +3800,7 @@ async function renderView(cursor, restore) {
     pagination(response.next)
   } catch (error) {
     if (epoch === state.viewRequest) {
+      for (const placeholder of placeholders) placeholder.remove()
       if (cursor) pagination(cursor, true)
       else {
         status(ui.status, error.message, true)
@@ -4140,7 +4127,7 @@ let playlistRequest = 0
 async function loadPlaylistChoices() {
   const request = ++playlistRequest
   ui.saveMore.hidden = true
-  showLoading(ui.saveStatus, true)
+  status(ui.saveStatus, 'Caricamento playlist…')
   const seen = new Set([...ui.saveChoice.options].map(option => option.value))
   try {
     let cursor

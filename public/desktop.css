@@ -157,15 +157,15 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #layouts button { border-radius: 18px; width: 36px; min-height: 34px; color: var(--muted); }
 #layouts .glyph { width: 17px; }
 #app #search-filters { padding: 0 0 18px; }
-#app:is([data-section=home],.search-results) #list, #view-status .loading-cards:not(.compact),
+#app:is([data-section=home],.search-results) #list,
 #app[data-section=channel] #list:not([data-channel-tab=community]) {
   grid-template-columns: repeat(auto-fill,minmax(min(100%,clamp(258px,19.5vw,330px)),1fr));
   gap: 27px 19px;
 }
 #app[data-section=home][data-kind=video] #list > .collection,
 #app[data-section=home][data-kind=mix] #list > .result,
-#app[data-section=home][data-kind=resume] #list > :not(:has(.resumable)) { display: none; }
-#app[data-section=home]:is([data-kind=mix]:not(:has(#list > .collection)),[data-kind=resume]:not(:has(#list .resumable)),[data-kind=video]:not(:has(#list > .result))) #view-status:empty ~ #no-matches { display: block; }
+#app[data-section=home][data-kind=resume] #list > :not(.placeholder-card,:has(.resumable)) { display: none; }
+#app[data-section=home]:is([data-kind=mix]:not(:has(#list > .collection)),[data-kind=resume]:not(:has(#list .resumable)),[data-kind=video]:not(:has(#list > .result))) #view-status:empty + #list:not(:has(> .placeholder-card)) + #no-matches { display: block; }
 #app #list .result.tile:has(.tile-meta) { grid-template-columns: minmax(0,1fr) 32px; gap: 11px 2px; }
 #app #list .tile .poster { border-radius: 19px; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
@@ -199,7 +199,7 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile > .icon-button:is(:has(.add),.preview-brief) { top: 8px; left: calc(var(--picture) - 40px); }
 #app[data-layout=list][data-section=home][data-kind=video] #list > .collection,
 #app[data-layout=list][data-section=home][data-kind=mix] #list > .result,
-#app[data-layout=list][data-section=home][data-kind=resume] #list > :not(:has(.resumable)) { display: none; }
+#app[data-layout=list][data-section=home][data-kind=resume] #list > :not(.placeholder-card,:has(.resumable)) { display: none; }
 /* Collections, channels and music */
 .rail { margin-inline: 0; padding-inline: 0; scroll-padding: 0; gap: 18px; scrollbar-width: none; }
 .rail .tile { width: clamp(154px,13.4vw,228px); }
