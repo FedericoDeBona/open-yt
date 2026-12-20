@@ -17,6 +17,7 @@ import { accountFile, currentAccount, renewTokens, webClient } from './google.js
 import { videoId, youtubeThumb } from './media.js'
 import { createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
 import { createHomeFeed } from './home.js'
+import { createHomeProfile, homeChannels } from './home-profile.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions, transcriptQueue } from './transcript.js'
 import { askYouTube } from './youtube-guide.js'
@@ -522,12 +523,8 @@ async function tvFeedPage(client, source, remember, continuation) {
 
 const homeFeed = createHomeFeed({
   load: (client, version) => tvFeedPage(client, 'home', feedback.remember.bind(null, version)),
-  async history(client) {
-    const first = await tvHistory(client)
-    if (!first.more) return first.items
-    const second = await first.more(client).catch(() => null)
-    return first.items.concat(second?.items || [])
-  },
+  profile: createHomeProfile(tvHistory, youtubeData),
+  channels: (account, videos) => homeChannels(account, videos, youtubeData),
   async related(client, videoId, version) {
     const { data } = await client.actions.execute('/next', { videoId })
     return tvRelated(data, feedback.remember.bind(null, version))
@@ -649,7 +646,7 @@ export function personalFeed(source, sessionId, cursor, refresh = false) {
   if (!Object.hasOwn(feedIds, source)) throw new AppError(400, 'Sezione non valida.')
   return libraryPage('feed:' + source, sessionId, cursor, (client, account) =>
     feeds.get(source, account.version, refresh, () => {
-      if (source === 'home') return homeFeed(client, account.version)
+      if (source === 'home') return homeFeed(client, account, refresh)
       const remember = feedback.remember.bind(null, account.version)
       return source === 'music' ? firstMusicPage(client, account, remember) : tvFeedPage(client, source, remember)
     }))
