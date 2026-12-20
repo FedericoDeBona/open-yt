@@ -380,21 +380,6 @@ input::placeholder { color: var(--muted); }
 }
 .collection .item-subtitle { max-width: 100%; }
 
-.home-category {
-  position: absolute; top: 8px; left: 8px; min-height: 31px; padding: 0 7px; gap: 6px;
-  background: #061012dc; border-radius: 18px; box-shadow: var(--rim); color: white;
-  font-size: 12px; font-weight: 620;
-}
-.home-category::before { content: ''; position: absolute; inset: -6px; }
-.home-category .glyph { width: 17px; height: 17px; }
-.home-category .overlap { color: #76e3d1; }
-.home-category .compass { color: #ffba78; }
-.home-category span { display: none; padding-right: 4px; }
-.home-category:is(:focus-visible,.revealed) span { display: block; }
-@media (hover: hover) {
-  .home-category:hover span { display: block; }
-}
-
 /* Home and subscriptions share one vertical feed. */
 :is([data-section=home],.search-results) #library-view { padding-inline: 12px; }
 :is([data-section=home],.search-results) #view-status { margin-inline: 10px; }

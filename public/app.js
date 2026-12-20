@@ -839,21 +839,6 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
-function homeCategory(symbol, label) {
-  const badge = node('button', 'home-category')
-  badge.type = 'button'
-  badge.setAttribute('aria-label', 'Categoria · ' + label)
-  badge.append(glyph(symbol), node('span', '', label))
-  // Touch screens have no hover. Keep the tap separate from playback.
-  let timer
-  badge.addEventListener('click', () => {
-    clearTimeout(timer)
-    badge.classList.add('revealed')
-    timer = setTimeout(() => badge.classList.remove('revealed'), 2000)
-  })
-  return badge
-}
-
 function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
   const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
   const main = node('button', 'item-main')
@@ -879,10 +864,6 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     }
   })
   row.append(main)
-  if (tile && !suggested && state.page === homePages.home) {
-    if (item.homeDiscovery === 'near') row.append(homeCategory('overlap', 'Affine'))
-    if (item.homeDiscovery === 'outside') row.append(homeCategory('compass', 'Sorpresa'))
-  }
   if (home) {
     const byline = node('div', 'tile-meta')
     const channel = channelLink(item)

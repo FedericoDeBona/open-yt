@@ -75,18 +75,12 @@ export function parseTvFeed(data, source = 'home', remember) {
   if (source === 'home' && !data.continuationContents) {
     const rails = (list.contents || []).map(row => row.shelfRenderer).filter(shelf =>
       shelf?.content?.horizontalListRenderer && !shortsLabel(shelfTitle(shelf)))
-    const primary = rails.find(shelf => /^(consigliati|recommended)( per te| for you)?$/i.test(shelfTitle(shelf))) || rails[0]
-    const rail = primary?.content.horizontalListRenderer
+    const primary = rails.find(shelf => /^(consigliati|recommended)( per te| for you)?$/i.test(shelfTitle(shelf)))
+    if (primary) return recommendations(primary.content.horizontalListRenderer, remember)
+    const rail = rails[0]?.content.horizontalListRenderer
     if (rail?.continuations?.length) {
       const page = recommendations(rail, remember)
-      if (page.cursor) {
-        // Keep topic candidates separate from the ordered recommendations.
-        const topics = rails.filter(shelf => shelf !== primary &&
-          !/music|musica|mix|ascolt|brani|radio|playlist|listen again/i.test(shelfTitle(shelf)))
-        page.topics = topics.flatMap(shelf => shelf.content.horizontalListRenderer.items || [])
-          .map(row => tvFeedItem(row, source, remember)).filter(item => item?.kind === 'video')
-        return page
-      }
+      if (page.cursor) return page
     }
   }
   const cursor = list.continuations?.find(c => c.nextContinuationData?.continuation)?.nextContinuationData.continuation
