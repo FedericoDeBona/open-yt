@@ -852,6 +852,23 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
+function homeCategory(item) {
+  const [symbol, label] = item.homeDiscovery === 'outside' ? ['compass', 'Sorpresa']
+    : item.homeDiscovery === 'near' ? ['overlap', 'Affine'] : ['home', 'Consigliato']
+  const badge = node('button', 'home-category')
+  badge.type = 'button'
+  badge.setAttribute('aria-label', 'Categoria · ' + label)
+  badge.append(glyph(symbol), node('span', '', label))
+  // Touch screens have no hover. Keep the tap separate from playback.
+  let timer
+  badge.addEventListener('click', () => {
+    clearTimeout(timer)
+    badge.classList.add('revealed')
+    timer = setTimeout(() => badge.classList.remove('revealed'), 2000)
+  })
+  return badge
+}
+
 function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
   const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
   const main = node('button', 'item-main')
@@ -860,9 +877,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
   const [poster, copy] = itemContent(item, true, size)
   main.append(poster)
-  const outside = tile && !suggested && state.page === homePages.home && item.homeDiscovery === 'outside'
-  if (outside) poster.append(node('span', 'outside-label', 'Fuori bolla'))
-  if (home) main.setAttribute('aria-label', (outside ? 'Fuori bolla · Riproduci ' : 'Riproduci ') + item.title)
+  if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
   else main.append(copy)
   const openActions = enableItemActions(main, () => item)
   tapFeedback(main)
@@ -879,6 +894,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     }
   })
   row.append(main)
+  if (tile && !suggested && state.page === homePages.home) row.append(homeCategory(item))
   if (home) {
     const byline = node('div', 'tile-meta')
     const channel = channelLink(item)
