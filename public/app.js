@@ -839,9 +839,7 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
-function homeCategory(item) {
-  const [symbol, label] = item.homeDiscovery === 'outside' ? ['compass', 'Sorpresa']
-    : item.homeDiscovery === 'near' ? ['overlap', 'Affine'] : ['home', 'Consigliato']
+function homeCategory(symbol, label) {
   const badge = node('button', 'home-category')
   badge.type = 'button'
   badge.setAttribute('aria-label', 'Categoria · ' + label)
@@ -881,7 +879,10 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     }
   })
   row.append(main)
-  if (tile && !suggested && state.page === homePages.home) row.append(homeCategory(item))
+  if (tile && !suggested && state.page === homePages.home) {
+    if (item.homeDiscovery === 'near') row.append(homeCategory('overlap', 'Affine'))
+    if (item.homeDiscovery === 'outside') row.append(homeCategory('compass', 'Sorpresa'))
+  }
   if (home) {
     const byline = node('div', 'tile-meta')
     const channel = channelLink(item)
