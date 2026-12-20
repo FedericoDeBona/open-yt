@@ -42,7 +42,7 @@ const authError = () => new AppError(401, 'Accedi di nuovo con Google.', 'youtub
 const playbackCache = new UniversalCache(false)
 let refreshInFlight
 
-function options({ anonymous = false, ...extra } = {}) {
+function options(extra = {}) {
   return {
     lang: 'it',
     location: 'IT',
@@ -54,7 +54,6 @@ function options({ anonymous = false, ...extra } = {}) {
       // The public suggestions client sets an empty Cookie header.
       if (headers.get('Cookie') === '') headers.delete('Cookie')
       const authenticated = headers.has('Authorization') || headers.has('Cookie')
-      if (anonymous && authenticated) throw new AppError(502, 'Credenziali non consentite in Incognito.')
       if (authenticated && (url.protocol !== 'https:' || !['www.youtube.com', 'music.youtube.com', 'youtubei.googleapis.com'].includes(url.hostname))) {
         throw new AppError(502, 'YouTube ha richiesto una destinazione non valida per la sessione.')
       }
@@ -951,68 +950,6 @@ export async function subtitles(id, language) {
   return { tracks: options, selected: options[selected]?.id, cues: result.cues, partial: !!result.captionsUntil }
 }
 
-async function signedStream(client, info, format) {
-  const url = new URL(await format.decipher(client.session.player))
-  if (info.cpn) url.searchParams.set('cpn', info.cpn)
-  return { url, headers: {}, type: format.mime_type.split(';')[0] }
-}
-
-// Generic login errors can also mean private content or membership. Only a
-// specific challenge can offer an authenticated retry.
-export function playbackChallenge(status) {
-  if (!status || status.status === 'OK') return
-  const reason = [status.reason, ...(Array.isArray(status.messages) ? status.messages : [])].map(labelOf).join(' ')
-  if (/\b(?:bot|robot|automated queries|traffico insolito|unusual traffic)\b/i.test(reason)) return 'bot'
-  if (['AGE_CHECK_REQUIRED', 'AGE_VERIFICATION_REQUIRED', 'AGE_RESTRICTED'].includes(status.status) ||
-      /\bage[- ](?:restricted|verification|requirement)|(?:confirm|verify) your age|(?:verific|conferm|limit).*?età|maggiorenn/i.test(reason)) return 'age'
-}
-
-export async function privateStreams(id, height, codecs, authenticated = false) {
-  const account = currentAccount()
-  if (!account) throw authError()
-  let client, info
-  if (authenticated) {
-    const signed = await streamInfo(account, id)
-    client = signed.client
-    info = signed.info
-  } else {
-    client = await Innertube.create(options({
-      anonymous: true, retrieve_player: true, cache: playbackCache, client_type: ClientType.TV_SIMPLY
-    }))
-    info = await client.getBasicInfo(id)
-  }
-  if (currentAccount()?.version !== account.version) throw authError()
-  const status = info.playability_status || info.page?.[0]?.playability_status
-  const reason = playbackChallenge(status)
-  if (!authenticated && reason) return { reason, version: account.version }
-  const unavailable = new AppError(422, 'YouTube non ha reso disponibile questo video.')
-  if (status?.status && status.status !== 'OK') throw unavailable
-  const { format: sound } = streamSelection(info, 'audio', codecs.audio)
-  const { format: picture, qualities } = streamSelection(info, 'visual', codecs.visual, height)
-  const sign = format => signedStream(client, info, format)
-  let tracks
-  if (sound && picture) {
-    const [audio, visual] = await Promise.all([sign(sound), sign(picture)])
-    tracks = { audio, visual }
-    // Switching quality must not require another player request. A broken
-    // alternative representation should not block the selected one.
-    await Promise.all(qualities.map(async size => {
-      const { format } = streamSelection(info, 'visual', codecs.visual, size)
-      const stream = format === picture ? visual : await sign(format).catch(() => null)
-      if (stream) tracks['visual-' + size] = stream
-    }))
-  } else {
-    const { format } = streamSelection(info, 'video')
-    if (!format) throw unavailable
-    tracks = { video: await sign(format) }
-  }
-  if (currentAccount()?.version !== account.version) throw authError()
-  const { title, author, duration, short_description, view_count } = info.basic_info || {}
-  const details = { description: short_description || '', views: view_count }
-  return { tracks, version: account.version, title, author, duration, details,
-    fps: picture?.fps, qualities: qualities.filter(size => tracks['visual-' + size]) }
-}
-
 export function activeMediaAccount() {
   const account = currentAccount()
   if (!account) return undefined
@@ -1057,10 +994,11 @@ export function activeMediaAccount() {
       const { client, info } = await streamInfo(account, id)
       const { format, qualities } = streamSelection(info, mode, profile, height)
       if (!format) throw new Error('Formato incompatibile')
-      const media = await signedStream(client, info, format)
+      const url = new URL(await format.decipher(client.session.player))
+      if (info.cpn) url.searchParams.set('cpn', info.cpn)
       const basic = info.basic_info
       return {
-        ...media,
+        url, headers: {}, type: format.mime_type.split(';')[0],
         fps: format.fps, storyboard: mode === 'audio' ? undefined : storyboard(info),
         item: { id, title: basic.title || 'Video YouTube', author: basic.author || '', duration: basic.duration || null, thumbnail: youtubeThumb(id), height: format.height, qualities }
       }

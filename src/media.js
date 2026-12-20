@@ -298,21 +298,7 @@ async function* mediaBody(response, stream, mode, signal) {
   }
 }
 
-export function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0) {
-  return relayStream(req, res, mode, playlist, height, force => resolveStream(id, mode, account, force, profile, height))
-}
-
-// Private playback uses the same range handling as normal playback, but the
-// signed tracks live only on the private ticket, outside the shared cache.
-export function relayPrivateMedia(req, res, mode, stream, playlist) {
-  stream.url = allowedMediaUrl(stream.url)
-  return relayStream(req, res, mode, playlist, 0, force => {
-    if (force) throw new AppError(502, 'Stream scaduto. Riapri il video.')
-    return stream
-  })
-}
-
-async function relayStream(req, res, mode, playlist, height, resolve) {
+export async function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0) {
   const segment = req.params.segment
   if (segment && !/^\d{1,15}-\d{1,15}$/.test(segment)) throw new AppError(416, 'Frammento non valido.')
   const range = playlist ? 'bytes=0-131071' : segment ? 'bytes=' + segment : req.get('range')
@@ -323,7 +309,7 @@ async function relayStream(req, res, mode, playlist, height, resolve) {
   const cancel = () => controller.abort()
   res.once('close', cancel)
   try {
-    let stream = await resolve(false)
+    let stream = await resolveStream(id, mode, account, false, profile, height)
     // The index already contains the complete EXT-X-MAP. Keep both with
     // this specific stream so a refresh or quality change can't mix files.
     const hls = stream.hls
@@ -336,7 +322,7 @@ async function relayStream(req, res, mode, playlist, height, resolve) {
     let upstream = await openMedia(stream, range, controller.signal)
     if ([401, 403, 410].includes(upstream.status)) {
       await upstream.body?.cancel()
-      stream = await resolve(true)
+      stream = await resolveStream(id, mode, account, true, profile, height)
       upstream = await openMedia(stream, range, controller.signal)
     }
     if (!upstream.ok && upstream.status !== 416) {

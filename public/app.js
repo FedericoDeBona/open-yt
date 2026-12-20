@@ -1,4 +1,3 @@
-import { incognito, setupIncognito, privateSource } from './incognito.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
 import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
@@ -77,15 +76,13 @@ const ui = {
 
 $$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
 $$('[data-toggle]').forEach(button => button.append(glyph('loading')))
-const playbackStorage = incognito ? { getItem: () => null, setItem() {}, removeItem() {} } : localStorage
-const queue = new PlayQueue(restoreQueue(), playbackStorage.getItem('openyt-shuffle') === 'true', playbackStorage.getItem('openyt-repeat'))
+const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
 const sections = ['home', 'music', 'news', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePages = {
   home: stacks.home[0],
   subscriptions: { section: 'home', source: 'subscriptions' }
 }
-if (incognito) stacks.home.push({ section: 'search', filter: 'video' })
 const state = {
   tab: 'home', connected: false,
   get page() { return stacks[this.tab].at(-1) },
@@ -103,7 +100,7 @@ const transferButton = $('#handoff')
 function placeTransfer() {
   if (desktop.matches) {
     transferButton.inert = false
-    $('#incognito-open').before(transferButton)
+    $('#desktop-profile').before(transferButton)
   } else {
     $('#suggestions').after(transferButton)
   }
@@ -150,7 +147,7 @@ function receivePlayback(data, position) {
   ui.queue.replaceChildren()
   autoplay = data.autoplay
   autoplayButton.setAttribute('aria-checked', String(autoplay))
-  playbackStorage.setItem('openyt-autoplay', String(autoplay))
+  localStorage.setItem('openyt-autoplay', String(autoplay))
   if (Math.abs(activeMedia().currentTime - position) > 1) jumpTo(position)
   renderQueue()
   rememberPlayer()
@@ -162,7 +159,7 @@ const handoff = createHandoff({
     if (queueDialog.open) queueDialog.close()
     if (moved) queue.clear()
     if (state.now) stopPlayer()
-    playbackStorage.removeItem(positions.playerKey)
+    localStorage.removeItem(positions.playerKey)
   }
 })
 transferButton.addEventListener('click', () => {
@@ -215,15 +212,9 @@ const reading = createReading(api, desktop, ui.audio, {
 })
 
 function showDetails(id) {
-  reading.setVideo(!incognito && id && state.now.item, !incognito && id && positions.isMusic(state.now.item))
-  loadDetails(id, incognito ? (state.now?.privateMedia?.details || {}) : undefined)
+  reading.setVideo(id && state.now.item, id && positions.isMusic(state.now.item))
+  loadDetails(id)
   const related = $('#related')
-  if (incognito) {
-    const alternatives = id ? state.items.filter(item => item.id !== id).slice(0, 12) : []
-    related.setAttribute('aria-label', 'Altri risultati della ricerca')
-    related.replaceChildren(...alternatives.map(item => resultRow(item, { tile: true, suggested: true })))
-    return
-  }
   if (!id) {
     related.replaceChildren()
     return
@@ -299,22 +290,13 @@ function visibleItem(item) {
 
 function restoreQueue() {
   try {
-    return JSON.parse(playbackStorage.getItem('openyt-queue') || '[]').filter(item => visibleItem(item) && /^[A-Za-z0-9_-]{11}$/.test(item.id)).slice(0, limit)
+    return JSON.parse(localStorage.getItem('openyt-queue') || '[]').filter(item => visibleItem(item) && /^[A-Za-z0-9_-]{11}$/.test(item.id)).slice(0, limit)
   } catch {
     return []
   }
 }
 
 async function api(path, { onUpdate, ...options } = {}) {
-  if (incognito) {
-    if (path.startsWith('/search?')) {
-      const query = new URLSearchParams(path.slice(8))
-      const body = { query: query.get('q') }
-      for (const key of ['date', 'duration', 'cursor']) if (query.has(key)) body[key] = query.get(key)
-      return api('/incognito/search', { method: 'POST', body })
-    }
-    if (path !== '/session' && !path.startsWith('/incognito/')) throw new Error('Funzione non disponibile in incognito.')
-  }
   const request = { ...options, headers: { ...options.headers } }
   if (onUpdate) request.headers.Accept = 'text/event-stream'
   if (options.body !== undefined) {
@@ -418,7 +400,7 @@ function status(element, message = '', error = false) {
 
 async function checkSession() {
   const fragment = location.hash
-  let resume = !incognito && pipPosition(fragment)
+  let resume = pipPosition(fragment)
   if (resume) window.history.replaceState(null, '', location.pathname + location.search)
   const reason = new URLSearchParams(location.search).get('login')
   if (reason) window.history.replaceState(null, '', '/')
@@ -430,7 +412,7 @@ async function checkSession() {
     failed: 'Accesso con Google non riuscito. Riprova.'
   }
   try {
-    const { authenticated, account } = await api(incognito ? '/session' : '/session?account=1')
+    const { authenticated, account } = await api('/session?account=1')
     ui.gate.hidden = authenticated
     ui.app.hidden = !authenticated
     if (reason && Object.hasOwn(messages, reason)) {
@@ -441,7 +423,7 @@ async function checkSession() {
     // Safari may need its own sign-in after leaving an installed app.
     try {
       if (!authenticated && resume) sessionStorage.setItem('pip-resume', fragment)
-      if (authenticated && !incognito) {
+      if (authenticated) {
         resume ??= pipPosition(sessionStorage.getItem('pip-resume'))
         sessionStorage.removeItem('pip-resume')
       }
@@ -455,11 +437,6 @@ async function checkSession() {
       !ui.player.classList.contains('theater'), previewSwipe)
     renderQueue()
     renderMode()
-    if (incognito) {
-      await showPage()
-      ui.query.focus({ preventScroll: true })
-      return
-    }
     try { await refreshConnection(false, account) } catch (error) { notify(error.message) }
     handoff.connect()
     const last = positions.lastPlayer()
@@ -510,12 +487,10 @@ function artwork(image, id, size = 'mqdefault') {
     image.classList.remove('loaded')
     image.onload = () => image.classList.add('loaded')
   }
-  if (incognito) return privatePlayer.thumbnail(image, id)
   image.src = 'https://i.ytimg.com/vi/' + id + '/' + size + '.jpg'
 }
 
 function musicArtwork(image, item, compact = false) {
-  if (incognito) return artwork(image, item.id)
   if (image.dataset.video === item.id && image.classList.contains('loaded')) return
   image.dataset.video = item.id
   image.classList.remove('loaded')
@@ -683,7 +658,6 @@ function avatar(channel, name) {
 }
 
 async function loadAvatars(videos) {
-  if (incognito) return
   const key = state.progressKey
   const ids = videos.filter(item => !channelByVideo.has(item.id) ||
     (channelByVideo.get(item.id).isMusic === undefined && resumePosition(item)))
@@ -725,12 +699,11 @@ function openChannel(channel) {
 
 function channelLink(item, copy) {
   if (item.channel) channelByVideo.set(item.id, item.channel)
-  const button = node(incognito ? 'span' : 'button', 'channel-link')
+  const button = node('button', 'channel-link')
   button.dataset.id = item.id
-  if (!incognito) button.setAttribute('aria-label', 'Apri canale ' + (item.author || 'YouTube'))
+  button.setAttribute('aria-label', 'Apri canale ' + (item.author || 'YouTube'))
   button.append(avatar(channelByVideo.get(item.id), item.author))
   if (copy) button.append(copy)
-  if (incognito) return button
   enableItemActions(button, () => item)
   tapFeedback(button)
   button.addEventListener('click', () => {
@@ -937,11 +910,9 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     enableItemActions(play, () => item)
     title.replaceWith(play)
     if (suggested) {
-      if (!incognito) {
-        const visit = node('button', 'item-subtitle', author.textContent)
-        visit.addEventListener('click', () => channel.click())
-        author.replaceWith(visit)
-      }
+      const visit = node('button', 'item-subtitle', author.textContent)
+      visit.addEventListener('click', () => channel.click())
+      author.replaceWith(visit)
       byline.append(channel)
     } else {
       // Keep the channel and play targets separate, even when they share artwork.
@@ -1150,20 +1121,20 @@ function renderQueue() {
     button.title = repeatLabels[queue.repeat]
     button.replaceChildren(glyph(queue.repeat === 'one' ? 'one' : 'all'))
   })
-  playbackStorage.setItem('openyt-queue', JSON.stringify(queue.items))
-  playbackStorage.setItem('openyt-repeat', queue.repeat)
-  playbackStorage.setItem('openyt-shuffle', queue.shuffle)
+  localStorage.setItem('openyt-queue', JSON.stringify(queue.items))
+  localStorage.setItem('openyt-repeat', queue.repeat)
+  localStorage.setItem('openyt-shuffle', queue.shuffle)
   prepareNext()
   handoff.changed(true)
 }
 
 const autoplayButton = $('#autoplay')
-let autoplay = !incognito && playbackStorage.getItem('openyt-autoplay') !== 'false'
+let autoplay = localStorage.getItem('openyt-autoplay') !== 'false'
 autoplayButton.setAttribute('aria-checked', String(autoplay))
 autoplayButton.addEventListener('click', () => {
   autoplay = !autoplay
   autoplayButton.setAttribute('aria-checked', String(autoplay))
-  playbackStorage.setItem('openyt-autoplay', String(autoplay))
+  localStorage.setItem('openyt-autoplay', String(autoplay))
   renderNext()
   prepareNext()
   handoff.changed(true)
@@ -1217,7 +1188,6 @@ function renderNext() {
 }
 
 function prepareNext() {
-  if (incognito) return
   const now = state.now
   if (!now?.mediaStarted || now.startup || now.item.fromNews || queue.repeat === 'one') return
   let item = queue.items.find(item => item !== now.queued)
@@ -1372,7 +1342,7 @@ const pip = pictureInPicture(ui.video, [$('#pip'), $('#mini-pip')], on => {
 }, message => {
   controls.exitFullscreen()
   notify(message)
-}, { desktop, offerSafari: !incognito && installedAppleApp ? offerSafari : null })
+}, { desktop, offerSafari: installedAppleApp ? offerSafari : null })
 const controls = playerControls(ui.player, activeMedia, jumpTo, pip, desktop, phoneOrientation())
 const updateRepeat = controls.setting($('#repeat-mode'), [
   ['off', 'No', 'Non ripetere'], ['all', 'Tutti', 'Ripeti tutti'], ['one', 'Uno', 'Ripeti uno']
@@ -1403,9 +1373,7 @@ function setQualities(heights, selected = 0) {
 
 async function loadVisualMetadata(now, ticket) {
   try {
-    const { item, fps, storyboard } = incognito
-      ? { item: now.privateMedia, fps: now.privateMedia.fps }
-      : await api('/media/metadata/' + ticket)
+    const { item, fps, storyboard } = await api('/media/metadata/' + ticket)
     if (state.now !== now || now.visualTicket !== ticket || !now.visual) return
     now.fps = fps
     setStoryboard(storyboard)
@@ -1487,9 +1455,7 @@ function loadVisual(now, rejoining = false) {
   now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
   const height = videoQuality(now.quality, now.visualAttempts, isIOS || !desktop.matches, navigator.connection)
-  ui.video.src = incognito
-    ? privateSource(now.privateMedia, 'visual', nativeHls, now.visualAttempts, height)
-    : sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height)
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height)
   if (now.alignTimer) {
     // The first representation failed while the audio clock was held.
     waitForPicture(now)
@@ -1610,7 +1576,7 @@ function expandPlayer(expanded, from, navigate = true) {
   if (!pip.active()) updateVisual()
 }
 
-ui.nowAuthor.addEventListener('click', () => $('#watch-channel button')?.click())
+ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
 $('#mini-surface').addEventListener('click', () => expandPlayer(true))
 $('#song-info').addEventListener('click', () => expandPlayer(true))
 $('#minimize').addEventListener('click', () => {
@@ -1764,7 +1730,7 @@ ui.player.addEventListener('touchcancel', () => finishDrag(false), true)
 function dismissMiniPlayer() {
   queue.clear()
   closePlayer(floating.exit())
-  playbackStorage.removeItem(positions.playerKey)
+  localStorage.removeItem(positions.playerKey)
 }
 for (const stop of $$('#stop, #song-stop')) stop.addEventListener('click', dismissMiniPlayer)
 function closePlayer(exit) {
@@ -1772,7 +1738,6 @@ function closePlayer(exit) {
   stopPlayer(exit)
 }
 function stopPlayer(exit) {
-  privatePlayer?.stop()
   safariDialog.close()
   quickRequest?.abort()
   savePosition()
@@ -2033,7 +1998,6 @@ function publishPosition(media) {
 }
 
 function publishMetadata(item) {
-  if (incognito) return
   if ('mediaSession' in navigator && 'MediaMetadata' in window) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: item.title || 'Video YouTube',
@@ -2044,19 +2008,10 @@ function publishMetadata(item) {
 }
 
 function rememberPlayer() {
-  if (incognito) return
   if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
 }
 
-function start(item, options = {}) {
-  if (!incognito) return beginPlayback(item, options)
-  const height = videoQuality(0, 0, isIOS || !desktop.matches, navigator.connection)
-  return privatePlayer.open(item, { height, codecs: nativeHls ? {} : codecs }, (video, privateMedia) => {
-    beginPlayback(video, { ...options, privateMedia })
-  })
-}
-
-function beginPlayback(item, { privateMedia, keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station } = {}) {
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station } = {}) {
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
@@ -2084,7 +2039,7 @@ function beginPlayback(item, { privateMedia, keepPosition = 0, queued = null, mo
   }
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
-    item: positions.classified(item), ticket, privateMedia, progressKey: positions.key,
+    item: positions.classified(item), ticket, progressKey: positions.key,
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
@@ -2127,7 +2082,6 @@ function beginPlayback(item, { privateMedia, keepPosition = 0, queued = null, mo
   // A restored, inactive mini-player has no stream to show yet.
   if (restored) ui.video.poster = $('#glow').src
   updateNow(item, ticket)
-  if (privateMedia) status(ui.historyStatus, privateMedia.authenticated ? 'Incognito · Con il tuo account' : 'Incognito · Senza account')
   if (queueDialog.open) queueDialog.close()
   if (queueContent.parentElement !== queueFold) queueFold.append(queueContent)
   expandPlayer(expand)
@@ -2327,7 +2281,6 @@ ui.video.addEventListener('error', () => {
 })
 
 function reportPlayback(now, media, event) {
-  if (incognito) return
   const mode = media === ui.audio ? 'audio' : now.visualAttempts === retryDelays.length ? 'video' : 'visual'
   const format = media.src.includes('/index.m3u8') ? 'hls' : media.src.includes('?codecs=') ? 'direct' : 'mp4'
   api('/media/issue', { method: 'POST', body: {
@@ -2353,9 +2306,7 @@ function openPrimary(now, media) {
   now.audioWaiting = null
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
   // The indexed playlist supplies the duration on WebKit, even on a fresh start.
-  media.src = incognito
-    ? privateSource(now.privateMedia, 'audio', nativeHls, now.mediaAttempts)
-    : sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
+  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
   if (!now.wantsPlayback) return
   const ticket = now.ticket
   media.play().catch(error => {
@@ -2481,7 +2432,6 @@ function resumePictureAfterAudio(now) {
       if (now.visual && !ui.video.hasAttribute('src')) loadVisual(now)
     }
     updateTimeline()
-    if (incognito) return
     try {
       const ticket = now.ticket
       const result = await api('/media/metadata/' + ticket)
@@ -2592,7 +2542,6 @@ function resumePictureAfterAudio(now) {
 }
 
 async function sendHistory(now, flush = false) {
-  if (incognito) return
   if (!state.connected || now.progressKey !== positions.key || now.reportFailed || now.markedWatched || state.playableSeconds < 4) return
   const media = activeMedia()
   // Music still counts as a listen, without overwriting the video's bookmark.
@@ -2639,8 +2588,6 @@ const transportActions = {
   nexttrack: () => showQueueNext()
 }
 
-const privatePlayer = setupIncognito({ api, notify, pausePlayback, query: ui.query })
-
 function registerTransport() {
   const session = navigator.mediaSession
   if (!session) return
@@ -2685,7 +2632,6 @@ function rememberWatch(view) {
 }
 
 async function restoreView(view, direction, leaving) {
-  privatePlayer?.cancel()
   if (state.expanded) rememberWatch(leaving)
   cancelBackSwipe()
   closeSuggestions()
@@ -2842,7 +2788,7 @@ function desktopHeader() {
   ui.app.dataset.kind = page.kind || 'all'
   for (const b of $$('#feed-types button')) b.setAttribute('aria-pressed', String(ui.app.dataset.kind === b.dataset.kind))
   ui.searchPanel.hidden = section !== 'search' && !desktop.matches
-  ui.query.placeholder = incognito ? 'Cerca in incognito' : desktop.matches ? 'Cerca video, musica e playlist'
+  ui.query.placeholder = desktop.matches ? 'Cerca video, musica e playlist'
     : state.tab === 'music' ? 'Brano, artista o link' : 'Titolo o link YouTube'
 }
 desktop.addEventListener('change', () => {
@@ -3212,7 +3158,6 @@ function refreshProgress(item) {
 }
 
 function savePosition(flush = true) {
-  if (incognito) return
   const media = activeMedia()
   const now = state.now
   if (!now || now.markedWatched || now.progressKey !== positions.key || now.initialPosition || !media.readyState || !Number.isFinite(media.duration)) return
@@ -3226,7 +3171,6 @@ function savePosition(flush = true) {
   if (flush) sendHistory(now, true)
 }
 window.addEventListener('pagehide', () => {
-  if (incognito) return
   const now = state.now
   const media = activeMedia()
   if (state.expanded && now?.visual && now.progressKey === positions.key && !now.markedWatched && !now.finished && !media.ended) {
@@ -3526,7 +3470,6 @@ function drawQuickLinks() {
 }
 
 function watchQuickLinks() {
-  if (incognito) return
   quick.show(!document.hidden && (state.page === homePages.home || actions.open))
 }
 document.addEventListener('visibilitychange', () => {
@@ -3542,7 +3485,7 @@ function feedTile(item) {
 
 function recentMusic(key) {
   try {
-    const ids = JSON.parse(playbackStorage.getItem('openyt-music-' + key + '-' + state.progressKey))
+    const ids = JSON.parse(localStorage.getItem('openyt-music-' + key + '-' + state.progressKey))
     if (Array.isArray(ids)) return ids
   } catch { /* Local storage is optional. */ }
   return []
@@ -3550,7 +3493,7 @@ function recentMusic(key) {
 
 function rememberMusic(key, ids, limit) {
   const recent = [...new Set([...ids, ...recentMusic(key)])].slice(0, limit)
-  try { playbackStorage.setItem('openyt-music-' + key + '-' + state.progressKey, JSON.stringify(recent)) } catch {}
+  try { localStorage.setItem('openyt-music-' + key + '-' + state.progressKey, JSON.stringify(recent)) } catch {}
 }
 
 function musicStations(items) {
@@ -4106,7 +4049,6 @@ ui.loadMore.addEventListener('click', () => {
 // Keep searches in this page only. Nothing is written to the browser's storage.
 let recentSearches = []
 function showRecentSearches() {
-  if (incognito) return
   if (!recentSearches.length) {
     status(ui.status, 'Cerca un titolo, un artista o incolla un link YouTube.')
     return
@@ -4126,10 +4068,6 @@ function showRecentSearches() {
 }
 
 function search(query, filter = 'all') {
-  if (incognito) {
-    privatePlayer.cancel()
-    filter = 'video'
-  }
   const fromPlayer = state.expanded
   closeSuggestions()
   const newSearch = state.section === 'search' && state.page.query && query && query !== state.page.query
@@ -4137,7 +4075,7 @@ function search(query, filter = 'all') {
     // The input already contains the new query. Save the previous results
     // with their own text and scroll position when adding a history entry.
     if (state.section === 'search') ui.query.value = state.page.query || ''
-    if (!incognito && query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
+    if (query && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
     ui.query.blur()
     pushPage({ section: 'search', query, filter })
     return
@@ -4150,7 +4088,7 @@ function search(query, filter = 'all') {
   browseScroll().scrollTo({ top: 0 })
   if (query) {
     ui.query.blur()
-    if (!incognito && visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
+    if (visibleItem({ title: query })) recentSearches = [query, ...recentSearches.filter(text => text !== query)].slice(0, 6)
   }
   drawView()
 }
@@ -4171,7 +4109,6 @@ function updateSuggestions() {
     if (state.page.query && !desktop.matches) search('')
     return
   }
-  if (incognito) return
   if (/https?:\/\/|youtu(?:be\.com|\.be)\//i.test(query)) return
   if (!desktop.matches) browseScroll().scrollTo({ top: 0 })
   const local = recentSearches.filter(text => text.toLowerCase().startsWith(query.toLowerCase()))
@@ -4303,7 +4240,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
     $('#play-after').hidden = playlist || queue.items.includes(item) || item === state.now?.item
-    if (!playlist && !incognito) updateWatchLater(item)
+    if (!playlist) updateWatchLater(item)
     $('#dismiss-channel').hidden = $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     awaitingRelease = !anchor

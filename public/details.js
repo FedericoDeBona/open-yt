@@ -283,14 +283,14 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     button.onclick = () => rating(button.getAttribute('aria-pressed') === 'true' ? 'none' : value)
   }
 
-  async function loadDescription(source) {
+  async function loadDescription() {
     detailsRequest?.abort()
     detailsRequest = new AbortController()
     const { signal } = detailsRequest
     retry.hidden = true
     loadingLines(description)
     try {
-      const data = source ?? await api('/videos/' + current, { signal })
+      const data = await api('/videos/' + current, { signal })
       if (signal.aborted) return
       details = data
       setReplay(data.replay)
@@ -368,15 +368,15 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     }
   }
 
-  retry.addEventListener('click', () => loadDescription())
+  retry.addEventListener('click', loadDescription)
   sort.addEventListener('change', () => loadComments())
   more.addEventListener('click', () => loadComments(cursor))
-  return (id, source) => {
+  return id => {
     if (current === id) return
     current = id
     const compose = $('#comment-compose')
     compose.replaceChildren()
-    if (id && !source) {
+    if (id) {
       const { composer } = discussion({ api, node: element, render: renderComment, path: '/videos/' + id + '/comments' })
       compose.append(composer(undefined, item => {
         if (id === current) {
@@ -404,7 +404,6 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     like.setAttribute('aria-pressed', 'false')
     dislike.setAttribute('aria-pressed', 'false')
     if (!id) return
-    if (source) return loadDescription(source)
     rating()
     loadDescription()
     loadComments()

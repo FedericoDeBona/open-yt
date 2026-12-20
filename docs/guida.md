@@ -74,14 +74,6 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - Riduci il lettore con la freccia in alto oppure trascina verso il basso dal video, dalla copertina, dal titolo o dai comandi. Sul telefono il video segue il dito. Basta trascinarlo per 72 pixel o fare un gesto rapido più breve. Al rilascio si aggancia in basso a destra con la coda richiusa. Riporta il dito al punto di partenza per annullare. La freccia in alto richiama invece l’angolo scelto manualmente. Nei commenti, su telefono in verticale, puoi continuare a controllare il video in alto. Nel mini-player la linea rossa indica solo l’avanzamento. Per spostarti nel video, tocca l’immagine fuori dai comandi e usa la barra del lettore aperto. Il pulsante centrale mette in pausa o riprende la riproduzione. Per chiudere il mini-player, interrompere la riproduzione e svuotare la coda, premi **×** o `Esc`. Se la coda è aperta, il primo `Esc` la richiude.
 - Trascina il video del mini-player o la barra del titolo e rilascia per agganciarlo all’angolo più vicino. Con la tastiera puoi usare Alt e le frecce quando il mini-player ha il focus. Il browser ricorda l’angolo scelto.
 
-### Modalità privata
-
-Tocca **cappello e occhiali** nella barra in alto. Resti collegato a NanniTube e vedi solo la barra di ricerca. Cerca un titolo o incolla il link di un video. Puoi usare i filtri per data e durata, il lettore e la coda come di consueto. Tocca di nuovo l’icona per tornare alla Home. Uscendo o ricaricando la pagina perdi la coda temporanea.
-
-NanniTube cerca e prova ad aprire ogni video senza usare il tuo account YouTube. Se YouTube richiede una verifica anti-bot o dell’età, puoi scegliere **Annulla** oppure **Usa il mio account**. La conferma vale solo per quel tentativo. Anche il video successivo in coda parte senza account.
-
-NanniTube non invia aggiornamenti della cronologia o della posizione, non salva la coda privata sul dispositivo e non la condivide con **Passa qui**. Le impostazioni della cronologia restano invariate. YouTube riceve comunque le richieste e può associare al tuo profilo quelle che autorizzi con l’account. I controlli di accesso restano validi.
-
 ### Iscrizioni, raccolta e cronologia
 
 - Sotto il video o nella pagina del canale, scegli **Iscriviti**. Per annullare, premi **Iscritto** e conferma. La campanella permette di scegliere tutte le notifiche, quelle personalizzate o nessuna. Apri **Iscrizioni → Canali seguiti** per gestire l’elenco. In ricerca puoi selezionare **Canali**, oppure filtrare i video per data e durata.

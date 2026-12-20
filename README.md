@@ -73,14 +73,6 @@ Open [http://127.0.0.1:8186](http://127.0.0.1:8186) on the same computer. Choose
 
 To check the server from another terminal, run `curl -fsS http://127.0.0.1:8186/healthz`. A response of `{"ok":true}` confirms that the server is listening. Sign-in and playback have their own checks.
 
-## Private mode
-
-The hat and glasses button opens the regular search and player with an empty, temporary queue. The owner session still gates access to NanniTube. Searches and the first playback request for each video use an unsigned YouTube client. Queries and video IDs travel in POST bodies. Keep request bodies out of reverse proxy logs.
-
-Only an explicit age or anti-bot challenge offers a signed-in retry. Consent applies to one video and one attempt. The server checks a single-use challenge bound to the session, account version and video for two minutes. YouTube can associate an approved request with the account and may still refuse playback.
-
-NanniTube relays media under a random, session-bound token. It releases the token on stop or exit and expires abandoned tokens after six hours. In private mode the player skips watch history and position updates, recommendations, prefetching and device sync. It leaves account-wide history settings unchanged.
-
 ## Configuration
 
 Copy [`.env.example`](.env.example) for a new installation. Process environment variables take precedence over `.env`. Restart the server after changing the settings below.

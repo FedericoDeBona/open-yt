@@ -1,4 +1,3 @@
-import { privateSearch, privateThumbnail, privatePlayback } from './incognito.js'
 import { libraryRoutes } from './library-routes.js'
 import express from 'express'
 import { origin, port, settings } from './config.js'
@@ -32,7 +31,7 @@ app.disable('x-powered-by')
 app.set('trust proxy', 'loopback')
 app.use((req, res, next) => {
   res.set({
-    'Content-Security-Policy': "default-src 'self'; frame-src 'none'; img-src 'self' blob: https://i.ytimg.com https://i9.ytimg.com/s_p/ https://yt3.googleusercontent.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://music.youtube.com/image/; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; frame-src 'none'; img-src 'self' https://i.ytimg.com https://i9.ytimg.com/s_p/ https://yt3.googleusercontent.com https://yt3.ggpht.com https://lh3.googleusercontent.com https://music.youtube.com/image/; media-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'Referrer-Policy': 'no-referrer',
     'X-Content-Type-Options': 'nosniff'
   })
@@ -162,16 +161,6 @@ app.post('/api/news/feedback', (req, res) => {
 app.post('/api/news/ask', async (req, res) => {
   allow('news-ask', req.sessionId, 12, 60_000)
   res.json(await news.ask(req.body || {}))
-})
-
-privatePlayback(app, allow)
-app.post('/api/incognito/search', async (req, res) => {
-  allow('incognito-search', req.sessionId, 35, 60_000)
-  res.json(await privateSearch(req.body || {}))
-})
-app.post('/api/incognito/thumbnail', async (req, res) => {
-  allow('incognito-thumbnail', req.sessionId, 240, 60_000)
-  res.type('image/jpeg').end(await privateThumbnail(req.body?.id))
 })
 
 app.get('/api/search/suggestions', async (req, res) => {
