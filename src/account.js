@@ -950,6 +950,34 @@ export async function subtitles(id, language) {
   return { tracks: options, selected: options[selected]?.id, cues: result.cues, partial: !!result.captionsUntil }
 }
 
+async function signedStream(client, info, format) {
+  const url = new URL(await format.decipher(client.session.player))
+  if (info.cpn) url.searchParams.set('cpn', info.cpn)
+  return { url, headers: {}, type: format.mime_type.split(';')[0] }
+}
+
+// One signed-in player lookup. Keep only the selected media, with no tracking
+// URLs, storyboards, recommendation requests or history reporting.
+export async function privateStreams(id, height, codecs) {
+  const account = currentAccount()
+  if (!account) throw authError()
+  const { client, info } = await streamInfo(account, id)
+  const { format: sound } = streamSelection(info, 'audio', codecs.audio)
+  const { format: picture } = streamSelection(info, 'visual', codecs.visual, height)
+  const sign = format => signedStream(client, info, format)
+  let tracks
+  if (sound && picture) {
+    const [audio, visual] = await Promise.all([sign(sound), sign(picture)])
+    tracks = { audio, visual }
+  } else {
+    const { format } = streamSelection(info, 'video')
+    if (!format) throw new AppError(422, 'YouTube non ha reso disponibile questo video con il tuo account.')
+    tracks = { video: await sign(format) }
+  }
+  if (currentAccount()?.version !== account.version) throw authError()
+  return { tracks, version: account.version, title: info.basic_info?.title }
+}
+
 export function activeMediaAccount() {
   const account = currentAccount()
   if (!account) return undefined
@@ -994,11 +1022,10 @@ export function activeMediaAccount() {
       const { client, info } = await streamInfo(account, id)
       const { format, qualities } = streamSelection(info, mode, profile, height)
       if (!format) throw new Error('Formato incompatibile')
-      const url = new URL(await format.decipher(client.session.player))
-      if (info.cpn) url.searchParams.set('cpn', info.cpn)
+      const media = await signedStream(client, info, format)
       const basic = info.basic_info
       return {
-        url, headers: {}, type: format.mime_type.split(';')[0],
+        ...media,
         fps: format.fps, storyboard: mode === 'audio' ? undefined : storyboard(info),
         item: { id, title: basic.title || 'Video YouTube', author: basic.author || '', duration: basic.duration || null, thumbnail: youtubeThumb(id), height: format.height, qualities }
       }

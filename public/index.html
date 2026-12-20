@@ -99,7 +99,7 @@
             </div>
             <button id="refresh" class="glass icon-button" data-icon="refresh" aria-label="Aggiorna" hidden></button>
             <button id="search-open" class="glass icon-button" data-icon="search" aria-label="Cerca"></button>
-            <button id="incognito-open" class="glass icon-button" data-icon="incognito" aria-label="Attiva modalità Incognito" title="Modalità Incognito" aria-haspopup="dialog" aria-controls="incognito"></button>
+            <button id="incognito-open" class="glass icon-button" data-icon="incognito" aria-label="Attiva modalità privata" title="Modalità privata" aria-haspopup="dialog" aria-controls="incognito"></button>
             <button id="desktop-profile" data-route="account" aria-label="Account"></button>
             <button id="account-open" class="glass icon-button" data-icon="settings" aria-label="Account YouTube" hidden></button>
           </header>
@@ -398,8 +398,8 @@
   </dialog>
   <dialog id="incognito" aria-labelledby="incognito-title">
     <header>
-      <h2 id="incognito-title" data-icon="incognito">Incognito</h2>
-      <button class="button subtle" id="incognito-exit" data-icon="close" aria-label="Esci da Incognito">Esci</button>
+      <h2 id="incognito-title" data-icon="incognito">Modalità privata</h2>
+      <button class="button subtle" id="incognito-exit" data-icon="close" aria-label="Esci dalla modalità privata">Esci</button>
     </header>
     <div class="private-body">
       <section id="private-now" hidden aria-label="In riproduzione">
@@ -421,15 +421,15 @@
       <section id="private-search">
         <div id="private-welcome">
           <span data-icon="incognito"></span>
-          <h3>Cerca in incognito</h3>
-          <p>Il tuo account resta collegato. Le ricerche e la coda di questa sessione spariscono quando esci.</p>
+          <h3>Cerca in modalità privata</h3>
+          <p>Ricerche e coda sono temporanee. NanniTube non invia la cronologia né la posizione di riproduzione.</p>
         </div>
         <form autocomplete="off">
-          <input type="search" aria-label="Cerca in incognito" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
-          <button class="button" type="submit" data-icon="search" aria-label="Cerca in incognito"></button>
+          <input type="search" aria-label="Cerca in modalità privata" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+          <button class="button" type="submit" data-icon="search" aria-label="Cerca in modalità privata"></button>
         </form>
         <div id="private-filters"></div>
-        <p id="private-notice">NanniTube cerca senza usare il tuo account. Quando avvii un video, il browser si collega a YouTube in modalità privacy avanzata. YouTube può registrare dati tecnici.</p>
+        <p id="private-notice">La ricerca avviene senza account. Per riprodurre i video usiamo il tuo account, quindi YouTube può associare le richieste al tuo profilo.</p>
         <p class="status" role="status" aria-live="polite"></p>
         <div id="private-results"></div>
         <button id="private-more" class="button subtle" hidden>Altri risultati</button>

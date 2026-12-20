@@ -1,8 +1,6 @@
-const playerOrigin = 'https://www.youtube-nocookie.com'
-
 // This dialog never hands a private ID to the normal player, queue, navigation,
 // media session, watch positions, account controls or cross-device handoff.
-export function setupIncognito({ api, node, icon, durationText, pausePlayback }) {
+export function setupIncognito({ api, node, icon, durationText, pausePlayback, codecs, nativeHls }) {
   const dialog = document.querySelector('#incognito')
   const get = selector => dialog.querySelector(selector)
   const form = get('form')
@@ -59,55 +57,117 @@ export function setupIncognito({ api, node, icon, durationText, pausePlayback })
     status.textContent = ''
   }
 
-  function stop() {
-    area.replaceChildren()
-    now.hidden = true
-    now.querySelector('h3').textContent = ''
-    now.querySelector('.status').textContent = ''
+  let playback
+  const message = now.querySelector('.status')
+  function tell(text, error = false) {
+    message.textContent = text
+    message.classList.toggle('error', error)
   }
 
-  function play(item) {
+  function release(token) {
+    api('/incognito/play/' + token, { method: 'DELETE', keepalive: true }).catch(() => {})
+  }
+
+  function stop() {
+    const previous = playback
+    playback = null
+    previous?.controller.abort()
+    for (const media of area.querySelectorAll('audio,video')) {
+      media.pause()
+      media.removeAttribute('src')
+      media.load()
+    }
+    area.replaceChildren()
+    if (previous?.token) release(previous.token)
+    now.hidden = true
+    now.querySelector('h3').textContent = ''
+    tell('')
+  }
+
+  async function play(item) {
     if (!dialog.open || !/^[\w-]{11}$/.test(item.id)) return
     stop()
     now.hidden = false
     now.querySelector('h3').textContent = item.title
-    const frame = document.createElement('iframe')
-    frame.title = 'YouTube in modalità privacy avanzata'
-    frame.setAttribute('credentialless', '')
-    frame.sandbox = 'allow-scripts allow-same-origin allow-presentation'
-    frame.allow = 'autoplay; encrypted-media; fullscreen'
-    frame.referrerPolicy = 'origin'
-    const params = new URLSearchParams({ autoplay: '1', playsinline: '1', enablejsapi: '1', origin: location.origin })
-    frame.src = playerOrigin + '/embed/' + item.id + '?' + params
-    frame.onload = () => {
-      if (!area.contains(frame)) return
-      frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), playerOrigin)
-    }
-    area.append(frame)
     dialog.scrollTop = 0
+    const current = playback = { controller: new AbortController() }
+    const { signal } = current.controller
+    tell('Apertura del video…')
+    const height = navigator.connection?.saveData ? 480 : innerWidth < 800 ? 720 : 1080
+    try {
+      const data = await api('/incognito/play', {
+        method: 'POST', signal, body: { id: item.id, height, codecs: nativeHls ? {} : codecs }
+      })
+      if (signal.aborted || !dialog.open) return release(data.token)
+      current.token = data.token
+      if (data.title) now.querySelector('h3').textContent = data.title
+      const base = '/api/incognito/play/' + data.token + '/'
+      const video = node('video')
+      video.playsInline = true
+      video.disablePictureInPicture = true
+      video.disableRemotePlayback = true
+      area.append(video)
+      const separate = data.split && !nativeHls
+      const media = separate ? node('audio') : video
+      media.controls = true
+      media.setAttribute('controlslist', 'nodownload noremoteplayback')
+      function failed() {
+        if (signal.aborted) return
+        media.pause()
+        video.pause()
+        tell('Riproduzione non disponibile. Riapri il video per riprovare.', true)
+      }
+      media.addEventListener('error', failed, { signal })
+      media.addEventListener('ended', advance, { signal })
+      media.addEventListener('playing', () => tell(''), { signal })
+      media.addEventListener('waiting', () => tell('Caricamento…'), { signal })
+      if (separate) {
+        video.muted = true
+        video.defaultMuted = true
+        const controls = node('div', 'private-line')
+        controls.append(media)
+        if (area.requestFullscreen) {
+          controls.append(icon('fullscreen', 'Schermo intero', () => {
+            const action = document.fullscreenElement ? document.exitFullscreen() : area.requestFullscreen()
+            action.catch(() => {})
+          }))
+        }
+        area.append(controls)
+        // Audio drives both clocks just as in the main player. Neither element
+        // participates in that player's position updates or media session.
+        const align = () => {
+          if (video.readyState && Math.abs(video.currentTime - media.currentTime) > .25) video.currentTime = media.currentTime
+        }
+        const resume = () => {
+          if (signal.aborted || media.paused) return
+          align()
+          video.play().catch(error => { if (error.name !== 'AbortError') failed() })
+        }
+        video.addEventListener('error', failed, { signal })
+        video.addEventListener('click', () => media.paused ? media.play().catch(failed) : media.pause(), { signal })
+        for (const event of ['pause', 'waiting', 'seeking']) media.addEventListener(event, () => video.pause(), { signal })
+        media.addEventListener('playing', resume, { signal })
+        media.addEventListener('timeupdate', align, { signal })
+        media.addEventListener('seeked', () => { align(); resume() }, { signal })
+        media.addEventListener('ratechange', () => { video.playbackRate = media.playbackRate }, { signal })
+        video.src = base + 'visual'
+        media.src = base + 'audio'
+      } else {
+        video.src = base + (data.split ? 'master.m3u8' : 'video')
+      }
+      await media.play()
+    } catch (error) {
+      if (signal.aborted || error.name === 'AbortError') return
+      if (error.name === 'NotAllowedError') tell('Tocca Play per avviare il video.')
+      else tell(error.status ? error.message : 'Impossibile avviare il video. Riprova.', true)
+    }
   }
 
   function advance() {
-    if (!pending.length) return
+    if (!pending.length || !dialog.open) return
     play(pending.shift())
     renderQueue()
   }
-
-  window.addEventListener('message', event => {
-    const frame = area.firstElementChild
-    if (!dialog.open || !frame || event.origin !== playerOrigin || event.source !== frame.contentWindow) return
-    let data
-    try { data = JSON.parse(event.data) } catch { return }
-    if (data?.event === 'onReady') {
-      for (const name of ['onStateChange', 'onError']) {
-        frame.contentWindow.postMessage(JSON.stringify({ event: 'command', func: 'addEventListener', args: [name] }), playerOrigin)
-      }
-    }
-    if (data?.event === 'onStateChange' && data.info === 0) advance()
-    if (data?.event === 'onError') {
-      now.querySelector('.status').textContent = 'Video non disponibile in incognito. Il tuo account non verrà usato per riprovare.'
-    }
-  })
 
   function renderQueue() {
     queue.hidden = next.hidden = !pending.length

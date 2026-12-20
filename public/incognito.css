@@ -61,10 +61,17 @@
 .private-play .muted { font-size: 13px; margin-top: 5px; -webkit-line-clamp: 1; }
 #incognito .icon-button, #incognito .text-button { color: var(--violet); }
 #private-more { display: flex; margin: 22px auto 0; }
-#private-frame iframe { border: 0; display: block; width: 100%; aspect-ratio: 16/9; min-height: 200px; border-radius: 15px; background: black; }
+#private-frame { background: black; border-radius: 15px; overflow: hidden; }
+#private-frame video { display: block; width: 100%; aspect-ratio: 16/9; object-fit: contain; }
+#private-frame video[muted] { cursor: pointer; }
+#private-frame .private-line { margin: 0; padding: 4px; background: #141322; }
+#private-frame audio { display: block; min-width: 0; flex: 1; height: 44px; }
+#private-frame:fullscreen { display: flex; flex-direction: column; border-radius: 0; }
+#private-frame:fullscreen video { flex: 1; min-height: 0; }
+#private-now .status:not(.error) { color: var(--violet); }
 .private-line { gap: 2px; }
 .private-line h3 { margin-right: auto; flex: 1; }
-#private-now .private-line { margin-top: 8px; }
+#private-now > .private-line { margin-top: 8px; }
 #private-queue { padding: 0 14px; border-radius: 16px; border: 1px solid var(--line); background: #ffffff06; }
 .private-tracks { max-height: 190px; overflow-y: auto; }
 .private-tracks .private-line { border-top: 1px solid var(--line); }

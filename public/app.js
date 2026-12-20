@@ -2590,7 +2590,7 @@ const transportActions = {
   nexttrack: () => showQueueNext()
 }
 
-setupIncognito({ api, node, icon, durationText, pausePlayback })
+setupIncognito({ api, node, icon, durationText, pausePlayback, codecs, nativeHls })
 
 function registerTransport() {
   const session = navigator.mediaSession

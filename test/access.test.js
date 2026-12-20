@@ -770,7 +770,7 @@ test('reading over POST streams public fields, checks the session and still supp
   assert.equal(calls, 1)
 })
 
-test('incognito stays behind the owner session and never calls the account or search history', async t => {
+test('private search requires the owner session but sends no YouTube credentials', async t => {
   signIn(t)
   const request = globalThis.fetch
   const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
@@ -833,4 +833,80 @@ test('incognito stays behind the owner session and never calls the account or se
   assert.equal(image.headers.get('content-type'), 'image/jpeg')
   assert.equal(await image.text(), 'jpeg')
   assert.equal((await request(origin + '/api/account', { headers })).status, 200)
+})
+
+test('private playback signs in once, relays only media and never creates a history ticket', async t => {
+  const account = signIn(t, 'private-playback', { access_token: 'test-token' })
+  const request = globalThis.fetch
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const id = 'dQw4w9WgXcQ'
+  const root = origin + '/api/incognito/play'
+  const post = (body, auth = headers) => request(root, { method: 'POST', headers: auth, body: JSON.stringify(body) })
+  const data = { id, height: 720 }
+  const calls = []
+  let formats = []
+  const format = (kind, height) => ({
+    has_audio: kind !== 'visual', has_video: kind !== 'audio', height,
+    mime_type: kind === 'audio' ? 'audio/mp4; codecs="mp4a"' : 'video/mp4; codecs="avc1, mp4a"',
+    decipher: () => 'https://test.googlevideo.com/' + kind + (height || '')
+  })
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async credentials => calls.push(credentials.access_token) },
+    getBasicInfo: async video => {
+      calls.push(video)
+      return {
+        basic_info: { title: 'Esempio' },
+        streaming_data: { adaptive_formats: formats.filter(f => !f.has_video || !f.has_audio), formats },
+        page: [{ playback_tracking: { videostats_playback_url: 'https://www.youtube.com/api/stats/playback' } }]
+      }
+    },
+    actions: { stats: () => calls.push('history') }
+  }))
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push(url.hostname + url.pathname)
+    assert.equal(options.headers.range, 'bytes=0-1')
+    return new Response('ab', { status: 206, headers: { 'content-range': 'bytes 0-1/54' } })
+  })
+  assert.equal((await post(data, {})).status, 401)
+  assert.equal((await post(data, { ...headers, Origin: 'https://example.net' })).status, 403)
+  assert.equal((await post({ ...data, id: 'bad' })).status, 400)
+  assert.equal((await post({ ...data, height: -1 })).status, 400)
+  assert.deepEqual(calls, [])
+  formats = [format('visual', 1080), format('visual', 720), format('audio')]
+  const response = await post(data)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  const result = await response.json()
+  assert.match(result.token, /^[a-f0-9]{64}$/)
+  assert.deepEqual(result, { token: result.token, split: true, title: 'Esempio' })
+  const path = root + '/' + result.token
+  const other = { Cookie: sessionCookieFor() }
+  assert.equal((await request(path + '/audio', { headers: other })).status, 404)
+  assert.equal((await request(path, { method: 'DELETE', headers: other })).status, 404)
+  assert.equal((await request(path + '/video', { headers })).status, 404)
+  const master = await (await request(path + '/master.m3u8', { headers })).text()
+  assert.match(master, /audio\/index.m3u8/)
+  assert.match(master, /visual\/index.m3u8/)
+  for (const kind of ['visual', 'audio']) {
+    const media = await request(path + '/' + kind, { headers: { ...headers, Range: 'bytes=0-1' } })
+    assert.equal(media.status, 206)
+    assert.match(media.headers.get('cache-control'), /no-store/)
+    assert.equal(await media.text(), 'ab')
+  }
+  assert.equal((await request(origin + '/api/media/metadata/' + result.token, { headers })).status, 404)
+  assert.equal((await request(origin + '/api/media/watched', {
+    headers, method: 'POST', body: JSON.stringify({ ticket: result.token, position: 15 })
+  })).status, 404)
+  assert.deepEqual(calls, ['test-token', id, 'test.googlevideo.com/visual720', 'test.googlevideo.com/audio'])
+  assert.equal((await request(path, { method: 'DELETE', headers })).status, 204)
+  assert.equal((await request(path + '/audio', { headers })).status, 404)
+  formats = []
+  assert.equal((await post(data)).status, 422)
+  formats = [format('video', 360)]
+  const combined = await (await post(data)).json()
+  assert.equal(combined.split, false)
+  const stream = root + '/' + combined.token + '/video'
+  assert.equal((await request(stream, { headers: { ...headers, Range: 'bytes=0-1' } })).status, 206)
+  write(accountFile, { ...account, version: 'changed' })
+  assert.equal((await request(stream, { headers })).status, 404)
+  assert.deepEqual(calls.slice(4), ['test-token', id, 'test-token', id, 'test.googlevideo.com/video360'])
 })

@@ -1,7 +1,10 @@
 import { Innertube, YT, YTNodes } from 'youtubei.js'
-import { videoId, youtubeThumb } from './media.js'
+import { relayPrivateMedia, videoId, youtubeThumb } from './media.js'
 import { isShort } from './shorts.js'
-import { AppError } from './state.js'
+import { AppError, secret } from './state.js'
+import { privateStreams } from './account.js'
+import { currentAccount } from './google.js'
+import { codecProfile } from './formats.js'
 
 // No account, shared client, search cache or server-side continuation map.
 // The browser keeps the continuation only while the private dialog is open.
@@ -40,7 +43,7 @@ export async function privateSearch({ query, cursor, date = 'all', duration = 'a
     })
     return { items, next }
   } catch {
-    throw new AppError(502, 'Ricerca in incognito non disponibile. Riprova tra poco.')
+    throw new AppError(502, 'Ricerca privata non disponibile. Riprova tra poco.')
   }
 }
 
@@ -57,4 +60,64 @@ export async function privateThumbnail(id) {
     throw new AppError(404, 'Miniatura non disponibile.')
   }
   return Buffer.from(await response.arrayBuffer())
+}
+
+// These tokens cannot be used with /media/watched. Remove them on stop and
+// bound their lifetime even if a tab disappears without sending a close event.
+export function privatePlayback(app, allow) {
+  const tickets = new Map()
+  function release(token) {
+    clearTimeout(tickets.get(token)?.timer)
+    tickets.delete(token)
+  }
+  function ticketFor(req) {
+    const ticket = tickets.get(req.params.token)
+    if (!ticket || ticket.session !== req.sessionId || ticket.version !== currentAccount()?.version) {
+      throw new AppError(404, 'Riproduzione privata scaduta. Riapri il video.')
+    }
+    return ticket
+  }
+
+  const root = '/api/incognito/play'
+  app.post(root, async (req, res) => {
+    allow('private-play', req.sessionId, 30, 60000)
+    const { id, height, codecs } = req.body || {}
+    if (!id || id !== videoId(id) || ![360, 480, 720, 1080].includes(height)) {
+      throw new AppError(400, 'Richiesta di riproduzione non valida.')
+    }
+    const profile = { audio: codecProfile('audio', codecs?.audio), visual: codecProfile('visual', codecs?.visual) }
+    const { tracks, title, version } = await privateStreams(id, height, profile).catch(error => {
+      if (error instanceof AppError) throw error
+      throw new AppError(502, 'Impossibile aprire il video con l’account collegato.')
+    })
+    if (res.destroyed) return
+    const token = secret()
+    if (tickets.size >= 64) release(tickets.keys().next().value)
+    const timer = setTimeout(() => release(token), 6 * 3600000).unref()
+    tickets.set(token, { session: req.sessionId, version, tracks, timer })
+    res.json({ token, title, split: Boolean(tracks.audio) })
+  })
+  app.delete(root + '/:token', (req, res) => {
+    ticketFor(req)
+    release(req.params.token)
+    res.status(204).end()
+  })
+  app.get(root + '/:token/master.m3u8', (req, res) => {
+    const { tracks } = ticketFor(req)
+    if (tracks.audio?.type !== 'audio/mp4' || tracks.visual?.type !== 'video/mp4') {
+      throw new AppError(404, 'Riproduzione HLS non disponibile.')
+    }
+    res.type('application/vnd.apple.mpegurl').send([
+      '#EXTM3U', '#EXT-X-VERSION:7',
+      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio/index.m3u8"',
+      '#EXT-X-STREAM-INF:BANDWIDTH=8000000,AUDIO="sound"', 'visual/index.m3u8', ''
+    ].join('\n'))
+  })
+  const path = root + '/:token/:mode'
+  app.get([path, path + '/index.m3u8', path + '/:segment.m4s'], (req, res) => {
+    const { tracks } = ticketFor(req)
+    const { mode } = req.params
+    if (!Object.hasOwn(tracks, mode)) throw new AppError(404, 'Traccia non disponibile.')
+    return relayPrivateMedia(req, res, mode, tracks[mode], req.path.endsWith('/index.m3u8'))
+  })
 }
