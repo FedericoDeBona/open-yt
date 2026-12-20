@@ -73,6 +73,12 @@ Open [http://127.0.0.1:8186](http://127.0.0.1:8186) on the same computer. Choose
 
 To check the server from another terminal, run `curl -fsS http://127.0.0.1:8186/healthz`. A response of `{"ok":true}` confirms that the server is listening. Sign-in and playback have their own checks.
 
+## Incognito
+
+The hat and glasses button opens a temporary video search and queue in the current tab. The owner session still gates access to NanniTube. Each private search uses a fresh unsigned YouTube client. Queries and thumbnail IDs travel in POST bodies. Keep request bodies out of reverse proxy logs. The server stores no private search cursors or playback state.
+
+Starting a video loads the [privacy-enhanced YouTube embed](https://support.google.com/youtube/answer/171780) directly in the browser. The iframe requests credentialless isolation where supported and sends the site origin as referrer. YouTube can still receive technical data such as the viewer’s IP. Videos that require sign-in or disallow embedding can fail. The normal authenticated player never handles these requests.
+
 ## Configuration
 
 Copy [`.env.example`](.env.example) for a new installation. Process environment variables take precedence over `.env`. Restart the server after changing the settings below.

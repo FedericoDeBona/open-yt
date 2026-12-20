@@ -1,3 +1,4 @@
+import { setupIncognito } from './incognito.js'
 import { subtitles } from './subtitles.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
@@ -101,7 +102,7 @@ const transferButton = $('#handoff')
 function placeTransfer() {
   if (desktop.matches) {
     transferButton.inert = false
-    $('#desktop-profile').before(transferButton)
+    $('#incognito-open').before(transferButton)
   } else {
     $('#suggestions').after(transferButton)
   }
@@ -2400,7 +2401,7 @@ function finishTrack(now) {
   savePosition()
   renderPlayback()
   handoff.changed()
-  if (!now.item.fromNews) showQueueNext(true)
+  if (!now.item.fromNews && !$('#incognito').open) showQueueNext(true)
 }
 
 function resumePictureAfterAudio(now) {
@@ -2411,6 +2412,7 @@ function resumePictureAfterAudio(now) {
 {
   const media = ui.audio
   media.addEventListener('play', () => {
+    if ($('#incognito').open) return pausePlayback()
     if (state.now && media === activeMedia() && !media.paused) {
       if (state.now.finished) jumpTo(0)
       if (state.now.fromPip) {
@@ -2588,11 +2590,14 @@ const transportActions = {
   nexttrack: () => showQueueNext()
 }
 
+setupIncognito({ api, node, icon, durationText, pausePlayback })
+
 function registerTransport() {
   const session = navigator.mediaSession
   if (!session) return
   for (const [action, handler] of Object.entries(transportActions)) {
-    try { session.setActionHandler(action, handler) } catch { /* Optional browser action. */ }
+    const normal = info => { if (!$('#incognito').open) handler(info) }
+    try { session.setActionHandler(action, handler ? normal : null) } catch { /* Optional browser action. */ }
   }
 }
 

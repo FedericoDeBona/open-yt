@@ -27,6 +27,7 @@
   <title>NanniTube</title>
   <script type="module" src="/app.js"></script>
   <link rel="stylesheet" href="/library.css">
+  <link rel="stylesheet" href="/incognito.css">
 </head>
 <body>
   <template id="queue-hold">
@@ -98,6 +99,7 @@
             </div>
             <button id="refresh" class="glass icon-button" data-icon="refresh" aria-label="Aggiorna" hidden></button>
             <button id="search-open" class="glass icon-button" data-icon="search" aria-label="Cerca"></button>
+            <button id="incognito-open" class="glass icon-button" data-icon="incognito" aria-label="Attiva modalità Incognito" title="Modalità Incognito" aria-haspopup="dialog" aria-controls="incognito"></button>
             <button id="desktop-profile" data-route="account" aria-label="Account"></button>
             <button id="account-open" class="glass icon-button" data-icon="settings" aria-label="Account YouTube" hidden></button>
           </header>
@@ -392,6 +394,46 @@
     <div class="dialog-heading">
       <h2 id="queue-title" data-icon="queue">Coda</h2>
       <button class="icon-button" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+  </dialog>
+  <dialog id="incognito" aria-labelledby="incognito-title">
+    <header>
+      <h2 id="incognito-title" data-icon="incognito">Incognito</h2>
+      <button class="button subtle" id="incognito-exit" data-icon="close" aria-label="Esci da Incognito">Esci</button>
+    </header>
+    <div class="private-body">
+      <section id="private-now" hidden aria-label="In riproduzione">
+        <div id="private-frame"></div>
+        <div class="private-line">
+          <h3></h3>
+          <button class="icon-button" id="private-next" data-icon="next" aria-label="Riproduci il prossimo video" title="Prossimo video"></button>
+          <button class="icon-button" id="private-stop" data-icon="close" aria-label="Chiudi video" title="Chiudi video"></button>
+        </div>
+        <p class="status error" role="status"></p>
+      </section>
+      <section id="private-queue" hidden>
+        <div class="private-line">
+          <h3>Coda temporanea</h3>
+          <button class="text-button">Svuota</button>
+        </div>
+        <div class="private-tracks"></div>
+      </section>
+      <section id="private-search">
+        <div id="private-welcome">
+          <span data-icon="incognito"></span>
+          <h3>Cerca in incognito</h3>
+          <p>Il tuo account resta collegato. Le ricerche e la coda di questa sessione spariscono quando esci.</p>
+        </div>
+        <form autocomplete="off">
+          <input type="search" aria-label="Cerca in incognito" placeholder="Titolo o link YouTube" required maxlength="200" enterkeyhint="search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+          <button class="button" type="submit" data-icon="search" aria-label="Cerca in incognito"></button>
+        </form>
+        <div id="private-filters"></div>
+        <p id="private-notice">NanniTube cerca senza usare il tuo account. Quando avvii un video, il browser si collega a YouTube in modalità privacy avanzata. YouTube può registrare dati tecnici.</p>
+        <p class="status" role="status" aria-live="polite"></p>
+        <div id="private-results"></div>
+        <button id="private-more" class="button subtle" hidden>Altri risultati</button>
+      </section>
     </div>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">

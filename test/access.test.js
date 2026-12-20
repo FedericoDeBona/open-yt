@@ -769,3 +769,68 @@ test('reading over POST streams public fields, checks the session and still supp
   assert.deepEqual(await (await post()).json(), events[3].result)
   assert.equal(calls, 1)
 })
+
+test('incognito stays behind the owner session and never calls the account or search history', async t => {
+  signIn(t)
+  const request = globalThis.fetch
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const route = origin + '/api/incognito/'
+  const post = (body, path = 'search', auth = headers) =>
+    request(route + path, { method: 'POST', headers: auth, body: JSON.stringify(body) })
+  const id = 'dQw4w9WgXcQ'
+  const query = 'musica'
+  assert.equal((await post({ query }, 'search', {})).status, 401)
+  assert.equal((await post({ query }, 'search', { ...headers, Origin: 'https://example.org' })).status, 403)
+  assert.equal((await request(route + 'search?q=music', { headers })).status, 404)
+  for (const bad of [{}, { query: ' ' }, { query: 'x'.repeat(201) }, { query, cursor: 9 }, { query, date: 'invalid' },
+    { query, duration: 'invalid' }, { query: 'https://example.org/watch?v=' + id }]) {
+    assert.equal((await post(bad)).status, 400)
+  }
+  assert.equal((await post({ id: '../' }, 'thumbnail')).status, 400)
+  assert.equal((await post({ id }, 'thumbnail', {})).status, 401)
+  const direct = await post({ query: 'https://youtu.be/' + id + '?si=test' })
+  assert.equal(direct.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await direct.json(), { items: [{ id, title: 'Video YouTube', author: id }] })
+  let calls = 0
+  let config
+  t.mock.method(Innertube, 'create', async options => {
+    config = options
+    return {
+      async search(value, filters) {
+        calls++
+        assert.equal(value, query)
+        assert.deepEqual(filters, { type: 'video', upload_date: 'week', duration: 'all' })
+        return {
+          memo: { getType: () => [{ endpoint: { payload: { token: 'next' } } }] },
+          videos: [
+            { id, title: 'Prova', duration: { seconds: 61 }, author: { name: 'Autore' }, watched: true },
+            { id, title: 'Shorts' }, { id: 'invalid', title: 'Altro' }
+          ]
+        }
+      }
+    }
+  })
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.headers, undefined)
+    return new Response('jpeg', { headers: { 'Content-Type': 'image/jpeg' } })
+  })
+  for (let i = 0; i < 2; i++) {
+    const response = await post({ query, date: 'week' })
+    assert.deepEqual(await response.json(), { items: [{ id, title: 'Prova', author: 'Autore', duration: 61 }], next: 'next' })
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+  }
+  assert.equal(calls, 2)
+  assert.equal(config.generate_session_locally, true)
+  for (const headers of [{ Authorization: 'test' }, { Cookie: 'test' }]) {
+    assert.throws(() => config.fetch('https://www.youtube.com/', { headers }), /non consentita/)
+  }
+  assert.throws(() => config.fetch('https://example.org/'), /non consentita/)
+  const image = await post({ id }, 'thumbnail')
+  assert.equal(image.headers.get('cache-control'), 'no-store')
+  assert.equal(image.headers.get('content-type'), 'image/jpeg')
+  assert.equal(await image.text(), 'jpeg')
+  assert.equal((await request(origin + '/api/account', { headers })).status, 200)
+})

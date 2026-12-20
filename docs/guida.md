@@ -74,6 +74,14 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - Riduci il lettore con la freccia in alto oppure trascina verso il basso dal video, dalla copertina, dal titolo o dai comandi. Sul telefono il video segue il dito. Basta trascinarlo per 72 pixel o fare un gesto rapido più breve. Al rilascio si aggancia in basso a destra con la coda richiusa. Riporta il dito al punto di partenza per annullare. La freccia in alto richiama invece l’angolo scelto manualmente. Nei commenti, su telefono in verticale, puoi continuare a controllare il video in alto. Nel mini-player la linea rossa indica solo l’avanzamento. Per spostarti nel video, tocca l’immagine fuori dai comandi e usa la barra del lettore aperto. Il pulsante centrale mette in pausa o riprende la riproduzione. La X interrompe la riproduzione e svuota la coda.
 - Trascina il video del mini-player o la barra del titolo e rilascia per agganciarlo all’angolo più vicino. Con la tastiera puoi usare Alt e le frecce quando il mini-player ha il focus. Il browser ricorda l’angolo scelto.
 
+### Modalità Incognito
+
+Tocca **cappello e occhiali** nella barra in alto. Il lettore normale va in pausa. Cerca un titolo o incolla un link YouTube, poi scegli il video. Puoi filtrare per data e durata o aggiungere video alla coda temporanea. **Esci** ti riporta alla schermata precedente con la coda normale. Anche chiudere o ricaricare la scheda termina la sessione privata.
+
+NanniTube cerca solo quando invii la ricerca o cambi filtro. Usa una connessione a YouTube senza credenziali e non salva ricerche, coda o punti di ripresa privati. Il tuo account resta collegato. Questa modalità riguarda solo la scheda corrente e lascia invariate le impostazioni della cronologia sugli altri dispositivi. Le funzioni personali come Mi piace, iscrizioni, commenti e **Passa qui** restano fuori dalla sessione.
+
+Quando avvii un video, il browser si collega direttamente al [lettore YouTube con privacy avanzata](https://support.google.com/youtube/answer/171780?hl=it). YouTube può ricevere dati tecnici come l’indirizzo IP. Se richiede l’accesso o vieta la riproduzione incorporata, il video può risultare indisponibile. NanniTube non riprova con il tuo account.
+
 ### Iscrizioni, raccolta e cronologia
 
 - Sotto il video o nella pagina del canale, scegli **Iscriviti**. Per annullare, premi **Iscritto** e conferma. La campanella permette di scegliere tutte le notifiche, quelle personalizzate o nessuna. Apri **Iscrizioni → Canali seguiti** per gestire l’elenco. In ricerca puoi selezionare **Canali**, oppure filtrare i video per data e durata.
