@@ -354,7 +354,7 @@ async function loadPage(pages, scope, sessionId, cursor, load, client, account) 
   if (more) {
     if (pages.size >= 80) pages.delete(pages.keys().next().value)
     const key = secret()
-    pages.set(key, { scope, sessionId, version: account?.version, expires: now + 5 * 60_000, more })
+    pages.set(key, { scope, sessionId, version: account?.version, expires: Date.now() + 2 * 60 * 60_000, more })
     page.next = key
   }
   return page
@@ -489,6 +489,7 @@ async function commentPage(feed, id, sessionId, version, continuation) {
       const image = commentImage(comment.image_attachment)
       const liked = ratings?.has(comment.comment_id) || false
       return [{
+        ...(comment.comment_id && { id: comment.comment_id }),
         author: comment.author?.name || 'Utente YouTube',
         ...(validChannel(comment.author?.id) && { channelId: comment.author.id }),
         avatar: channelImage(comment.author?.thumbnails, 64),

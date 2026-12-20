@@ -147,10 +147,16 @@ test('video details and comment pages use the public client and keep sort and vi
   await assert.rejects(videoComments(id, 'other', first.next, 'TOP_COMMENTS'), { status: 410 })
   await assert.rejects(videoComments('aaaaaaaaaaa', 'browser', first.next, 'TOP_COMMENTS'), { status: 410 })
   await assert.rejects(videoComments(id, 'browser', first.next, 'NEWEST_FIRST'), { status: 410 })
+  // Reading or playing a video can easily outlast the old five-minute cursor.
+  const now = Date.now()
+  const clock = t.mock.method(Date, 'now', () => now + 30 * 60_000)
   const second = await next()
   assert.equal(second.items[0].text, 'Altro')
   assert.equal(second.next, undefined)
   await assert.rejects(next(), { status: 410 })
+  const stale = await videoComments(id, 'browser', null, 'TOP_COMMENTS')
+  clock.mock.mockImplementation(() => now + 3 * 60 * 60_000)
+  await assert.rejects(videoComments(id, 'browser', stale.next, 'TOP_COMMENTS'), { status: 410 })
 })
 
 test('comments preserve GIFs and literal N/A and only accept likes for the displayed comment and session', async t => {
@@ -187,6 +193,7 @@ test('comments preserve GIFs and literal N/A and only accept likes for the displ
   const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
   const endpoint = origin + '/api/videos/dQw4w9WgXcQ/comments'
   const { items } = await (await fetch(endpoint, { headers })).json()
+  assert.equal(items[0].id, 'one')
   assert.equal(items[0].text, '')
   assert.deepEqual(items[0].image, { ...image, label: 'GIF' })
   assert.equal(items[0].channelId, channelId)

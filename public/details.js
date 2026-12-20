@@ -1,6 +1,7 @@
 import { createReplayCurve } from './replay.js'
 import { viewCount, publication } from './progress.js'
 import { pullToClose } from './gestures.js'
+import { readPage, watchEnd } from './pagination.js'
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
@@ -205,21 +206,20 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
   const comments = $('#comments')
   pullToClose(commentsSheet, comments.querySelector('.dialog-heading'))
   const commentPreview = $('#comment-preview')
-  let observer
+  let stopWatching, emptyPages = 0
+  const seenComments = new Set()
   function watchMore() {
-    observer?.disconnect()
-    if (!window.IntersectionObserver) return
+    stopWatching?.()
     const root = desktop.matches ? $('#player') : commentsSheet
-    observer = new IntersectionObserver((entries, source) => {
-      if (observer === source && entries.at(-1).isIntersecting && cursor && !more.hidden) loadComments(cursor)
-    }, { root, rootMargin: '0px 0px 320px' })
-    observer.observe(more)
+    stopWatching = watchEnd(status, () => loadComments(cursor), {
+      root, margin: 650, delay: emptyPages >= 2 ? 1500 : 0
+    })
   }
   function placeComments() {
     commentsSheet.close()
     if (desktop.matches) commentPreview.after(comments)
     else commentsSheet.prepend(comments)
-    if (observer) watchMore()
+    if (stopWatching) watchMore()
   }
   desktop.addEventListener('change', placeComments)
   placeComments()
@@ -305,14 +305,15 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
   }
 
   async function loadComments(next) {
-    observer?.disconnect()
-    observer = null
+    stopWatching?.()
+    stopWatching = null
     commentsRequest?.abort()
     commentsRequest = new AbortController()
     const { signal } = commentsRequest
     const params = new URLSearchParams({ sort: sort.value })
-    if (next) params.set('cursor', next)
-    else {
+    if (!next) {
+      seenComments.clear()
+      emptyPages = 0
       list.replaceChildren()
       loadingLines(preview)
     }
@@ -320,28 +321,35 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
     loadingLines(status)
     try {
       const path = '/videos/' + current + '/comments'
-      const data = await api(path + '?' + params, { signal })
+      const data = await readPage(next, token => {
+        if (token) params.set('cursor', token)
+        else params.delete('cursor')
+        return api(path + '?' + params, { signal })
+      })
       if (signal.aborted) return
+      const items = data.items.filter(item => {
+        const key = item.id || JSON.stringify([item.author, item.text, item.image?.url])
+        if (seenComments.has(key)) return false
+        seenComments.add(key)
+        return true
+      })
       if (data.count) count.textContent = $('#preview-count').textContent = data.count
-      if (!next) {
-        const first = data.items[0]
+      if (!list.childElementCount) {
+        const first = items[0]
         if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text || first.image?.label))
         else preview.textContent = 'Nessun commento disponibile.'
       }
       const likeComment = key => api(path + '/like', { method: 'POST', body: { key } })
-      list.append(...data.items.map(item => commentRow(item, jump, visitChannel, likeComment)))
-      status.textContent = list.childElementCount ? '' : 'Nessun commento disponibile.'
+      list.append(...items.map(item => commentRow(item, jump, visitChannel, likeComment)))
       cursor = data.next
-      more.hidden = !cursor
-      more.textContent = 'Altri commenti'
-      if (cursor && data.items.length) watchMore()
+      status.textContent = list.childElementCount || cursor ? '' : 'Nessun commento disponibile.'
+      emptyPages = items.length ? 0 : emptyPages + 1
+      if (cursor) watchMore()
     } catch (error) {
       if (signal.aborted) return
       if (!next) preview.textContent = 'Commenti non disponibili. Tocca per riprovare.'
-      const expired = error.status === 410
-      cursor = expired ? null : next
-      status.textContent = expired ? 'Elenco scaduto.' : 'Commenti non disponibili.'
-      more.textContent = expired ? 'Ricarica commenti' : 'Riprova'
+      cursor = next
+      status.textContent = 'Commenti non disponibili.'
       more.hidden = false
     }
   }
@@ -355,8 +363,8 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
     setReplay(null)
     detailsRequest?.abort()
     commentsRequest?.abort()
-    observer?.disconnect()
-    observer = null
+    stopWatching?.()
+    stopWatching = null
     list.replaceChildren()
     resize.disconnect()
     description.replaceChildren()

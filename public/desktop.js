@@ -102,7 +102,7 @@ export function setupPlaybackRefresh(audio, state, refreshView) {
   })
 }
 
-export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination, refreshView }) {
+export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, refreshView }) {
   const { app, player, audio, query } = ui
   const volume = $('#volume-control')
   setupVolume(audio, volume, isIOS)
@@ -138,9 +138,7 @@ export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, deskto
   for (const b of $$('#feed-types button')) b.onclick = () => {
     app.dataset.kind = state.page.kind = b.dataset.kind
     for (const item of $$('#feed-types button')) item.setAttribute('aria-pressed', String(item === b))
-    if (state.libraryNext && !ui.loadMore.hidden && ui.loadMore.textContent === 'Carica altro' && !state.page.emptyPages) {
-      pagination(state.libraryNext)
-    }
+    state.page.emptyPages = 0
     window.scrollTo({ top: 0 })
   }
 

@@ -48,7 +48,7 @@ html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-
 #app button:active { scale: 1; }
 #app .toolbar {
   display: flex; align-items: center; position: fixed; inset: 0 0 auto; height: var(--header);
-  padding: 0 26px 0 18px; margin: 0; z-index: 12; background: #091417d9; backdrop-filter: blur(28px);
+  padding: 0 26px 0 18px; margin: 0; z-index: 12; background: #091417;
   border-bottom: 1px solid var(--stroke); box-shadow: none;
 }
 #app .top { flex: 1; padding: 0; gap: 16px; justify-content: end; }
@@ -171,8 +171,8 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
 #app #list .tile .more-options { color: #bcbcc7; }
 #app .result.tile:has(.tile-meta) > .icon-button:is(:has(.add),.preview-brief) {
-  position: absolute; top: 8px; right: 8px; bottom: auto; left: auto; background: #081519b8;
-  color: #fff; border-radius: 50%; box-shadow: var(--rim); backdrop-filter: blur(12px);
+  position: absolute; top: 8px; right: 8px; bottom: auto; left: auto; background: #081519dc;
+  color: #fff; border-radius: 50%; box-shadow: var(--rim);
 }
 #app .tile .icon-button.preview-brief { translate: -37px 0; color: white; }
 #app .tile .icon-button.preview-brief::after { content: none; }

@@ -25,6 +25,7 @@ import { createReading } from './reading.js'
 import { readUpdates } from './stream.js'
 import { createNavigation, navigationProgress } from './navigation.js'
 import { phoneOrientation, browseScroll, uiPoint, uiRect } from './orientation.js'
+import { readPage, skipLoaded, watchEnd } from './pagination.js'
 import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
@@ -87,7 +88,7 @@ const state = {
   get currentList() { return this.page.listId },
   get browseMode() { return this.tab === 'music' ? 'audio' : 'video' },
   mode: 'video', now: null, viewRequest: 0,
-  playableSeconds: 0, libraryNext: null, saveNext: null,
+  playableSeconds: 0, libraryNext: null,
   prepared: null, items: [], expanded: false
 }
 
@@ -471,8 +472,11 @@ function notify(message) {
 function artwork(image, id, size = 'mqdefault') {
   if (image.dataset.video === id && image.naturalWidth) return
   image.dataset.video = id
-  image.classList.remove('loaded')
-  image.onload = () => image.classList.add('loaded')
+  // A class change on each lazy thumbnail can invalidate the whole feed.
+  if (image.id === 'glow' || image.id === 'cover') {
+    image.classList.remove('loaded')
+    image.onload = () => image.classList.add('loaded')
+  }
   image.src = 'https://i.ytimg.com/vi/' + id + '/' + size + '.jpg'
 }
 
@@ -519,6 +523,7 @@ function thumbFor(item, size, eager = false) {
   const image = node('img', 'thumb')
   image.alt = ''
   if (!eager) image.loading = 'lazy'
+  image.decoding = 'async'
   if (size === 'music' || size === 'music-small') musicArtwork(image, item, size === 'music-small')
   else artwork(image, item.id, size)
   return image
@@ -634,6 +639,7 @@ function avatar(channel, name) {
     const image = node('img')
     image.alt = ''
     image.loading = 'lazy'
+    image.decoding = 'async'
     image.onerror = () => image.remove()
     image.src = channel.avatar
     badge.append(image)
@@ -818,6 +824,7 @@ function displayChannel(response, append) {
       if (post.image) {
         const image = node('img')
         image.loading = 'lazy'
+        image.decoding = 'async'
         image.alt = ''
         image.src = post.image
         article.append(image)
@@ -2699,7 +2706,7 @@ function desktopShell() {
   }
   $('#nav-toggle').setAttribute('aria-expanded', String(state.expanded ? ui.app.classList.contains('watch-nav') : !ui.app.classList.contains('compact-nav')))
 }
-setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, pagination, refreshView })
+setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, refreshView })
 
 const desktopTitles = {
   home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
@@ -2868,9 +2875,11 @@ tabs.addEventListener('click', event => {
   if (button) switchTab(button.dataset.tab)
 })
 $('#search-open').addEventListener('click', () => setSection('search'))
+const toolbar = $('.toolbar')
 function updateToolbar() {
-  ui.app.classList.toggle('scrolled', browseScroll().scrollTop > 8)
+  toolbar.classList.toggle('scrolled', !desktop.matches && browseScroll().scrollTop > 8)
 }
+desktop.addEventListener('change', updateToolbar)
 window.addEventListener('scroll', updateToolbar, { passive: true })
 $('main').addEventListener('scroll', updateToolbar, { passive: true })
 
@@ -2881,7 +2890,7 @@ function backToTop(container, ...views) {
   button.append(glyph('first'))
   const update = () => {
     const hidden = views.every(view => (view === window ? window.scrollY : view.scrollTop) <= 240)
-    if (button.hidden !== hidden) button.hidden = hidden
+    button.classList.toggle('below-threshold', hidden)
   }
   button.onclick = () => {
     for (const view of views) view.scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
@@ -3204,6 +3213,7 @@ function playlistPoster(item, poster = node('span', 'poster')) {
   const image = node('img', 'thumb')
   image.alt = ''
   image.loading = 'lazy'
+  image.decoding = 'async'
 
   async function recover() {
     image.onerror = null
@@ -3247,6 +3257,7 @@ function collectionPoster(item) {
     const img = node('img', 'thumb')
     img.alt = ''
     img.loading = 'lazy'
+    img.decoding = 'async'
     img.onerror = () => img.remove()
     img.src = item.thumbnail
     cover.append(img)
@@ -3553,9 +3564,13 @@ function displayPage(response, append) {
   status(ui.status)
   if (response.playlists) {
     if (!append && !response.playlists.length && !response.next) status(ui.status, 'Nessuna playlist restituita da YouTube.')
+    const rows = []
     for (const item of response.playlists) {
-      if (![...ui.list.children].some(child => child.dataset.id === item.id)) ui.list.append(playlistRow(item))
+      if (state.page.seen.has(item.id)) continue
+      state.page.seen.add(item.id)
+      rows.push(playlistRow(item))
     }
+    ui.list.append(...rows)
   } else {
     if (response.title || state.page.collection) ui.title.textContent = state.page.collection?.title || response.title
     if (!append && !response.items.length && !response.next) status(ui.status, 'Nessun risultato.')
@@ -3615,9 +3630,25 @@ function prepareHistoryPage(page) {
 // The server issues single-use cursors. Keep a pending page with its parent
 // response so switching tabs midway cannot consume that cursor twice.
 const continuations = new WeakMap()
-function loadContinuation(previous, url) {
+const recovering = new WeakMap()
+function loadContinuation(page, cursor) {
+  const pages = page.responses
+  const previous = pages.at(-1)
   if (!continuations.has(previous)) {
-    const request = api(url).catch(error => {
+    const first = pageUrl(page)
+    const next = pageUrl(page, cursor)
+    const request = readPage(cursor, token => api(token ? next : first)).then(response => {
+      // Feeds, searches and the playlist index already filter seen IDs.
+      if (page.section === 'channel' || page.section === 'history' || page.listId) {
+        const keep = response.restarted ? skipLoaded(pages) : recovering.get(previous)
+        if (keep) {
+          const field = response.posts ? 'posts' : 'items'
+          response[field] = response[field].filter(keep)
+          recovering.set(response, keep)
+        }
+      }
+      return response
+    }).catch(error => {
       continuations.delete(previous)
       throw error
     })
@@ -3627,20 +3658,17 @@ function loadContinuation(previous, url) {
 }
 
 const moreStatus = $('#more-status')
-const observer = 'IntersectionObserver' in window ? new IntersectionObserver(entries => {
-  if (entries.at(-1).isIntersecting && state.libraryNext && !moreStatus.hidden && !moreStatus.childElementCount) {
-    drawView(state.libraryNext)
-  }
-}, { rootMargin: '0px 0px 550px' }) : null
-
-function pagination(next, manual = false) {
-  observer?.disconnect()
+let stopPaging
+function pagination(next, retry = false) {
+  stopPaging?.()
   state.libraryNext = next || null
-  ui.loadMore.textContent = 'Carica altro'
-  ui.loadMore.hidden = !next || (!!observer && !manual)
+  ui.loadMore.hidden = !retry
   moreStatus.replaceChildren()
-  moreStatus.hidden = !next || !ui.loadMore.hidden
-  if (!moreStatus.hidden) observer.observe(moreStatus)
+  moreStatus.hidden = !next || retry
+  if (moreStatus.hidden) return
+  // Sparse filters may leave the sentinel visible across many pages.
+  const delay = state.page.emptyPages >= 2 ? Math.min(3000, 400 * state.page.emptyPages) : 0
+  stopPaging = watchEnd(moreStatus, () => drawView(next), { delay })
 }
 
 const news = createNewsView({
@@ -3696,7 +3724,7 @@ async function renderView(cursor, restore) {
       page.scroll = 0
       page.rails = []
     }
-    if (feed || searchResults) page.seen = new Set()
+    page.seen = new Set()
     state.items = []
     $('#list-actions').hidden = true
     ui.list.classList.toggle('restored', restore && !!page.responses)
@@ -3743,7 +3771,7 @@ async function renderView(cursor, restore) {
   showLoading(cursor ? moreStatus : ui.status, Boolean(cursor), rows)
   try {
     const path = pagePath(page)
-    const response = cursor ? await loadContinuation(page.responses.at(-1), pageUrl(page, cursor))
+    const response = cursor ? await loadContinuation(page, cursor)
       : feed ? await preview(path, !restore) : await firstPage(page, pageUrl(page), !restore)
     if (epoch !== state.viewRequest) return
     status(ui.status)
@@ -3755,17 +3783,21 @@ async function renderView(cursor, restore) {
     const before = ui.list.childElementCount
     page.responses.push(response)
     display(response, Boolean(cursor))
-    page.emptyPages = ui.list.childElementCount === before ? page.emptyPages + 1 : 0
-    const noMatches = desktop.matches && section === 'home' && page.kind && page.kind !== 'all' &&
-      ![...ui.list.children].some(el => !el.hidden && el.getClientRects().length)
-    pagination(response.next, page.emptyPages >= 2 || noMatches)
+    const filtered = desktop.matches && section === 'home' && page.kind && page.kind !== 'all'
+    let added = ui.list.childElementCount > before
+    if (filtered && added) {
+      const match = { video: '.result', mix: '.collection', resume: ':has(.resumable)' }[page.kind]
+      added = false
+      for (let i = before; i < ui.list.childElementCount; i++) {
+        if (ui.list.children[i].matches(match)) { added = true; break }
+      }
+    }
+    page.emptyPages = added ? 0 : page.emptyPages + 1
+    pagination(response.next)
   } catch (error) {
     if (epoch === state.viewRequest) {
-      pagination(cursor, true)
-      if (cursor) {
-        ui.loadMore.textContent = error.status === 410 ? 'Aggiorna elenco' : 'Riprova'
-        if (error.status === 410) state.libraryNext = null
-      } else {
+      if (cursor) pagination(cursor, true)
+      else {
         status(ui.status, error.message, true)
         ui.refresh.hidden = false
       }
@@ -3775,7 +3807,6 @@ async function renderView(cursor, restore) {
 
 ui.loadMore.addEventListener('click', () => {
   if (state.libraryNext) drawView(state.libraryNext)
-  else refreshView()
 })
 
 // Keep searches in this page only. Nothing is written to the browser's storage.
@@ -4085,36 +4116,38 @@ function choosePlaylist(item) {
   ui.saveChoice.replaceChildren()
   saveIds = Array.isArray(item) ? [...new Set(item.map(track => track.id))] : [item.id]
   $('#save-title').textContent = Array.isArray(item) ? 'Salva coda · ' + saveIds.length : 'Salva in playlist'
-  state.saveNext = null
   loadPlaylistChoices()
 }
 let playlistRequest = 0
-async function loadPlaylistChoices(cursor = null) {
+async function loadPlaylistChoices() {
   const request = ++playlistRequest
   ui.saveMore.hidden = true
   showLoading(ui.saveStatus, true)
+  const seen = new Set([...ui.saveChoice.options].map(option => option.value))
   try {
-    const response = await api('/library/playlists' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''))
-    if (request !== playlistRequest) return
-    for (const item of response.playlists) {
-      if (item.editable === false || item.id === 'WL' || [...ui.saveChoice.options].some(option => option.value === item.id)) continue
-      const option = node('option', '', item.title)
-      option.value = item.id
-      ui.saveChoice.append(option)
-    }
-    state.saveNext = response.next || null
-    ui.saveMore.hidden = !state.saveNext
-    ui.saveSubmit.disabled = $('#save-later').disabled || !ui.saveChoice.options.length
-    status(ui.saveStatus, ui.saveChoice.options.length || state.saveNext ? '' : 'Nessuna playlist disponibile.')
-  } catch (error) {
-    if (request !== playlistRequest) return
-    status(ui.saveStatus, error.message, true)
-    ui.saveMore.hidden = !cursor || error.status === 410
+    let cursor
+    do {
+      const response = await readPage(cursor, token =>
+        api('/library/playlists' + (token ? '?cursor=' + encodeURIComponent(token) : '')))
+      if (request !== playlistRequest || !ui.saveDialog.open) return
+      for (const item of response.playlists) {
+        if (item.editable === false || item.id === 'WL' || seen.has(item.id)) continue
+        seen.add(item.id)
+        const option = node('option', '', item.title)
+        option.value = item.id
+        ui.saveChoice.append(option)
+      }
+      ui.saveSubmit.disabled = !seen.size
+      cursor = response.next
+    } while (cursor)
+    status(ui.saveStatus, seen.size ? '' : 'Nessuna playlist disponibile.')
+  } catch {
+    if (request !== playlistRequest || !ui.saveDialog.open) return
+    status(ui.saveStatus, 'Impossibile caricare tutte le playlist.', true)
+    ui.saveMore.hidden = false
   }
 }
-ui.saveMore.addEventListener('click', () => {
-  if (state.saveNext) loadPlaylistChoices(state.saveNext)
-})
+ui.saveMore.addEventListener('click', loadPlaylistChoices)
 async function saveToPlaylist(list, id) {
   await api('/library/playlists/' + encodeURIComponent(list) + '/items', { method: 'POST', body: { id } })
   invalidatePreview('/library/playlists')
@@ -4131,7 +4164,7 @@ ui.saveForm.addEventListener('submit', event => {
 $('#save-later').addEventListener('click', () => submitSave('WL'))
 
 async function submitSave(list) {
-  const request = playlistRequest
+  const request = ++playlistRequest
   ui.saveChoice.disabled = ui.saveSubmit.disabled = ui.saveMore.disabled = $('#save-later').disabled = true
   try {
     const ids = saveIds
