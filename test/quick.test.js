@@ -52,7 +52,7 @@ test('empty quick playlists stop after two empty pages and request errors reach 
   await assert.rejects(quickTracks(playlist, async () => { throw new Error('offline') }, 100), /offline/)
 })
 
-test('import keeps only shortcut metadata, including mix source and seed', t => {
+test('shortcut import preserves Music context and discards private data and bookmarks', t => {
   browser(t)
   localStorage.setItem('a', 'broken')
   assert.deepEqual(quickLinks('a'), [])
@@ -62,9 +62,7 @@ test('import keeps only shortcut metadata, including mix source and seed', t => 
   assert.deepEqual(quickLinks('b'), [])
   assert.deepEqual(shortcut({ ...mix, source: '../', seed: '?', thumbnail: '/api/session' }),
     { kind: 'playlist', id: mix.id, title: 'Mix', author: 'Radio', source: 'home' })
-})
 
-test('shortcuts retain music context across devices without saving a bookmark', () => {
   for (const item of [{ ...video, fromMusic: true }, { ...video, isMusic: true }, { ...mix, fromMusic: true }]) {
     assert.deepEqual(shortcut(shortcut({ ...item, resumeSeconds: 60, watchedPercent: 50 })), item)
   }

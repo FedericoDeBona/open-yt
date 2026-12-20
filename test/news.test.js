@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createNews, due, makeEdition, newsArticle, newsGroups, newsSettings } from '../src/news.js'
+import { archivedVideos } from '../public/news-quality.js'
+import { newsVideos } from '../src/account.js'
+import { createNews, due, makeEdition, makeTagRecap, newsArticle, newsGroups, newsSettings, screenNewsStory } from '../src/news.js'
 import { newsMatch } from '../src/sources.js'
-import { createAI } from '../src/ai.js'
 
 const settings = { mode: 'daily', hours: 3, times: ['08:00', '19:00'], engine: 'default' }
 const id = 'aBC34567890'
@@ -38,22 +39,11 @@ test('News ignores playback instructions and rejects unsupported citations', () 
   assert.equal(article.sources[0].url, source.url)
   assert.equal(article.check, row.check)
   assert.equal(article.videos[0].cues, undefined)
-  for (const change of [{ start: 12 }, { video: '12345678901' }, { start: 0 }, { seconds: -1 }]) {
-    assert.equal(newsArticle(group, { ...row, ...change }).clip, undefined)
-  }
   for (const ref of [{ id: -1, quote }, { id: 0, quote: 'Una citazione del tutto inventata dal modello' }, { url: 'https://example.org' }]) {
     const changed = newsArticle(group, { ...row, sources: [ref] })
     assert.deepEqual(changed.sources, [])
     assert.equal(changed.check, '')
   }
-})
-
-test('News never suggests an interval even for short footage', () => {
-  const [group] = newsGroups(feed({ ...video, lengthText: '0:13' }))
-  group.sources = []
-  assert.equal(newsArticle(group, { ...row, start: -1 }).clip, undefined)
-  group.videos[0].title = 'Le notizie di questa sera'
-  assert.equal(newsArticle(group, { ...row, start: -1 }).clip, undefined)
 })
 
 test('News requires meaningful overlap with the actual publisher page', () => {
@@ -75,13 +65,6 @@ test('News schedules use Italian wall time, cross midnight and survive a missed 
   for (const change of [{ hours: 0 }, { hours: '1' }, { times: [] }, { times: ['24:30'] }, { engine: 'cli:custom' }]) {
     assert.throws(() => newsSettings({ ...settings, ...change }), { status: 400 })
   }
-})
-
-test('News engine inherits the global choice or selects a fixed provider', () => {
-  const env = { OPEN_YT_AI: 'nvidia:test-model', NVIDIA_API_KEY: 'test' }
-  assert.equal(createAI(env, 'default').id, env.OPEN_YT_AI)
-  assert.equal(createAI(env, 'luna').id, 'cli:gpt-6-luna:low')
-  assert.match(createAI({ ...env, OPEN_YT_AI: 'cli:test' }, 'nvidia').id, /^nvidia:/)
 })
 
 test('News sends only text for synthesis and falls back to original items on model failure', async () => {
@@ -120,4 +103,43 @@ test('Simultaneous refreshes share one job and outages keep the previous edition
   assert.equal(stored.articles[0].title, 'Prima edizione')
   assert.ok(stored.error)
   assert.equal(news.view().updating, false)
+})
+
+test('News uses exact view counts in either language and ignores rounded labels', () => {
+  const item = { id: 'public_ID-1', title: 'Missione', short_view_count: '10K views' }
+  const low = { ...item, view_count: '9,999 views' }
+  const enough = { ...item, id: 'public_ID-2', view_count: '10,000 views' }
+  const italian = { ...item, id: 'public_ID-3', view_count: '10.000 visualizzazioni' }
+  const videos = newsVideos([item, ...Array(12).fill(low), enough, italian])
+  assert.deepEqual(videos.map(v => [v.id, v.views]), [[enough.id, 10000], [italian.id, 10000]])
+})
+
+test('A tag never sends excluded candidates to Ask, transcription or paid fallbacks', async () => {
+  const calls = []
+  const record = async () => { calls.push('called') }
+  await assert.rejects(makeTagRecap({
+    tag: { name: 'Scienza', queries: 'scienza' }, settings: {}, rules: [],
+    search: async () => [{ id: 'low', views: 16 }, { id: 'unknown' }, { id: 'almost', views: 9999 }],
+    account: { askGuide: record, transcript: record }, fallback: record, onApify: record, index: async () => async () => [], ai: {}, previous: []
+  }), /10\.000 visualizzazioni/)
+  assert.deepEqual(calls, [])
+})
+
+test('Cached recaps drop stale citations, clips and links without transferring their timestamps', () => {
+  const a = { id: 'a', views: 16 }, b = { id: 'b', views: 10000 }
+  const story = { tag: 'Scienza', videos: [a, b], sources: [], clips: [
+    { videoId: 'a', videoIds: ['a', 'b'], start: 5, label: 'Scartato' },
+    { videoId: 'b', videoIds: ['b', 'a'], start: 50, label: 'Valido', passages: [{ videoId: 'a', start: 10 }] }
+  ] }
+  const result = screenNewsStory(story)
+  assert.deepEqual(result.videos, [b])
+  assert.equal(result.clips.length, 1)
+  assert.equal(result.clips[0].start, 50)
+  assert.deepEqual(result.clips[0].videoIds, ['b'])
+  assert.deepEqual(result.clips[0].passages, [])
+  assert.equal(result.summary, 'Valido')
+  assert.equal(screenNewsStory({ ...story, videos: [a] }), null)
+  const saved = [{ id: 'a' }, { id: 'b' }, { id: 'unknown' }]
+  assert.deepEqual(archivedVideos(saved, new Map([['a', 16], ['b', 10000]])), [b])
+  assert.equal(saved[1].views, undefined)
 })

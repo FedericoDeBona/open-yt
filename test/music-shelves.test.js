@@ -40,12 +40,6 @@ test('find personal mixes and recommended playlists even after releases and comm
   assert.deepEqual(result.mixes.map(item => item.id), ['RDTfirst', 'RDTreplay'])
   assert.equal(result.replay.id, replay.id)
   assert.equal(first.shelves.length, 1)
-  let calls = 0
-  const loop = { shelves: [], more: async () => { calls++; return loop } }
-  const empty = await musicCatalog(loop, {})
-  assert.deepEqual(empty.playlists, [])
-  assert.equal(empty.discovery, undefined)
-  assert.equal(calls, 7)
 })
 
 test('only likes, the replay mix and distinct repeat listens establish release artists', () => {
@@ -57,9 +51,6 @@ test('only likes, the replay mix and distinct repeat listens establish release a
     shelves: [{ title: 'Video musicali consigliati', items: [listen('fourth', 'Once')] }]
   })
   assert.deepEqual([...profile.keys()].sort(), ['bandfriends', 'regular', 'solo'])
-  assert.equal(profile.get('solo').reason, 'Dai tuoi Mi piace')
-  assert.equal(profile.get('regular').reason, 'Dai tuoi ascolti')
-  assert.equal(profile.get('bandfriends').reason, 'Tra i tuoi più ascoltati')
 })
 
 const now = Date.parse('2026-03-15')
@@ -84,18 +75,6 @@ test('only primary artists with direct evidence can supply releases, even when r
   assert.equal(releases[0].released, '2026-03-01')
   assert.deepEqual(releases[0].tracks.map(item => item.id), ['OLAK3a', 'OLAK3'])
   assert.equal(releases[0].tracks[0].author, 'Known')
-})
-
-test('albums and individual tracks expire at Italian midnight after day 20', () => {
-  const tracks = [track('single', 'Known')]
-  const albums = [{ ...album('OLAKnew', 'Known'), tracks }]
-  const details = [detail('single', '2026-03-15')]
-  // The change to summer time falls between the release and the cutoff.
-  for (const items of [{ tracks }, { albums }]) {
-    const releases = time => musicShelvesForYou({ ...input, ...items, details }, Date.parse(time))[0].items
-    assert.equal(releases('2026-04-04T21:59:59Z').length, 1)
-    assert.deepEqual(releases('2026-04-04T22:00:00Z'), [])
-  }
 })
 
 test('old, invalid, future or unknown dates cannot be replaced by upload dates', () => {

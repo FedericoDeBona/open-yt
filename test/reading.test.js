@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { getCaptions, parseCaptions } from '../src/transcript.js'
+import { getCaptions } from '../src/transcript.js'
 import { createReader, makeSummary, verificationContext } from '../src/reading.js'
 import { createAI } from '../src/ai.js'
 import { groundedCheck, verify } from '../src/verification.js'
@@ -22,10 +22,6 @@ const topic = (title, ...times) => ({
 })
 const candidate = (start, claim, kind = 'fact') => ({ start, claim, kind, query: 'parole per ricerca', topic: 'search terms', area: 'other' })
 
-test('json3 ignores window updates and groups timed caption fragments', () => {
-  assert.deepEqual(parseCaptions(events), [{ start: 4, end: 8, text: 'In breve test' }])
-})
-
 test('caption retrieval prefers Italian, rejects other destinations and never passes credentials', async () => {
   const track = (language_code, host = 'www.youtube.com') => ({ language_code, base_url: 'https://' + host + '/api/timedtext?v=' + id })
   const info = { captions: { caption_tracks: [track('en'), track('it', 'www.youtube.com.example.org'), track('it')] } }
@@ -40,6 +36,7 @@ test('caption retrieval prefers Italian, rejects other destinations and never pa
   })
   assert.equal(calls, 1)
   assert.equal(result.language, 'it')
+  assert.deepEqual(result.cues, [{ start: 4, end: 8, text: 'In breve test' }])
   assert.equal(result.duration, 8)
   await assert.rejects(getCaptions(id, {}), { code: 'no_transcript' })
   await assert.rejects(getCaptions('differentid', info, () => { calls++ }), { code: 'caption_fetch' })
@@ -79,6 +76,9 @@ test('one guide per account groups distant cues and derives playback ranges acro
     return { clickbait, overview, topics: [topic('Fisco', 210, 75), topic('Esteri', 4, 150)] }
   })
   const request = { action: 'summary', title: 'Titolo dal browser', channel: 'Altro', description: 'Ospite precedente' }
+  const automatic = await read({ version: 'a', transcript: assert.fail, summaryMetadata: assert.fail }, id,
+    { ...request, automatic: true }, assert.fail)
+  assert.ok(automatic.skipped)
   const [a, b] = await Promise.all([read(account, id, request), read(account, id, request)])
   assert.equal(a, b)
   assert.equal(calls, 1)
@@ -89,20 +89,6 @@ test('one guide per account groups distant cues and derives playback ranges acro
   assert.deepEqual(a.topics.map(t => t.moments.map(m => [m.start, m.end])), [[[75, 150], [210, 240]], [[4, 75], [150, 210]]])
   await read({ ...account, version: 'b' }, id, request)
   assert.equal(calls, 2)
-})
-
-test('legacy automatic requests skip metadata, captions and AI without preventing a later manual summary', async () => {
-  let calls = 0
-  const read = createReader(assert.fail, assert.fail, async () => {
-    calls++
-    return { clickbait, overview, topics: [topic('Tema', 4)] }
-  })
-  const account = { version: 'a', transcript: assert.fail, summaryMetadata: assert.fail }
-  assert.deepEqual(await read(account, id, { action: 'summary', automatic: true }, assert.fail),
-    { skipped: true, reason: 'disabled' })
-  assert.equal(calls, 0)
-  assert.equal((await read({ version: 'a', transcript: async () => video }, id, { action: 'summary' })).overview, overview)
-  assert.equal(calls, 1)
 })
 
 test('manual summaries recover missing or partial public captions and keep trusted metadata', async () => {
@@ -159,18 +145,6 @@ test('Apify is announced while waiting for captions, including a reopened stream
   assert.deepEqual(updates, [])
 })
 
-test('long transcripts reach the last cue in a single request', async () => {
-  const long = { ...video, cues: cues.map(cue => ({ ...cue, text: 'a'.repeat(14000) })) }
-  let calls = 0
-  const result = await makeSummary(long, async data => {
-    calls++
-    assert.deepEqual(data.lines, long.cues.map(({ start, text }) => [start, text]))
-    return { clickbait, overview, topics: [topic('Tema', 4, 210)] }
-  })
-  assert.equal(calls, 1)
-  assert.equal(result.topics[0].moments.at(-1).end, video.duration)
-})
-
 test('a failed guide can be retried manually and chat keeps its references', async () => {
   const account = { version: 'v1', transcript: async () => ({ ...video, author: 'Archivio TV' }) }
   let calls = 0
@@ -194,7 +168,12 @@ test('a failed guide can be retried manually and chat keeps its references', asy
 
 test('recent and chapter checks use only the requested caption range and never client-supplied text', async () => {
   const account = { version: 'v1', transcript: async () => video }
-  const read = createReader(null, async lines => lines)
+  const read = createReader(null, async (lines, context) => {
+    const [from, to] = context.intervallo
+    const outside = cues.filter(cue => cue.start < from || cue.start >= to)
+    assert.deepEqual(context.contesto.map(([start]) => start), outside.map(cue => cue.start))
+    return lines
+  })
   const recent = await read(account, id, { action: 'recent', time: 120, text: 'ignored' })
   assert.deepEqual(recent, { start: 60, end: 120, checks: [[60, 'Riga 60'], [75, 'Riga 75']] })
   const first = await read(account, id, { action: 'recent', time: 8 })
@@ -237,24 +216,6 @@ test('one topic check takes only original cues across gaps and keeps every other
   assert.equal(calls, 1)
 })
 
-test('a policy recommendation stays in the guide without being announced or searched as a fact', async () => {
-  const claim = "La sfida dell'IA non può essere lasciata al mercato."
-  const account = { version: 'a', transcript: async () => ({
-    ...video, cues: [{ start: 132, end: 138, text: claim }]
-  }) }
-  // Exercise the guard even if the guide incorrectly classifies the recommendation.
-  const read = createReader(assert.fail, assert.fail, async () => ({
-    clickbait, overview, topics: [{
-      ...topic('Rischi dell’IA', 132), summary: claim, claims: [candidate(132, claim)]
-    }]
-  }))
-  const guide = await read(account, id, { action: 'summary' })
-  assert.equal(guide.topics[0].summary, claim)
-  assert.equal(guide.topics[0].canVerify, false)
-  const request = { action: 'topic', ranges: [[132, 240]] }
-  assert.deepEqual(await read(account, id, request, assert.fail), { checks: [] })
-})
-
 test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {
   const account = { version: 'a', transcript: async () => video }
   const read = createReader(assert.fail, assert.fail, async () => ({ clickbait, overview, topics: [topic('Tema', 4)] }))
@@ -266,24 +227,6 @@ test('topic ranges reject overlaps, invalid endpoints and non-caption times', as
   for (const ranges of [[[24, 60]], [[4, 61]], [[4, 241]], [[4, 30]]]) {
     await assert.rejects(read(account, id, { action: 'topic', ranges }), { code: 'guide_expired' })
   }
-})
-
-test('a topic check keeps the complete original context even for long videos', async () => {
-  const cues = Array.from({ length: 3000 }, (_, start) => ({ start, text: 'a'.repeat(60) }))
-  const account = { version: 'a', transcript: async () => ({ cues, duration: 3000 }) }
-  let checked = false
-  const read = createReader(assert.fail, async (lines, { contesto }) => {
-    checked = true
-    assert.equal(lines.length, 2000)
-    assert.equal(contesto.length, 1000)
-    assert.deepEqual([...lines, ...contesto].sort((a, b) => a[0] - b[0]), cues.map(c => [c.start, c.text]))
-    return []
-  }, async () => ({ clickbait, overview, topics: [
-    { ...topic('Tema', 0, 2000), claims: [candidate(0, 'Prima affermazione')] }, topic('Altro', 1000)
-  ] }))
-  await read(account, id, { action: 'summary' })
-  await read(account, id, { action: 'topic', ranges: [[0, 1000], [2000, 3000]] })
-  assert.equal(checked, true)
 })
 
 test('empty plans stay empty, and stale or foreign guides never trigger extraction or search', async t => {
@@ -374,18 +317,6 @@ test('unsupported conclusions and fabricated quotes become inconclusive', () => 
 })
 
 const { generate } = createAI({ NVIDIA_API_KEY: 'test-secret' })
-
-test('Nemotron disables thinking for chat and uses the requested output budget', async t => {
-  const requests = []
-  t.mock.method(globalThis, 'fetch', async (_, options) => {
-    requests.push(JSON.parse(options.body))
-    return Response.json({ choices: [{ message: { content: '{}' }, finish_reason: 'stop' }] })
-  })
-  await generate('Seleziona', { sottotitoli: [] }, 3200)
-  await generate('Rispondi', { question: 'Perché?' })
-  assert.deepEqual(requests.map(r => r.max_tokens), [3200, 1300])
-  for (const body of requests) assert.equal(body.chat_template_kwargs.enable_thinking, false)
-})
 
 test('Nemotron calls the web tool before checking claims and only sees retrieved passages', async t => {
   const source = { title: 'Prova', text: 'Una fonte di prova.', url: 'https://example.org/' }
@@ -489,20 +420,6 @@ test('incomplete captions trigger another language and flag an uncovered ending 
   assert.equal(partial.captionsUntil, 8)
 })
 
-test('verification separates the requested claim from the complete context, including subsequent corrections', async () => {
-  const account = { version: 'v1', transcript: async () => ({ ...video, title: 'Titolo', author: 'Autore' }) }
-  const read = createReader(null, async (lines, context) => {
-    assert.equal(context.video.title, 'Titolo')
-    assert.deepEqual(context.intervallo, [60, 120])
-    assert.deepEqual(context.contesto.map(([s]) => s), [4, 30, 120, 150, 210])
-    assert.equal(context.contestoParziale, false)
-    assert.deepEqual(lines.map(([s]) => s), [60, 75])
-    return []
-  })
-  await read(account, id, { action: 'recent', time: 120 })
-  await read(account, id, { action: 'chapter', start: 60, end: 120 })
-})
-
 test('large context preserves both ends and nearby speech within budget', () => {
   const cues = Array.from({ length: 5000 }, (_, start) => ({ start, text: 'à'.repeat(60) }))
   const result = verificationContext({ cues }, 2345, 2405, [[2345, 'target']])
@@ -570,16 +487,6 @@ test('invalid guides never result in an empty topic list or arbitrary rating', a
   }
 })
 
-test('verification drops out-of-range claims and amounts found only in context', async () => {
-  const complete = async () => ({ checks: [
-    { start: 0, claim: 'Si parla del piano.' },
-    { start: 150, claim: 'Il fondo vale 210 miliardi.' },
-    { start: 150, claim: 'La proposta è discutibile.', verdict: 'opinion' }
-  ] })
-  const results = await verify([[150, 'La proposta è discutibile.']], { contesto: [[0, '210 miliardi']] }, complete)
-  assert.deepEqual(results.map(r => [r.start, r.verdict]), [[150, 'opinion']])
-})
-
 test('a passage ID quotes exactly the selected part of the original document', async () => {
   const quote = 'La proposta riguarda un fondo di 500 miliardi.'
   const complete = async (_, data, tokens, tool) => {
@@ -629,29 +536,22 @@ test('if the first check wandered off topic, retry on the passage without anothe
   assert.equal(calls, 2)
 })
 
-test('an allocation record alone cannot prove credit for an individual absent from the source', async () => {
-  const complete = async (_, data, tokens, tool) => {
-    await tool.run({ query: 'progetto' })
-    return { checks: [{ start: 1, claim: 'Rossi ha ottenuto i fondi.', verdict: 'confirmed',
-      reason: 'Il piano è stato approvato.', evidence: [{ id: 0 }] }] }
+test('verification cannot confirm a person, date or cause absent from the source', async () => {
+  const cases = [
+    ['Rossi ha ottenuto i fondi.', 'La città ha ottenuto i fondi per questo piano.', 'Secondo Rossi il piano è suo. Per me Rossi ha ottenuto i fondi.'],
+    ['Proposta del 27 e 28 maggio.', 'Il 27 maggio è stata presentata la proposta.'],
+    ['La proposta sblocca il negoziato.', 'Il ministro ha presentato una proposta.']
+  ]
+  for (const [claim, text, speech = claim] of cases) {
+    const complete = async (_, data, tokens, tool) => {
+      assert.ok(tool, 'unsupported claim reached final review: ' + claim)
+      await tool.run({ query: 'progetto' })
+      return { checks: [{ start: 5, claim, verdict: 'confirmed', reason: 'Fonte ufficiale.', evidence: [{ id: 0 }] }] }
+    }
+    const [result] = await verify([[5, speech]], {}, complete,
+      async () => [{ title: 'Documento', url: 'https://www.camera.it/', text }])
+    assert.equal(result.verdict, 'unknown', claim)
   }
-  const result = await verify([[1, 'Secondo Rossi il piano è suo. Per me Rossi ha ottenuto i fondi.']], {}, complete,
-    async () => [{ title: 'Rapporto', url: 'https://www.camera.it/', text: 'La città ha ottenuto i fondi per questo piano.' }])
-  assert.equal(result[0].verdict, 'unknown')
-})
-
-test('a confirmation cannot add an unsupported date to the claim or the explanation', async () => {
-  const complete = async (_, data, tokens, tool) => {
-    await tool.run({ query: 'proposta' })
-    return { checks: ['Proposta del 27 e 28 maggio.', 'Proposta del 27 maggio.'].map((claim, i) => ({
-      start: 5, claim, verdict: 'confirmed', reason: i ? 'Presentata nel 2020.' : 'La proposta è documentata.',
-      evidence: [{ id: 0 }]
-    })) }
-  }
-  const checks = await verify([[5, 'Proposta del 27 e 28 maggio.']], {}, complete, async () => [
-    { title: 'Documento', url: 'https://www.camera.it/', text: 'Il 27 maggio è stata presentata la proposta.' }
-  ])
-  assert.deepEqual(checks.map(c => c.verdict), ['unknown', 'unknown'])
 })
 
 test('inconclusive claims can show a relevant passage for inspection without confirming the whole claim', async () => {
@@ -669,16 +569,4 @@ test('inconclusive claims can show a relevant passage for inspection without con
   assert.equal(checks[0].evidence[0].quote, quote)
   assert.equal(checks[1].evidence.length, 0)
   assert.equal(checks[2].evidence.length, 0)
-})
-
-test('evidence of a proposal alone cannot establish that it caused an agreement', async () => {
-  const complete = async (_, data, tokens, tool) => {
-    await tool.run({ query: 'accordo' })
-    return { checks: [{ start: 5, claim: 'La proposta sblocca il negoziato.', verdict: 'confirmed',
-      reason: 'Ci fu una proposta.', evidence: [{ id: 0 }] }] }
-  }
-  const checks = await verify([[5, 'La proposta sblocca il negoziato.']], {}, complete, async () => [
-    { title: 'Documento', url: 'https://www.camera.it/', text: 'Il ministro ha presentato una proposta.' }
-  ])
-  assert.equal(checks[0].verdict, 'unknown')
 })

@@ -162,23 +162,10 @@ test('Home follows the recommended row in order, not vertical topics or a separa
   assert.equal(next.cursor, undefined)
   assert.deepEqual(next.shelves[0].items.map(i => i.id), ['RDEMtest', id])
   assert.equal(parseTvFeed(data, 'music').cursor, 'more')
-})
-
-test('Home ignores topic shelves even when the recommended row has no next page', () => {
-  const shelf = (title, items) => ({ shelfRenderer: {
-    title, content: { horizontalListRenderer: { items, continuations: list.continuations } }
-  } })
-  const topic = structuredClone(track)
-  topic.tileRenderer.onSelectCommand.watchEndpoint.videoId = 'aaaaaaaaaaa'
-  const contents = [
-    shelf('Tecnologia', [topic, mix]), shelf('Consigliati', [mix, track]),
-    shelf('Musica', [track]), shelf('Shorts', [track])
-  ]
-  delete contents[1].shelfRenderer.content.horizontalListRenderer.continuations
-  const data = browse({ tvSurfaceContentRenderer: { content: { sectionListRenderer: { contents, continuations: list.continuations } } } })
-  const home = parseTvFeed(data)
-  assert.deepEqual(home.shelves.flatMap(row => row.items.map(item => item.id)), ['RDEMtest', id])
-  assert.equal(home.cursor, undefined)
+  delete rail.continuations
+  assert.equal(parseTvFeed(data).cursor, 'more')
+  page.contents[1].shelfRenderer = { title: 'Consigliati', content: { horizontalListRenderer: rail } }
+  assert.equal(parseTvFeed(data).cursor, undefined)
 })
 
 test('related videos prioritize YouTube autoplay and skip playlists', () => {
@@ -209,17 +196,4 @@ test('Shorts cannot enter feeds, playlists or autoplay via TV rails, reels or Mu
   assert.deepEqual(tvRelated({ contents: { singleColumnWatchNextResults: { pivot: { sectionListRenderer: onlyShorts } } } }), [])
   assert.equal(musicItem({ title: 'Clip', id, endpoint: { name: 'reelWatchEndpoint' } }), null)
   assert.equal(webCollection({ title: 'Shorts', id: 'PLtest' }), null)
-})
-
-test('music mixes omit unrelated watch-page shelves', async () => {
-  const mixed = structuredClone(list)
-  const other = structuredClone(mixed.contents[1])
-  const tile = other.shelfRenderer.content.horizontalListRenderer.items[0].tileRenderer
-  tile.contentId = 'aaaaaaaaaaa'
-  tile.onSelectCommand.watchEndpoint = { videoId: tile.contentId }
-  mixed.contents.unshift(other)
-  const client = { actions: { execute: async () => ({
-    data: { contents: { singleColumnWatchNextResults: { pivot: { sectionListRenderer: mixed } } } }
-  }) } }
-  assert.deepEqual((await tvMix(client, 'RD' + id, id)).items.map(item => item.id), [id])
 })

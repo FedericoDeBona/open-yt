@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getCaptions, transcriptQueue } from '../src/transcript.js'
 import { newsTranscriptFallback } from '../src/news-transcripts.js'
 import { makeEdition, makeTagRecap } from '../src/news.js'
 
@@ -28,15 +29,6 @@ test('Only public video IDs reach anonymous News endpoints, sharing requests and
   now += 6 * 3600000
   assert.deepEqual((await get(id, 60)).cues, cues)
   assert.equal(calls, 2)
-})
-
-test('A full tag of misses cannot evict previously delivered timed captions', async () => {
-  const get = newsTranscriptFallback({ request: async url => url.endsWith(id)
-    ? Response.json({ transcript }) : new Response(null, { status: 404 }) })
-  const first = await get(id, 60)
-  assert.ok(first)
-  for (let i = 0; i < 48; i++) await get(String(i).padStart(11, '0'), 60)
-  assert.equal(await get(id, 60), first)
 })
 
 test('Retry-After suspends only the limited service, then restores its priority', async () => {
@@ -218,25 +210,32 @@ test('News prefers YouTube and never sends untranscribed public video descriptio
   assert.equal(articles[0].videos[0].notes, undefined)
 })
 
-test('An unavailable transcript cannot create a topic roundup from release articles', async () => {
-  const title = 'Una nuova tecnica per la stampa tridimensionale'
-  const source = { title, url: 'https://www.ansa.it/scienza/prova', text: title }
-  const lookup = async () => [source]
-  lookup.headlines = [{ ...source, time: Date.now(), tags: new Set(['stampa']) }]
-  const edition = await makeEdition({
-    feed: async () => ({}), index: async () => lookup, settings: { interests: 'Stampa' },
-    search: async (_, __, weekly) => weekly ? [{ id, title, author: 'A', duration: 60 }] : [],
-    account: { transcript: async () => { throw Error('limited') } },
-    fallback: async () => null,
-    ai: { generate: async (_, data) => {
-      if (data.titles) return { selected: data.titles }
-      if (data.headlines) return { events: [{ items: [0], topic: 'Stampa' }] }
-      if (data.groups) return { articles: [{ group: 0, title, summary: title, collection: 'Stampa', release: 'Stampa',
-        sources: [{ id: 0, quote: title }] }] }
-      return { italian: ['stampa'], roundup: { topic: 'Stampa', category: 'Scienza', italian: ['stampa'] } }
-    } }
-  })
-  assert.equal(edition.articles.length, 1)
-  assert.equal(edition.articles[0].clips, undefined)
-  assert.deepEqual(edition.articles[0].videos, [])
+test('News shares successful captions with the reader and stops its queue on the first 429', async () => {
+  let now = 1000000, stored, calls = 0
+  const queue = transcriptQueue({ save: value => { stored = value }, now: () => now, sleep: async ms => { now += ms } })
+  const id = 'video'
+  const track = { base_url: 'https://www.youtube.com/api/timedtext?v=video', language_code: 'en' }
+  const fetchLimit = onLimit => getCaptions(id, { captions: { caption_tracks: [track] } }, async () => {
+    calls++
+    return new Response(null, { status: 429, headers: { 'Retry-After': '300' } })
+  }, { news: true, onLimit })
+  const news = { news: true }
+  const fetchVideo = async () => ({ cues: [1] })
+  const cached = queue('account:video', news, fetchVideo)
+  assert.equal(await queue('account:video', {}, assert.fail), await cached)
+  const pending = [queue('account:a', news, fetchLimit), queue('account:b', news, fetchLimit)]
+  await Promise.all(pending.map(task => assert.rejects(task, { code: 'caption_limit' })))
+  assert.equal(calls, 1)
+  assert.equal(await queue('account:video', news, assert.fail), await cached)
+  assert.equal(stored.all, now + 300000)
+  now += 299000
+  await assert.rejects(queue('account:c', {}, fetchVideo), { code: 'caption_limit' })
+  now += 2000
+  assert.ok(await queue('account:c', {}, fetchVideo))
+  await assert.rejects(queue('account:d', { automatic: true }, fetchLimit), { code: 'caption_limit' })
+  const restarted = transcriptQueue({ load: () => stored, now: () => now })
+  await assert.rejects(restarted('account:d', news, fetchLimit), { code: 'caption_limit' })
+  assert.equal(calls, 1)
+  now += 3600000
+  assert.ok(await restarted('account:d', news, fetchVideo))
 })

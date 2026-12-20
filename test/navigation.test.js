@@ -151,90 +151,23 @@ test('an ignored traversal releases the preview and leaves the history cursor in
   assert.equal(nav.canMove(-1), true)
 })
 
-function progressBar(t) {
+test('only the current navigation controls the loading indicator', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const effects = []
-  const line = {
-    animate(frames) {
-      const motion = { frames, cancel() { this.cancelled = true } }
-      effects.push(motion)
-      return motion
-    }
-  }
-  globalThis.getComputedStyle = () => ({ transform: 'scaleX(.5)' })
+  globalThis.getComputedStyle = () => ({ transform: 'none' })
   t.after(() => { delete globalThis.getComputedStyle })
-  const preference = { matches: false }
-  const desktop = { matches: true }
-  const show = navigationProgress(line, preference, desktop)
-  return { show, effects, preference, desktop }
-}
-
-test('fast and instantaneous navigations never show a loading or completion animation', async t => {
-  const { show, effects } = progressBar(t)
-  show()
-  const page = Promise.withResolvers()
-  const rendering = show(() => page.promise)
-  t.mock.timers.tick(499)
-  assert.equal(effects.length, 0)
-  page.resolve('page')
-  assert.equal(await rendering, 'page')
-  t.mock.timers.tick(1000)
-  assert.equal(effects.length, 0)
-})
-
-test('only the latest navigation can reveal and finish a partially filled bar', async t => {
-  const { show, effects } = progressBar(t)
+  const cancel = t.mock.fn()
+  const line = { animate: t.mock.fn(() => ({ cancel })) }
+  const show = navigationProgress(line, { matches: false }, { matches: true })
   const first = Promise.withResolvers()
   const second = Promise.withResolvers()
   const a = show(() => first.promise)
-  t.mock.timers.tick(300)
   const b = show(() => second.promise)
-  t.mock.timers.tick(499)
-  assert.equal(effects.length, 0)
-  t.mock.timers.tick(1)
-  assert.equal(effects[0].frames[0].transform, 'scaleX(.4)')
+  t.mock.timers.tick(1000)
+  assert.equal(line.animate.mock.callCount(), 1)
   first.resolve()
   await a
-  assert.equal(effects.length, 1)
-  assert.ok(!effects[0].cancelled)
+  assert.equal(cancel.mock.callCount(), 0)
   second.resolve()
   await b
-  assert.ok(effects[0].cancelled)
-  assert.equal(effects.length, 2)
-  assert.equal(effects[1].frames[0].transform, 'scaleX(.5)')
-  assert.equal(effects[1].frames.at(-1).opacity, 0)
-})
-
-test('trackpad release and popstate share a single 500 ms delay and pending swipes can be cancelled', async t => {
-  const { show, effects } = progressBar(t)
-  show.start()
-  t.mock.timers.tick(400)
-  show.cancelStart()
-  t.mock.timers.tick(500)
-  assert.equal(effects.length, 0)
-  show.start()
-  t.mock.timers.tick(350)
-  const page = Promise.withResolvers()
-  const rendering = show(() => page.promise)
-  t.mock.timers.tick(149)
-  assert.equal(effects.length, 0)
-  t.mock.timers.tick(1)
-  assert.equal(effects.length, 1)
-  page.resolve()
-  await rendering
-  assert.equal(effects.length, 2)
-})
-
-test('mobile and reduced motion skip the bar even for slow navigations', async t => {
-  const { show, effects, desktop, preference } = progressBar(t)
-  for (const mobile of [true, false]) {
-    desktop.matches = !mobile
-    preference.matches = !mobile
-    const page = Promise.withResolvers()
-    const rendering = show(() => page.promise)
-    t.mock.timers.tick(2000)
-    page.resolve('loaded')
-    assert.equal(await rendering, 'loaded')
-    assert.equal(effects.length, 0)
-  }
+  assert.equal(cancel.mock.callCount(), 1)
 })

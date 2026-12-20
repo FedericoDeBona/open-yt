@@ -20,21 +20,18 @@ const webStory = () => {
   return item
 }
 
-test('Personal mix fills 6/3/1 slots, stays unique and keeps independent subject and headline views', () => {
-  const all = Array.from({ length: 16 }, (_, i) => story(i, { interest: i < 8 ? 90 : 0, discovery: i === 15,
-    category: i < 8 ? 'AI e tech' : 'Mondo', local: i === 2 }))
-  const view = newsView(all, settings, [])
-  assert.equal(view.forYou.length, 10)
-  assert.equal(new Set(view.forYou).size, 10)
-  assert.equal(newsFilter(view, 'Per te').filter(a => a.interest).length, 6)
-  assert.ok(view.forYou.includes('s15'))
-  assert.deepEqual(newsFilter(view, 'Principali'), all.slice(0, 8))
-  assert.equal(newsFilter(view, 'AI e tech').length, 8)
-  assert.deepEqual(newsFilter(view, 'Locali'), [all[2]])
-  assert.deepEqual(newsFilter(view, '#Tema 3'), [all[3]])
-  assert.equal(newsFilter(view, 'Tutte').length, 16)
-  assert.deepEqual(newsView(all, { ...settings, personal: 100 }, []), view)
-  assert.deepEqual(newsView(all, { ...settings, personal: 0 }, []), view)
+test('the personal feed mixes interests and local news without duplicates or changing other views', () => {
+  const local = Array.from({ length: 10 }, (_, i) => story(i, { local: true, interest: 95 }))
+  const other = Array.from({ length: 7 }, (_, i) => story(i + 10, { category: 'AI e tech', interest: 0 }))
+  const all = [...local, ...other]
+  const view = newsView(all, { ...settings, interests: 'Seguo la tecnologia e le mie città' }, [])
+  const mix = newsFilter(view, 'Per te')
+  assert.equal(new Set(mix.map(a => a.id)).size, mix.length)
+  assert.ok(mix.some(a => a.local))
+  assert.ok(mix.some(a => !a.local))
+  assert.deepEqual(newsFilter(view, 'Locali'), local)
+  assert.deepEqual(newsFilter(view, 'AI e tech'), other)
+  assert.deepEqual(newsFilter(view, 'Tutte'), all)
 })
 
 test('Profile limits, old settings, feedback and undo persist without accepting invented topics', () => {
@@ -196,18 +193,6 @@ test('Excluded topics cannot return through general headlines, related videos, l
   } }
   assert.deepEqual(await reviewEdition(all, prefs, rules, ai), all.slice(5, 7))
   await assert.rejects(reviewEdition(all, prefs, rules, { generate: async () => ({}) }), { status: 502 })
-})
-
-test('A busy local edition leaves room for other interests without removing news from Locali', () => {
-  const local = Array.from({ length: 10 }, (_, i) => story(i, { local: true, interest: 95 }))
-  const other = Array.from({ length: 7 }, (_, i) => story(i + 10, { category: 'AI e tech', interest: 0 }))
-  const prefs = { ...settings, interests: 'Seguo la tecnologia e le mie città' }
-  const view = newsView([...local, ...other], prefs, [])
-  assert.equal(newsFilter(view, 'Locali').length, 10)
-  assert.equal(newsFilter(view, 'Per te').filter(a => a.local).length, 4)
-  assert.equal(newsView(local, prefs, []).forYou.length, 10)
-  const mix = newsView([story(20), story(21, { category: 'AI e tech' })], prefs, [])
-  assert.equal(mix.forYou[0], 's21')
 })
 
 test('A partial exclusion response cannot silently replace a full edition with its first two cards', async () => {

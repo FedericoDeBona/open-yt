@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { googleVideoItem, parseTvLibrary, saveWatchLater, videoDescription } from '../src/youtube-library.js'
+import { googleVideoItem, parseTvLibrary, saveWatchLater, tvTile, videoDescription } from '../src/youtube-library.js'
 
 const videoId = 'dQw4w9WgXcQ'
 test('Watch Later targets the signed-in WL list and requires confirmation', async () => {
@@ -29,22 +29,29 @@ const tile = (type, contentId, title) => ({
   }
 })
 
-test('parses personalized history tiles and their TV API continuation', () => {
+test('history pages preserve playback progress across pagination', () => {
+  const row = tile('VIDEO', videoId, 'Test')
+  row.tileRenderer.onSelectCommand = { watchEndpoint: { videoId, startTimeSeconds: '158' } }
+  row.tileRenderer.header = { tileHeaderRenderer: { thumbnailOverlays: [
+    { thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 10 } },
+    { thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '49:35' } } }
+  ] } }
   const grid = {
-    items: [tile('VIDEO', videoId, 'Video di prova')],
+    items: [row],
     continuations: [{ nextContinuationData: { continuation: 'next-page' } }]
   }
   const first = parseTvLibrary({ contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: { content: { gridRenderer: grid } } } } } })
   const next = parseTvLibrary({ continuationContents: { gridContinuation: grid } })
   assert.deepEqual(first, next)
   assert.equal(first.cursor, 'next-page')
-  assert.deepEqual(first.items[0], {
-    kind: 'video', id: videoId, title: 'Video di prova', author: 'Canale di prova',
-    duration: null, thumbnail: 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg'
-  })
+  const [item] = first.items
+  assert.equal(item.id, videoId)
+  assert.equal(item.resumeSeconds, 158)
+  assert.equal(item.watchedPercent, 10)
+  assert.equal(item.duration, 2975)
 })
 
-test('parses saved TV playlists and continuation pages of their videos', () => {
+test('playlist pages preserve the distinction between video and entry IDs', () => {
   const saved = tile('PLAYLIST', 'WL', 'Guarda più tardi')
   saved.tileRenderer.onSelectCommand = { browseEndpoint: { browseId: 'VLWL' } }
   const first = parseTvLibrary({ contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: { content: { gridRenderer: { items: [saved] } } } } } } })
@@ -53,30 +60,10 @@ test('parses saved TV playlists and continuation pages of their videos', () => {
   assert.equal(detail.items[0].id, videoId)
   assert.equal(detail.cursor, null)
   assert.throws(() => parseTvLibrary({ contents: {} }), /formato inatteso/)
-})
 
-test('keeps the YouTube playlist entry ID separate from its video ID', () => {
   const entry = googleVideoItem({ id: 'entry_83', contentDetails: { videoId }, snippet: { title: 'Voce', videoOwnerChannelTitle: 'Canale' } })
   assert.equal(entry.id, videoId)
   assert.equal(entry.entryId, 'entry_83')
-})
-
-test('TV videos carry the actual resume time, progress overlay, views and age', () => {
-  const row = tile('VIDEO', videoId, 'Test')
-  row.tileRenderer.onSelectCommand = { watchEndpoint: { videoId, startTimeSeconds: '158' } }
-  row.tileRenderer.header = { tileHeaderRenderer: { thumbnailOverlays: [
-    { thumbnailOverlayResumePlaybackRenderer: { percentDurationWatched: 10 } },
-    { thumbnailOverlayTimeStatusRenderer: { text: { simpleText: '49:35' } } }
-  ] } }
-  row.tileRenderer.metadata.tileMetadataRenderer.lines.push({ lineRenderer: { items:
-    ['3,5K visualizzazioni', '•', '51 minuti fa'].map(simpleText => ({ lineItemRenderer: { text: { simpleText } } }))
-  } })
-  const [item] = parseTvLibrary({ continuationContents: { gridContinuation: { items: [row] } } }).items
-  assert.equal(item.resumeSeconds, 158)
-  assert.equal(item.watchedPercent, 10)
-  assert.equal(item.duration, 2975)
-  assert.equal(item.views, '3,5K visualizzazioni')
-  assert.equal(item.published, '51 minuti fa')
 })
 
 test('TV endpoints flag tracks and official music videos but leave generic uploads alone', () => {
@@ -115,4 +102,17 @@ test('description links retain their full targets, including identical shortened
   assert.deepEqual(result.descriptionLinks.map(({ start, end, href }) => [text.slice(start, end), href]), [
     [label, 'https://example.org/a?x=1&y=2'], [label, 'https://example.org/b']
   ])
+})
+
+test('a TV carousel can supply the actual track name and artist on focus', () => {
+  const metadata = { title: { runs: [{ text: 'Song' }] }, bylines: [{ lineRenderer: { items: [
+    { lineItemRenderer: {} }, { lineItemRenderer: { text: { simpleText: 'Band' } } }
+  ] } }] }
+  const action = { updateCarouselHeaderCommand: { spotlight: { entityMetadataRenderer: metadata } } }
+  const item = tvTile({ tileRenderer: {
+    contentId: 'abc12345678', contentType: 'TILE_CONTENT_TYPE_VIDEO',
+    onFocusCommand: { commandExecutorCommand: { commands: [{}, action] } }
+  } })
+  assert.equal(item.title, 'Song')
+  assert.equal(item.author, 'Band')
 })

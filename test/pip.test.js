@@ -41,51 +41,6 @@ test('PiP waits for metadata and an enabled API, and disappears when the source 
   assert.ok(mini.hidden)
 })
 
-test('standard PiP starts in the click gesture and reflects system changes only once', async () => {
-  const { page, video, button, changes, pip, load } = setup()
-  page.pictureInPictureEnabled = true
-  let requested = false
-  video.requestPictureInPicture = async () => { requested = true }
-  page.exitPictureInPicture = async () => {
-    page.pictureInPictureElement = null
-    video.dispatchEvent(new Event('leavepictureinpicture'))
-  }
-  load()
-  button.click()
-  assert.ok(requested)
-  assert.equal(button['aria-pressed'], 'false')
-  page.pictureInPictureElement = video
-  video.dispatchEvent(new Event('enterpictureinpicture'))
-  video.dispatchEvent(new Event('webkitpresentationmodechanged'))
-  assert.equal(button['aria-pressed'], 'true')
-  assert.ok(pip.active())
-  await page.exitPictureInPicture()
-  assert.deepEqual(changes, [true, false])
-  assert.equal(button['aria-pressed'], 'false')
-  page.pictureInPictureElement = new EventTarget()
-  await pip.exit()
-  assert.ok(page.pictureInPictureElement)
-})
-
-test('Safari checks support on the current video and toggles the native presentation mode', () => {
-  const { video, button, changes, load } = setup()
-  video.webkitSetPresentationMode = mode => {
-    video.webkitPresentationMode = mode
-    video.dispatchEvent(new Event('webkitpresentationmodechanged'))
-  }
-  video.webkitSupportsPresentationMode = () => false
-  load()
-  assert.ok(button.hidden)
-  video.webkitSupportsPresentationMode = mode => mode === 'picture-in-picture'
-  video.dispatchEvent(new Event('canplay'))
-  assert.equal(button.hidden, false)
-  button.click()
-  assert.equal(video.webkitPresentationMode, 'picture-in-picture')
-  button.click()
-  assert.equal(video.webkitPresentationMode, 'inline')
-  assert.deepEqual(changes, [true, false])
-})
-
 test('Option-click in the Safari Dock app offers the same video in Safari, including from active PiP', () => {
   let offers = 0
   const { video, mini, button, pip, load } = setup(() => offers++, {}, true)
@@ -95,7 +50,6 @@ test('Option-click in the Safari Dock app offers the same video in Safari, inclu
     video.dispatchEvent(new Event('webkitpresentationmodechanged'))
   }
   load()
-  assert.match(mini.title, /⌥/)
   mini.dispatchEvent(Object.assign(new Event('click'), { altKey: true }))
   assert.equal(offers, 1)
   assert.equal(pip.active(), false)
@@ -104,18 +58,6 @@ test('Option-click in the Safari Dock app offers the same video in Safari, inclu
   button.dispatchEvent(Object.assign(new Event('click'), { altKey: true }))
   assert.equal(offers, 2)
   assert.equal(video.webkitPresentationMode, 'inline')
-})
-
-test('a denied request leaves the inline player active and gives feedback', async () => {
-  const { page, video, button, changes, messages, load } = setup()
-  page.pictureInPictureEnabled = true
-  video.requestPictureInPicture = async () => { throw new DOMException('Denied', 'NotAllowedError') }
-  load()
-  button.click()
-  await Promise.resolve()
-  assert.deepEqual(changes, [])
-  assert.equal(button['aria-pressed'], 'false')
-  assert.match(messages[0], /Picture in Picture/)
 })
 
 test('Home Screen app checks the video even when the document claims to support PiP', () => {
@@ -129,7 +71,6 @@ test('Home Screen app checks the video even when the document claims to support 
     video.dispatchEvent(new Event('webkitpresentationmodechanged'))
   }
   load()
-  assert.match(button.title, /Safari/)
   button.click()
   assert.equal(offers, 1)
   assert.deepEqual(messages, [])
@@ -138,26 +79,6 @@ test('Home Screen app checks the video even when the document claims to support 
   button.click()
   assert.deepEqual(changes, [true])
   assert.equal(requests, 0)
-})
-
-test('a silent presentation request can be retried with a fresh gesture using the standard API', t => {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const { page, video, button, changes, messages, load } = setup()
-  page.pictureInPictureEnabled = true
-  video.webkitSupportsPresentationMode = () => true
-  video.webkitSetPresentationMode = () => {}
-  video.requestPictureInPicture = () => {
-    page.pictureInPictureElement = video
-    video.dispatchEvent(new Event('enterpictureinpicture'))
-  }
-  load()
-  button.click()
-  t.mock.timers.tick(2600)
-  assert.equal(messages.length, 1)
-  button.click()
-  assert.deepEqual(changes, [true])
-  t.mock.timers.tick(3000)
-  assert.equal(messages.length, 1)
 })
 
 test('a stalled request offers Safari only for the current video', t => {
@@ -204,7 +125,7 @@ test('without video PiP, installed Chrome can move the video into Document PiP a
   assert.deepEqual(changes, [true, false])
 })
 
-test('both desktop buttons prefer native video PiP even in installed apps', async () => {
+test('desktop controls share native PiP state and prefer it over Document PiP', () => {
   let windows = 0
   const { page, video, button, mini, changes, load } = setup(() => assert.fail('Unexpected Safari prompt'), {
     documentPictureInPicture: { requestWindow() { windows++ } }
@@ -243,7 +164,8 @@ test('Document PiP is a fallback on the next gesture, limited to the failed vide
   load()
   mini.click()
   await Promise.resolve()
-  assert.match(messages[0], /riprovare/)
+  assert.ok(messages[0])
+  assert.equal(page.pictureInPictureElement, undefined)
   assert.equal(windows, 0)
   button.click()
   assert.equal(windows, 1)

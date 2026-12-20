@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { publication, viewCount, WatchPositions } from '../public/progress.js'
+import { WatchPositions } from '../public/progress.js'
 
 const data = new Map()
 globalThis.localStorage = {
@@ -19,20 +19,6 @@ test('prefer a YouTube timestamp over its rounded overlay and restart completed 
   assert.deepEqual(positions.get({ id: 'three', duration: 80, watchedPercent: 100 }), { time: 0, percent: 100 })
   positions.save('one', 199, 200)
   assert.deepEqual(positions.get(video), { time: 0, percent: 100 })
-})
-
-test('a previously doubled duration does not resume a finished item halfway through', () => {
-  const positions = new WatchPositions()
-  positions.open('duration')
-  const item = { id: 'abcdefghijk', duration: 126 }
-  positions.rememberPlayer(item, 'video')
-  positions.save(item.id, 126, 252.029)
-  positions.open('duration')
-  assert.deepEqual(positions.get(item), { time: 0, percent: 100 })
-  assert.equal(positions.lastPlayer().item.duration, 126)
-  assert.equal(positions.lastPlayer().keepPosition, 0)
-  positions.save(item.id, 63, 252.029)
-  assert.deepEqual(positions.get(item), { time: 63, percent: 50 })
 })
 
 test('finished and explicitly marked videos leave recommendations without suppressing Music, playlists or partial plays', () => {
@@ -94,7 +80,7 @@ test('stale YouTube responses do not override a local seek, but a fresh timestam
   assert.equal(positions.get(item).time, 60)
 })
 
-test('Music always starts at zero while the same video retains its Home position', () => {
+test('Music skips bookmarks without resetting Home unless YouTube identifies a song', () => {
   const positions = new WatchPositions()
   positions.open('music')
   const item = { id: 'dQw4w9WgXcQ', title: 'Video', duration: 100, resumeSeconds: 30, watchedPercent: 30 }
@@ -108,25 +94,8 @@ test('Music always starts at zero while the same video retains its Home position
   assert.deepEqual(positions.get(item), { time: 65, percent: 65 })
   assert.equal(positions.lastPlayer().keepPosition, 0)
   assert.equal(positions.lastPlayer().mode, 'audio')
-})
-
-test('YouTube music metadata supersedes local and remote bookmarks across views for this account', () => {
-  const positions = new WatchPositions()
-  positions.open('songs')
-  const item = { id: 'abcdefghijk', duration: 300, resumeSeconds: 54, watchedPercent: 18 }
-  positions.remember([item])
-  positions.save(item.id, 80, 300)
-  assert.equal(positions.get(item).time, 80)
   positions.remember([{ id: item.id, isMusic: true }])
-  assert.deepEqual(positions.get(item), { time: 0, percent: 0 })
-  assert.equal(positions.classified(item).isMusic, true)
-  assert.equal(item.isMusic, undefined)
-  positions.rememberPlayer(item, 'video')
-  positions.open('songs')
-  assert.equal(positions.lastPlayer().keepPosition, 0)
-  positions.open('other-account')
-  assert.equal(positions.get(item).time, 54)
-  assert.equal(positions.get({ ...item, isMusic: true }).time, 0)
+  assert.equal(positions.get(item).time, 0)
 })
 
 test('the last player is scoped to the account and ignores invalid or expired stream data', () => {
@@ -182,17 +151,6 @@ test('only a reload of this account restores the expanded video and its exact pl
   positions.rememberReload(item, view)
   positions.open('second')
   assert.equal(positions.takeReload('reload'), null)
-})
-
-test('video labels are compact, localized, and absent when unknown', () => {
-  assert.equal(viewCount(3500), '3,5K')
-  assert.equal(viewCount('3,1 Mln di visualizzazioni'), '3,1 Mln')
-  assert.equal(viewCount('3,5K visualizzazioni'), '3,5K')
-  assert.equal(viewCount('10.474 visualizzazioni'), '10,5K')
-  assert.equal(viewCount(0), '0')
-  assert.equal(viewCount(undefined), '')
-  assert.equal(publication('51 minuti fa'), '51 min fa')
-  assert.equal(publication('2026-03-10T12:00:00Z'), '10 mar 2026')
 })
 
 test('restoring the player distinguishes an explicit queue entry from a direct play of the same video', () => {

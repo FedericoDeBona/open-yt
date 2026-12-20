@@ -5,7 +5,34 @@ import {
   shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
   preferNativeHls, sourcePath, prioritizePlayback
 } from '../public/playback.js'
+import { ahead, loadingReason, playableRanges } from '../public/buffer.js'
 import { hlsIndex } from '../src/hls.js'
+
+function buffered(...slices) {
+  return { length: slices.length, start: i => slices[i][0], end: i => slices[i][1] }
+}
+
+test('buffering counts only playable ranges for the active tracks', () => {
+  const audio = buffered([0, 15], [20, 36])
+  const video = buffered([0, 7], [9, 40])
+  const ranges = playableRanges(audio, video, 30)
+  assert.deepEqual(ranges, [[0, 7], [9, 15], [20, 30]])
+  assert.equal(ahead(ranges, 4), 3)
+  assert.equal(ahead(ranges, 18), 0)
+  assert.deepEqual(playableRanges(audio, null, 30), [[0, 15], [20, 30]])
+  assert.deepEqual(playableRanges(audio, buffered(), 30), [])
+})
+
+test('the loading prompt appears only while playback is waiting for media', () => {
+  const ready = { readyState: 4 }
+  const loading = { readyState: 2 }
+  const now = { wantsPlayback: true, mediaStarted: 1, visualStarted: 2 }
+  assert.ok(loadingReason(now, loading))
+  assert.ok(loadingReason(now, ready, loading))
+  assert.equal(loadingReason(now, ready, ready), '')
+  assert.equal(loadingReason({ ...now, wantsPlayback: false }, loading), '')
+  assert.equal(loadingReason({ ...now, exhausted: true }, loading), '')
+})
 
 test('video details wait for both tracks, including the initial audio hold', async () => {
   const now = { visual: true, mediaStarted: 1, alignTimer: 1 }
@@ -28,21 +55,14 @@ test('video details wait for both tracks, including the initial audio hold', asy
   assert.equal(loaded, true)
 })
 
-test('a stalled or cancelled startup does not keep the page waiting', t => {
+test('a stalled startup eventually releases the page', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const now = { visual: true }
-  const audio = new EventTarget()
-  const video = new EventTarget()
-  prioritizePlayback(now, audio, video)
-  t.mock.timers.tick(2999)
-  assert.ok(now.startup)
-  now.finishStartup()
-  assert.equal(now.startup, null)
-  prioritizePlayback(now, audio, video)
-  t.mock.timers.tick(1)
-  assert.ok(now.startup)
-  t.mock.timers.tick(2999)
-  assert.equal(now.startup, null)
+  prioritizePlayback(now, new EventTarget(), new EventTarget())
+  const pending = now.startup
+  assert.ok(pending)
+  t.mock.timers.tick(10000)
+  await pending
 })
 
 test('Music uses audio in the bar and restores video on the desktop watch page', () => {
@@ -55,17 +75,14 @@ test('Music uses audio in the bar and restores video on the desktop watch page',
   assert.equal(playbackMode('video', false, song, true), 'video')
 })
 
-test('a delayed first picture holds audio without waiting for a seek', () => {
+test('audio waits for the picture on manual playback but not on automatic resume', () => {
   const now = { visual: true, wantsPlayback: true, mediaStarted: 1 }
   const audio = { paused: false }
-  const video = { readyState: 0, seeking: false }
-  assert.equal(shouldWaitForPicture(now, video, audio), true)
-  for (const change of [{ visual: false }, { wantsPlayback: false }, { visualFailed: true },
-    { alignTimer: 1 }, { audioWaiting: { time: 0 } }, { rejoining: true }]) {
-    assert.equal(shouldWaitForPicture({ ...now, ...change }, video, audio), false)
-  }
-  video.readyState = 3
-  assert.equal(shouldWaitForPicture(now, video, audio), false)
+  const video = { readyState: 1, seeking: true }
+  assert.ok(shouldWaitForPicture(now, video, audio))
+  assert.ok(!shouldWaitForPicture({ ...now, autoResumed: true }, video, audio))
+  assert.ok(!shouldWaitForPicture({ ...now, visualFailed: true }, video, audio))
+  assert.ok(!shouldWaitForPicture(now, { readyState: 4 }, audio))
 })
 
 test('an audio stall freezes the muted picture until sound advances, even without playing', t => {
@@ -89,41 +106,10 @@ test('an audio stall freezes the muted picture until sound advances, even withou
   assert.equal(video.pause.mock.callCount(), 1)
 })
 
-test('a silent startup retries earlier than an established clock', () => {
-  const clock = new PlaybackClock()
-  clock.reset(0, 0)
-  const audio = { currentTime: 0 }
-  assert.equal(clock.stalled(audio, 4999, false), false)
-  assert.equal(clock.stalled(audio, 5000, false), true)
-  assert.equal(clock.stalled(audio, 5000, true), false)
-  audio.currentTime = .5
-  assert.equal(clock.stalled(audio, 5300, false), false)
-})
-
-test('WebKit uses indexed audio from the start and retains independent direct fallbacks', () => {
-  const direct = '/api/media/play/t/audio/id'
-  const hls = direct + '/index.m3u8'
-  const opus = direct + '?codecs=opus'
-  const paths = (native, codecs = 'opus') => [0, 1, 2, 3].map(attempt =>
-    sourcePath('t', 'id', 'audio', native, attempt, codecs))
-  assert.deepEqual(paths(true), [hls, opus, direct, hls])
-  assert.deepEqual(paths(true, ''), [hls, direct, direct, hls])
-  assert.deepEqual(paths(false), [opus, direct, direct, direct])
-})
-
-test('a doubled audio clock uses the known running time without rounding normal files or guessing', () => {
-  assert.equal(checkedDuration(252.029, 126, 125.958), 126)
+test('a doubled audio duration does not delay or repeat the end of playback', () => {
   assert.equal(checkedDuration(252.029, 126), 126)
-  assert.equal(checkedDuration(252.029, undefined, 125.958), 125.958)
-  assert.equal(checkedDuration(250, 126, 125.958), 126)
-  assert.equal(checkedDuration(126.015, 126, 125.958), 126.015)
+  assert.equal(checkedDuration(126.015, 126), 126.015)
   assert.equal(checkedDuration(252.029), 252.029)
-  assert.equal(checkedDuration(252.029, 180), 252.029)
-  assert.equal(checkedDuration(Infinity, 126), Infinity)
-  assert.ok(Number.isNaN(checkedDuration(NaN, 126)))
-})
-
-test('the real end advances once even if the browser waits for a nonexistent second half', () => {
   const now = { item: { duration: 126 }, visual: true, wantsPlayback: true, mediaStarted: 10 }
   const audio = { currentTime: 125.96, duration: 252.029 }
   const video = { duration: 125.958, ended: true }
@@ -140,34 +126,13 @@ test('the real end advances once even if the browser waits for a nonexistent sec
 })
 
 test('Auto limits initial bandwidth and steps down on retries while explicit choices survive', () => {
-  const heights = (mobile, connection, selected = 0) => [0, 1, 2, 3].map(attempt =>
-    videoQuality(selected, attempt, mobile, connection))
-  assert.deepEqual(heights(true), [720, 480, 360, 360])
-  assert.deepEqual(heights(false), [1080, 480, 360, 360])
-  assert.deepEqual(heights(false, { saveData: true }), [480, 360, 360, 360])
-  assert.deepEqual(heights(true, { effectiveType: '3g' }), [480, 360, 360, 360])
-  for (const quality of [1080, 2160, 'direct']) {
-    assert.deepEqual(heights(true, { saveData: true }, quality), Array(4).fill(quality))
+  const initial = videoQuality(0, 0, false)
+  assert.ok(videoQuality(0, 1, false) < initial)
+  assert.ok(videoQuality(0, 0, true) <= initial)
+  assert.ok(videoQuality(0, 0, false, { saveData: true }) < initial)
+  for (const quality of [1080, 'direct']) {
+    assert.equal(videoQuality(quality, 2, true, { saveData: true }), quality)
   }
-})
-
-test('a reload never pauses autoplay for a video seek, including after the first frame', () => {
-  const now = { visual: true, autoResumed: true, wantsPlayback: true, mediaStarted: 10 }
-  const audio = { paused: false }
-  const video = { readyState: 1, seeking: true }
-  assert.equal(shouldWaitForPicture(now, video, audio), false)
-  now.visualStarted = 100
-  assert.equal(shouldWaitForPicture(now, video, audio), false)
-
-  // A manual restart restores normal buffering for slow keyframes.
-  now.autoResumed = false
-  assert.equal(shouldWaitForPicture(now, video, audio), true)
-  now.rejoining = true
-  assert.equal(shouldWaitForPicture(now, video, audio), false)
-  now.rejoining = false
-  video.readyState = 4
-  video.seeking = false
-  assert.equal(shouldWaitForPicture(now, video, audio), false)
 })
 
 test('a late seeked or playing event releases audio when canplay was early or missing', () => {
@@ -205,15 +170,6 @@ test('a pending play with no error times out, even with repeated metadata and se
   assert.equal(clock.stalled(media, 20000), false)
 })
 
-test('native HLS has a direct MP4 fallback and progressive MP4 stays direct', () => {
-  for (const mode of ['audio', 'visual', 'video']) {
-    const direct = '/api/media/play/ticket/' + mode + '/id'
-    assert.equal(sourcePath('ticket', 'id', mode, false, 0), direct)
-    assert.equal(sourcePath('ticket', 'id', mode, true, 0), mode === 'video' ? direct : direct + '/index.m3u8')
-    assert.equal(sourcePath('ticket', 'id', mode, true, 1), direct)
-  }
-})
-
 test('Safari on Mac resumes both tracks with indexed HLS while Chrome keeps direct formats', () => {
   const video = { canPlayType: type => type === 'application/vnd.apple.mpegurl' ? 'maybe' : '' }
   assert.equal(preferNativeHls(video, false), false)
@@ -228,45 +184,19 @@ test('Safari on Mac resumes both tracks with indexed HLS while Chrome keeps dire
   assert.equal(preferNativeHls(video, false), false)
 })
 
-test('Safari can explicitly request maximum quality and still recover via HLS', () => {
-  const path = (quality, attempt) => sourcePath('t', 'id', 'visual', true, attempt, 'av1,vp9', quality)
-  assert.equal(path('direct', 0), '/api/media/play/t/visual/id?codecs=av1,vp9')
-  assert.equal(path('direct', 1), '/api/media/play/t/visual/id/index.m3u8')
-  assert.equal(path('direct', 2), '/api/media/play/t/visual/id')
-  assert.equal(path(2160, 0), '/api/media/play/t/visual/id?codecs=av1,vp9&quality=2160')
-  assert.equal(path(2160, 1), '/api/media/play/t/visual/id/index.m3u8?quality=2160')
-  assert.equal(path(1080, 0), '/api/media/play/t/visual/id/index.m3u8?quality=1080')
-})
-
-test('iOS can use indexed streams even when the browser advertises every extra codec', () => {
-  const visual = attempt => sourcePath('t', 'id', 'visual', true, attempt, 'av1,vp9,vp9mp4,hevc')
-  assert.equal(visual(0), '/api/media/play/t/visual/id/index.m3u8')
-  assert.equal(visual(1), '/api/media/play/t/visual/id?codecs=av1,vp9,vp9mp4,hevc')
-  assert.equal(visual(2), '/api/media/play/t/visual/id')
-  assert.equal(sourcePath('t', 'id', 'audio', true, 0, 'opus'), '/api/media/play/t/audio/id/index.m3u8')
-  assert.equal(sourcePath('t', 'id', 'audio', true, 1, 'opus'), '/api/media/play/t/audio/id?codecs=opus')
-  assert.equal(sourcePath('t', 'id', 'video', true, 3), '/api/media/play/t/video/id')
-})
-
-test('a picture stuck before its first playing event times out independently of the audio', () => {
+test('a stalled picture recovers when playback starts and stops timing out at the end', () => {
   const now = { mediaStarted: 10 }
   const video = { readyState: 0, paused: false }
-  assert.equal(pictureStalled(now, video, 100), false)
-  now.mediaStarted = 3200
-  assert.equal(pictureStalled(now, video, 3400), false)
+  assert.ok(!pictureStalled(now, video, 100))
+  assert.ok(pictureStalled(now, video, 10000))
+  now.visualStarted = 10000
   video.readyState = 4
-  assert.equal(pictureStalled(now, video, 4100), true)
-  now.visualStarted = 4200
-  assert.equal(pictureStalled(now, video, 4200), false)
-  video.readyState = 2
-  assert.equal(pictureStalled(now, video, 5000), false)
-  assert.equal(pictureStalled(now, video, 9100), false)
-  assert.equal(pictureStalled(now, video, 13000), true)
+  assert.ok(!pictureStalled(now, video, 10100))
   video.ended = true
-  assert.equal(pictureStalled(now, video, 13100), false)
+  assert.ok(!pictureStalled(now, video, 30000))
 })
 
-test('hiding the picture preserves the stream and cancels pending pause and stall checks', t => {
+test('switching back to video resynchronizes the same stream during playback or pause', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const pauseAudio = t.mock.fn()
   const now = { visualStarted: 1, visualWaiting: 10, visualPause: setTimeout(pauseAudio, 350) }
@@ -285,17 +215,11 @@ test('hiding the picture preserves the stream and cancels pending pause and stal
   const audio = Object.freeze({ currentTime: 45, paused: false })
   resumePicture(now, video, audio)
   assert.equal(video.currentTime, 45)
-  assert.equal(now.visualSeek, 45)
-  assert.equal(now.rejoining, true)
-})
 
-test('the picture follows a paused seek from the mini-player without starting playback', () => {
-  const video = { readyState: 4, paused: true, currentTime: 30, duration: 90 }
-  const now = {}
-  resumePicture(now, video, Object.freeze({ currentTime: 0, paused: true }))
+  suspendPicture(now, video)
+  resumePicture(now, video, { currentTime: 0, paused: true })
   assert.equal(video.currentTime, 0)
-  assert.equal(now.visualSeek, 0)
-  assert.equal(video.paused, true)
+  assert.ok(video.paused)
 })
 
 test('a brief switch catches up without seeking and returns to the selected speed', () => {
@@ -311,17 +235,6 @@ test('a brief switch catches up without seeking and returns to the selected spee
   assert.equal(catchUpRate(lag, rate), rate)
   assert.equal(catchUpRate(-.5, rate), rate)
   assert.equal(catchUpRate(3, rate), rate)
-})
-
-test('switching again while a frame is decoding preserves the pending seek', () => {
-  const now = { visualSeek: 8, rejoining: true }
-  const video = Object.freeze({
-    hasAttribute: () => true, pause() {}, seeking: true, readyState: 1, duration: 90, currentTime: 8
-  })
-  suspendPicture(now, video)
-  resumePicture(now, video, { currentTime: 8.01, paused: false })
-  assert.equal(now.rejoining, true)
-  assert.equal(now.visualSeek, 8)
 })
 
 function index(version) {

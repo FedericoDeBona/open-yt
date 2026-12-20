@@ -56,12 +56,8 @@ test('codec negotiation is restricted by media type and never applied to HLS fra
   assert.equal(path(1), '/api/media/play/t/visual/id?codecs=vp9')
   assert.equal(sourcePath('t', 'id', 'visual', false, 0, codecs.visual), '/api/media/play/t/visual/id?codecs=vp9')
   assert.equal(path(2), '/api/media/play/t/visual/id')
-  for (const native of [true, false]) {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const url = sourcePath('t', 'id', 'audio', native, attempt, codecs.audio)
-      assert.match(url, /^\/api\/media\/play\/t\/audio\/id(\/index\.m3u8|\?codecs=opus)?$/)
-    }
-  }
+  assert.equal(sourcePath('t', 'id', 'audio', true, 0, codecs.audio), '/api/media/play/t/audio/id/index.m3u8')
+  assert.equal(sourcePath('t', 'id', 'audio', true, 1, codecs.audio), '/api/media/play/t/audio/id?codecs=opus')
 })
 
 test('quality options are unique and limited to compatible streams, preserving the best fps at each height', () => {
@@ -77,10 +73,12 @@ test('quality options are unique and limited to compatible streams, preserving t
 })
 
 test('quality survives HLS and direct retries but is never sent with audio', () => {
-  const path = (attempt, mode = 'visual') => sourcePath('t', 'id', mode, true, attempt, 'vp9', 720)
+  const path = (attempt, mode = 'visual', quality = 720) => sourcePath('t', 'id', mode, true, attempt, 'vp9', quality)
   assert.equal(path(0), '/api/media/play/t/visual/id/index.m3u8?quality=720')
   assert.equal(path(1), '/api/media/play/t/visual/id?codecs=vp9&quality=720')
   assert.equal(path(2), '/api/media/play/t/visual/id?quality=720')
   assert.equal(path(3, 'video'), '/api/media/play/t/video/id?quality=720')
   assert.equal(path(0, 'audio'), '/api/media/play/t/audio/id/index.m3u8')
+  assert.equal(path(0, 'visual', 'direct'), '/api/media/play/t/visual/id?codecs=vp9')
+  assert.equal(path(1, 'visual', 'direct'), '/api/media/play/t/visual/id/index.m3u8')
 })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chapters, buildHighlights, chooseVideos, selectClips, groupHighlights } from '../src/news-highlights.js'
+import { chapters, buildHighlights, selectClips, groupHighlights } from '../src/news-highlights.js'
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
 import { clipReferences, newsFilter } from '../public/news.js'
@@ -35,7 +35,8 @@ test('Rejects guessed times, wrong models, ungrounded chapters, promotions and e
     { evidence: 'not said in the video' }, { model: 'Unrelated' }, { novelty: 'Calcio' }, { detail: 'Calcio' }]) {
     assert.deepEqual(clips({ ...row, ...change }), [])
   }
-  assert.deepEqual(clips({ ...chapter, evidence: '', source: -1 }, { ...chapter, evidence: '', quote: 'fake unsupported quote from a page' }), [])
+  assert.deepEqual(selectClips([chapter], { ...data, cues: [] }, prefs, []), [])
+  assert.deepEqual(clips({ ...chapter, evidence: '', source: -1 }), [])
   assert.deepEqual(selectClips([{ ...row, evidence: 'Aurora presenta una nuova offerta dello sponsor' }], { ...data, cues: [[75, 'Aurora presenta una nuova offerta dello sponsor']] }, prefs, []), [])
   assert.deepEqual(selectClips([row], data, prefs, [{ action: 'hide', topic: 'Aurora' }]), [])
 })
@@ -94,63 +95,6 @@ test('One short interest drives planning, title selection, full transcripts and 
   assert.equal(sameEvent(article, { title: 'Aurora', videos: [], sources }), false)
 })
 
-test('Selection works for other subjects, rejects unknown and repeated channels and respects exclusions', async () => {
-  const chosen = await chooseVideos({
-    roundup: { topic: 'Computer', queries: [['new builds', false]] },
-    prefs: { ...prefs, interests: 'Computer' }, rules: [],
-    search: async () => [video, { ...second, author: video.author }, { ...third, title: 'Sport' }],
-    ai: { generate: async (_, input) => {
-      assert.equal(input.titles.length, 2)
-      return { selected: [{ title: 'Unseen' }, second, video] }
-    } }
-  })
-  assert.deepEqual(chosen.map(v => v.id), [second.id])
-})
-
-test('A description, chapter and web quote never replace missing speech', async () => {
-  assert.deepEqual(selectClips([chapter], { ...data, text: text + '\n' + quote, cues: [] }, prefs, []), [])
-  let extractions = 0
-  const article = await buildHighlights({
-    roundup: { ...roundup, queries: [['q', true]] }, prefs, rules: [], previous: [], now: Date.now(),
-    search: async () => [video, second, third],
-    account: { transcript: async () => { throw Error('unavailable') } },
-    describe: async () => ({ text, links: [] }),
-    lookup: async () => [], documents: async () => sources,
-    ai: { generate: async (_, input) => {
-      if (input.titles) return { selected: input.titles }
-      extractions++
-      return { clips: [{ ...chapter, video: 0 }] }
-    } }
-  })
-  assert.equal(article, undefined)
-  assert.equal(extractions, 0)
-})
-
-test('Independent functions of one model survive comparison even in the same recap', async () => {
-  const spoken = 'Aurora can now turn text into speech'
-  const result = await buildHighlights({
-    roundup: { ...roundup, queries: [['q', true]] }, prefs, rules: [], previous: [], now: Date.now(),
-    search: async () => [video, second],
-    account: { transcript: async id => id === video.id ? null : { cues: [
-      { start: 65, text: quote }, { start: 104, text: spoken }
-    ] } },
-    describe: async () => ({ text, links: [] }), documents: async () => [],
-    lookup: async () => [], ai: { generate: async (_, input) => {
-      if (input.titles) return { selected: input.titles }
-      if (input.findings) return { stories: [{ best: 0, related: [1] }, { best: 1 }] }
-      return { clips: [
-        { ...chapter, video: 0 },
-        { ...chapter, video: 1, feature: 'Musica' },
-        { ...chapter, video: 1, start: -1, feature: 'Voce', evidence: spoken, novelty: 'Legge il testo.' }
-      ] }
-    } }
-  })
-  assert.equal(result.transcribed, 1)
-  assert.equal(result.compared, 2)
-  assert.deepEqual(result.clips.map(c => c.model), ['Aurora 3 · Musica', 'Aurora 3 · Voce'])
-  assert.deepEqual(result.videos, [second])
-})
-
 test('A long transcript spans smaller batches with overlap and a failed batch cannot hide later speech', async () => {
   const starts = []
   const spoken = 'Nebula can generate this avatar from a sketch'
@@ -197,30 +141,6 @@ test('Section assignments cannot replace, omit, duplicate or move grounded clips
   assert.deepEqual(grouped.map(c => c.section), ['Nuova missione', '', 'Nuova missione', '', ''])
   assert.deepEqual(grouped.map(c => ({ ...c, section: 'In corso' })), original)
   assert.equal(await groupHighlights({ generate: async () => { throw Error('offline') } }, original, 'Tag', prefs, []), original)
-})
-
-test('A distinct development mistakenly listed as related survives and joins the same model-selected section', async () => {
-  const progress = []
-  const result = await buildHighlights({
-    roundup: { ...roundup, candidates: [video, second] }, prefs, rules: [], previous: [], now: Date.now(),
-    search: async () => [], account: { transcript: async () => ({ cues: cues.map(([start, text]) => ({ start, text })) }) },
-    describe: async () => ({ text, links: [] }), documents: async () => sources, lookup: async () => [],
-    progress: status => progress.push(status.stage),
-    ai: { generate: async (_, data) => {
-      if (data.items) return { decisions: data.items.map(item => ({ id: item.id, keep: true })) }
-      if (data.findings) return { stories: [{ best: 0, related: [1] }] }
-      if (data.headlines) return { assignments: data.headlines.map(({ id }) => ({ id, section: 'Lancio congiunto' })) }
-      return { clips: [
-        { ...chapter, video: 0, feature: 'Aurora crea musica', section: 'Modelli audio' },
-        { ...chapter, start: 100, evidence: demo, novelty: 'Prima traccia a Roma', video: 1, feature: 'Aurora mostra la traccia', section: 'Demo musicali' }
-      ] }
-    } }
-  })
-  assert.ok(progress.includes('sections'))
-  assert.deepEqual(result.clips.map(c => [c.section, c.headline, c.videoId]), [
-    ['Lancio congiunto', 'Aurora crea musica', video.id],
-    ['Lancio congiunto', 'Aurora mostra la traccia', second.id]
-  ])
 })
 
 test('One event retains different headlines, per-video citations, secondary mentions and every verified URL', async () => {

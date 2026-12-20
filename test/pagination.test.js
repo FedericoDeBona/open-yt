@@ -1,8 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { loadingCards, loadingLayout } from '../public/loading.js'
 import { readPage, skipLoaded, watchEnd } from '../public/pagination.js'
 
-test('expired cursors fetch a fresh first page exactly once and keep its new cursor', async () => {
+test('pagination retries expired cursors once and stops on a repeated cursor', async () => {
   const calls = []
   const page = await readPage('old', async cursor => {
     calls.push(cursor)
@@ -15,11 +16,9 @@ test('expired cursors fetch a fresh first page exactly once and keep its new cur
   await assert.rejects(readPage('old', failed), { status: 410 })
   await assert.rejects(readPage(null, failed), { status: 410 })
   await assert.rejects(readPage('old', async () => { throw { status: 503 } }), { status: 503 })
-})
 
-test('a repeated continuation stops automatic loading without losing the last rows', async () => {
-  const page = await readPage('loop', async () => ({ items: [1], next: 'loop' }))
-  assert.deepEqual(page, { items: [1], next: null })
+  const last = await readPage('loop', async () => ({ items: [1], next: 'loop' }))
+  assert.deepEqual(last, { items: [1], next: null })
 })
 
 test('recovery skips loaded rows across shifted pages and preserves repeated playlist entries', () => {
@@ -61,4 +60,17 @@ test('an end marker fires once per page and ignores stale callbacks after naviga
   t.mock.timers.tick(500)
   assert.equal(observers.length, 2)
   assert.equal(calls, 1)
+})
+
+test('each page announces loading once, including when more items are appended', t => {
+  globalThis.document = { createElement: () => ({ append() {}, setAttribute(name, value) { this[name] = value } }) }
+  t.after(() => { delete globalThis.document })
+  for (const section of ['home', 'music', 'library', 'history']) {
+    for (const more of [false, true]) {
+      const cards = loadingCards(loadingLayout({ section }), more)
+      const status = cards.filter(card => card.role === 'status')
+      assert.equal(status.length, 1, section)
+      assert.ok(status[0]['aria-label'])
+    }
+  }
 })
