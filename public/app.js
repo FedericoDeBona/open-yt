@@ -860,7 +860,9 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
   const [poster, copy] = itemContent(item, true, size)
   main.append(poster)
-  if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
+  const outside = tile && !suggested && state.page === homePages.home && item.homeDiscovery === 'outside'
+  if (outside) poster.append(node('span', 'outside-label', 'Fuori bolla'))
+  if (home) main.setAttribute('aria-label', (outside ? 'Fuori bolla · Riproduci ' : 'Riproduci ') + item.title)
   else main.append(copy)
   const openActions = enableItemActions(main, () => item)
   tapFeedback(main)
@@ -4060,7 +4062,7 @@ async function dismissSuggestion({ id }) {
     return notify('YouTube non ha confermato la preferenza.')
   }
 
-  // Update only loaded recommendations. Future feeds are always decided by YouTube.
+  // Remove the dismissed item from already loaded recommendations.
   const keep = item => item.id !== id
   for (const page of [homePages.home, stacks.music[0]]) {
     for (const response of page.responses || []) {

@@ -16,6 +16,7 @@ import { AppError, read, write, secret } from './state.js'
 import { accountFile, currentAccount, renewTokens, webClient } from './google.js'
 import { videoId, youtubeThumb } from './media.js'
 import { createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, webCollection } from './feeds.js'
+import { createHomeFeed } from './home.js'
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions, transcriptQueue } from './transcript.js'
 import { askYouTube } from './youtube-guide.js'
@@ -363,11 +364,6 @@ async function loadPage(pages, scope, sessionId, cursor, load, client, account) 
 function libraryPage(scope, sessionId, cursor, load) {
   return withAccount(async (client, account) => {
     const page = await loadPage(libraryPages, scope, sessionId, cursor, load, client, account)
-    if (scope === 'feed:home') {
-      page.shelves = page.shelves.map(shelf => ({
-        ...shelf, items: shelf.items.filter(item => item.kind === 'playlist' || item.isMusic || item.watchedPercent !== 100)
-      }))
-    }
     if (!scope.startsWith('music:')) {
       const entries = scope === 'feed:subscriptions' ? page.shelves.flatMap(row => row.items) : page.items
       if (entries) {
@@ -520,9 +516,28 @@ const feedIds = { home: 'FEwhat_to_watch', subscriptions: 'FEsubscriptions', mus
 async function tvFeedPage(client, source, remember, continuation) {
   const request = continuation ? { continuation } : { browseId: feedIds[source] }
   const { data } = await client.actions.execute('/browse', request)
-  const { shelves, cursor } = parseTvFeed(data, source, remember)
-  return { shelves, more: cursor ? nextClient => tvFeedPage(nextClient, source, remember, cursor) : null }
+  const { cursor, ...page } = parseTvFeed(data, source, remember)
+  return { ...page, more: cursor ? nextClient => tvFeedPage(nextClient, source, remember, cursor) : null }
 }
+
+const homeFeed = createHomeFeed({
+  load: (client, version) => tvFeedPage(client, 'home', feedback.remember.bind(null, version)),
+  async history(client) {
+    const first = await tvHistory(client)
+    if (!first.more) return first.items
+    const second = await first.more(client).catch(() => null)
+    return first.items.concat(second?.items || [])
+  },
+  async related(client, videoId, version) {
+    const { data } = await client.actions.execute('/next', { videoId })
+    return tvRelated(data, feedback.remember.bind(null, version))
+  },
+  async search(query) {
+    const client = await publicClient()
+    const results = await client.search(query, { type: 'video' })
+    return items(results.videos).map(item => ({ ...item, kind: 'video' }))
+  }
+})
 
 async function discovery(client, seed) {
   if (seed.radio) return (await tvMix(client, seed.radio, seed.id, { requireMatch: true })).items
@@ -634,6 +649,7 @@ export function personalFeed(source, sessionId, cursor, refresh = false) {
   if (!Object.hasOwn(feedIds, source)) throw new AppError(400, 'Sezione non valida.')
   return libraryPage('feed:' + source, sessionId, cursor, (client, account) =>
     feeds.get(source, account.version, refresh, () => {
+      if (source === 'home') return homeFeed(client, account.version)
       const remember = feedback.remember.bind(null, account.version)
       return source === 'music' ? firstMusicPage(client, account, remember) : tvFeedPage(client, source, remember)
     }))

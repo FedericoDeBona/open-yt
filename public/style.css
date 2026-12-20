@@ -379,6 +379,10 @@ input::placeholder { color: var(--muted); }
 .collection .item-subtitle { max-width: 100%; }
 
 /* Home and subscriptions share one vertical feed. */
+.poster .outside-label {
+  position: absolute; top: 10px; left: 10px; padding: 4px 9px; border-radius: 12px;
+  background: #061012dc; color: var(--accent-text); font-size: 12px; font-weight: 650;
+}
 :is([data-section=home],.search-results) #library-view { padding-inline: 12px; }
 :is([data-section=home],.search-results) #view-status { margin-inline: 10px; }
 :is([data-section=home],.search-results) #list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 21px; align-items: start; }

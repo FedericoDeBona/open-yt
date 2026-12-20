@@ -164,6 +164,21 @@ test('Home follows the recommended row in order, not vertical topics or a separa
   assert.equal(parseTvFeed(data, 'music').cursor, 'more')
 })
 
+test('only Home collects extra video candidates from non-music topic shelves', () => {
+  const shelf = (title, items) => ({ shelfRenderer: {
+    title, content: { horizontalListRenderer: { items, continuations: list.continuations } }
+  } })
+  const topic = structuredClone(track)
+  topic.tileRenderer.onSelectCommand.watchEndpoint.videoId = 'aaaaaaaaaaa'
+  const contents = [
+    shelf('Consigliati', [track]), shelf('Tecnologia', [topic, mix]),
+    shelf('Musica', [track]), shelf('Shorts', [track])
+  ]
+  const data = browse({ tvSurfaceContentRenderer: { content: { sectionListRenderer: { contents } } } })
+  assert.deepEqual(parseTvFeed(data).topics.map(item => item.id), ['aaaaaaaaaaa'])
+  for (const source of ['music', 'subscriptions']) assert.equal(parseTvFeed(data, source).topics, undefined)
+})
+
 test('related videos prioritize YouTube autoplay and skip playlists', () => {
   const pivot = structuredClone(list)
   const preferred = structuredClone(track)
