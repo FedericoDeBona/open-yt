@@ -1,6 +1,6 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { glyph } from './icons.js'
-import { newsUpdate, rankNews, sourcesFor } from './news-model.js'
+import { sectionGroups, newsUpdate, rankNews, sourcesFor } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -13,7 +13,7 @@ function stored(key) {
   try { return new Map(JSON.parse(localStorage.getItem(key))) } catch { return new Map() }
 }
 
-export function newsDesk({ api, node, button, notify, play, references, resumeFeed }) {
+export function newsDesk({ api, node, button, notify, play, references, resumeFeed, openStory }) {
   const root = node('section', 'news-desk')
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
@@ -24,6 +24,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const trailers = new Map()
   const updates = new Map()
   let items = [], legacy = [], category, selected, filter = 'all', undo, change
+  let labels, readingOrder = []
   const isRead = item => read.get(item.id) === item.version
   const multi = item => sourcesFor(item).publishers.length > 1
   const visible = () => filter === 'multi' ? items.filter(multi)
@@ -189,24 +190,54 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       }))
       root.append(message)
     }
-    const group = (name, stories) => {
+    const groups = sectionGroups(list, labels, !category)
+    readingOrder = groups.length ? groups.flatMap(group => group.items) : list
+    const index = node('nav', 'edition-index')
+    index.setAttribute('aria-label', 'Sezioni della rassegna')
+    if (groups.length > 1) root.append(index)
+    const group = (name, stories, featured = false) => {
       const section = node('section', 'edition-group')
-      if (name) section.append(node('h3', 'grouphead', name))
+      if (name) {
+        const heading = node('h3', 'grouphead', name)
+        if (groups.length) {
+          const count = stories.length
+          heading.append(node('span', '', count === 1 ? '1 notizia' : count + ' notizie'))
+          heading.tabIndex = -1
+          const jump = button('edition-jump', name, null, () => {
+            heading.focus({ preventScroll: true })
+            heading.scrollIntoView({ block: 'start' })
+          })
+          jump.append(node('span', '', String(count)))
+          index.append(jump)
+        }
+        section.append(heading)
+      }
+      if (featured) {
+        section.append(opening(stories))
+        stories = stories.slice(3)
+      }
       const columns = node('div', 'edition-columns')
       columns.append(...stories.map(item => article(item, 'brief')))
-      section.append(columns)
+      if (stories.length) section.append(columns)
       root.append(section)
     }
-    if (!category && list.length) {
-      const opening = node('div', 'edition-opening')
-      opening.append(article(list[0], 'lead'))
-      if (list.length > 1) {
+    function opening(stories) {
+      const top = node('div', 'edition-opening')
+      top.append(article(stories[0], 'lead'))
+      if (stories.length > 1) {
         const side = node('div', 'edition-side')
-        side.append(...list.slice(1, 3).map(item => article(item, 'secondary')))
-        opening.append(side)
+        side.append(...stories.slice(1, 3).map(item => article(item, 'secondary')))
+        top.append(side)
       }
-      root.append(opening)
-      for (const [name, stories] of Object.entries(Object.groupBy(list.slice(3), item => item.tag))) group(name, stories)
+      return top
+    }
+    if (groups.length) {
+      groups.forEach(({ title, items }, i) => group(title, items, !category && i === 0 && items.length >= 3))
+    } else if (!category && list.length) {
+      root.append(opening(list))
+      const rest = Map.groupBy(list.slice(3), item => item.tag)
+      readingOrder = [...list.slice(0, 3), ...[...rest.values()].flat()]
+      for (const [name, stories] of rest) group(name, stories)
     } else if (category === 'Salvate') group('', list)
     else if (category) {
       const today = new Date().toDateString()
@@ -238,8 +269,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   }
 
   function move(direction) {
-    const list = visible()
-    open(list[list.indexOf(selected) + direction])
+    open(readingOrder[readingOrder.indexOf(selected) + direction])
   }
 
   function stop() {
@@ -260,7 +290,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function drawReader() {
     const item = selected
-    const list = visible()
+    const list = readingOrder
     const top = node('div', 'kicker')
     const prev = button('tool', 'Notizia precedente', 'back', () => move(-1), true)
     const next = button('tool', 'Notizia successiva', 'right', () => move(1), true)
@@ -285,6 +315,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       if (change?.index !== index || !change.earlier && change.text !== part.clip.label) section.append(node('p', '', part.clip.label))
       if (part.clip.detail) section.append(node('h4', '', 'Il contesto'), node('p', '', part.clip.detail))
       references(section, part)
+      if (item.standalone) section.append(button('news-source', 'Apri articolo', 'right', () => {
+        closeReader()
+        openStory(item.standalone)
+      }))
       body.append(section)
     }
     const actions = node('div', 'edition-links')
@@ -323,12 +357,13 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
   }
 
-  function render(entries, tab, old, counts, tags) {
+  function render(entries, tab, old, counts, tags, sections) {
     if (category !== tab) {
       undo = null
       filter = 'all'
     }
     category = tab
+    labels = sections
     legacy = old
     items = category === 'Salvate' ? [...stars.values()].reverse().map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),

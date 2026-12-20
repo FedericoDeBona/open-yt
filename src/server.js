@@ -399,6 +399,7 @@ app.use((error, req, res, next) => {
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  void news.organize()
   setInterval(transcripts.cache.prune, 3600000).unref()
   setInterval(async () => {
     try { await news.tick() } catch { console.error('News: aggiornamento programmato non riuscito') }

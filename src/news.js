@@ -8,6 +8,7 @@ import { youtubeThumb } from './media.js'
 import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
 import { collectLists, reconcileLists } from './news-lists.js'
 import { buildHighlights, limitConcurrency, webHighlights } from './news-highlights.js'
+import { categorize, sectionInput } from './news-sections.js'
 import { parseNewsNotes } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
 import { newsTranscriptFallback } from './news-transcripts.js'
@@ -407,8 +408,32 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
   state.articles = reconcileLists(state.articles || []).map(forReading).map(screenNewsStory).filter(Boolean)
   state.rules ||= []
-  let pending, preview, retrySettings, revision = randomUUID()
+  let pending, preview, retrySettings, organizing, revision = randomUUID()
   const running = new Map(), extractions = new Map()
+  // Headline grouping is independent of the selected summary engine. It can
+  // finish after the articles are readable, including on an existing edition.
+  async function organize() {
+    if (pending) return
+    try {
+      const input = sectionInput(view())
+      if (input.keys.length < 2 || state.sections?.version === input.version) return
+      if (organizing?.version === input.version) return await organizing.job
+      const job = categorize(engine('nvidia'), input, state.settings, state.rules)
+      organizing = { version: input.version, job }
+      try {
+        const sections = await job
+        if (pending || organizing?.job !== job || sectionInput(view()).version !== input.version) return
+        state.sections = sections
+        revision = randomUUID()
+        persist(file, state)
+      } finally {
+        if (organizing?.job === job) organizing = null
+      }
+    } catch {
+      // The per-tag sections and articles are still usable.
+      console.warn('News: sezioni NVIDIA non disponibili.')
+    }
+  }
   function view(known) {
     // Polls between actual edition changes only need counters and progress.
     if (pending && known === revision) return { revision, updating: true, progressOnly: true,
@@ -418,7 +443,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       tag, progress, draft: draft && !blocked(draft, state.settings, state.rules) ? draft : undefined
     }))
     const first = active.find(job => job.draft) || active[0]
-    return { ...state, revision, ...newsView(preview || state.articles, state.settings, state.rules, now()),
+    return { ...state, revision, organizing: !!organizing, ...newsView(preview || state.articles, state.settings, state.rules, now()),
       active, activeTag: first?.tag, progress: first?.progress, updating: !!pending, draft: first?.draft }
   }
   function feedback({ id, action, topic } = {}) {
@@ -548,6 +573,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         retrySettings = false
         if (state.settings.mode !== 'manual' && owner.version === account()?.version) return refresh()
       }
+      if (owner.version === account()?.version) void organize()
     })
     return pending
   }
@@ -566,5 +592,5 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     if (!answer) throw new AppError(502, 'Risposta non disponibile.')
     return { answer }
   }
-  return { configure, feedback, view, refresh, tick, ask }
+  return { configure, feedback, view, refresh, tick, ask, organize }
 }

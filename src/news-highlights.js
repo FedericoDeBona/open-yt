@@ -113,7 +113,7 @@ export function chapters(text, duration) {
 
 const contains = (text, phrase) => !!phrase && (' ' + text + ' ').includes(' ' + phrase + ' ')
 
-function sectionTitle(value, topic, prefs, rules) {
+export function sectionTitle(value, topic, prefs, rules) {
   const title = clean(value)
   if (!norm(title) || title.length > 72 || norm(title) === norm(topic) ||
       /https?:|www\.|[<>#*\x60]/i.test(title) || promo.test(title) || blocked({ title }, prefs, rules)) return ''

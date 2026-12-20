@@ -170,7 +170,9 @@ Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per
 
 ## News
 
-La prima pagina di **Per te** apre con una notizia principale e altre due in evidenza. Le successive sono raggruppate per argomento. Puoi leggere la sintesi direttamente nella pagina. Scegli un tag per ordinare le singole notizie dalla più recente. Nel menu **Altro** trovi anche i tag che non entrano sullo schermo.
+In **Per te**, le notizie sulla stessa vicenda compaiono insieme anche se arrivano da tag diversi o in giorni diversi. L’indice in alto porta a ogni sezione e indica quante notizie contiene. Sul telefono puoi farlo scorrere in orizzontale. Seleziona un tag per vedere solo le sue notizie, dalla più recente dentro ogni sezione. Nel menu **Altro** trovi anche i tag che non entrano sullo schermo.
+
+Le sezioni nascono dai contenuti dell’edizione. NVIDIA riceve titoli, sintesi brevi e gli eventuali suggerimenti di sezione, anche quando scegli un altro modello per il confronto. Il raggruppamento avviene in background e viene riutilizzato finché i contenuti restano gli stessi. Se il modello è indisponibile, puoi comunque leggere le notizie. Gli articoli mantengono le proprie fonti e il proprio segnalibro.
 
 Con **+** puoi aggiungere un tag indicando un nome, fino a quattro ricerche separate da virgole e cosa includere. **Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e scegli **⋯ → Modifica tag**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
 

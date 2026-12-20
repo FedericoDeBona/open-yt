@@ -1,6 +1,6 @@
 import { entertainmentKind, videoFirst } from './news-quality.js'
 
-export const storyId = story => story.id || story.videos[0]?.id
+export const storyId = story => story.id || story.videos?.[0]?.id
 
 export function newsTheme(story) {
   if (story.local) return 'Locali'
@@ -136,6 +136,13 @@ const normalize = text => text.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim(
 // Keep each passage's evidence separate. Sharing a topic doesn't imply
 // that all the channels in the group reported every individual claim.
 export function deskItems(story, tag) {
+  if (!story.clips?.length) {
+    const { title, summary, videos = [], sources = [], detail, check } = story
+    const published = publicationTime(story, videos[0])
+    const part = { title, published, videos, sources, check, clip: { label: summary, detail } }
+    return [{ id: storyId(story), title, tag: tag.name, published, parts: [part], standalone: story,
+      version: JSON.stringify([[title, summary, ...videos.map(v => v.id), ...sources.map(s => s.url)]]) }]
+  }
   const groups = new Map()
   const theme = tag.theme || tag.name
   const kind = entertainmentKind(tag)
@@ -235,6 +242,29 @@ export function rankNews(items, mixed) {
     sorted.push(...ranked.splice(Math.max(0, index), 1))
   }
   return sorted
+}
+
+// Keep a section together even when its stories span dates or tags. The
+// caller supplies the editorial ranking, which also orders the sections.
+export function sectionGroups(items, labels = {}, mixed = false) {
+  const grouped = new Map(), other = []
+  for (const item of items) {
+    const title = labels[item.id] || item.parts[0].clip.section
+    const key = title && normalize(title)
+    if (!key) continue
+    if (!grouped.has(key)) grouped.set(key, { title, items: [] })
+    grouped.get(key).items.push(item)
+  }
+  const groups = [...grouped.values()].filter(g => g.items.length > 1)
+  if (!groups.length) return []
+  const assigned = new Set(groups.flatMap(g => g.items))
+  for (const item of items) if (!assigned.has(item)) other.push(item)
+  if (mixed) {
+    for (const [tag, entries] of Map.groupBy(other, item => item.tag)) {
+      groups.push({ title: tag, items: entries })
+    }
+  } else if (other.length) groups.push({ title: 'Altre notizie', items: other })
+  return groups
 }
 
 // Compare with this browser's last reading, not the last scheduled refresh.

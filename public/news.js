@@ -9,7 +9,7 @@ const $ = selector => document.querySelector(selector)
 const feedbackLabels = { more: 'Più notizie come questa', less: 'Meno notizie come questa', follow: 'Segui argomento', hide: 'Nascondi argomento' }
 
 export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
-  const desk = newsDesk({ api, node, button, notify, play, references, resumeFeed })
+  const desk = newsDesk({ api, node, button, notify, play, references, resumeFeed, openStory })
   function resumeFeed() {
     if (deferred && cards.isConnected && !sheet.open && !desk.busy()) renderCards()
   }
@@ -483,7 +483,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       const stories = tag ? current : tagFeed({ ...edition, draft: null }, topic)
       const pending = drafts.find(d => d.tag === topic.name)
       for (const story of pending && (showDraft || !stories.length) ? [pending] : stories) {
-        if (story.clips?.length) entries.push(...deskItems(story, topic))
+        if (story.clips?.length || edition.sections?.labels?.[storyId(story)]) entries.push(...deskItems(story, topic))
         else regular.push(story)
       }
     }
@@ -517,14 +517,15 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     cards.replaceChildren()
     if (savedView || entries.length || !regular.length) {
       cards.append(desk.root)
-      desk.render(entries, category, old, counts, tags)
+      desk.render(entries, category, old, counts, tags, edition.sections?.labels)
     } else desk.stop()
     if (regular.length) cards.append(headlines(regular))
   }
 
   function accept(data) {
     const drafts = value => JSON.stringify(value.active?.map(j => [j.tag, j.draft?.id, j.draft?.clips.length]))
-    const changed = !edition || edition.updating !== data.updating || edition.updated !== data.updated || edition.articles.length !== data.articles.length ||
+    const changed = !edition || edition.sections?.version !== data.sections?.version ||
+      edition.updating !== data.updating || edition.updated !== data.updated || edition.articles.length !== data.articles.length ||
       drafts(edition) !== drafts(data) || edition.activeTag !== data.activeTag || edition.draft?.fetched !== data.draft?.fetched ||
       edition.draft?.clips?.length !== data.draft?.clips?.length ||
       edition.error !== data.error || edition.warning !== data.warning ||
@@ -571,7 +572,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
         if (!data.settings.tags && !data.updated && !data.articles.length && !data.error && !data.updating && !update) return load(true)
         accept(data)
       }
-      poll = setTimeout(() => load(), data.updating ? 1000 : 60000)
+      poll = setTimeout(() => load(), data.updating || data.organizing ? 1000 : 60000)
     } catch (error) {
       if (signal.aborted) return
       sending = false
