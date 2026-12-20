@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { AppError } from './state.js'
 import { extractor } from './config.js'
-import { hlsPlaylist } from './hls.js'
+import { hlsIndex } from './hls.js'
 
 const run = promisify(execFile)
 const streamFormat = { audio: 'bestaudio', visual: 'bestvideo', video: 'best' }
@@ -310,6 +310,15 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
   res.once('close', cancel)
   try {
     let stream = await resolveStream(id, mode, account, false, profile, height)
+    // The index already contains the complete EXT-X-MAP. Keep both with
+    // this specific stream so a refresh or quality change can't mix files.
+    const hls = stream.hls
+    if (hls && playlist) return res.type('application/vnd.apple.mpegurl').send(hls.playlist)
+    if (hls && segment === '0-' + (hls.init.length - 1)) {
+      res.set({ 'Accept-Ranges': 'none', 'Content-Length': String(hls.init.length),
+        'Content-Type': mode === 'audio' ? 'audio/mp4' : 'video/mp4' })
+      return res.end(req.method === 'HEAD' ? undefined : hls.init)
+    }
     let upstream = await openMedia(stream, range, controller.signal)
     if ([401, 403, 410].includes(upstream.status)) {
       await upstream.body?.cancel()
@@ -327,7 +336,8 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
         throw new AppError(502, 'Indice dello stream non disponibile.', 'media_index')
       }
       const header = Buffer.from(await upstream.arrayBuffer())
-      return res.type('application/vnd.apple.mpegurl').send(hlsPlaylist(header, part.total, height))
+      stream.hls = hlsIndex(header, part.total, height)
+      return res.type('application/vnd.apple.mpegurl').send(stream.hls.playlist)
     }
     // Each HLS fragment is a complete resource to the device. Only the
     // upstream CDN sees the byte range into the original MP4.

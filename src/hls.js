@@ -2,7 +2,7 @@ import { AppError } from './state.js'
 
 // YouTube's fragmented MP4s already contain a segment index (ISO BMFF sidx).
 // Expose it to native HLS so iOS needn't scan the media to find a seek point.
-export function hlsPlaylist(bytes, total, height = 0) {
+export function hlsIndex(bytes, total, height = 0) {
   // Relative HLS URLs don't inherit the manifest query. The init and media
   // ranges must refer to the same resolution, even after a ticket expires.
   const suffix = height ? '.m4s?quality=' + height : '.m4s'
@@ -41,12 +41,13 @@ export function hlsPlaylist(bytes, total, height = 0) {
       segments.push('#EXTINF:' + seconds.toFixed(6) + ',', offset + '-' + (offset + length - 1) + suffix)
       offset += length
     }
-    return [
+    const playlist = [
       '#EXTM3U', '#EXT-X-VERSION:7', '#EXT-X-PLAYLIST-TYPE:VOD',
       '#EXT-X-TARGETDURATION:' + Math.ceil(longest), '#EXT-X-MEDIA-SEQUENCE:0',
       '#EXT-X-MAP:URI="0-' + (init - 1) + suffix + '"',
       ...segments, '#EXT-X-ENDLIST', ''
     ].join('\n')
+    return { playlist, init: Buffer.from(bytes.subarray(0, init)) }
   }
   invalid()
 }

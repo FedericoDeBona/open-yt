@@ -3,9 +3,47 @@ import assert from 'node:assert/strict'
 import {
   AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
   shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
-  preferNativeHls, sourcePath
+  preferNativeHls, sourcePath, prioritizePlayback
 } from '../public/playback.js'
-import { hlsPlaylist } from '../src/hls.js'
+import { hlsIndex } from '../src/hls.js'
+
+test('video details wait for both tracks, including the initial audio hold', async () => {
+  const now = { visual: true, mediaStarted: 1, alignTimer: 1 }
+  const audio = Object.assign(new EventTarget(), { paused: true })
+  const video = Object.assign(new EventTarget(), { paused: true })
+  prioritizePlayback(now, audio, video)
+  let loaded = false
+  const details = now.startup.then(() => { loaded = true })
+  audio.dispatchEvent(new Event('playing'))
+  now.visualStarted = 2
+  video.paused = false
+  video.dispatchEvent(new Event('playing'))
+  await Promise.resolve()
+  assert.equal(loaded, false)
+  now.alignTimer = null
+  audio.paused = false
+  audio.dispatchEvent(new Event('playing'))
+  assert.equal(now.startup, null)
+  await details
+  assert.equal(loaded, true)
+})
+
+test('a stalled or cancelled startup does not keep the page waiting', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const now = { visual: true }
+  const audio = new EventTarget()
+  const video = new EventTarget()
+  prioritizePlayback(now, audio, video)
+  t.mock.timers.tick(2999)
+  assert.ok(now.startup)
+  now.finishStartup()
+  assert.equal(now.startup, null)
+  prioritizePlayback(now, audio, video)
+  t.mock.timers.tick(1)
+  assert.ok(now.startup)
+  t.mock.timers.tick(2999)
+  assert.equal(now.startup, null)
+})
 
 test('Music uses audio in the bar and restores video on the desktop watch page', () => {
   const song = { fromMusic: true }
@@ -307,15 +345,16 @@ test('HLS indexes preserve initialization, first offset, durations and every seg
   for (const version of [0, 1]) {
     const bytes = index(version)
     const start = bytes.length + 3
-    const playlist = hlsPlaylist(bytes, start + 1500)
+    const { playlist, init } = hlsIndex(bytes, start + 1500)
+    assert.deepEqual(init, bytes.subarray(0, 16))
     assert.ok(playlist.includes('#EXT-X-MAP:URI="0-15.m4s"'))
     assert.ok(playlist.includes('#EXT-X-TARGETDURATION:6'))
     assert.ok(playlist.includes('#EXTINF:5.500000,\n' + start + '-' + (start + 1199) + '.m4s'))
     assert.ok(playlist.endsWith('#EXTINF:2.500000,\n' + (start + 1200) + '-' + (start + 1499) + '.m4s\n#EXT-X-ENDLIST\n'))
-    assert.throws(() => hlsPlaylist(bytes, start + 1499), { code: 'media_index' })
-    assert.throws(() => hlsPlaylist(bytes.subarray(0, -1), 2000), { code: 'media_index' })
+    assert.throws(() => hlsIndex(bytes, start + 1499), { code: 'media_index' })
+    assert.throws(() => hlsIndex(bytes.subarray(0, -1), 2000), { code: 'media_index' })
     bytes[bytes.length - 24] = 128
-    assert.throws(() => hlsPlaylist(bytes, 2000), { code: 'media_index' })
+    assert.throws(() => hlsIndex(bytes, 2000), { code: 'media_index' })
   }
 })
 

@@ -4,6 +4,29 @@ export function playbackMode(requested, desktop, item, expanded) {
   return desktop ? 'video' : requested
 }
 
+// Audio can fire playing and immediately pause to wait for the first frame.
+// Give both tracks priority, but keep the page usable on a stalled start.
+export function prioritizePlayback(now, audio, video) {
+  now.startup = new Promise(resolve => {
+    const timer = setTimeout(finish, 3000)
+    function check() {
+      if (now.alignTimer || now.audioWaiting || audio.paused || !now.mediaStarted) return
+      if (now.visual && (!now.visualStarted || video.paused)) return
+      finish()
+    }
+    function finish() {
+      clearTimeout(timer)
+      audio.removeEventListener('playing', check)
+      video.removeEventListener('playing', check)
+      now.startup = now.finishStartup = null
+      resolve()
+    }
+    now.finishStartup = finish
+    audio.addEventListener('playing', check)
+    video.addEventListener('playing', check)
+  })
+}
+
 // Some browsers keep fetching data forever without firing a media error.
 // A seek, play event or loaded metadata alone doesn't mean the clock is moving.
 export class PlaybackClock {

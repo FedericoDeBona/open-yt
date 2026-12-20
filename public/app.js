@@ -9,7 +9,7 @@ import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } 
 import {
   AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
   shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture,
-  catchUpRate, preferNativeHls, sourcePath, supportedCodecs
+  catchUpRate, preferNativeHls, sourcePath, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { freshStation, musicArtists, musicPicks, recentRelease } from './music.js'
@@ -179,7 +179,16 @@ function seekFromDetails(seconds) {
   return true
 }
 
-const loadDetails = createDetails(api, seekFromDetails, notify, desktop, openChannel)
+async function detailApi(path, options) {
+  const now = state.now
+  if (now?.startup && options?.method !== 'POST') {
+    await now.startup
+    if (state.now?.item.id !== now.item.id || options?.signal?.aborted) throw new DOMException('Video cambiato', 'AbortError')
+  }
+  return api(path, options)
+}
+
+const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel)
 const reading = createReading(api, desktop, ui.audio, {
   seek(seconds) {
     if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
@@ -1119,7 +1128,7 @@ function suggestNext(now) {
   if (now.relatedRequest) return now.relatedRequest
   const path = '/videos/' + now.item.id + '/related' + (now.item.fromMusic ? '?source=music' : '')
   // Stay on the same station until the last track. A manual selection starts a new one.
-  const source = now.station?.length ? Promise.resolve({ items: now.station }) : api(path)
+  const source = now.station?.length ? Promise.resolve({ items: now.station }) : detailApi(path)
   now.relatedRequest = source.then(({ items }) => {
     now.candidates = items
       .filter(item => visibleItem(item) && item.id !== now.item.id && item.kind !== 'playlist')
@@ -1143,7 +1152,7 @@ function renderNext() {
 
 function prepareNext() {
   const now = state.now
-  if (!now?.mediaStarted || now.item.fromNews || queue.repeat === 'one') return
+  if (!now?.mediaStarted || now.startup || now.item.fromNews || queue.repeat === 'one') return
   let item = queue.items.find(item => item !== now.queued)
   if (!item && canContinue(now)) {
     if (!now.relatedRequest) suggestNext(now)
@@ -1368,6 +1377,7 @@ const directQuality = !nativeHls || (!isIOS && !!codecs.visual)
 const retryDelays = [400, 1200, 3000]
 
 function clearPlaybackTimers(now) {
+  now?.finishStartup?.()
   clearTimeout(now?.alignTimer)
   now?.recovery?.cancel()
   clearInterval(now?.watchdog)
@@ -1746,6 +1756,7 @@ function activatePlayer(openPaused = false) {
 function pausePlayback() {
   const now = state.now
   if (!now) return
+  now.finishStartup?.()
   // The lock screen can send pause when the element is already suspended.
   now.wantsPlayback = false
   now.audioWaiting = null
@@ -1905,7 +1916,12 @@ function updateNow(item, ticket) {
   if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
     channel.dataset.author = ui.nowAuthor.textContent
     channel.replaceChildren(channelLink(item))
-    if (!channelByVideo.has(item.id)) loadAvatars([item])
+    if (!channelByVideo.has(item.id)) {
+      if (state.now.startup) state.now.startup.then(() => {
+        if (state.now?.item.id === item.id) loadAvatars([item])
+      })
+      else loadAvatars([item])
+    }
   }
   if (!state.now.restored) publishMetadata(item)
 }
@@ -1992,16 +2008,17 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   ui.video.hidden = state.mode !== 'video'
   ui.video.muted = visual
   ui.audioPanel.hidden = state.mode !== 'audio'
-  musicArtwork(ui.cover, item)
-  artwork($('#glow'), item.id)
-  // A restored, inactive mini-player has no stream to show yet.
-  if (restored) ui.video.poster = $('#glow').src
-  else ui.video.removeAttribute('poster')
-  updateNow(item, ticket)
   ui.retry.hidden = true
   status(ui.playerStatus, restored ? '' : 'Apertura dello stream…')
   if (!restored) {
     const now = state.now
+    ui.video.removeAttribute('poster')
+    if (visual && !paused && !item.fromMusic && pictureVisible()) {
+      prioritizePlayback(now, media, ui.video)
+      now.startup.then(() => {
+        if (state.now === now) prepareNext()
+      })
+    }
     if (isIOS) {
       now.recovery = new AudioRecovery(media, audioSession, () => {
         if (state.now !== now || !now.wantsPlayback || media.error || media.ended) return
@@ -2013,8 +2030,14 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
       })
     }
     openPrimary(now, media)
+    if (visual && !pip.active()) loadVisual(now)
     now.watchdog = setInterval(() => checkPlayback(now, media), 1000)
   }
+  musicArtwork(ui.cover, item)
+  artwork($('#glow'), item.id)
+  // A restored, inactive mini-player has no stream to show yet.
+  if (restored) ui.video.poster = $('#glow').src
+  updateNow(item, ticket)
   if (queueDialog.open) queueDialog.close()
   if (queueContent.parentElement !== queueFold) queueFold.append(queueContent)
   expandPlayer(expand)
@@ -2076,7 +2099,15 @@ function releaseAudio(now) {
   updateBuffer()
   if (!now.wantsPlayback || ui.audio.error || audioSession?.state === 'interrupted') return
   now.clock.reset(ui.audio.currentTime, performance.now())
-  ui.audio.play().catch(error => {
+  resumeAudioWithPicture(now)
+}
+
+function resumeAudioWithPicture(now) {
+  const playing = ui.audio.play()
+  // The initial waiting event may have fired while the audio clock was
+  // held. Don't let the muted picture run ahead during a delayed restart.
+  if (ui.audio.paused || ui.audio.seeking || ui.audio.readyState < 3) holdPicture(now, ui.video, ui.audio)
+  playing.catch(error => {
     if (state.now === now && ui.audio.paused && now.wantsPlayback && !now.alignTimer && !now.mediaRetry && !ui.audio.error) {
       // The audio pause event was ignored while aligning. Don't leave the
       // muted picture running on its own if the browser refuses the restart.
@@ -2177,7 +2208,7 @@ ui.video.addEventListener('play', () => {
   if (!now?.visual || ui.video.paused || now.alignTimer || !pictureVisible() || !ui.audio.paused || ui.audio.ended) return
   // The system window can resume the muted track directly after a user pause.
   if (pip.active()) resumePlayback()
-  else if (now.wantsPlayback) ui.audio.play().catch(() => {})
+  else if (now.wantsPlayback) resumeAudioWithPicture(now)
 })
 ui.video.addEventListener('seeked', () => {
   const now = state.now
