@@ -75,11 +75,11 @@ To check the server from another terminal, run `curl -fsS http://127.0.0.1:8186/
 
 ## Private mode
 
-The hat and glasses button opens a temporary video search and queue in the current tab. The owner session still gates access to NanniTube. Each search uses a fresh unsigned YouTube client. Queries and video IDs travel in POST bodies. Keep request bodies out of reverse proxy logs.
+The hat and glasses button opens the regular search and player with an empty, temporary queue. The owner session still gates access to NanniTube. Searches and the first playback request for each video use an unsigned YouTube client. Queries and video IDs travel in POST bodies. Keep request bodies out of reverse proxy logs.
 
-Only starting a video uses the connected YouTube account. The server requests playback with the same signed-in client as the normal player, then relays media under a random, session-bound token. It discards the token on stop or exit and expires abandoned tokens after six hours. The private player does not send watch history or position updates, fetch recommendations, prefetch the next video or synchronize with other devices.
+Only an explicit age or anti-bot challenge offers a signed-in retry. Consent applies to one video and one attempt. The server checks a single-use challenge bound to the session, account version and video for two minutes. YouTube can associate an approved request with the account and may still refuse playback.
 
-YouTube can associate the authenticated player request with the account. Access depends on the account and on YouTube's checks. Private mode leaves account-wide history settings unchanged.
+NanniTube relays media under a random, session-bound token. It releases the token on stop or exit and expires abandoned tokens after six hours. In private mode the player skips watch history and position updates, recommendations, prefetching and device sync. It leaves account-wide history settings unchanged.
 
 ## Configuration
 

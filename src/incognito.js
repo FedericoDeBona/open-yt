@@ -66,6 +66,7 @@ export async function privateThumbnail(id) {
 // bound their lifetime even if a tab disappears without sending a close event.
 export function privatePlayback(app, allow) {
   const tickets = new Map()
+  const challenges = new Map()
   function release(token) {
     clearTimeout(tickets.get(token)?.timer)
     tickets.delete(token)
@@ -86,38 +87,44 @@ export function privatePlayback(app, allow) {
       throw new AppError(400, 'Richiesta di riproduzione non valida.')
     }
     const profile = { audio: codecProfile('audio', codecs?.audio), visual: codecProfile('visual', codecs?.visual) }
-    const { tracks, title, version } = await privateStreams(id, height, profile).catch(error => {
+    const { approval } = req.body
+    if (approval !== undefined) {
+      const offer = challenges.get(approval)
+      if (!offer || offer.id !== id || offer.session !== req.sessionId ||
+          offer.version !== currentAccount()?.version || offer.expires <= Date.now()) {
+        throw new AppError(403, 'Conferma scaduta. Riapri il video.')
+      }
+      challenges.delete(approval)
+    }
+    const result = await privateStreams(id, height, profile, approval !== undefined).catch(error => {
       if (error instanceof AppError) throw error
-      throw new AppError(502, 'Impossibile aprire il video con l’account collegato.')
+      throw new AppError(502, 'Impossibile aprire il video. Riprova tra poco.')
     })
     if (res.destroyed) return
+    const { tracks, title, version, reason, author, duration, details, fps, qualities } = result
+    if (reason) {
+      if (challenges.size >= 64) challenges.delete(challenges.keys().next().value)
+      const challenge = secret()
+      challenges.set(challenge, { id, session: req.sessionId, version, expires: Date.now() + 120000 })
+      setTimeout(() => challenges.delete(challenge), 120000).unref()
+      return res.json({ challenge, reason })
+    }
     const token = secret()
     if (tickets.size >= 64) release(tickets.keys().next().value)
     const timer = setTimeout(() => release(token), 6 * 3600000).unref()
     tickets.set(token, { session: req.sessionId, version, tracks, timer })
-    res.json({ token, title, split: Boolean(tracks.audio) })
+    res.json({ token, title, author, duration, details, fps, qualities, authenticated: approval !== undefined, split: Boolean(tracks.audio) })
   })
   app.delete(root + '/:token', (req, res) => {
     ticketFor(req)
     release(req.params.token)
     res.status(204).end()
   })
-  app.get(root + '/:token/master.m3u8', (req, res) => {
-    const { tracks } = ticketFor(req)
-    if (tracks.audio?.type !== 'audio/mp4' || tracks.visual?.type !== 'video/mp4') {
-      throw new AppError(404, 'Riproduzione HLS non disponibile.')
-    }
-    res.type('application/vnd.apple.mpegurl').send([
-      '#EXTM3U', '#EXT-X-VERSION:7',
-      '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="sound",NAME="Audio",DEFAULT=YES,AUTOSELECT=YES,URI="audio/index.m3u8"',
-      '#EXT-X-STREAM-INF:BANDWIDTH=8000000,AUDIO="sound"', 'visual/index.m3u8', ''
-    ].join('\n'))
-  })
   const path = root + '/:token/:mode'
   app.get([path, path + '/index.m3u8', path + '/:segment.m4s'], (req, res) => {
     const { tracks } = ticketFor(req)
     const { mode } = req.params
     if (!Object.hasOwn(tracks, mode)) throw new AppError(404, 'Traccia non disponibile.')
-    return relayPrivateMedia(req, res, mode, tracks[mode], req.path.endsWith('/index.m3u8'))
+    return relayPrivateMedia(req, res, mode.startsWith('visual-') ? 'visual' : mode, tracks[mode], req.path.endsWith('/index.m3u8'))
   })
 }

@@ -835,7 +835,7 @@ test('private search requires the owner session but sends no YouTube credentials
   assert.equal((await request(origin + '/api/account', { headers })).status, 200)
 })
 
-test('private playback signs in once, relays only media and never creates a history ticket', async t => {
+test('private playback tries without an account, relays only media and never creates a history ticket', async t => {
   const account = signIn(t, 'private-playback', { access_token: 'test-token' })
   const request = globalThis.fetch
   const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
@@ -850,9 +850,12 @@ test('private playback signs in once, relays only media and never creates a hist
     mime_type: kind === 'audio' ? 'audio/mp4; codecs="mp4a"' : 'video/mp4; codecs="avc1, mp4a"',
     decipher: () => 'https://test.googlevideo.com/' + kind + (height || '')
   })
-  t.mock.method(Innertube, 'create', async () => ({
+  t.mock.method(Innertube, 'create', async config => ({
     session: { signIn: async credentials => calls.push(credentials.access_token) },
     getBasicInfo: async video => {
+      for (const headers of [{ Cookie: 'test' }, { Authorization: 'test' }]) {
+        assert.throws(() => config.fetch('https://www.youtube.com/', { headers }), /non consentite/)
+      }
       calls.push(video)
       return {
         basic_info: { title: 'Esempio' },
@@ -877,16 +880,15 @@ test('private playback signs in once, relays only media and never creates a hist
   assert.equal(response.headers.get('cache-control'), 'no-store')
   const result = await response.json()
   assert.match(result.token, /^[a-f0-9]{64}$/)
-  assert.deepEqual(result, { token: result.token, split: true, title: 'Esempio' })
+  assert.deepEqual(result, { token: result.token, split: true, title: 'Esempio',
+    authenticated: false, qualities: [1080, 720], details: { description: '' } })
   const path = root + '/' + result.token
   const other = { Cookie: sessionCookieFor() }
   assert.equal((await request(path + '/audio', { headers: other })).status, 404)
   assert.equal((await request(path, { method: 'DELETE', headers: other })).status, 404)
   assert.equal((await request(path + '/video', { headers })).status, 404)
-  const master = await (await request(path + '/master.m3u8', { headers })).text()
-  assert.match(master, /audio\/index.m3u8/)
-  assert.match(master, /visual\/index.m3u8/)
-  for (const kind of ['visual', 'audio']) {
+  assert.equal((await request(path + '/visual-2160', { headers })).status, 404)
+  for (const kind of ['visual', 'audio', 'visual-1080']) {
     const media = await request(path + '/' + kind, { headers: { ...headers, Range: 'bytes=0-1' } })
     assert.equal(media.status, 206)
     assert.match(media.headers.get('cache-control'), /no-store/)
@@ -896,7 +898,7 @@ test('private playback signs in once, relays only media and never creates a hist
   assert.equal((await request(origin + '/api/media/watched', {
     headers, method: 'POST', body: JSON.stringify({ ticket: result.token, position: 15 })
   })).status, 404)
-  assert.deepEqual(calls, ['test-token', id, 'test.googlevideo.com/visual720', 'test.googlevideo.com/audio'])
+  assert.deepEqual(calls, [id, 'test.googlevideo.com/visual720', 'test.googlevideo.com/audio', 'test.googlevideo.com/visual1080'])
   assert.equal((await request(path, { method: 'DELETE', headers })).status, 204)
   assert.equal((await request(path + '/audio', { headers })).status, 404)
   formats = []
@@ -908,5 +910,55 @@ test('private playback signs in once, relays only media and never creates a hist
   assert.equal((await request(stream, { headers: { ...headers, Range: 'bytes=0-1' } })).status, 206)
   write(accountFile, { ...account, version: 'changed' })
   assert.equal((await request(stream, { headers })).status, 404)
-  assert.deepEqual(calls.slice(4), ['test-token', id, 'test-token', id, 'test.googlevideo.com/video360'])
+  assert.deepEqual(calls.slice(4), [id, id, 'test.googlevideo.com/video360'])
+})
+
+test('private playback requires one explicit, session-bound approval per age or bot challenge', async t => {
+  const account = signIn(t, 'consent', { access_token: 'test-token' })
+  const cookie = sessionCookieFor()
+  const id = 'dQw4w9WgXcQ'
+  const post = (body = {}, session = cookie) => fetch(origin + '/api/incognito/play', {
+    method: 'POST', headers: { Cookie: session, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, height: 720, ...body })
+  })
+  let status = { status: 'LOGIN_REQUIRED', reason: 'Video privato' }
+  const signed = []
+  t.mock.method(Innertube, 'create', async () => {
+    let authenticated = false
+    return {
+      session: { signIn: async credentials => {
+        signed.push(credentials.access_token)
+        authenticated = true
+      } },
+      getBasicInfo: async () => authenticated ? {
+        playability_status: { status: 'OK' },
+        streaming_data: { formats: [{
+          has_audio: true, has_video: true, height: 360, mime_type: 'video/mp4; codecs="avc1, mp4a"',
+          decipher: () => 'https://test.googlevideo.com/video'
+        }] }
+      } : { playability_status: status }
+    }
+  })
+  assert.equal((await post({ useAccount: true })).status, 422)
+  assert.equal((await post({ approval: true })).status, 403)
+  status = { status: 'AGE_CHECK_REQUIRED' }
+  assert.equal((await (await post()).json()).reason, 'age')
+  status = { status: 'LOGIN_REQUIRED', reason: 'Sign in to confirm your age' }
+  assert.equal((await (await post()).json()).reason, 'age')
+  status = { status: 'UNPLAYABLE', reason: 'Accedi per confermare di non essere un bot' }
+  const { challenge: approval, reason } = await (await post()).json()
+  assert.match(approval, /^[a-f0-9]{64}$/)
+  assert.equal(reason, 'bot')
+  assert.equal((await post({ approval }, sessionCookieFor())).status, 403)
+  assert.equal((await post({ approval, id: 'aaaaaaaaaaa' })).status, 403)
+  assert.deepEqual(signed, [])
+  const result = await (await post({ approval })).json()
+  assert.equal(result.authenticated, true)
+  assert.ok(result.token)
+  assert.equal((await post({ approval })).status, 403)
+  const next = await (await post()).json()
+  assert.equal(next.reason, 'bot')
+  write(accountFile, { ...account, version: 'changed' })
+  assert.equal((await post({ approval: next.challenge })).status, 403)
+  assert.deepEqual(signed, ['test-token'])
 })

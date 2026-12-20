@@ -76,11 +76,11 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 
 ### Modalità privata
 
-Tocca **cappello e occhiali** nella barra in alto. Il lettore normale va in pausa. Cerca un titolo o incolla un link YouTube, poi scegli il video. Puoi filtrare per data e durata o aggiungere video alla coda temporanea. **Esci** ti riporta alla schermata precedente con la coda normale. Anche chiudere o ricaricare la scheda termina la sessione privata.
+Tocca **cappello e occhiali** nella barra in alto. Resti collegato a NanniTube e vedi solo la barra di ricerca. Cerca un titolo o incolla il link di un video. Puoi usare i filtri per data e durata, il lettore e la coda come di consueto. Tocca di nuovo l’icona per tornare alla Home. Uscendo o ricaricando la pagina perdi la coda temporanea.
 
-NanniTube cerca senza credenziali quando invii la ricerca o cambi filtro. Usa il tuo account YouTube solo per aprire il video che hai scelto o che arriva al proprio turno in coda. Non invia aggiornamenti della cronologia o della posizione, non salva la coda privata sul dispositivo e non la condivide con **Passa qui**. Le impostazioni della cronologia restano invariate anche sugli altri dispositivi.
+NanniTube cerca e prova ad aprire ogni video senza usare il tuo account YouTube. Se YouTube richiede una verifica anti-bot o dell’età, puoi scegliere **Annulla** oppure **Usa il mio account**. La conferma vale solo per quel tentativo. Anche il video successivo in coda parte senza account.
 
-**La visione non è anonima.** YouTube può associare la richiesta del video al tuo account. Restano validi i controlli di accesso e i limiti di età previsti per il tuo profilo. Se il browser mette il video in pausa all’apertura, tocca Play.
+NanniTube non invia aggiornamenti della cronologia o della posizione, non salva la coda privata sul dispositivo e non la condivide con **Passa qui**. Le impostazioni della cronologia restano invariate. YouTube riceve comunque le richieste e può associare al tuo profilo quelle che autorizzi con l’account. I controlli di accesso restano validi.
 
 ### Iscrizioni, raccolta e cronologia
 
