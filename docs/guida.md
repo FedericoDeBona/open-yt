@@ -93,7 +93,6 @@ NanniTube cerca senza credenziali quando invii la ricerca o cambi filtro. Usa il
 - In **Cronologia** la × rimuove un singolo video. **Sospendi cronologia** e **Riattiva cronologia** cambiano la registrazione delle visualizzazioni su YouTube. Il browser continua a ricordare le posizioni di ripresa. **Cancella cronologia** richiede conferma e riguarda l’intero account YouTube su tutti i dispositivi.
 - Nei suggerimenti, **Non consigliare questo canale** invia la preferenza se YouTube offre il comando. Per riprodurre un video subito dopo quello corrente, apri il menu e scegli **Riproduci subito dopo**.
 - In **Commenti** puoi pubblicare un commento pubblico, leggere le risposte o aggiungerne una. Se Google richiede un consenso aggiuntivo, scegli **Autorizza commenti**. Per togliere un Mi piace a un commento premi di nuovo il pollice.
-- Apri **Sottotitoli e trascrizione** sotto il video o **Sottotitoli** dall’ingranaggio. Scegli una traccia tra quelle disponibili e tocca una frase per saltare a quel punto. I sottotitoli vengono richiesti a YouTube all’apertura del pannello.
 
 ### Coda e riproduzione automatica
 

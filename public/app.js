@@ -1,5 +1,4 @@
 import { setupIncognito } from './incognito.js'
-import { subtitles } from './subtitles.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
 import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
@@ -213,10 +212,7 @@ const reading = createReading(api, desktop, ui.audio, {
   playMoment: playItem
 })
 
-const setCaptionVideo = subtitles({ api, node, clock: durationText, seek: seekFromDetails,
-  time: () => activeMedia().currentTime, closeSettings: () => controls.closeSettings() })
 function showDetails(id) {
-  setCaptionVideo(id)
   reading.setVideo(id && state.now.item, id && positions.isMusic(state.now.item))
   loadDetails(id)
   const related = $('#related')

@@ -49,14 +49,6 @@
 .comment-form textarea { font-size: 16px; }
 .comment-body > .text-button { font-size: 13px; padding: 7px; }
 .replies { padding-inline-start: 10px; border-left: 1px solid var(--line); }
-#caption-line { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); bottom: 8%; width: max-content; max-width: 90%; pointer-events: none; background: #000c; color: white; font-size: clamp(15px,2vw,30px); padding: 3px 8px; text-align: center; border-radius: 5px; }
-#stage:not(.quiet) #caption-line { bottom: 24%; }
-#caption-line:empty, .floating #caption-line, #stage.audio #caption-line { display: none; }
-#transcript { width: min(94vw, 680px); }
-#transcript-lines { overflow: auto; max-height: 55dvh; }
-.cue { display: flex; width: 100%; gap: 14px; padding: 9px; text-align: left; line-height: 1.4; border-radius: 10px; overflow-wrap: anywhere; }
-.cue span { color: var(--muted); font-variant-numeric: tabular-nums; }
-.cue:hover, .cue[aria-current] { background: #ffffff15; }
 @media (max-width: 395px) {
   #share-video span { display: none; }
 }

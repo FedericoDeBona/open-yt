@@ -178,7 +178,6 @@
             <button id="song-info" aria-label="Apri brano" aria-keyshortcuts="I">
               <strong></strong><span></span>
             </button>
-            <div id="caption-line"></div>
             <button id="surface" aria-label="Mostra o nascondi i comandi"></button>
             <button id="resume-reload" class="button desktop-only" data-icon="play" hidden>Riprendi</button>
             <span id="rotate-hint">Gira il telefono in orizzontale. Se lo schermo resta verticale, disattiva il blocco orientamento.</span>
@@ -194,7 +193,6 @@
             <div id="playback-settings" role="group" aria-label="Impostazioni di riproduzione" hidden>
               <button id="quality" class="setting" data-icon="video" disabled><span>Qualità</span><strong>Massima</strong></button>
               <button id="speed" class="setting" data-icon="speed"><span>Velocità</span><strong>1×</strong></button>
-              <button id="caption-settings" class="setting" data-icon="comments"><span>Sottotitoli</span><strong>No</strong></button>
               <button id="settings-back" data-icon="back" aria-label="Torna alle impostazioni"><span id="setting-title"></span></button>
               <div id="setting-choices" role="group" aria-labelledby="setting-title"></div>
             </div>
@@ -251,7 +249,6 @@
                   <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" title="Salva" aria-haspopup="dialog"><span>Salva</span></button>
                 </div>
               </div>
-              <button id="show-transcript" class="text-button">Sottotitoli e trascrizione</button>
               <section id="description-panel" aria-label="Descrizione">
                 <div id="watch-stats"></div>
                 <div id="description"></div>
@@ -510,14 +507,6 @@
       <button type="submit" class="button accent" id="save-submit" disabled>Salva</button>
     </form>
     <p id="save-status" class="status" role="status"></p>
-  </dialog>
-  <dialog id="transcript" aria-labelledby="transcript-title">
-    <div class="dialog-heading"><h2 id="transcript-title">Sottotitoli e trascrizione</h2><button class="icon-button" data-icon="close" data-close="transcript" aria-label="Chiudi"></button></div>
-    <div class="library-tools">
-      <select id="caption-language" aria-label="Lingua dei sottotitoli" hidden></select>
-      <button id="toggle-captions" class="library-action" hidden>Attiva sottotitoli</button>
-    </div>
-    <p class="status" id="caption-status" role="status"></p><div id="transcript-lines"></div>
   </dialog>
   <dialog id="edit-list" aria-labelledby="edit-title">
     <div class="dialog-heading"><h2 id="edit-title">Nuova playlist</h2><button class="icon-button" data-icon="close" data-close="edit-list" aria-label="Chiudi"></button></div>
