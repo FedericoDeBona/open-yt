@@ -1,3 +1,5 @@
+import { clipRange } from './news-player.js'
+
 export const storyId = story => story.id || story.videos[0]?.id
 
 export function newsTheme(story) {
@@ -156,7 +158,9 @@ export function deskItems(story, tag) {
     })
     const { videos, sources } = clipReferences(story, clip)
     const published = publicationTime(story, videos[0])
-    groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published })
+    const previous = grouped ? clip.previousSubject : clip.previousTitle
+    const previousId = previous && tag.name + '/' + normalize(previous)
+    groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published, previousId })
   }
   for (const item of groups.values()) {
     item.parts.sort((a, b) => b.published - a.published)
@@ -205,4 +209,43 @@ export function rankNews(items, mixed) {
     sorted.push(...ranked.splice(Math.max(0, index), 1))
   }
   return sorted
+}
+
+// Compare with this browser's last reading, not the last scheduled refresh.
+// An additional channel alone must not be presented as a new fact.
+export function newsUpdate(item, version) {
+  if (!version || version === item.version || item.provisional) return
+  let before
+  try { before = JSON.parse(version) } catch { return }
+  if (!Array.isArray(before) || !before.every(Array.isArray)) return
+  const index = item.parts.findIndex(p => !before.some(([, label]) => label === p.clip.label))
+  if (index >= 0) {
+    const part = item.parts[index]
+    const earlier = before.find(([title]) => title === part.title || title === part.clip.previousTitle)?.[1]
+    const sentences = (part.clip.label || '').split(/(?<=[.!?])\s+/)
+    const delta = sentences.filter(s => !earlier?.includes(s)).join(' ')
+    if (delta) return { index, text: delta, earlier }
+  }
+  const known = new Set(before.flatMap(row => row.slice(2)))
+  const extra = item.parts.flatMap(p => p.videos).find(v => !known.has(v.id))
+  if (extra) return { index: item.parts.findIndex(p => p.videos.includes(extra)), text: 'Nuovo video · ' + (extra.author || extra.title) }
+}
+
+export function bulletin(items, read) {
+  const lineup = [], seen = new Set()
+  for (const item of items) {
+    const preferred = newsUpdate(item, read.get(item.id))?.index ?? coverage(item).index
+    for (const index of new Set([preferred, ...item.parts.keys()])) {
+      const part = item.parts[index]
+      const { clip } = part
+      const video = part.videos.find(v => v.id === clip.videoId)
+      const range = clipRange(video, { ...clip, exact: true })
+      if (!range || !video.duration || range.end - range.start > 45 || seen.has(video.id + ':' + range.start)) continue
+      seen.add(video.id + ':' + range.start)
+      lineup.push({ item, index, part, video, seconds: range.end - range.start })
+      break
+    }
+    if (lineup.length === 6) break
+  }
+  return lineup
 }

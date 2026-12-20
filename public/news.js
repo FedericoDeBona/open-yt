@@ -4,6 +4,7 @@ import { clipRange, newsPlayer, timecode } from './news-player.js'
 import { storyId, newsTheme, newsTags, tagFeed, newsStatus, clipTitle, clipGroups, clipVideo, clipStart, clipReferences, collectionInfo, deskItems } from './news-model.js'
 import { archivedVideos } from './news-quality.js'
 import { newsDesk } from './news-desk.js'
+import { previewTile } from './seeking.js'
 export * from './news-model.js'
 
 const $ = selector => document.querySelector(selector)
@@ -100,7 +101,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   activity.setAttribute('aria-atomic', 'true')
   activity.append(phase, counter, track)
   let edition, poll, request, category
-  let deferred, showDraft = false, sending = false
+  let deferred, showDraft = true, sending = false
   const saved = new Map()
   const storage = 'openyt-news-saved'
   try {
@@ -171,11 +172,31 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     }
   }
 
-  function poster(item, large = false) {
+  function poster(item, large = false, clip) {
     const image = node('img', 'news-poster')
     image.alt = ''
     image.loading = 'lazy'
     const base = 'https://i.ytimg.com/vi/' + item.id + '/'
+    const board = item.board
+    if (board && clipRange(item, clip) && board.width >= 150 && !navigator.connection?.saveData) {
+      const tile = previewTile(board, (clip.start + clip.end) / 2)
+      const sheet = new Image()
+      sheet.loading = 'lazy'
+      sheet.alt = ''
+      sheet.className = 'news-poster'
+      sheet.onerror = () => sheet.replaceWith(poster(item, large))
+      sheet.onload = () => {
+        if (sheet.naturalWidth < tile.x + board.width || sheet.naturalHeight < tile.y + board.height) return sheet.onerror()
+        const frame = node('canvas', 'news-poster')
+        frame.width = board.width
+        frame.height = board.height
+        frame.getContext('2d').drawImage(sheet, tile.x, tile.y, board.width, board.height, 0, 0, board.width, board.height)
+        sheet.replaceWith(frame)
+      }
+      sheet.style.opacity = 0
+      sheet.src = tile.url
+      return sheet
+    }
     if (large && !navigator.connection?.saveData) {
       image.onerror = () => {
         image.onerror = image.onload = null
@@ -187,7 +208,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     return image
   }
 
-  function preview(item, clip, large = false, chapter = false) {
+  function preview(item, clip, large = false, chapter = false, onFinish) {
     const timed = Number.isInteger(clip?.start)
     const range = clipRange(item, clip)
     const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(range?.start ?? clip.start) : ''
@@ -195,7 +216,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const cover = node('div', 'news-cover')
     const open = button('news-open', label, 'play', () => {
       if (range) {
-        player.open(cover, item, clip)
+        player.open(cover, item, clip, onFinish)
         const bounds = cover.getBoundingClientRect()
         if (bounds.top < 70 || bounds.bottom > innerHeight - 80) cover.scrollIntoView({ block: 'center' })
       } else play(item, timed ? clip.start : 0, false)
@@ -204,7 +225,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       cover.classList.add('news-playable')
       cover.append(node('span', 'news-interval', timecode(range.end - range.start)))
     } else if (time) open.append(node('span', '', time))
-    cover.append(poster(item, large), open)
+    cover.append(poster(item, large, clip), open)
     return cover
   }
 
@@ -508,16 +529,18 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       apify.setAttribute('aria-label', notice)
       apify.textContent = notice ? 'Apify · ' + requests + (!category && edition.apifyTag ? ' · ' + edition.apifyTag : '') : ''
     }
-    const active = edition.updating && edition.activeTag
-    for (const tab of filters.children) tab.classList.toggle('is-updating', tab.textContent === active)
+    const jobs = edition.active || []
+    const job = jobs.find(j => j.tag === category) || jobs[0]
+    const active = edition.updating && (job?.tag || edition.activeTag)
+    for (const tab of filters.children) tab.classList.toggle('is-updating', jobs.some(j => j.tag === tab.textContent) || tab.textContent === active)
     activity.hidden = !active || category === 'Salvate'
     if (activity.hidden) return
-    const { stage, done, total } = edition.progress || {}
+    const { stage, done, total, extracting } = job?.progress || edition.progress || {}
     const labels = {
-      search: 'Cerco i video', captions: edition.progress?.extracting ? 'Leggo i video e seleziono le notizie' : 'Leggo i video', sources: 'Cerco le fonti',
+      search: 'Cerco i video', captions: extracting ? 'Leggo i video e seleziono le notizie' : 'Leggo i video', sources: 'Cerco le fonti',
       extract: 'Seleziono le notizie', compare: 'Confronto le notizie', sections: 'Raggruppo le notizie', review: 'Controlli finali'
     }
-    const label = active + ' · ' + (labels[stage] || 'Aggiornamento in corso')
+    const label = active + (jobs.length > 1 ? ' (+1)' : '') + ' · ' + (labels[stage] || 'Aggiornamento in corso')
     const count = total ? done + ' / ' + total : ''
     if (phase.textContent !== label) phase.textContent = label
     if (counter.textContent !== count) counter.textContent = count
@@ -543,7 +566,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
 
   function switchTo(tab) {
     if (category === tab) return
-    showDraft = false
+    showDraft = true
     category = tab
     renderCards()
     const active = filters.querySelector('[aria-pressed=true]')
@@ -568,12 +591,13 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     filters.replaceChildren(...tabs, add)
     checkTopics()
     const entries = [], regular = []
-    const draft = edition.draft?.tag === category && edition.draft
-    if (!draft) showDraft = false
+    const drafts = edition.active?.map(j => j.draft).filter(Boolean) || (edition.draft ? [edition.draft] : [])
+    const draft = drafts.find(d => !category || d.tag === category)
+    if (!draft) showDraft = true
     const current = tagFeed({ ...edition, draft: null }, tag)
     if (!savedView) for (const topic of tag ? [tag] : tags) {
       const stories = tag ? current : tagFeed({ ...edition, draft: null }, topic)
-      const pending = edition.draft?.tag === topic.name && edition.draft
+      const pending = drafts.find(d => d.tag === topic.name)
       for (const story of pending && (showDraft || !stories.length) ? [pending] : stories) {
         if (story.clips?.length) entries.push(...deskItems(story, topic))
         else regular.push(story)
@@ -591,7 +615,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     toolbar.replaceChildren()
     if (!savedView) toolbar.append(refresh)
     activity.querySelector('button')?.remove()
-    if (draft && current.length) activity.append(button('news-refresh', showDraft ? 'Recap precedente' : 'Anteprima', null, () => {
+    if (draft && (current.length || !category)) activity.append(button('news-refresh', showDraft ? 'Recap precedente' : 'Anteprima', null, () => {
       showDraft = !showDraft
       renderCards()
     }))
@@ -616,8 +640,9 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   }
 
   function accept(data) {
+    const drafts = value => JSON.stringify(value.active?.map(j => [j.tag, j.draft?.id, j.draft?.clips.length]))
     const changed = !edition || edition.updating !== data.updating || edition.updated !== data.updated || edition.articles.length !== data.articles.length ||
-      edition.activeTag !== data.activeTag || edition.draft?.fetched !== data.draft?.fetched ||
+      drafts(edition) !== drafts(data) || edition.activeTag !== data.activeTag || edition.draft?.fetched !== data.draft?.fetched ||
       edition.draft?.clips?.length !== data.draft?.clips?.length ||
       edition.error !== data.error || edition.warning !== data.warning ||
       JSON.stringify([edition.settings, edition.rules]) !== JSON.stringify([data.settings, data.rules])
@@ -649,13 +674,21 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (update) info.textContent = 'Avvio aggiornamento…'
     try {
       const activeTag = edition?.settings.tags?.find(t => t.name === category)
-      const data = await api(update ? '/news/refresh' : '/news', { method: update ? 'POST' : 'GET', signal,
+      const revision = edition?.updating && edition.revision ? '?revision=' + encodeURIComponent(edition.revision) : ''
+      const data = await api(update ? '/news/refresh' : '/news' + revision, { method: update ? 'POST' : 'GET', signal,
         body: update && activeTag ? { tag: activeTag.name } : undefined })
       if (signal.aborted) return
-      if (!data.settings.tags && !data.updated && !data.articles.length && !data.error && !data.updating && !update) return load(true)
       sending = false
-      accept(data)
-      poll = setTimeout(() => load(), data.updating ? 2000 : 60000)
+      if (data.progressOnly) {
+        edition.apifyRequests = data.apifyRequests
+        edition.apifyTag = data.apifyTag
+        for (const job of edition.active) job.progress = data.active.find(j => j.tag === job.tag)?.progress
+        showProgress()
+      } else {
+        if (!data.settings.tags && !data.updated && !data.articles.length && !data.error && !data.updating && !update) return load(true)
+        accept(data)
+      }
+      poll = setTimeout(() => load(), data.updating ? 1000 : 60000)
     } catch (error) {
       if (signal.aborted) return
       sending = false

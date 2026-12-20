@@ -6,6 +6,7 @@ export function clipRange(video, clip) {
   const { start, end } = clip || {}
   if (!video || !Number.isInteger(start) || start < 0 || !Number.isFinite(end) || end <= start ||
       (video.duration && end > video.duration)) return
+  if (clip.exact) return { start, end }
   // Keep the original timestamps for citations and full-video links.
   return { start: Math.max(0, start - contextSeconds), end: Math.min(video.duration || Infinity, end + contextSeconds) }
 }
@@ -19,7 +20,7 @@ export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
     active?.dispose()
   }
 
-  function open(cover, video, clip) {
+  function open(cover, video, clip, onFinish) {
     const range = clipRange(video, clip)
     if (!range) return
     close()
@@ -85,6 +86,7 @@ export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
       message.textContent = 'Rivedi'
       icon(toggle, 'Rivedi spezzone', 'refresh')
       paint(length)
+      onFinish?.()
     }
     function check() {
       clearTimeout(timer)
@@ -115,11 +117,14 @@ export function newsPlayer({ node, button, stream, pauseMain, onClose }) {
       message.textContent = media.readyState < 3 ? 'Caricamento…' : ''
       icon(toggle, 'Pausa', 'pause')
       media.play().catch(error => {
-        if (error.name !== 'AbortError') failed()
+        if (error.name === 'NotAllowedError' && active === current) {
+          message.textContent = 'Tocca per riprodurre'
+          icon(toggle, 'Riproduci', 'play')
+        } else if (error.name !== 'AbortError') failed()
       })
     }
     function togglePlay() {
-      if (media.error || unavailable) return open(cover, video, clip)
+      if (media.error || unavailable) return open(cover, video, clip, onFinish)
       if (media.paused || finished) resume()
       else media.pause()
     }

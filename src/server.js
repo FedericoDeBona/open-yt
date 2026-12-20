@@ -138,7 +138,7 @@ app.get('/api/account', (req, res) => res.json(connectionState()))
 
 const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
-app.get('/api/news', (req, res) => res.json(news.view()))
+app.get('/api/news', (req, res) => res.json(news.view(req.query.revision)))
 const trailer = trailerFinder(trailerSearch)
 app.post('/api/news/trailer', async (req, res) => {
   allow('news-trailer', req.sessionId, 50, 60_000)

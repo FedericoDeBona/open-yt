@@ -13,7 +13,7 @@ const choose = [
   'Formato {"selected":[{"title":"titolo originale integrale","release":"nomi dei prodotti o tipo di demo"}]}'
 ].join(' ')
 const schema = object({ clips: { type: 'array', maxItems: 12, items: object({
-  video: int, model: str, feature: str, section: str, novelty: str, start: int, end: int, demo: str, evidence: str, source: int, quote: str
+  video: int, model: str, feature: str, section: str, novelty: str, type: str, start: int, end: int, demo: str, evidence: str, source: int, quote: str
 }) } })
 const sections = [
   'In section proponi un titolo comune in italiano di 2-7 parole che identifichi una vicenda concreta, più ampia del singolo fatto e più precisa del tag. Usa la stessa dicitura per tutti gli sviluppi collegati, anche con protagonisti diversi.',
@@ -29,7 +29,8 @@ const extraction = [
   'Per i soli video con notes al posto di cues usa questa regola alternativa. Sono sintesi automatiche [secondo, testo], non trascrizioni. Seleziona soltanto fatti pertinenti, conserva attribuzione e incertezza. Copia start esattamente dalla nota scelta, in evidence copia 8-16 parole consecutive della stessa nota, demo sempre vuoto. Non presentare una nota come citazione o conferma esterna.',
   'In source indica l’id di una fonte che documenta la novità e in quote copia 6-12 parole consecutive esatte da text, in lingua originale. Senza riscontro usa -1 e stringa vuota e conserva solo fatti concreti documentati nel parlato, senza presentarli come verificati.',
   sections,
-  'Formato {"clips":[{"video":0,"model":"...","feature":"","section":"...","novelty":"...","start":120,"end":141,"demo":"...","evidence":"...","source":0,"quote":"..."}]}'
+  'In type indica "Dichiarazione" per una dichiarazione attribuita, "Previsione" per una stima futura o "Resoconto" per un fatto riportato. Non trasformare opinioni o indiscrezioni in fatti.',
+  'Formato {"clips":[{"video":0,"model":"...","feature":"","section":"...","novelty":"...","type":"Resoconto","start":120,"end":141,"demo":"...","evidence":"...","source":0,"quote":"..."}]}'
 ]
 const task = [
   'Analizza tutti i video sul tema e confrontali. Per ogni video estrai le novità concrete su uscite, modelli, tecnologie e funzioni appena rilasciate. Per ogni novità usa l’indice video che contiene quel passaggio. Privilegia quelle presenti in più video e le prove pratiche più interessanti. Esamina il parlato fino alla fine. Al massimo 12 passaggi per richiesta. Se un video contiene molte novità, estrai ciascuna separatamente, anche per lo stesso prodotto.',
@@ -37,6 +38,7 @@ const task = [
   ...extraction
 ].join(' ')
 const tagTask = [
+  'Scrivi per una prima pagina. Apri con il cambiamento concreto. In novelty aggiungi un dettaglio utile senza ripetere il titolo. Attribuisci le dichiarazioni, distingui ipotesi e previsioni dai fatti. Per la cronaca includi luogo e conseguenze, per il cinema e i giochi data e piattaforma solo se esplicite.',
   'Leggi le note o la trascrizione di ogni video ed estrai solo i fatti pertinenti a topic e interests, incluse cronaca e notizie locali. Confronta gli sviluppi comuni e le novità distinte. Scarta i contenuti fuori tema. Rappresenta tutti i video pertinenti. Quando più video riportano lo stesso fatto conserva un passaggio per ciascun video, con il suo orario e il suo eventuale riscontro esterno. Massimo 12 passaggi per richiesta.',
   'Usa model per il soggetto preciso presente nel parlato (prodotto, luogo, persona, opera o ente). In feature scrivi un titolo giornalistico italiano di 8-12 parole, specifico, comprensibile da solo con soggetto e azione. Il lettore non vedrà il campo model. In novelty riassumi il fatto in 1-2 frasi italiane entro 200 caratteri. Per le tecnologie separa le singole funzioni anche dello stesso modello, con esempi concreti. Per film, serie, corti e videogiochi solo annunci di nuovi titoli e date di uscita. In questi casi model deve contenere solo il titolo esatto, con eventuale numero o stagione, per cercare il trailer.',
   ...extraction
@@ -125,7 +127,8 @@ export function selectClips(rows, { duration, chapters, cues = [], notes, source
           cues.some(([t, line]) => t >= start && t < stop && promo.test(line))) continue
       Object.assign(timing, { start, end: stop })
     }
-    clips.push({ model: name, label, ...timing, demo, section: sectionTitle(row.section, topic, prefs, rules),
+    const type = ['Dichiarazione', 'Previsione', 'Resoconto'].includes(row.type) ? row.type : undefined
+    clips.push({ model: name, label, ...timing, demo, type, approximate: !!notes, section: sectionTitle(row.section, topic, prefs, rules),
       ...(tagged && { headline: feature || model }),
       source: supported ? { url: source.url, title: source.title, quote } : undefined })
     if (clips.length === 32) break
@@ -267,7 +270,9 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
       used.add(c)
       if (c.source && !sources.has(c.source.url)) sources.set(c.source.url, c.source)
       if (!passages.has(c.videoId) || passages.get(c.videoId).start === undefined) {
-        passages.set(c.videoId, { videoId: c.videoId, start: c.start })
+        // A related mention has a time, but no reviewed summary or interval.
+        passages.set(c.videoId, { videoId: c.videoId, start: c.start, approximate: c.approximate ?? true,
+          ...(c.model && { label: c.label, type: c.type }) })
       }
     }
     clips.push({ ...best, model, videoIds: [...passages.keys()], passages: [...passages.values()],
@@ -277,33 +282,44 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
   return clips.sort((a, b) => coverage(b) - coverage(a)).slice(0, 16)
 }
 
-const sectionSchema = object({ assignments: { type: 'array', items: object({ id: int, section: str }) } })
+const sectionSchema = object({ assignments: { type: 'array', items: object({ id: int, section: str, prior: int }) } })
 const organize = [
   'Organizza la rassegna già selezionata sotto titoli tematici. Leggi insieme i titoli e le sintesi di tutti gli elementi di headlines. Non devi scegliere o riassumere le notizie.',
   sections,
   'Ricostruisci prima le vicende principali. Poi per OGNI id verifica se il fatto è uno sviluppo di una di esse, incluse conseguenze indirette, reazioni internazionali, deterrenza, test di armi e forniture se il testo li lega al conflitto. Riconosci anche i riferimenti tramite città, governi e persone.',
   'Restituisci una riga per ciascun id in ordine. Copia esattamente lo stesso titolo comune su ogni riga della stessa vicenda, anche per dati lontani nella lista. Se una notizia non ha legami con nessun’altra usa una stringa vuota.',
-  'Formato {"assignments":[{"id":0,"section":"Titolo comune"}]}'
+  'In prior inserisci l’indice in previous solo se è un aggiornamento dello stesso preciso fatto. Mai associare due sviluppi diversi perché hanno soggetto o sezione in comune. Se manca o è dubbio usa -1.',
+  'Formato {"assignments":[{"id":0,"section":"Titolo comune","prior":-1}]}'
 ].join(' ')
 
 // Group only the final shortlist. Section membership must never affect
 // deduplication, verification, the selected video or its playback interval.
-export async function groupHighlights(ai, clips, topic, prefs, rules) {
-  if (clips.length < 2) return clips
+export async function groupHighlights(ai, clips, topic, prefs, rules, prior = []) {
+  if (clips.length < 2 && !prior.length) return clips
   const headlines = clips.map(({ model, label }, id) => ({ id, model, label }))
-  const result = await ai.generate(organize, { topic, headlines }, 1000, { schema: sectionSchema }).catch(() => null)
+  const previous = prior.map(({ model, label }, id) => ({ id, model, label }))
+  const result = await ai.generate(organize, { topic, headlines, previous }, 1400, { schema: sectionSchema }).catch(() => null)
   if (!Array.isArray(result?.assignments)) return clips
-  const assigned = new Map()
+  const assigned = new Map(), matches = new Map(), used = new Set()
   for (const row of result.assignments) {
     const id = row?.id
     if (!Number.isInteger(id) || !clips[id] || assigned.has(id)) continue
     assigned.set(id, sectionTitle(row.section, topic, prefs, rules))
+    const old = Number.isInteger(row.prior) && prior[row.prior]
+    if (old && !used.has(old) && compatible(clips[id], old)) {
+      used.add(old)
+      matches.set(id, old)
+    }
   }
-  return clips.map((clip, id) => ({ ...clip, section: assigned.get(id) ?? clip.section ?? '' }))
+  return clips.map((clip, id) => {
+    const old = matches.get(id)
+    return { ...clip, section: assigned.get(id) ?? clip.section ?? '',
+      ...(old && { previousTitle: old.headline || old.model, previousSubject: old.model.split(' · ')[0] }) }
+  })
 }
 
 // Keep each resource busy without waiting for the slowest video in a pair.
-function limitConcurrency(slots) {
+export function limitConcurrency(slots) {
   const waiting = []
   return async task => {
     if (slots) slots--
@@ -318,13 +334,11 @@ function limitConcurrency(slots) {
 }
 
 export async function buildHighlights({ roundup, prefs, rules, search, describe, account, ai, previous, now,
-  documents = roundupSources, lookup, progress }) {
+  documents = roundupSources, lookup, progress, reuse, read = limitConcurrency(4), synthesize = limitConcurrency(3) }) {
   if (!roundup || !search) return
   const chosen = roundup.candidates || await chooseVideos({ roundup, prefs, rules, search, ai })
   const instructions = roundup.candidates ? tagTask : task
-  const read = limitConcurrency(4)
   const research = limitConcurrency(6)
-  const synthesize = limitConcurrency(2)
   const linkedPages = new Map()
   const records = [], ready = [], jobs = []
   let readCount = 0, done = 0, extracting = false, deadline, readySize = 0
@@ -407,18 +421,32 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
     }
   }
   report()
-  await Promise.all(chosen.map((video, id) => read(async () => {
-    const transcript = await account.transcript(video.id, video.duration).catch(() => null)
+  const cached = []
+  const pending = chosen.flatMap((video, id) => {
+    const saved = reuse?.get(video)
+    if (!saved) return [{ video, id }]
+    records.push({ id, video, ...saved.record })
+    cached.push(...saved.clips)
+    readCount++
+    return []
+  })
+  rows.push(...cached)
+  if (cached.length && progress) jobs.push(publish(cached))
+  await Promise.all(pending.map(({ video, id }) => read(async () => {
+    const [transcript, description] = await Promise.all([
+      account.transcript(video.id, video.duration).catch(() => null),
+      describe?.(video.id).catch(() => null)
+    ])
     const cues = (transcript?.cues || []).map(c => [c.start, clean(c.text).slice(0, 300)]).filter(([, line]) => line)
     const notes = transcript?.notes
     if (cues.length || notes?.length) {
       const external = research(() => lookup(roundup.topic, video.title)).catch(() => [])
-      const { text = '', links = [] } = await describe?.(video.id).catch(() => null) || {}
-      const record = { video, id, text, links, cues, notes, external, chapters: chapters(text, video.duration) }
+      const { text = '', links = [], board } = description || {}
+      const record = { video, id, text, links, cues, notes, external, board, chapters: chapters(text, video.duration) }
       records.push(record)
       ready.push(record)
       // Bound the wait for a small group when the remaining videos need retries.
-      if (ready.length === 1) deadline = setTimeout(flush, 12000)
+      if (ready.length === 1) deadline = setTimeout(flush, jobs.length ? 8000 : 3000)
       readySize += JSON.stringify(notes || cues).length
       if (ready.length >= 8 || readySize >= 26000) flush()
     }
@@ -427,24 +455,35 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
   })))
   if (!records.length) return
   await Promise.all(jobs)
+  if (reuse && !incomplete) {
+    for (const { video, notes, chapters, board, cues } of records) {
+      if (!cues) continue // Already cached. Do not extend its lifetime.
+      const clips = rows.filter(c => c.videoId === video.id)
+      if (clips.length) reuse.set(video, { record: { notes, chapters, board }, clips })
+    }
+  }
   // Keep the model's shortlist order independent of request completion order.
   rows.sort((a, b) => chosen.findIndex(v => v.id === a.videoId) - chosen.findIndex(v => v.id === b.videoId) ||
     (a.start ?? Infinity) - (b.start ?? Infinity))
   progress?.({ stage: 'compare' })
   const clips = await consolidate(ai, rows, recent, records.sort((a, b) => a.id - b.id), prefs, rules)
   if (clips.length > 1) progress?.({ stage: 'sections' })
-  if (clips.length) return article(await groupHighlights(ai, clips, roundup.topic, prefs, rules))
+  const prior = previous.filter(a => a.topic === roundup.topic && !blocked(a, prefs, rules)).flatMap(a => a.clips || []).slice(0, 16)
+  if (clips.length) return article(await groupHighlights(ai, clips, roundup.topic, prefs, rules, prior))
 
   function article(clips) {
     const clip = clips.find(c => c.start !== undefined)
     const ids = new Set([clip?.videoId, ...clips.flatMap(c => c.videoIds)])
-    const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean)
+    const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean).map(video => {
+      const board = records.find(r => r.video.id === video.id)?.board
+      return board ? { ...video, board } : video
+    })
     const references = new Map(clips.flatMap(c => c.sources || c.source || []).map(s => [s.url, s]))
     const names = clips.slice(0, 2).map(c => c.model).join(clips.length > 2 ? ', ' : ' e ')
     const id = 'web-' + createHash('sha256').update(JSON.stringify(clips.map(c => norm(c.model)).sort())).digest('hex').slice(0, 20)
     return { id, videos, title: clips.length > 2 ? names + ' e altre novità' : 'Novità · ' + names,
       summary: clips[0].label, category: roundup.category, topic: roundup.topic, firstSeen: previous.find(a => a.id === id)?.firstSeen || now,
       importance: 83, interest: 100, clip, clips, sources: [...references.values()],
-      compared: chosen.length, analyzed: records.length, transcribed: records.filter(r => r.cues.length).length, incomplete }
+      compared: chosen.length, analyzed: records.length, transcribed: records.filter(r => !r.notes).length, incomplete }
   }
 }
