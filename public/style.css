@@ -644,7 +644,7 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #seek::-moz-range-track { height: 4px; border-radius: 4px; background: var(--track); }
 #stage.quiet :is(.player-top,.transport,#timeline), #stage.quiet::after { opacity: 0; }
 #stage.quiet :is(.player-top,.transport,#timeline) :is(button,input) { pointer-events: none; }
-#stage.quiet { cursor: none; }
+#stage.quiet, #stage.quiet #surface { cursor: none; }
 #skip-feedback {
   position: absolute; top: 48%; left: 17%; translate: -50% -50%; border-radius: 40px; padding: 9px 12px;
   display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 680;

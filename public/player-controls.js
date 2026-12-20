@@ -308,7 +308,9 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   }
   function resizeStage(change, physicalRotation = false) {
     cancelTransition()
-    if (reducedMotion.matches || player.hidden || player.classList.contains('floating') || stage.classList.contains('audio')) return change()
+    // Let the desktop browser resize the video without a second zoom or fade.
+    if (desktop?.matches || reducedMotion.matches || player.hidden ||
+        player.classList.contains('floating') || stage.classList.contains('audio')) return change()
     const before = stage.getBoundingClientRect()
     const wasRotated = player.classList.contains('rotated')
     change()
@@ -396,7 +398,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   }
   function exitFullscreen() {
     if (!player.classList.contains('theater')) return false
-    theater(false)
+    // Keep the full frame until fullscreenchange restores the window bounds.
+    if (!desktopVideo() || player.hidden || fullscreenElement() !== player) theater(false)
     leaveBrowserFullscreen()
     return true
   }

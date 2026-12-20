@@ -291,7 +291,7 @@ footer .back-top { bottom: calc(100% + 20px); }
   background: #09191dd9; color: white; border-radius: 24px; padding: 0 20px;
 }
 #player.floating #resume-reload, #stage.audio #resume-reload { display: none; }
-#player.theater { z-index: 20; }
+#player.theater { z-index: 20; animation: none; }
 #player #stage #playback-settings {
   top: auto; bottom: 76px; right: calc(var(--right) + 8px); transform-origin: bottom right;
   max-height: calc(100% - 84px); overflow-y: auto;

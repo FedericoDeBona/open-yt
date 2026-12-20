@@ -132,6 +132,40 @@ test('cinema animates the video and rail on user toggles only and can reverse im
   assert.equal(rails.length, 2)
 })
 
+test('desktop keeps the full frame until native exit and cancels any cinema animation', t => {
+  const { get, desktop, transitions, rails } = setup(t)
+  desktop.matches = true
+  const player = get('#player')
+  const button = get('#fullscreen')
+  let exits = 0
+  document.fullscreenEnabled = true
+  player.requestFullscreen = () => {
+    document.fullscreenElement = player
+    document.dispatchEvent(new Event('fullscreenchange'))
+  }
+  document.exitFullscreen = () => { exits++ }
+  const finishExit = () => {
+    document.fullscreenElement = null
+    document.dispatchEvent(new Event('fullscreenchange'))
+    assert.ok(!player.classList.contains('theater'))
+    assert.equal(button['aria-label'], 'Schermo intero')
+  }
+
+  button.click()
+  button.click()
+  assert.equal(exits, 1)
+  assert.ok(player.classList.contains('theater'))
+  finishExit()
+  assert.equal(transitions.length, 0)
+
+  get('#cinema').click()
+  button.click()
+  assert.ok(transitions[0].cancelled && rails[0].cancelled)
+  finishExit() // Browser-initiated exit.
+  assert.ok(player.classList.contains('cinema'))
+  assert.equal(transitions.length, 1)
+})
+
 test('desktop cinema survives fullscreen and exits on audio, minimize and narrow layouts', t => {
   const { get, desktop, controls } = setup(t)
   const cinema = get('#cinema')
@@ -142,6 +176,7 @@ test('desktop cinema survives fullscreen and exits on audio, minimize and narrow
   assert.ok(!player.classList.contains('theater'))
   get('#fullscreen').click()
   assert.ok(controls.exitFullscreen())
+  assert.ok(!player.classList.contains('theater'))
   assert.ok(player.classList.contains('cinema'))
   controls.setMode('audio')
   assert.equal(cinema['aria-pressed'], 'false')
@@ -364,6 +399,20 @@ test('the overlay fades only during playback and stays visible on pause and in e
   media.paused = false
   controls.setMode('audio')
   t.mock.timers.tick(4000)
+  assert.ok(!hidden())
+})
+
+test('mouse movement reveals the desktop overlay and restarts its idle timer', t => {
+  const { get, desktop, hidden } = setup(t)
+  desktop.matches = true
+  const move = () => get('#stage').dispatchEvent(Object.assign(new Event('pointermove'), { pointerType: 'mouse' }))
+  t.mock.timers.tick(2500)
+  move()
+  t.mock.timers.tick(2999)
+  assert.ok(!hidden())
+  t.mock.timers.tick(1)
+  assert.ok(hidden())
+  move()
   assert.ok(!hidden())
 })
 
