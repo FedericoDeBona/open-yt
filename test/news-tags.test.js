@@ -62,7 +62,7 @@ test('A weekly recap reads unique search results including repeated authors and 
   assert.equal(story.tag, tags[0].name)
   assert.equal(story.transcribed, 8)
   assert.equal(story.compared, 9)
-  assert.equal(story.clip.videoId, videos[1].id)
+  assert.equal(story.clips[0].videoId, videos[1].id)
   assert.equal(story.videos[0].cues, undefined)
 })
 
@@ -157,7 +157,7 @@ test('A tag publishes reviewed passages while other batches are running, without
   resume.resolve()
   await job
   assert.deepEqual([...stages], ['search', 'captions', 'sources', 'extract', 'compare', 'review'])
-  assert.equal(news.view().articles[0].clips[0].start, 4)
+  assert.equal(news.view().articles[0].clips[0].start, undefined)
   assert.equal(news.view().draft, undefined)
   assert.equal(news.view().progress, undefined)
   assert.ok(persisted.every(state => !state.draft && !state.progress && !state.articles.some(a => a.provisional)))

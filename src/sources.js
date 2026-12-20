@@ -288,7 +288,8 @@ export function localFeeds(location, region) {
   return urls
 }
 
-export async function newsIndex({ international = true, location = '', region = '', queries = [], sport = true } = {}) {
+export async function newsIndex({ international = true, location = '', region = '', queries = [], sport = true,
+  feedsByUrl = new Map() } = {}) {
   const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
   if (sport) feeds.push('https://www.ansa.it/sito/notizie/sport/sport_rss.xml')
   const locals = localFeeds(location, region)
@@ -296,7 +297,13 @@ export async function newsIndex({ international = true, location = '', region = 
   const now = Date.now()
   const indexed = new Map()
   const jobs = feeds.map(async feed => {
-    const entries = newsEntries(await request(feed), now)
+    if (!feedsByUrl.has(feed)) {
+      feedsByUrl.set(feed, request(feed).then(xml => newsEntries(xml, now)).catch(error => {
+        feedsByUrl.delete(feed)
+        throw error
+      }))
+    }
+    const entries = await feedsByUrl.get(feed)
     return entries.map(item => ({ ...item, regional: locals.includes(feed) }))
   })
   for (const q of queries.slice(0, 7)) jobs.push(recentPages(q, international, now))

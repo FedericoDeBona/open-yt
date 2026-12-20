@@ -2338,7 +2338,6 @@ function resumePictureAfterAudio(now) {
   media.addEventListener('play', () => {
     if (state.now && media === activeMedia() && !media.paused) {
       if (state.now.finished) jumpTo(0)
-      news.pause()
       if (state.now.fromPip) {
         handoff.take(state.now.item.id)
         state.now.fromPip = false
@@ -3662,12 +3661,9 @@ const news = createNewsView({
   api, node, notify, list: ui.list,
   openStory: story => pushPage({ section: 'news', story }),
   showFeed: () => switchTab('news'),
-  stream: id => sourcePath(randomTicket(), id, 'video'),
-  pauseMain: pausePlayback,
-  play(item, keepPosition, expand) {
-    news.pause()
+  play(item) {
     if (state.now?.item.id !== item.id) rememberCurrent()
-    start({ ...item, fromNews: true }, { mode: 'video', expand, keepPosition })
+    start({ ...item, fromNews: true }, { mode: 'video', expand: true, keepPosition: 0 })
   }
 })
 

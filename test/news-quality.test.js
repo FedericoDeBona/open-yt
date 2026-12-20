@@ -30,7 +30,7 @@ test('A tag never sends excluded candidates to Ask, transcription or paid fallba
   await assert.rejects(makeTagRecap({
     tag: { name: 'Scienza', queries: 'scienza' }, settings: {}, rules: [],
     search: async () => [{ id: 'low', views: 16 }, { id: 'unknown' }, { id: 'almost', views: 9999 }],
-    account: { askGuide: record, transcript: record }, fallback: record, onApify: record, index: record
+    account: { askGuide: record, transcript: record }, fallback: record, onApify: record, index: async () => async () => [], ai: {}, previous: []
   }), /10\.000 visualizzazioni/)
   assert.deepEqual(calls, [])
 })
@@ -51,9 +51,9 @@ test('Cached recaps drop stale citations, clips and links without transferring t
   const result = screenNewsStory(story)
   assert.deepEqual(result.videos, [b])
   assert.equal(result.clips.length, 1)
-  assert.equal(result.clip.start, 50)
-  assert.deepEqual(result.clip.videoIds, ['b'])
-  assert.deepEqual(result.clip.passages, [])
+  assert.equal(result.clips[0].start, 50)
+  assert.deepEqual(result.clips[0].videoIds, ['b'])
+  assert.deepEqual(result.clips[0].passages, [])
   assert.equal(result.summary, 'Valido')
   assert.equal(screenNewsStory({ ...story, videos: [a] }), null)
   const saved = [{ id: 'a' }, { id: 'b' }, { id: 'unknown' }]

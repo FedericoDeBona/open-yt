@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { clipRange, newsPlayer } from '../public/news-player.js'
 import { channelsFor, coverage, deskItems, rankNews, clipGroups, clipTitle, clipVideo, newsFilter, newsSections, newsStatus, newsTheme } from '../public/news.js'
 
 test('News keeps update messages with the selected tag and out of saved stories', () => {
@@ -88,68 +87,6 @@ test('Isolated legacy products keep their names and never form implicit groups',
   assert.equal(clipTitle({ clips }, clips[0]), 'Prodotto 1 · Voce')
   for (const clip of clips) clip.section = 'Prodotto 1'
   assert.equal(clipTitle({ clips }, clips[0]), 'Voce')
-})
-
-test('Inline news playback requires an actual interval within the selected video', () => {
-  const video = { duration: 35 }
-  for (const clip of [undefined, {}, { start: 8 }, { start: -1, end: 9 }, { start: 1, end: 1 }, { start: 1, end: 36 }]) {
-    assert.equal(clipRange(video, clip), undefined)
-  }
-  assert.deepEqual(clipRange(video, { start: 0, end: 35 }), { start: 0, end: 35 })
-  assert.deepEqual(clipRange(video, { start: 2, end: 14 }), { start: 0, end: 19 })
-  assert.deepEqual(clipRange(video, { start: 10, end: 33 }), { start: 5, end: 35 })
-  const saved = Object.freeze({ start: 10, end: 24 })
-  assert.deepEqual(clipRange(video, saved), { start: 5, end: 29 })
-})
-
-test('An inline preview plays only on request, replays its own interval and releases the previous player', t => {
-  const elements = []
-  function node(tag, name) {
-    const element = { tag, name, setAttribute() {}, append() {}, replaceChildren() {}, focus() {}, remove() {},
-      pause() { this.paused = true }, play() { this.paused = false; return Promise.resolve() },
-      load() {}, removeAttribute(key) { delete this[key] } }
-    elements.push(element)
-    return element
-  }
-  const doc = globalThis.document
-  globalThis.document = { createElementNS: (_, tag) => node(tag) }
-  t.after(() => { if (doc) globalThis.document = doc; else delete globalThis.document })
-  const button = (_, title, icon, onclick) => Object.assign(node('button'), { onclick, title })
-  const player = newsPlayer({ node, button, stream: id => '/' + id, pauseMain() {} })
-  t.after(player.close)
-  const cover = node('div')
-  const clip = { start: 20, end: 30 }
-  assert.equal(elements.some(e => e.tag === 'video'), false)
-  player.open(cover, { id: 'one' }, clip)
-  const media = elements.find(e => e.tag === 'video')
-  assert.equal(media.src, '/one#t=15,35')
-  media.duration = 90
-  media.readyState = 4
-  media.onloadedmetadata()
-  assert.equal(media.currentTime, 15)
-  assert.equal(media.paused, false)
-  const seek = elements.find(e => e.tag === 'input')
-  assert.equal(seek.max, 20)
-  seek.value = '4'
-  seek.oninput()
-  assert.equal(media.currentTime, 19)
-  media.currentTime = 30
-  media.ontimeupdate()
-  assert.equal(media.paused, false)
-  media.currentTime = 35
-  media.ontimeupdate()
-  assert.equal(media.paused, true)
-  elements.find(e => e.title === 'Rivedi spezzone').onclick()
-  assert.equal(media.currentTime, 15)
-  player.open(cover, { id: 'two' }, clip)
-  assert.equal(media.paused, true)
-  assert.equal(media.src, undefined)
-  const second = elements.findLast(e => e.tag === 'video')
-  second.duration = 32
-  second.onloadedmetadata()
-  assert.equal(elements.findLast(e => e.tag === 'input').max, 17)
-  player.close()
-  assert.ok(elements.filter(e => e.tag === 'video').every(e => !e.src && e.paused))
 })
 
 test('News desk groups related passages, keeps evidence scoped and detects a changed story', () => {

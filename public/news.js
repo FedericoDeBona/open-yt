@@ -1,27 +1,23 @@
 import { glyph } from './icons.js'
-import { clipRange, newsPlayer, timecode } from './news-player.js'
 
-import { storyId, newsTheme, newsTags, tagFeed, newsStatus, clipTitle, clipGroups, clipVideo, clipStart, clipReferences, collectionInfo, deskItems } from './news-model.js'
-import { archivedVideos } from './news-quality.js'
+import { storyId, newsTheme, newsTags, tagFeed, newsStatus, clipTitle, clipGroups, citations, clipReferences, collectionInfo, deskItems } from './news-model.js'
+import { archivedVideos, videoFirst } from './news-quality.js'
 import { newsDesk } from './news-desk.js'
-import { previewTile } from './seeking.js'
 export * from './news-model.js'
 
 const $ = selector => document.querySelector(selector)
 const feedbackLabels = { more: 'Più notizie come questa', less: 'Meno notizie come questa', follow: 'Segui argomento', hide: 'Nascondi argomento' }
 
-export function createNewsView({ api, node, notify, list, play, stream, pauseMain, openStory, showFeed }) {
-  const player = newsPlayer({ node, button, stream, pauseMain, onClose: resumeFeed })
-  const desk = newsDesk({ api, node, button, preview, player, play, notify, resumeFeed })
+export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
+  const desk = newsDesk({ api, node, button, notify, play, references, resumeFeed })
   function resumeFeed() {
-    if (deferred && cards.isConnected && !sheet.open && !desk.busy() && !cards.querySelector('.news-inline')) renderCards()
+    if (deferred && cards.isConnected && !sheet.open && !desk.busy()) renderCards()
   }
   const settings = $('#news-settings')
   const sheet = $('#news-sheet')
   const content = $('#news-content')
   sheet.addEventListener('close', () => {
     if (sheet.open) return
-    if (content.querySelector('.news-inline')) player.close()
     resumeFeed()
   })
   const form = settings.querySelector('form')
@@ -57,7 +53,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     moreTopics.hidden = false
     for (const tab of buttons.reverse()) {
       if (filters.scrollWidth <= filters.clientWidth + 1) break
-      if (tab.getAttribute('aria-pressed') !== 'true') tab.hidden = true
+      if (!tab.classList.contains('news-add-tag') && tab.getAttribute('aria-pressed') !== 'true') tab.hidden = true
     }
   }
   new ResizeObserver(checkTopics).observe(topics)
@@ -130,103 +126,29 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   }
 
   function sources(story) {
-    dialog(story.videos.length ? 'Video e fonti' : 'Fonti')
+    dialog('Fonti')
     content.append(node('h3', '', story.title))
     references(content, story)
   }
 
-  function references(container, story) {
-    if (story.videos.length) {
-      const label = story.channels > 1 ? 'Video da ' + story.channels + ' canali' : 'Video della notizia'
-      container.append(node('h3', '', label))
+  function references(container, part) {
+    const links = citations(part)
+    if (!links.length) return
+    const section = node('section', 'news-citations')
+    if (container !== content) section.append(node('h3', '', 'Fonti'))
+    if (part.check) section.append(node('p', 'news-check', part.check))
+    for (const [i, source] of links.entries()) {
+      const link = node('a', 'news-source')
+      link.href = source.url
+      link.target = '_blank'
+      link.rel = 'noopener noreferrer'
+      const text = node('span', '', source.title)
+      text.prepend(node('strong', '', (source.youtube ? 'YouTube · ' : '') + source.publisher))
+      if (source.summary) text.append(node('small', '', source.summary))
+      link.append(node('span', 'ref-number', String(i + 1)), text, glyph('link'))
+      section.append(link)
     }
-    for (const [i, video] of story.videos.entries()) {
-      if (!/^[\w-]{11}$/.test(video.id)) continue
-      const start = i === 0 && !story.clips && story.clip ? story.clip.start : 0
-      const b = button('news-source', video.title, 'play', () => {
-        if (content.querySelector('.news-inline')) player.close()
-        if (sheet.open) sheet.close()
-        play(video, start, true)
-      })
-      const text = node('span', '', video.title)
-      const info = [video.author, video.duration && timecode(video.duration)].filter(Boolean)
-      if (start) info.push('Da ' + timecode(start))
-      text.append(node('small', '', info.join(' · ')))
-      b.lastChild.replaceWith(text)
-      container.append(b)
-    }
-    container.append(node('h3', '', story.videos.length ? 'Riscontri esterni' : 'Fonti della notizia'))
-    if (!story.sources.length) container.append(node('p', 'muted', 'Nessun riscontro esterno disponibile per questa sintesi.'))
-    if (story.check) container.append(node('p', 'news-check', story.check))
-    for (const source of story.sources) {
-      const url = URL.parse(source.url)
-      if (url?.protocol !== 'https:') continue
-      const a = node('a', 'news-source')
-      a.href = url.href
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      const text = node('span', '', source.title.replace(url.hostname + ' · ', ''))
-      text.append(node('small', '', url.hostname.replace(/^www\./, '') + ' · «' + source.quote + '»'))
-      a.append(glyph('link'), text)
-      container.append(a)
-    }
-  }
-
-  function poster(item, large = false, clip) {
-    const image = node('img', 'news-poster')
-    image.alt = ''
-    image.loading = 'lazy'
-    const base = 'https://i.ytimg.com/vi/' + item.id + '/'
-    const board = item.board
-    if (board && clipRange(item, clip) && board.width >= 150 && !navigator.connection?.saveData) {
-      const tile = previewTile(board, (clip.start + clip.end) / 2)
-      const sheet = new Image()
-      sheet.loading = 'lazy'
-      sheet.alt = ''
-      sheet.className = 'news-poster'
-      sheet.onerror = () => sheet.replaceWith(poster(item, large))
-      sheet.onload = () => {
-        if (sheet.naturalWidth < tile.x + board.width || sheet.naturalHeight < tile.y + board.height) return sheet.onerror()
-        const frame = node('canvas', 'news-poster')
-        frame.width = board.width
-        frame.height = board.height
-        frame.getContext('2d').drawImage(sheet, tile.x, tile.y, board.width, board.height, 0, 0, board.width, board.height)
-        sheet.replaceWith(frame)
-      }
-      sheet.style.opacity = 0
-      sheet.src = tile.url
-      return sheet
-    }
-    if (large && !navigator.connection?.saveData) {
-      image.onerror = () => {
-        image.onerror = image.onload = null
-        image.src = base + 'hqdefault.jpg'
-      }
-      image.onload = () => { if (image.naturalWidth <= 120) image.onerror() }
-      image.src = base + 'maxresdefault.jpg'
-    } else image.src = base + 'hqdefault.jpg'
-    return image
-  }
-
-  function preview(item, clip, large = false, chapter = false, onFinish) {
-    const timed = Number.isInteger(clip?.start)
-    const range = clipRange(item, clip)
-    const time = timed ? (clip.demo ? 'Demo · ' : 'Da ') + timecode(range?.start ?? clip.start) : ''
-    const label = (range ? 'Riproduci spezzone · ' : 'Riproduci nel mini player · ') + (clip?.headline || clip?.model || item.title) + (time ? ' · ' + time : '')
-    const cover = node('div', 'news-cover')
-    const open = button('news-open', label, 'play', () => {
-      if (range) {
-        player.open(cover, item, clip, onFinish)
-        const bounds = cover.getBoundingClientRect()
-        if (bounds.top < 70 || bounds.bottom > innerHeight - 80) cover.scrollIntoView({ block: 'center' })
-      } else play(item, timed ? clip.start : 0, false)
-    }, true)
-    if (chapter && range) {
-      cover.classList.add('news-playable')
-      cover.append(node('span', 'news-interval', timecode(range.end - range.start)))
-    } else if (time) open.append(node('span', '', time))
-    cover.append(poster(item, large, clip), open)
-    return cover
+    container.append(section)
   }
 
   function metadata(story) {
@@ -286,8 +208,8 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function actionsFor(story, reading = false) {
     const id = storyId(story)
     const actions = node('div', 'news-actions')
-    const count = story.sources.length
-    const refs = (story.videos.length ? story.videos.length + ' video · ' : '') + count + (count === 1 ? ' fonte' : ' fonti')
+    const count = citations(story).length
+    const refs = count + (count === 1 ? ' fonte' : ' fonti')
     if (reading) {
       actions.append(button('news-references', 'Tutte le news', 'back', showFeed))
     }
@@ -314,68 +236,25 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     return actions
   }
 
-  function moment(story, clip) {
-    const video = clipVideo(story, clip)
-    const entry = node('div', 'news-moment')
-    if (video && (story.listing || clipRange(video, clip))) entry.append(preview(video, clip))
-    const copy = node('div', 'news-item-copy')
-    entry.append(copy)
-    copy.append(node('strong', '', clipTitle(story, clip)), node('span', 'news-novelty', clip.label))
-    const links = node('div', 'news-item-links')
-    const { videos, sources } = clipReferences(story, clip)
-    for (const other of videos) {
-      if (other === video) continue
-      const start = clipStart(clip, other)
-      const label = (other.author || other.title) + (start ? ' · ' + timecode(start) : '')
-      links.append(button('news-item-video', label, 'play', () => play(other, start, true)))
-    }
-    if (video && !sources.length && !story.listing) links.append(node('small', '', 'Senza riscontro esterno'))
-    for (const source of sources) {
-      if (URL.parse(source.url)?.protocol !== 'https:') continue
-      const a = node('a', 'news-item-source', new URL(source.url).hostname.replace(/^www\./, ''))
-      a.href = source.url
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      a.prepend(glyph('link'))
-      links.append(a)
-    }
-    if (links.childElementCount) copy.append(links)
-    return entry
-  }
-
   function highlights(story) {
-    const rows = node('div', 'news-highlights')
-    if (story.provisional) rows.append(node('p', 'news-comparison', 'Recap in preparazione'))
-    else if (story.compared) {
-      const count = story.analyzed || story.transcribed || story.compared
-      const label = count === 1 ? '1 video esaminato' : count + ' video confrontati'
-      rows.append(node('p', 'news-comparison', label + ((story.analyzed || story.transcribed) ? '' : ' · Da capitoli e descrizioni')))
-    }
+    const rows = node('div', 'news-digest')
     for (const { section, items } of clipGroups(story.clips)) {
-      if (!section || items.length === 1) rows.append(...items.map(clip => moment(story, clip)))
-      else {
-        const block = node('section', 'news-cluster')
-        const heading = node('h3', 'news-cluster-title', section)
-        heading.append(node('span', '', items.length))
-        block.append(heading, ...items.map(clip => moment(story, clip)))
-        rows.append(block)
+      if (section && items.length > 1) rows.append(node('h3', '', section))
+      for (const entry of items) {
+        const article = node('section')
+        article.append(node('h4', '', clipTitle(story, entry)), node('p', '', entry.label))
+        if (entry.detail) article.append(node('p', '', entry.detail))
+        references(article, clipReferences(story, entry))
+        rows.append(article)
       }
     }
-    const notes = []
-    if (story.clips.some(c => c.demo)) notes.push('Le demo sono individuate dal parlato.')
-    if (story.clips.some(c => Number.isInteger(c.start))) notes.push('Gli spezzoni includono fino a 5 secondi di contesto prima e dopo il passaggio.')
-    if (story.incomplete) notes.push('Alcuni passaggi non sono stati analizzati.')
-    if (story.captionLimited) notes.push('YouTube ha limitato l’accesso ai sottotitoli.')
-    const analyzed = story.analyzed ?? story.transcribed
-    if (analyzed < story.compared) notes.push('Sono stati analizzati ' + analyzed + ' video su ' + story.compared + '.')
-    if (notes.length) rows.append(node('p', 'news-caption', notes.join(' ')))
     return rows
   }
 
   function cardFor(story, style) {
     const card = node('article', 'news-card ' + style)
     card.onclick = event => {
-      if (event.target.closest('button, a, .news-actions, .news-program, .news-inline') || !window.getSelection()?.isCollapsed) return
+      if (event.target.closest('button, a, .news-actions') || !window.getSelection()?.isCollapsed) return
       openStory(story)
     }
     return card
@@ -394,7 +273,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       body.append(meta)
     } else card.append(meta, actions)
     body.append(title)
-    if (story.videos.length) card.append(preview(story.videos[0], story.clip, feature))
+    if (story.summary) body.append(node('p', '', story.summary))
     card.append(body)
     return card
   }
@@ -419,13 +298,8 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       body.append(change)
     }
     if (story.detail) body.append(node('p', '', story.detail))
-    references(body, story)
-    if (story.videos.length && !story.clips) article.append(preview(story.videos[0], story.clip, true))
+    if (!story.clips) references(body, story)
     body.prepend(metadata(story))
-    if (story.clip && !story.clips) {
-      const start = clipRange(story.videos[0], story.clip)?.start ?? story.clip.start
-      article.append(node('p', 'news-caption', story.clip.label + ' · Da ' + timecode(start)))
-    }
     article.append(body)
     layout.append(actionsFor(story, true), article)
     list.replaceChildren(layout)
@@ -446,8 +320,19 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     }
     const name = field('Nome del tag', tag?.name, 40, 'Es. Robotica')
     name.required = true
-    const queries = field('Ricerche su YouTube', tag?.queries, 250, 'Parole chiave separate da virgole', true)
-    const scope = field('Cosa includere nel recap', tag?.scope, 320, 'Es. Nuovi robot e dimostrazioni pratiche', true)
+    const queries = field('Ricerche sul web e su YouTube', tag?.queries, 250, 'Parole chiave separate da virgole', true)
+    const scope = field('Cosa includere nella rassegna', tag?.scope, 320, 'Es. Nuovi robot e dimostrazioni pratiche', true)
+    const mode = node('label', 'news-video-mode')
+    const enabled = node('input')
+    enabled.type = 'checkbox'
+    enabled.checked = !!tag && videoFirst(tag)
+    let manual = !!tag
+    enabled.onchange = () => { manual = true }
+    name.oninput = () => { if (!manual) enabled.checked = videoFirst({ name: name.value }) }
+    const description = node('span', '', 'Video in primo piano')
+    description.append(node('small', '', 'Mostra i video interi e, per film e giochi, i trailer. Se disattivato, YouTube compare solo tra le fonti.'))
+    mode.append(enabled, description)
+    editor.append(mode)
     const status = node('p', 'status')
     status.setAttribute('role', 'status')
     const submit = node('button', 'button accent', tag ? 'Salva' : 'Aggiungi e cerca')
@@ -474,7 +359,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     editor.onsubmit = event => {
       event.preventDefault()
       save({ name: name.value.trim(), queries: queries.value.trim() || name.value.trim(),
-        scope: scope.value.trim(), theme: tag?.theme || '' })
+        scope: scope.value.trim(), theme: tag?.theme || '', videoFirst: enabled.checked })
     }
     editor.append(status, submit)
     if (tag && tags.length > 1) editor.append(remove)
@@ -537,7 +422,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     if (activity.hidden) return
     const { stage, done, total, extracting } = job?.progress || edition.progress || {}
     const labels = {
-      search: 'Cerco i video', captions: extracting ? 'Leggo i video e seleziono le notizie' : 'Leggo i video', sources: 'Cerco le fonti',
+      search: 'Cerco articoli e video', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
       extract: 'Seleziono le notizie', compare: 'Confronto le notizie', sections: 'Raggruppo le notizie', review: 'Controlli finali'
     }
     const label = active + (jobs.length > 1 ? ' (+1)' : '') + ' · ' + (labels[stage] || 'Aggiornamento in corso')
@@ -577,7 +462,6 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function renderCards() {
     deferred = false
     for (const menu of menus) menu.hidden = false
-    player.close()
     const tags = newsTags(edition)
     const savedView = category === 'Salvate'
     const tag = tags.find(t => t.name === category)
@@ -627,14 +511,13 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
     const old = savedView ? [...saved.values()].reverse().map(story => {
       const row = node('div', 'news-legacy')
       const archived = { ...story, id: storyId(story), videos: archivedVideos(story.videos, counts) }
-      if (story.videos[0]?.id !== archived.videos[0]?.id) delete archived.clip
       row.append(button('news-title', story.title, null, () => openStory(archived)), actionsFor(archived))
       return row
     }) : []
     cards.replaceChildren()
     if (savedView || entries.length || !regular.length) {
       cards.append(desk.root)
-      desk.render(entries, category, old, counts)
+      desk.render(entries, category, old, counts, tags)
     } else desk.stop()
     if (regular.length) cards.append(headlines(regular))
   }
@@ -657,7 +540,7 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       }
       if (dirty) try { localStorage.setItem(storage, JSON.stringify([...saved.values()])) } catch {}
       if (cards.isConnected) {
-        if (desk.busy() || cards.querySelector('.news-inline')) deferred = true
+        if (desk.busy()) deferred = true
         else renderCards()
       }
     }
@@ -710,7 +593,6 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
   function leave() {
     sending = false
     for (const menu of menus) menu.hidden = true
-    player.close()
     request?.abort()
     desk.stop()
     toolbar.remove()
@@ -809,5 +691,5 @@ export function createNewsView({ api, node, notify, list, play, stream, pauseMai
       else notify(error.message)
     }
   }
-  return { enter, leave, pause: player.pause, refresh: refreshNews }
+  return { enter, leave, refresh: refreshNews }
 }

@@ -43,7 +43,7 @@ export function blocked(story, settings, rules) {
   const title = fields(story)
   const excluded = terms(settings.exclude)
   const text = norm([title, story.summary, story.detail, story.change, ...(story.clips || []).flatMap(c =>
-    [c.model, c.label, ...(c.passages || []).map(p => p.label)]), ...(story.videos || []).map(v => v.title)].join(' '))
+    [c.model, c.label, c.detail, ...(c.passages || []).map(p => p.label)]), ...(story.videos || []).map(v => v.title)].join(' '))
   if (excluded.some(term => matches(term, 'sport')) && sports.test(text)) return true
   if (excluded.some(term => matches(term, 'gossip')) && gossip.test(text)) return true
   return excluded.some(term => matches(title, term)) ||
@@ -71,7 +71,7 @@ export function newsView(articles, settings, rules, now = Date.now()) {
     const important = item.importance ?? Math.max(10, 90 - index * 6)
     const ageHours = Math.max(0, now - (item.changedAt || item.firstSeen || now)) / 3600000
     const novelty = Math.max(0, 10 - ageHours / 3)
-    const score = important + novelty + interest * .6 + (item.clip ? 5 : 0) +
+    const score = important + novelty + interest * .6 +
       Math.min(9, (item.sources?.length || 0) * 3) + (item.change ? 8 : 0) - (lower ? 120 : 0)
     return { item, score, important, personal: interest >= 55 && !lower, lower }
   }).sort((a, b) => b.score - a.score)
@@ -125,7 +125,6 @@ export function identify(article, previous, now, change) {
   if (!prior) return
   if (!article.videos.length && prior.videos.length) {
     article.videos = prior.videos
-    article.clip = prior.clip
   }
   if (!prior.videos.length && article.videos.length) {
     article.sources.push(...prior.sources.filter(s => !article.sources.some(t => s.url === t.url)))
@@ -227,7 +226,7 @@ export async function searchPlan(ai, prefs, previous) {
 
 // Shortlist headlines before asking the model, with room for both specialist
 // outlets and general news. Only the publisher index knows their destinations.
-function webCandidates(headlines, prefs, jobs) {
+export function rankHeadlines(headlines, prefs, jobs) {
   const interests = [prefs.interests, ...jobs.map(([q]) => q)].join(' ')
   const tokens = words(interests)
   for (const token of norm(interests).split(' ')) {
@@ -235,12 +234,17 @@ function webCandidates(headlines, prefs, jobs) {
   }
   for (const word of ['notizie', 'interessano', 'seguo', 'novita', 'nuovi', 'news']) tokens.delete(word)
   const location = terms(prefs.location)
-  const rows = headlines.filter(item => !blocked(item, prefs, prefs.rules)).map(item => {
+  return headlines.filter(item => !blocked(item, prefs, prefs.rules)).map(item => {
     const text = item.title + ' ' + item.text
     const local = location.some(place => matches(text, place))
     const relevant = [...tokens].filter(token => item.tags.has(token) || (token.length < 3 && matches(text, token))).length
     return { item, local, weight: relevant + (local ? 8 : item.regional ? 2 : 0) }
   }).sort((a, b) => b.weight - a.weight || b.item.time - a.item.time)
+}
+
+function webCandidates(headlines, prefs, jobs) {
+  const rows = rankHeadlines(headlines, prefs, jobs)
+  const location = terms(prefs.location)
   const selected = new Set()
   for (const place of location.slice(0, 5)) {
     const nearby = rows.filter(r => r.local && matches(r.item.title + ' ' + r.item.text, place))
@@ -396,7 +400,7 @@ export async function reviewEdition(articles, prefs, rules, ai) {
     'I vincoli sui film o sui giochi non riguardano articoli di altri argomenti. In reason indica solo la specifica esclusione violata, oppure stringa vuota se ammesso. In keep indica true per ogni notizia che non viola una esclusione. Non saltare nessun id. Formato {"decisions":[{"id":0,"reason":"","keep":true}]}'
   ].join(' ')
   const items = candidates.map(({ title, category, summary, videos, clips }, id) => ({
-    id, title, category, summary, clips: clips?.map(c => [c.model, c.label,
+    id, title, category, summary, clips: clips?.map(c => [c.model, c.label, c.detail,
       ...new Set((c.passages || []).map(p => p.label).filter(label => label && label !== c.label))]), videos: videos.map(v => v.title)
   }))
   const verified = new Map()

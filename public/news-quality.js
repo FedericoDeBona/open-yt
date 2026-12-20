@@ -17,3 +17,12 @@ export const newsVideoAllowed = video => newsViews(video?.views) >= minimumNewsV
 export function archivedVideos(videos, counts) {
   return videos.map(v => counts.has(v.id) ? { ...v, views: counts.get(v.id) } : v).filter(newsVideoAllowed)
 }
+
+export function entertainmentKind(tag) {
+  const name = [tag.theme, tag.name].join(' ')
+  if (/\b(videogiochi|videogame[s]?|gaming|games|giochi)\b/i.test(name)) return 'game'
+  if (/\b(cinema|film|serie tv|cortometraggi)\b/i.test(name)) return 'film'
+  return ''
+}
+
+export const videoFirst = tag => tag.videoFirst ?? !!entertainmentKind(tag)

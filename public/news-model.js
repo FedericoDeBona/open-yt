@@ -1,4 +1,4 @@
-import { clipRange } from './news-player.js'
+import { entertainmentKind, videoFirst } from './news-quality.js'
 
 export const storyId = story => story.id || story.videos[0]?.id
 
@@ -112,11 +112,6 @@ export function clipReferences(story, clip) {
   return { videos, sources, channels }
 }
 
-export function clipStart(clip, video) {
-  if (clip?.videoId === video.id) return clip.start || 0
-  return clip?.passages?.find(p => p.videoId === video.id)?.start || 0
-}
-
 export function collectionInfo(story) {
   const topic = story.topic || story.title || 'Raccolta'
   const title = topic.charAt(0).toUpperCase() + topic.slice(1)
@@ -143,8 +138,7 @@ const normalize = text => text.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim(
 export function deskItems(story, tag) {
   const groups = new Map()
   const theme = tag.theme || tag.name
-  const kind = /\b(videogiochi|gaming|games|giochi)\b/i.test(theme) ? 'game'
-    : /\b(cinema|film|serie tv|cortometraggi)\b/i.test(theme) ? 'film' : ''
+  const kind = entertainmentKind(tag)
   for (const clip of story.clips) {
     const subject = clip.model.split(' · ')[0].trim()
     // A broad section may contain unrelated events. The server already
@@ -152,12 +146,12 @@ export function deskItems(story, tag) {
     const grouped = kind || theme === 'IA'
     const repeated = story.clips.some(other => other !== clip && other.model.split(' · ')[0].trim() === subject)
     const topic = grouped || (!clip.section && !repeated) ? subject : clipTitle(story, clip)
-    const id = tag.name + '/' + (normalize(topic) || clip.videoId + ':' + clip.start)
+    const id = tag.name + '/' + (normalize(topic) || clip.videoId || clip.source?.url)
     if (!groups.has(id)) groups.set(id, {
-      id, topic, tag: tag.name, theme, kind, provisional: !!story.provisional, parts: []
+      id, topic, tag: tag.name, theme, kind, videoFirst: videoFirst(tag), provisional: !!story.provisional, parts: []
     })
     const { videos, sources } = clipReferences(story, clip)
-    const published = publicationTime(story, videos[0])
+    const published = clip.publishedAt || publicationTime(story, videos[0])
     const previous = grouped ? clip.previousSubject : clip.previousTitle
     const previousId = previous && tag.name + '/' + normalize(previous)
     groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published, previousId })
@@ -168,7 +162,7 @@ export function deskItems(story, tag) {
     const first = parts[0]
     item.published = first.published
     item.title = parts.length === 1 ? first.title : item.topic
-    item.version = JSON.stringify(parts.map(p => [p.title, p.clip.label, ...p.videos.map(v => v.id).sort()]).sort())
+    item.version = JSON.stringify(parts.map(p => [p.title, p.clip.label, ...p.videos.map(v => v.id).sort(), ...p.sources.map(s => s.url).sort()]).sort())
   }
   return [...groups.values()]
 }
@@ -195,9 +189,41 @@ export function coverage(item) {
   return { channels, index }
 }
 
+// Only count sources attached to the same fact. An outlet may publish several articles.
+export function citations(part) {
+  const links = new Map()
+  for (const source of part.sources || []) {
+    const url = URL.parse(source.url)
+    if (url?.protocol !== 'https:' || url.username || url.password) continue
+    const publisher = url.hostname.replace(/^www\./, '')
+    links.set(url.href, { url: url.href, publisher, title: source.title?.replace(url.hostname + ' · ', '') || publisher, quote: source.quote })
+  }
+  for (const video of part.videos || []) {
+    if (!/^[\w-]{11}$/.test(video.id)) continue
+    const url = 'https://www.youtube.com/watch?v=' + video.id
+    const label = part.clip?.passages?.find(p => p.videoId === video.id)?.label
+    links.set(url, { url, publisher: video.author || 'YouTube', youtube: true, title: video.title,
+      summary: label !== part.clip?.label ? label : undefined })
+  }
+  return [...links.values()]
+}
+
+export function sourcesFor(item) {
+  let index = 0, publishers = []
+  for (const [i, part] of item.parts.entries()) {
+    const names = new Map()
+    for (const source of citations(part)) names.set(source.publisher.toLowerCase().trim(), source.publisher)
+    if (names.size > publishers.length) {
+      index = i
+      publishers = [...names.values()]
+    }
+  }
+  return { index, publishers }
+}
+
 export function rankNews(items, mixed) {
   const scores = new Map(items.map(item => [item, item.published +
-    6 * 3600000 * Math.min(3, Math.max(0, coverage(item).channels.length - 1))]))
+    6 * 3600000 * Math.min(3, Math.max(0, Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length) - 1))]))
   const score = item => scores.get(item)
   if (!mixed) return items.slice().sort((a, b) => b.published - a.published || score(b) - score(a))
   const ranked = items.slice().sort((a, b) => score(b) - score(a))
@@ -228,24 +254,7 @@ export function newsUpdate(item, version) {
   }
   const known = new Set(before.flatMap(row => row.slice(2)))
   const extra = item.parts.flatMap(p => p.videos).find(v => !known.has(v.id))
-  if (extra) return { index: item.parts.findIndex(p => p.videos.includes(extra)), text: 'Nuovo video · ' + (extra.author || extra.title) }
-}
-
-export function bulletin(items, read) {
-  const lineup = [], seen = new Set()
-  for (const item of items) {
-    const preferred = newsUpdate(item, read.get(item.id))?.index ?? coverage(item).index
-    for (const index of new Set([preferred, ...item.parts.keys()])) {
-      const part = item.parts[index]
-      const { clip } = part
-      const video = part.videos.find(v => v.id === clip.videoId)
-      const range = clipRange(video, { ...clip, exact: true })
-      if (!range || !video.duration || range.end - range.start > 45 || seen.has(video.id + ':' + range.start)) continue
-      seen.add(video.id + ':' + range.start)
-      lineup.push({ item, index, part, video, seconds: range.end - range.start })
-      break
-    }
-    if (lineup.length === 6) break
-  }
-  return lineup
+  if (extra) return { index: item.parts.findIndex(p => p.videos.includes(extra)), text: 'Nuova fonte · ' + (extra.author || extra.title) }
+  const source = item.parts.flatMap(p => p.sources).find(s => !known.has(s.url))
+  if (source) return { index: item.parts.findIndex(p => p.sources.includes(source)), text: 'Nuova fonte · ' + source.title }
 }

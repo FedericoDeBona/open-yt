@@ -3,40 +3,40 @@ import assert from 'node:assert/strict'
 import { chapters, buildHighlights, chooseVideos, selectClips, groupHighlights } from '../src/news-highlights.js'
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
-import { clipReferences, clipStart, newsFilter } from '../public/news.js'
+import { clipReferences, newsFilter } from '../public/news.js'
 
 const text = 'Thanks to our sponsor AdBot.\n00:00 Intro\n1:05 Aurora 3\n02:00 AdBot\n02:50 Nebula\n02:50 duplicate\n01:30 old\n12:00 end'
 const video = { id: 'm0delDEMO12', title: 'AI news', duration: 600, author: 'A' }
 const prefs = { international: true, interests: 'ia', exclude: 'Sport, gossip' }
 const quote = 'Aurora can now turn text into music'
 const sources = [{ url: 'https://blog.google/news/aurora', title: 'Aurora 3', text: quote }]
-const demo = 'Listen to this new track'
-const cues = [[0, 'Intro'], [65, quote], [75, demo], [100, demo], [130, 'Look at this new sponsor'], [185, 'Look at the generated avatar']]
+const demo = 'Aurora publishes its first track recorded in Rome'
+const cues = [[0, 'Intro'], [65, quote], [75, demo], [100, demo], [130, 'Look at this new sponsor'], [185, 'Nebula can generate this avatar from a sketch']]
 const data = { text, chapters: chapters(text, video.duration), duration: video.duration, sources, cues }
-const row = { model: 'Aurora 3', novelty: 'Crea brani da un testo.', start: 75, end: 100, source: 0, quote, demo }
-const chapter = { ...row, start: 65, demo: '', evidence: quote }
-const other = { model: 'Nebula', start: 185, end: 211, demo: cues.at(-1)[1], novelty: 'Genera un avatar.' }
+const row = { model: 'Aurora 3', novelty: 'Crea brani da un testo.', start: 75, source: 0, quote, evidence: demo }
+const chapter = { ...row, start: 65, evidence: quote }
+const other = { model: 'Nebula', start: 185, evidence: cues.at(-1)[1], novelty: 'Genera un avatar.' }
 const clips = (...rows) => selectClips(rows, data, prefs, [])
 
-test('One recap retains distinct models, prioritizes actual demos and stops before ads', () => {
+test('One recap retains distinct models with evidence grounded in the right chapter', () => {
   assert.deepEqual(data.chapters.map(c => c[0]), [0, 65, 120, 170])
   const list = clips({ ...row, start: 100, end: 150 }, row, other)
-  assert.deepEqual(list.map(c => [c.model, c.start, c.end, c.demo]), [['Aurora 3', 100, 120, true], ['Nebula', 185, 211, true]])
+  assert.deepEqual(list.map(c => [c.model, c.start]), [['Aurora 3', 100], ['Nebula', 185]])
   assert.equal(list[0].source.quote, quote)
   assert.equal(list[1].source, undefined)
   assert.equal(clips(row, row).length, 1)
   const wrong = { ...sources[0], title: 'Aurora 2' }
   assert.equal(selectClips([row], { ...data, sources: [wrong] }, prefs, [])[0].source, undefined)
-  assert.deepEqual(clips(chapter, other).map(c => [c.start, c.end, c.demo]), [[185, 211, true], [65, 100, false]])
+  assert.deepEqual(clips(chapter, other).map(c => c.start), [65, 185])
 })
 
 test('Rejects guessed times, wrong models, ungrounded chapters, promotions and excluded topics', () => {
   for (const change of [{ start: 0 }, { start: 73 }, { start: 130 }, { start: 120 }, { start: 595 },
-    { demo: 'not said in the video' }, { model: 'Unrelated' }, { novelty: 'Calcio' }, { end: 77 }]) {
+    { evidence: 'not said in the video' }, { model: 'Unrelated' }, { novelty: 'Calcio' }, { detail: 'Calcio' }]) {
     assert.deepEqual(clips({ ...row, ...change }), [])
   }
   assert.deepEqual(clips({ ...chapter, evidence: '', source: -1 }, { ...chapter, evidence: '', quote: 'fake unsupported quote from a page' }), [])
-  assert.deepEqual(selectClips([row], { ...data, cues: [...cues, [80, 'Sponsor']] }, prefs, []), [])
+  assert.deepEqual(selectClips([{ ...row, evidence: 'Aurora presenta una nuova offerta dello sponsor' }], { ...data, cues: [[75, 'Aurora presenta una nuova offerta dello sponsor']] }, prefs, []), [])
   assert.deepEqual(selectClips([row], data, prefs, [{ action: 'hide', topic: 'Aurora' }]), [])
 })
 
@@ -52,7 +52,7 @@ test('One short interest drives planning, title selection, full transcripts and 
     account: { transcript: async id => {
       transcribed.push(id)
       return { cues: Array.from({ length: 600 }, (_, start) => ({ start,
-        text: start === 65 ? quote : start === 75 ? demo : start === 185 ? other.demo : 'other' })) }
+        text: start === 65 ? quote : start === 75 ? demo : start === 185 ? other.evidence : 'other' })) }
     } },
     describe: async () => ({ text, links: [] }), documents: async () => sources,
     ai: { generate: async (_, input) => {
@@ -70,7 +70,7 @@ test('One short interest drives planning, title selection, full transcripts and 
       }
       if (input.findings) {
         assert.equal(input.findings.length, 3)
-        const best = input.findings.find(f => f.model === row.model && !f.demo)
+        const best = input.findings.find(f => f.model === row.model && f.video === second.id)
         const next = input.findings.find(f => f.model === other.model)
         return { stories: [{ best: best.id, related: [99] }, { best: next.id, related: [] }] }
       }
@@ -84,8 +84,8 @@ test('One short interest drives planning, title selection, full transcripts and 
   assert.equal(article.compared, 2)
   assert.equal(article.transcribed, 2)
   assert.equal(article.clips.length, 2)
-  assert.equal(article.clip.demo, true)
-  assert.equal(article.clip.start, 75)
+  assert.equal(article.clip, undefined)
+  assert.equal(article.clips[0].start, undefined)
   assert.deepEqual(article.clips.map(c => c.videoId), [second.id, video.id])
   assert.equal(article.clips[0].videoIds.length, 2)
   assert.equal(article.videos[0].id, second.id)
@@ -177,8 +177,8 @@ test('A long transcript spans smaller batches with overlap and a failed batch ca
   assert.ok(starts[1][0] < starts[0].at(-1))
   assert.equal(result.clips.length, 1)
   assert.equal(result.incomplete, true)
-  assert.equal(result.clips[0].start, 1100)
-  assert.equal(result.clips[0].demo, false)
+  assert.equal(result.clips[0].model, 'Nebula')
+  assert.equal(result.clips[0].start, undefined)
 })
 
 test('Section assignments cannot replace, omit, duplicate or move grounded clips', async () => {
@@ -212,18 +212,18 @@ test('A distinct development mistakenly listed as related survives and joins the
       if (data.headlines) return { assignments: data.headlines.map(({ id }) => ({ id, section: 'Lancio congiunto' })) }
       return { clips: [
         { ...chapter, video: 0, feature: 'Aurora crea musica', section: 'Modelli audio' },
-        { ...chapter, start: 100, end: 120, demo, video: 1, feature: 'Aurora mostra la traccia', section: 'Demo musicali' }
+        { ...chapter, start: 100, evidence: demo, novelty: 'Prima traccia a Roma', video: 1, feature: 'Aurora mostra la traccia', section: 'Demo musicali' }
       ] }
     } }
   })
   assert.ok(progress.includes('sections'))
-  assert.deepEqual(result.clips.map(c => [c.section, c.headline, c.videoId, c.start]), [
-    ['Lancio congiunto', 'Aurora crea musica', video.id, 65],
-    ['Lancio congiunto', 'Aurora mostra la traccia', second.id, 100]
+  assert.deepEqual(result.clips.map(c => [c.section, c.headline, c.videoId]), [
+    ['Lancio congiunto', 'Aurora crea musica', video.id],
+    ['Lancio congiunto', 'Aurora mostra la traccia', second.id]
   ])
 })
 
-test('One event retains different headlines, per-video times, secondary mentions and every verified URL', async () => {
+test('One event retains different headlines, per-video citations, secondary mentions and every verified URL', async () => {
   const fourth = { ...third, id: 'm0delDEMO15', author: 'A' }
   const sources = ['one', 'two'].map(host => ({ title: 'Aurora', url: 'https://' + host + '.it/',
     text: 'Aurora pubblica nuove immagini della Luna a colori' }))
@@ -255,7 +255,7 @@ test('One event retains different headlines, per-video times, secondary mentions
   assert.deepEqual(reentry.videoIds, [fourth.id])
   const refs = clipReferences(result, images)
   assert.equal(refs.channels, 3)
-  assert.deepEqual(refs.videos.map(v => clipStart(images, v)), [14, 45, 33])
+  assert.ok(images.passages.every(p => p.start === undefined))
   assert.deepEqual(refs.sources.map(s => s.url), sources.map(s => s.url))
   assert.equal(clipReferences(result, reentry).sources.length, 0)
   assert.equal(result.sources.length, 2)

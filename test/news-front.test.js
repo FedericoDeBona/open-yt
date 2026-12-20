@@ -1,7 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { bulletin, deskItems, newsUpdate } from '../public/news-model.js'
-import { clipRange } from '../public/news-player.js'
+import { citations, sourcesFor, deskItems, newsUpdate } from '../public/news-model.js'
 import { createNews, makeTagRecap } from '../src/news.js'
 import { groupHighlights } from '../src/news-highlights.js'
 
@@ -11,12 +10,13 @@ const video = { id: 'public_ID-0', title: 'Aurora', author: 'Orbita', views: 100
 const clip = { model: 'Aurora', headline: 'Aurora sulle Alpi', label: 'Guarda a nord. Picco alle 20.', videoId: video.id, start: 5, end: 22 }
 const items = clips => deskItems({ videos: [video], sources: [], clips }, tag)
 
-test('The bulletin keeps distinct timed excerpts, skips long or missing clips and does not add context', () => {
+test('Legacy timestamps never enter source links. Coverage counts publishers per fact', () => {
   const [lead] = items([clip])
-  const list = items([{}, { start: 4, end: 90 }, { start: 22, end: 40 }, { start: 41, end: 100 }]
-    .map((range, i) => ({ videoId: video.id, model: 'Clip ' + i, ...range })))
-  assert.deepEqual(bulletin([lead, lead, ...list], new Map()).map(row => row.seconds), [17, 18])
-  assert.deepEqual(clipRange(video, { ...clip, exact: true }), { start: 5, end: 22 })
+  const part = lead.parts[0]
+  part.sources = ['https://www.ansa.it/one', 'https://www.ansa.it/two', 'javascript:alert(1)'].map(url => ({ url }))
+  assert.deepEqual(citations(part).map(c => c.url), ['https://www.ansa.it/one', 'https://www.ansa.it/two',
+    'https://www.youtube.com/watch?v=' + video.id])
+  assert.deepEqual(sourcesFor(lead).publishers, ['ansa.it', 'Orbita'])
 })
 
 test('An update reports changed sentences or new video coverage without conflating them', () => {
@@ -25,7 +25,7 @@ test('An update reports changed sentences or new video coverage without conflati
   assert.deepEqual(newsUpdate(updated, first.version), { index: 0, text: 'Picco alle 22.', earlier: clip.label })
   const other = { ...video, id: 'public_ID-1', author: 'Cielo' }
   const [covered] = deskItems({ videos: [video, other], sources: [], clips: [{ ...clip, videoIds: [other.id] }] }, tag)
-  assert.equal(newsUpdate(covered, first.version).text, 'Nuovo video · Cielo')
+  assert.equal(newsUpdate(covered, first.version).text, 'Nuova fonte · Cielo')
   assert.equal(newsUpdate(covered, covered.version), undefined)
   assert.equal(newsUpdate(covered, 'corrupt'), undefined)
 })
@@ -101,7 +101,7 @@ test('Queries and descriptions overlap, and successful extractions expire and re
   }
   await makeTagRecap(opts)
   const cached = await makeTagRecap(opts)
-  assert.equal(cached.videos[0].board, board)
+  assert.equal(cached.videos[0].board, undefined)
   assert.equal(cached.transcribed, 1)
   assert.equal(searches, 4)
   assert.deepEqual([reads, generated], [1, 1])

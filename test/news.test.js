@@ -29,12 +29,12 @@ test('News uses the public topic groups, ignores live, shorts and repeated video
   assert.equal(groups[0].videos[0].duration, 243)
 })
 
-test('News accepts only caption timestamps, limits previews and rejects unsupported citations', () => {
+test('News ignores playback instructions and rejects unsupported citations', () => {
   const [group] = newsGroups(feed(video))
   group.videos[0].cues = [[17, 'Ecco la mappa']]
   group.sources = [source]
   const article = newsArticle(group, row)
-  assert.deepEqual(article.clip, { start: 17, end: 42, label: 'La mappa' })
+  assert.equal(article.clip, undefined)
   assert.equal(article.sources[0].url, source.url)
   assert.equal(article.check, row.check)
   assert.equal(article.videos[0].cues, undefined)
@@ -48,10 +48,10 @@ test('News accepts only caption timestamps, limits previews and rejects unsuppor
   }
 })
 
-test('News can suggest the beginning of a short explicitly titled clip without captions', () => {
+test('News never suggests an interval even for short footage', () => {
   const [group] = newsGroups(feed({ ...video, lengthText: '0:13' }))
   group.sources = []
-  assert.equal(newsArticle(group, { ...row, start: -1 }).clip.end, 13)
+  assert.equal(newsArticle(group, { ...row, start: -1 }).clip, undefined)
   group.videos[0].title = 'Le notizie di questa sera'
   assert.equal(newsArticle(group, { ...row, start: -1 }).clip, undefined)
 })
