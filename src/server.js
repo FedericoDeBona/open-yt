@@ -1,3 +1,4 @@
+import { libraryRoutes } from './library-routes.js'
 import express from 'express'
 import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
@@ -14,7 +15,7 @@ import { AppError, createSession, getSession, sessionLifetime, signOut } from '.
 import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
-  activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
+  withAccount, invalidateFeeds, subtitles, activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
   feedCollection, history, newsDescription, newsFeed, newsSearch, trailerSearch, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
@@ -71,7 +72,7 @@ app.get('/healthz', (req, res) => res.json({ ok: true }))
 app.get('/auth/google', (req, res) => {
   allow('login', req.ip, 15, 10 * 60_000)
   try {
-    const { browser, url } = beginLogin(domain.origin + '/auth/google/callback', req.query.renew === '1')
+    const { browser, url } = beginLogin(domain.origin + '/auth/google/callback', req.query.renew === '1', req.query.comments === '1')
     writeCookie(res, 'login', browser, loginLifetime)
     res.redirect(303, url)
   } catch (error) {
@@ -181,9 +182,9 @@ app.get('/api/search', async (req, res) => {
   }
   allow('search', req.sessionId, 35, 60_000)
   try {
-    res.json(await searchYouTube(query, req.sessionId, req.query.cursor, req.query.type))
+    res.json(await searchYouTube(query, req.sessionId, req.query.cursor, req.query.type, req.query.date, req.query.duration))
   } catch (error) {
-    if (error instanceof AppError || req.query.cursor || req.query.type === 'playlist') throw error
+    if (error instanceof AppError || req.query.cursor || ['playlist', 'channel'].includes(req.query.type) || req.query.date || req.query.duration) throw error
     res.json({ items: await searchMedia(query) })
   }
 })
@@ -225,10 +226,14 @@ app.post('/api/videos/:id/reading', async (req, res) => {
   }
   if (!res.writableEnded) res.end()
 })
+app.get('/api/videos/:id/subtitles', async (req, res) => {
+  allow('captions', req.sessionId, 20, 60000)
+  res.json(await subtitles(req.params.id, req.query.language))
+})
 app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req.params.id)))
 app.post('/api/videos/:id/like', async (req, res) => {
   allow('like-write', req.sessionId, 20, 60_000)
-  res.json(await videoLike(req.params.id, true))
+  res.json(await videoLike(req.params.id, req.body?.rating ?? 'like'))
 })
 app.post('/api/videos/:id/watched', async (req, res) => {
   allow('mark-watched', req.sessionId, 15, 60_000)
@@ -236,7 +241,7 @@ app.post('/api/videos/:id/watched', async (req, res) => {
 })
 app.post('/api/videos/:id/not-interested', async (req, res) => {
   allow('feedback', req.sessionId, 20, 60_000)
-  res.json(await notInterested(req.params.id))
+  res.json(await notInterested(req.params.id, req.body?.channel === true))
 })
 app.get('/api/videos/:id/related', async (req, res) => {
   res.json({ items: await relatedVideos(req.params.id, req.query.source === 'music') })
@@ -247,7 +252,7 @@ app.get('/api/videos/:id/comments', async (req, res) => {
 })
 app.post('/api/videos/:id/comments/like', async (req, res) => {
   allow('comment-like', req.sessionId, 20, 60_000)
-  res.json(await commentLike(req.params.id, req.sessionId, req.body?.key))
+  res.json(await commentLike(req.params.id, req.sessionId, req.body?.key, req.body?.remove === true))
 })
 
 app.get('/api/feeds/:source', async (req, res) => {
@@ -271,6 +276,7 @@ app.get('/api/channels/:id/:tab', async (req, res) => {
   allow('channels', req.sessionId, 45, 60_000)
   res.json(await channelPage(req.params.id, req.params.tab, req.sessionId, req.query.cursor))
 })
+libraryRoutes(app, allow, withAccount, invalidateFeeds)
 app.get('/api/library/history', async (req, res) => res.json(await history(req.sessionId, req.query.cursor)))
 app.get('/api/library/playlists', async (req, res) => res.json(await playlists(req.sessionId, req.query.cursor)))
 app.get('/api/library/playlists/:id', async (req, res) => res.json(await playlist(req.params.id, req.sessionId, req.query.cursor)))

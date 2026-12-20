@@ -1,3 +1,6 @@
+import { subtitles } from './subtitles.js'
+import { playlistEditor, moveHandle } from './playlists.js'
+import { subscriptions } from './subscriptions.js'
 import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
 import { watchVideoScreen } from './screen.js'
 import { watchBuffer } from './buffer.js'
@@ -69,8 +72,7 @@ const ui = {
   list: $('#list'), refresh: $('#refresh'), loadMore: $('#load-more'), queue: $('#queue-list'), queueEmpty: $('#queue-empty'),
   pullRefresh: $('#pull-refresh'), pullLabel: $('#pull-label'),
   clear: $('#queue-clear'), accountDialog: $('#account-dialog'), accountStatus: $('#account-status'),
-  accountName: $('#account-name'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog'),
-  saveForm: $('#save-form'), saveChoice: $('#playlist-choice'), saveStatus: $('#save-status'), saveSubmit: $('#save-submit'), saveMore: $('#save-more')
+  accountName: $('#account-name'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog')
 }
 
 $$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
@@ -179,6 +181,19 @@ function seekFromDetails(seconds) {
   return true
 }
 
+const follows = subscriptions({ api, node, avatar, openChannel, notify, changed() {
+  previews.delete('/feeds/subscriptions')
+  delete homePages.subscriptions.responses
+  if (state.page === homePages.subscriptions) drawView()
+} })
+const libraryTools = $('#library-tools')
+function tool(label, run, container = libraryTools) {
+  const button = node('button', 'library-action', label)
+  button.onclick = run
+  container.append(button)
+  return button
+}
+
 async function detailApi(path, options) {
   const now = state.now
   if (now?.startup && options?.method !== 'POST') {
@@ -188,7 +203,7 @@ async function detailApi(path, options) {
   return api(path, options)
 }
 
-const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel)
+const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel, () => libraryChanged('LL'))
 const reading = createReading(api, desktop, ui.audio, {
   seek(seconds) {
     if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
@@ -197,7 +212,10 @@ const reading = createReading(api, desktop, ui.audio, {
   playMoment: playItem
 })
 
+const setCaptionVideo = subtitles({ api, node, clock: durationText, seek: seekFromDetails,
+  time: () => activeMedia().currentTime, closeSettings: () => controls.closeSettings() })
 function showDetails(id) {
+  setCaptionVideo(id)
   reading.setVideo(id && state.now.item, id && positions.isMusic(state.now.item))
   loadDetails(id)
   const related = $('#related')
@@ -656,6 +674,7 @@ async function loadAvatars(videos) {
       if (state.progressKey !== key) return
       for (const [id, channel] of Object.entries(channels)) {
         channelByVideo.set(id, channel)
+        if (state.now?.item.id === id) follows.mount($('#watch-follow'), channel)
         if (channel.isMusic) {
           positions.remember([{ id, isMusic: true }])
           refreshProgress({ id })
@@ -768,6 +787,9 @@ function channelHeader(page) {
   text.append(node('h2', '', info.name || 'Canale'))
   if (info.handle) text.append(node('span', 'item-subtitle', info.handle))
   profile.append(avatar(info, info.name), text)
+  const controls = node('div')
+  text.append(controls)
+  follows.mount(controls, info, true)
   const tabs = node('nav', 'channel-tabs')
   page.tabs = tabs
   tabs.setAttribute('aria-label', 'Contenuti del canale')
@@ -806,7 +828,7 @@ function displayChannel(response, append) {
     const previous = page.channel
     page.channel = response.channel
     // Keep focus and horizontal scroll when only the channel's content changes.
-    if (previous.name !== page.channel.name || previous.handle !== page.channel.handle ||
+    if (previous.id !== page.channel.id || previous.name !== page.channel.name || previous.handle !== page.channel.handle ||
         previous.avatar !== page.channel.avatar || !previous.tabs || previous.tabs.length !== page.channel.tabs.length ||
         previous.tabs.some((tab, i) => tab.key !== page.channel.tabs[i].key || tab.title !== page.channel.tabs[i].title)) {
       delete page.tabs
@@ -846,6 +868,15 @@ function displayChannel(response, append) {
     } else ui.list.append(...items.map(feedTile))
   }
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
+}
+
+function moreButton(item, openActions) {
+  const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(more))
+  more.setAttribute('aria-controls', 'item-actions')
+  more.setAttribute('aria-haspopup', 'dialog')
+  more.setAttribute('aria-expanded', 'false')
+  more.classList.add('desktop-only', 'more-options')
+  return more
 }
 
 function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
@@ -897,6 +928,14 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   }
   if (queued) {
     row.dataset.order = item.order
+    moveHandle(node, row, other => {
+      const index = queue.items.findIndex(track => track.order === Number(other.dataset.order))
+      if (index < 0 || !queue.items.includes(item)) return
+      changeQueue('Ordine aggiornato', () => {
+        queue.consume(item)
+        queue.items.splice(index, 0, item)
+      })
+    })
     const promote = icon('first', 'Riproduci subito dopo', () => {
       changeQueue('Spostato in cima', () => queue.moveToFront(item))
       revealCurrent()
@@ -918,15 +957,17 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
     row.append(add)
-    if (home || (!tile && state.section === 'channel')) {
-      const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(more))
-      more.setAttribute('aria-controls', 'item-actions')
-      more.setAttribute('aria-haspopup', 'dialog')
-      more.setAttribute('aria-expanded', 'false')
-      more.classList.add('desktop-only', 'more-options')
-      row.append(more)
+    row.append(moreButton(item, openActions))
+    if (removable && item.entryId) {
+      row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
+      moveHandle(node, row, other => reorderPlaylist(item, other.track))
     }
-    if (removable && item.entryId) row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
+    if (!tile && state.section === 'library') {
+      if (state.currentList === 'WL') row.append(icon('close', 'Rimuovi da Guarda più tardi', () => removeLater(item)))
+      if (state.currentList === 'LL') row.append(icon('close', 'Togli Mi piace', () => removeLiked(item)))
+    }
+    if (state.section === 'history' && item.canRemoveHistory) row.append(icon('close', 'Rimuovi dalla cronologia', () => removeView(item)))
+    row.track = item
   }
   return row
 }
@@ -1916,12 +1957,15 @@ function updateNow(item, ticket) {
   if (channel.firstChild?.dataset.id !== item.id || channel.dataset.author !== ui.nowAuthor.textContent) {
     channel.dataset.author = ui.nowAuthor.textContent
     channel.replaceChildren(channelLink(item))
-    if (!channelByVideo.has(item.id)) {
-      if (state.now.startup) state.now.startup.then(() => {
-        if (state.now?.item.id === item.id) loadAvatars([item])
-      })
+    const follow = $('#watch-follow')
+    follow.replaceChildren()
+    const showChannel = () => {
+      if (state.now?.item.id !== item.id) return
+      if (channelByVideo.has(item.id)) follows.mount(follow, channelByVideo.get(item.id))
       else loadAvatars([item])
     }
+    if (state.now.startup) state.now.startup.then(showChannel)
+    else showChannel()
   }
   if (!state.now.restored) publishMetadata(item)
 }
@@ -3158,7 +3202,7 @@ function playItem(item, seconds) {
   start(item, { mode, expand: !item.fromMusic, resume: !fromMoment, keepPosition: seconds, station })
 }
 
-function playSelection(shuffle, tracks = state.items, playlist = activePlaylist(), mode = state.browseMode) {
+function playSelection(shuffle, tracks = state.page.selection || state.items, playlist = activePlaylist(), mode = state.browseMode) {
   if (!tracks.length) return
   queue.replace(tracks.map(item => positions.classified(item)), shuffle)
   queue.playlist = playlist
@@ -3169,15 +3213,19 @@ $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
 
 function playlistRow(item) {
-  const button = node('button', 'item-main playlist')
-  enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
+  const row = node('div', 'item-main playlist')
+  const button = node('button', 'item-main')
+  const openActions = enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
   tapFeedback(button)
   button.dataset.id = item.id
   const badge = node('span', 'playlist-icon')
   badge.append(glyph('queue'))
-  button.append(playlistPoster(item, badge), node('span', 'item-title', item.title), glyph('right'))
+  const title = node('span', 'item-title', item.title)
+  title.append(node('small', '', ['WL', 'LL'].includes(item.id) ? 'YouTube' : item.editable ? 'Creata da te' : 'Salvata'))
+  button.append(playlistPoster(item, badge), title, glyph('right'))
   button.addEventListener('click', () => setSection('library', item.id))
-  return button
+  row.append(button, moreButton(item, openActions))
+  return row
 }
 
 function libraryGroup(label, section) {
@@ -3205,6 +3253,13 @@ async function drawAccount(epoch, refresh) {
   profile.append(badge, copy, glyph('right'))
   profile.addEventListener('click', openAccount)
   ui.list.append(profile)
+  if (state.connected) {
+    const links = node('div', 'library-tools')
+    tool('Guarda più tardi', () => setSection('library', 'WL'), links)
+    tool('Video piaciuti', () => setSection('library', 'LL'), links)
+    tool('+ Nuova playlist', () => editor.edit(), links)
+    ui.list.append(links)
+  }
   const history = libraryGroup('Cronologia', 'history')
   const lists = libraryGroup('Playlist', 'library')
   if (!state.connected) {
@@ -3531,6 +3586,17 @@ function forCurrentView(item) {
 function showFeed(data) {
   status(ui.status)
   const page = state.page
+  if (page.section === 'search' && page.filter === 'channel' && !data.direct) {
+    for (const item of data.items) {
+      if (item.kind !== 'channel' || page.seen.has(item.id)) continue
+      page.seen.add(item.id)
+      const open = follows.channelButton(item)
+      open.classList.add('channel-result')
+      ui.list.append(open)
+    }
+    if (!page.seen.size && !data.next) status(ui.status, 'Nessun canale trovato.')
+    return
+  }
   const music = state.section === 'music'
   const fromMusic = state.tab === 'music'
   const fresh = item => {
@@ -3577,6 +3643,146 @@ function showFeed(data) {
     ? 'Nessun video disponibile dai canali a cui sei iscritto.' : 'YouTube non ha proposto contenuti. Riprova più tardi.')
 }
 
+async function reorderPlaylist(item, target) {
+  const list = state.currentList
+  if (!list || !Number.isInteger(target?.position) || state.reordering) return
+  state.reordering = true
+  try {
+    await api('/library/playlists/' + list + '/items/' + encodeURIComponent(item.entryId), {
+      method: 'PUT', body: { position: target.position }
+    })
+    libraryChanged(list)
+    notify('Ordine della playlist aggiornato')
+  } catch (error) { notify(error.message) }
+  finally { state.reordering = false }
+}
+
+function collectionTools(response) {
+  const page = state.page
+  const id = page.listId
+  const search = node('input')
+  const noMatches = node('p', 'muted', 'Nessun video corrispondente tra quelli caricati.')
+  noMatches.hidden = true
+  search.type = 'search'
+  search.placeholder = 'Cerca tra i video caricati'
+  search.setAttribute('aria-label', search.placeholder)
+  const sort = node('select')
+  sort.setAttribute('aria-label', 'Ordina video')
+  for (const [label, value] of [['Ordine originale', ''], ['Titolo A–Z', 'title'], ['Canale A–Z', 'author'], ['Durata crescente', 'duration']]) {
+    sort.add(new Option(label, value))
+  }
+  function apply() {
+    const filter = search.value.toLowerCase().trim()
+    const rows = [...ui.list.children].filter(row => row.track)
+    const order = new Map(state.items.map((item, index) => [item, index]))
+    rows.sort((a, b) => {
+      const field = sort.value
+      if (!field) return order.get(a.track) - order.get(b.track)
+      if (field === 'duration') return (a.track.duration || 0) - (b.track.duration || 0)
+      return (a.track[field] || '').localeCompare(b.track[field] || '', 'it')
+    })
+    for (const row of rows) {
+      row.hidden = ![row.track.title, row.track.author].join(' ').toLowerCase().includes(filter)
+      const handle = row.querySelector('.move-handle')
+      if (handle) handle.hidden = !!(sort.value || filter)
+    }
+    if (sort.value || page.sorted) ui.list.append(...rows)
+    page.sorted = !!sort.value
+    page.selection = rows.filter(row => !row.hidden).map(row => row.track)
+    noMatches.hidden = !filter || !!page.selection.length
+    $('#list-actions').hidden = page.selection.length < 2
+  }
+  page.applyFilters = search.oninput = sort.onchange = apply
+  libraryTools.append(search, sort, noMatches)
+  if (response.editable) {
+    const list = { ...response, id }
+    tool('Modifica playlist', () => editor.edit(list))
+    tool('Elimina playlist', () => editor.destroy(list)).classList.add('danger')
+  } else if (id && !['WL', 'LL'].includes(id) && !id.startsWith('RD') && !page.collection?.selection) {
+    let saved = response.saved ?? (!page.collection || page.collection.source === 'library')
+    const label = () => saved ? 'Rimuovi dalla raccolta' : 'Salva nella raccolta'
+    const toggle = tool(label(), async () => {
+      toggle.disabled = true
+      try {
+        const result = await api('/library/playlists/' + id + '/saved', { method: 'PUT', body: { saved: !saved } })
+        saved = response.saved = result.saved
+        toggle.textContent = label()
+        previews.delete('/library/playlists')
+        for (const view of stacks.account) if (!view.listId) delete view.responses
+        notify(saved ? 'Playlist salvata' : 'Rimossa dalla raccolta')
+      } catch (error) { notify(error.message) }
+      finally { toggle.disabled = false }
+    })
+  }
+}
+
+function historyTools(response) {
+  async function modify(action) {
+    const clear = action === 'clear'
+    if (clear && !confirm('Cancellare tutta la cronologia visualizzazioni dell’account YouTube su tutti i dispositivi? L’operazione è definitiva.')) return
+    try {
+      await api('/library/history', { method: 'POST', body: { action, confirm: clear } })
+      if (clear) forgetViews()
+      else refreshHistory()
+      notify(clear ? 'Cronologia cancellata' : action === 'pause' ? 'Cronologia sospesa' : 'Cronologia riattivata')
+    } catch (error) { notify(error.message) }
+  }
+  if (response.paused != null) {
+    tool(response.paused ? 'Riattiva cronologia' : 'Sospendi cronologia', () => modify(response.paused ? 'resume' : 'pause'))
+  }
+  if (response.canClear) tool('Cancella cronologia', () => modify('clear')).classList.add('danger')
+}
+
+function refreshHistory() {
+  previews.delete('/library/history')
+  for (const page of stacks.account) if (page.section === 'history') {
+    firstPages.delete(page)
+    delete page.responses
+  }
+  if (['history', 'account'].includes(state.section)) drawView()
+}
+
+function forgetViews(id) {
+  if (!id) {
+    positions.local.clear()
+    positions.remote.clear()
+  } else {
+    positions.local.delete(id)
+    positions.remote.delete(id)
+  }
+  positions.persist()
+  refreshHistory()
+}
+
+async function removeView(item) {
+  if (!confirm('Rimuovere questo video dalla cronologia di YouTube?')) return
+  try {
+    await api('/library/history/' + item.id, { method: 'DELETE' })
+    forgetViews(item.id)
+    notify('Rimosso dalla cronologia')
+  } catch (error) { notify(error.message) }
+}
+
+async function removeLiked(item) {
+  try {
+    await api('/videos/' + item.id + '/like', { method: 'POST', body: { rating: 'none' } })
+    if (state.now?.item.id === item.id) {
+      $('#video-like').setAttribute('aria-pressed', 'false')
+      $('#video-like').title = 'Mi piace'
+    }
+    libraryChanged('LL')
+    notify('Mi piace rimosso')
+  } catch (error) { notify(error.message) }
+}
+
+async function removeLater(item) {
+  try {
+    await api('/library/playlists/WL/videos/' + item.id, { method: 'DELETE' })
+    libraryChanged('WL')
+    notify('Rimosso da Guarda più tardi')
+  } catch (error) { notify(error.message) }
+}
+
 function displayPage(response, append) {
   status(ui.status)
   if (response.playlists) {
@@ -3598,7 +3804,12 @@ function displayPage(response, append) {
     if (response.next || state.items.length > limit) {
       status(ui.status, 'Riproduzione in serie sui primi ' + Math.min(limit, state.items.length) + ' contenuti caricati.')
     }
+    if (!append) {
+      collectionTools(response)
+      if (state.section === 'history') historyTools(response)
+    }
     ui.list.append(...items.map(item => resultRow(item, { removable: response.editable })))
+    state.page.applyFilters?.()
   }
 }
 
@@ -3613,6 +3824,10 @@ function pagePath(page) {
 function pageUrl(page, cursor) {
   const params = new URLSearchParams()
   if (page.query) params.set('q', page.query)
+  if (page.filter === 'video') {
+    if (page.date && page.date !== 'all') params.set('date', page.date)
+    if (page.duration && page.duration !== 'all') params.set('duration', page.duration)
+  }
   if (page.section === 'search' && page.query && page.filter) params.set('type', page.filter)
   if (page.collection?.seed) params.set('seed', page.collection.seed)
   if (cursor) params.set('cursor', cursor)
@@ -3717,8 +3932,16 @@ async function renderView(cursor, restore) {
     reorder.cancel()
     drawQuickLinks()
     page.emptyPages = 0
+    libraryTools.replaceChildren()
+    if (section === 'library' && !page.listId) tool('+ Nuova playlist', () => editor.edit())
+    if (page.source === 'subscriptions') tool('Canali seguiti', follows.show)
     ui.app.classList.toggle('search-results', searchResults)
     $('#search-filters').hidden = !searchResults
+    for (const key of ['date', 'duration']) {
+      const input = $('#search-' + key)
+      input.hidden = ['channel', 'playlist'].includes(page.filter)
+      input.value = page.filter === 'video' && page[key] || 'all'
+    }
     for (const button of $$('#search-filters button')) {
       button.setAttribute('aria-pressed', String(button.dataset.filter === (page.filter || 'all')))
     }
@@ -3924,6 +4147,13 @@ for (const button of $$('#search-filters button')) {
     search(state.page.query, button.dataset.filter)
   })
 }
+for (const key of ['date', 'duration']) {
+  $('#search-' + key).onchange = () => {
+    state.page.date = $('#search-date').value
+    state.page.duration = $('#search-duration').value
+    search(state.page.query, 'video')
+  }
+}
 ui.search.addEventListener('submit', event => {
   event.preventDefault()
   search(ui.query.value.trim())
@@ -3934,8 +4164,7 @@ async function removeFromPlaylist(item) {
   if (!playlist || !confirm('Rimuovere questo video dalla playlist YouTube?')) return
   try {
     await api('/library/playlists/' + encodeURIComponent(playlist) + '/items/' + encodeURIComponent(item.entryId), { method: 'DELETE' })
-    invalidatePreview('/library/playlists')
-    if (state.currentList === playlist) drawView()
+    libraryChanged(playlist)
   } catch (error) { status(ui.status, error.message, true) }
 }
 
@@ -3964,6 +4193,24 @@ function updateVideoActions(item) {
   showWatchedButton($('#mark-watched'), item)
 }
 
+let laterRequest = 0
+function updateWatchLater(item) {
+  const button = $('#watch-later')
+  const request = ++laterRequest
+  function render(selected) {
+    if (request !== laterRequest) return
+    button.disabled = false
+    button.dataset.remove = String(selected)
+    button.replaceChildren(glyph('clock'), selected ? 'Rimuovi da Guarda più tardi' : 'Salva in Guarda più tardi')
+  }
+  if (state.currentList === 'WL' && state.items.includes(item)) return render(true)
+  button.disabled = true
+  button.replaceChildren(glyph('clock'), 'Guarda più tardi…')
+  api('/videos/' + item.id + '/playlists')
+    .then(rows => render(rows.some(row => row.id === 'WL' && row.selected)))
+    .catch(() => render(false))
+}
+
 function enableItemActions(element, getItem, reorderable = false) {
   if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
@@ -3985,9 +4232,16 @@ function enableItemActions(element, getItem, reorderable = false) {
     selectedItem = item
     const playlist = item.kind === 'playlist'
     updateQuickToggle(item)
+    const editable = !playlist && state.currentList && item.entryId && state.items.includes(item) && state.page.responses?.[0]?.editable
+    $('#remove-list-video').hidden = $('#move-list-video').hidden = !editable
     $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
     updateVideoActions(item)
-    $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
+    $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
+    $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
+    $('#open-list').hidden = !playlist
+    $('#play-after').hidden = playlist || queue.items.includes(item) || item === state.now?.item
+    if (!playlist) updateWatchLater(item)
+    $('#dismiss-channel').hidden = $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     awaitingRelease = !anchor
     actions.classList.toggle('contextual', !!anchor)
@@ -4052,13 +4306,21 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
     return
   }
   if (button.id === 'copy-link') return copyLink(item)
+  if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
+  if (button.id === 'play-after') return addToQueue(item, true)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
   if (button.id === 'brief-action') return reading.openPreview(item)
   if (button.id === 'mark-watched') return markWatched(item)
+  if (button.id === 'remove-history') return removeView(item)
+  if (button.id === 'unlike-video') return removeLiked(item)
+  if (button.id === 'dismiss-channel') return dismissSuggestion(item, true)
   if (button.id === 'not-interested') return dismissSuggestion(item)
+  if (button.id === 'remove-list-video') return removeFromPlaylist(item)
+  if (button.id === 'move-list-video') return choosePlaylist(item, { list: state.currentList, entry: item.entryId })
   if (button.id === 'choose-playlist') return choosePlaylist(item)
   if (button.id === 'watch-later') {
+    if (button.dataset.remove === 'true') return removeLater(item)
     try {
       await saveToPlaylist('WL', item.id)
       notify('Salvato in Guarda più tardi')
@@ -4066,16 +4328,17 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   }
 })
 
-async function dismissSuggestion({ id }) {
+async function dismissSuggestion({ id }, channel = false) {
   try {
-    const response = await api('/videos/' + id + '/not-interested', { method: 'POST' })
+    const response = await api('/videos/' + id + '/not-interested', { method: 'POST', body: { channel } })
     if (!response.sent) return notify('YouTube non offre questa opzione per il video.')
   } catch {
     return notify('YouTube non ha confermato la preferenza.')
   }
 
   // Remove the dismissed item from already loaded recommendations.
-  const keep = item => item.id !== id
+  const owner = channel && channelByVideo.get(id)?.id
+  const keep = item => item.id !== id && (!owner || (item.channel?.id || channelByVideo.get(item.id)?.id) !== owner)
   for (const page of [homePages.home, stacks.music[0]]) {
     for (const response of page.responses || []) {
       for (const shelf of response.shelves || []) {
@@ -4116,96 +4379,26 @@ $('#share-video').addEventListener('click', async () => {
 })
 
 ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
-let saveIds = []
-$('#queue-save').onclick = () => {
-  choosePlaylist(queue.view(state.now).entries)
-}
-
-function choosePlaylist(item) {
+const editor = playlistEditor({ node, api, notify, changed: libraryChanged, status })
+const { saveToPlaylist } = editor
+$('#queue-save').onclick = () => choosePlaylist(queue.view(state.now).entries)
+function choosePlaylist(item, source) {
   if (!state.connected) return openAccount()
-  ui.saveChoice.disabled = false
-  ui.saveMore.disabled = $('#save-later').disabled = false
-  ui.saveDialog.showModal()
-  ui.saveSubmit.disabled = true
-  ui.saveChoice.replaceChildren()
-  saveIds = Array.isArray(item) ? [...new Set(item.map(track => track.id))] : [item.id]
-  $('#save-title').textContent = Array.isArray(item) ? 'Salva coda · ' + saveIds.length : 'Salva in playlist'
-  loadPlaylistChoices()
-}
-let playlistRequest = 0
-async function loadPlaylistChoices() {
-  const request = ++playlistRequest
-  ui.saveMore.hidden = true
-  status(ui.saveStatus, 'Caricamento playlist…')
-  const seen = new Set([...ui.saveChoice.options].map(option => option.value))
-  try {
-    let cursor
-    do {
-      const response = await readPage(cursor, token =>
-        api('/library/playlists' + (token ? '?cursor=' + encodeURIComponent(token) : '')))
-      if (request !== playlistRequest || !ui.saveDialog.open) return
-      for (const item of response.playlists) {
-        if (item.editable === false || item.id === 'WL' || seen.has(item.id)) continue
-        seen.add(item.id)
-        const option = node('option', '', item.title)
-        option.value = item.id
-        ui.saveChoice.append(option)
-      }
-      ui.saveSubmit.disabled = !seen.size
-      cursor = response.next
-    } while (cursor)
-    status(ui.saveStatus, seen.size ? '' : 'Nessuna playlist disponibile.')
-  } catch {
-    if (request !== playlistRequest || !ui.saveDialog.open) return
-    status(ui.saveStatus, 'Impossibile caricare tutte le playlist.', true)
-    ui.saveMore.hidden = false
-  }
-}
-ui.saveMore.addEventListener('click', loadPlaylistChoices)
-async function saveToPlaylist(list, id) {
-  await api('/library/playlists/' + encodeURIComponent(list) + '/items', { method: 'POST', body: { id } })
-  invalidatePreview('/library/playlists')
-  for (const page of stacks.account) {
-    if (page.listId === list) delete page.responses
-  }
-  if (state.currentList === list) drawView()
+  editor.choosePlaylist(item, source)
 }
 
-ui.saveForm.addEventListener('submit', event => {
-  event.preventDefault()
-  submitSave(ui.saveChoice.value)
-})
-$('#save-later').addEventListener('click', () => submitSave('WL'))
-
-async function submitSave(list) {
-  const request = ++playlistRequest
-  ui.saveChoice.disabled = ui.saveSubmit.disabled = ui.saveMore.disabled = $('#save-later').disabled = true
-  try {
-    const ids = saveIds
-    const total = ids.length
-    while (ids.length) {
-      if (request !== playlistRequest || !ui.saveDialog.open) return
-      // The playlist endpoint accepts 30 edits per minute per session.
-      if (total !== ids.length && (total - ids.length) % 30 === 0) {
-        status(ui.saveStatus, 'Salvati ' + (total - ids.length) + ' di ' + total + '. Ripresa tra un minuto…')
-        await new Promise(resolve => setTimeout(resolve, 60000))
-        if (request !== playlistRequest || !ui.saveDialog.open) return
-      }
-      if (total > 1) status(ui.saveStatus, 'Salvataggio · ' + (total - ids.length + 1) + ' / ' + total)
-      await saveToPlaylist(list, ids[0])
-      ids.shift()
-    }
-    if (request !== playlistRequest) return
-    playlistRequest++
-    ui.saveDialog.close()
-    notify(list === 'WL' ? 'Salvato in Guarda più tardi' : 'Salvato su YouTube')
-  } catch (error) {
-    if (request === playlistRequest) status(ui.saveStatus, error.message, true)
-  } finally {
-    if (request === playlistRequest) {
-      ui.saveChoice.disabled = ui.saveMore.disabled = $('#save-later').disabled = false
-      ui.saveSubmit.disabled = !ui.saveChoice.options.length
-    }
+function libraryChanged(id, deleted = false) {
+  previews.delete('/library/playlists')
+  for (const page of Object.values(stacks).flat()) {
+    if (page.section !== 'library' || (page.listId && page.listId !== id)) continue
+    firstPages.delete(page)
+    delete page.responses
+  }
+  if (deleted && state.currentList === id) {
+    stacks[state.tab].pop()
+    visitPage(-1)
+  } else if (state.section === 'account' || (state.section === 'library' && (!state.currentList || state.currentList === id))) {
+    drawView()
   }
 }
 
@@ -4220,6 +4413,7 @@ async function refreshConnection(reset = false, connection = null) {
     markingWatched.clear()
     $('#brief-dialog').close()
     previews.clear()
+    follows.reset()
     channelByVideo.clear()
     pendingAvatars.clear()
     if (connection.connected) preloadTabs()

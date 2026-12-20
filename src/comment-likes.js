@@ -41,35 +41,44 @@ async function commentDetail(client, { videoId, commentId }) {
   return row
 }
 
-async function submit(client, offer) {
+async function submit(client, offer, remove) {
   let row = await commentDetail(client, offer)
-  if (!liked(row)) {
+  if (liked(row) === remove) {
     const button = row.actionButtons?.commentActionButtonsRenderer?.likeButton?.toggleButtonRenderer
-    const command = button?.defaultServiceEndpoint?.performCommentActionEndpoint
+    const command = (remove ? button?.toggledServiceEndpoint : button?.defaultServiceEndpoint)?.performCommentActionEndpoint
     const vote = command?.clientActions?.find(item => item.updateCommentVoteAction)?.updateCommentVoteAction
-    if (button?.isDisabled || button?.isToggled || !command?.action || vote?.voteStatus !== 'LIKE') throw failed()
+    if (button?.isDisabled || (button?.isToggled != null && button.isToggled !== remove) ||
+        !command?.action || (remove ? vote?.voteStatus !== 'INDIFFERENT' : vote?.voteStatus !== 'LIKE')) throw failed()
     const { data } = await client.actions.execute('/comment/perform_comment_action', { action: command.action })
     if (data?.actionResults?.[0]?.status === 'STATUS_SUCCEEDED') {
-      return { liked: true, likes: tvText(vote.voteCount) }
+      return { liked: !remove, likes: tvText(vote.voteCount) }
     }
     row = await commentDetail(client, offer)
-    if (!liked(row)) throw failed()
+    if (liked(row) === remove) throw failed()
   }
-  return { liked: true, likes: tvText(row.voteCount) }
+  return { liked: !remove, likes: tvText(row.voteCount) }
 }
 
-export async function submitCommentLike(client, sessionId, version, videoId, key) {
+export function commentTarget(sessionId, version, videoId, key) {
   const offer = offers.get(key)
   if (!offer || offer.sessionId !== sessionId || offer.version !== version ||
       offer.videoId !== videoId || offer.expires <= Date.now()) {
     throw new AppError(410, 'Commento scaduto. Ricarica i commenti.')
   }
-  if (offer.pending) return offer.pending
-  offer.pending = submit(client, offer)
-  try {
-    return await offer.pending
-  } catch (error) {
-    offer.pending = null
-    throw error
+  return offer
+}
+
+export async function submitCommentLike(client, sessionId, version, videoId, key, remove = false) {
+  const offer = commentTarget(sessionId, version, videoId, key)
+  if (offer.pending) {
+    if (offer.remove === remove) return offer.pending
+    await offer.pending
   }
+  if (offer.result?.liked === !remove) return offer.result
+  offer.remove = remove
+  offer.pending = submit(client, offer, remove)
+  try {
+    offer.result = await offer.pending
+    return offer.result
+  } finally { offer.pending = null }
 }

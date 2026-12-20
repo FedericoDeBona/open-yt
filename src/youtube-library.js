@@ -101,7 +101,7 @@ export function tvTile(node) {
   }
 }
 
-export function parseTvLibrary(data) {
+export function parseTvLibrary(data, visit) {
   const surface = data?.contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer
   const layout = surface?.content
   const columns = layout?.twoColumnRenderer
@@ -115,7 +115,11 @@ export function parseTvLibrary(data) {
     title,
     thumbnails: columns?.leftColumn?.entityMetadataRenderer?.thumbnail?.thumbnails,
     editable: playlist?.isEditable,
-    items: (list.items || list.contents || []).map(tvTile).filter(Boolean),
+    items: (list.items || list.contents || []).map(node => {
+      const item = tvTile(node)
+      if (item) visit?.(item, node.tileRenderer)
+      return item
+    }).filter(Boolean),
     cursor: list.continuations?.find(entry => entry.nextContinuationData?.continuation)?.nextContinuationData?.continuation || null
   }
 }
@@ -127,7 +131,7 @@ export function googleVideoItem(item) {
     id, title: item.snippet?.title || 'Video YouTube',
     author: item.snippet?.videoOwnerChannelTitle || '',
     published: item.contentDetails?.videoPublishedAt,
-    thumbnail: youtubeThumb(id), entryId: item.id
+    thumbnail: youtubeThumb(id), entryId: item.id, ...(Number.isInteger(item.snippet?.position) && { position: item.snippet.position })
   }
 }
 
@@ -146,6 +150,13 @@ export async function youtubeData(account, resource, parameters, { method = 'GET
       throw new AppError([403, 404, 429].includes(response.status) ? response.status : 502,
         'YouTube non ha confermato il Mi piace. Riprova più tardi.')
     }
+    if (resource === 'subscriptions') throw new AppError(502, 'YouTube non ha completato la richiesta di iscrizione.')
+    if (response.status === 403 && method === 'POST' && ['comments', 'commentThreads'].includes(resource)) {
+      const error = (await response.json().catch(() => null))?.error
+      if (error?.errors?.some(entry => entry.reason === 'insufficientPermissions') ||
+          error?.details?.some(entry => entry.reason === 'ACCESS_TOKEN_SCOPE_INSUFFICIENT')) throw new AppError(403, 'Autorizza Google a pubblicare commenti.', 'comment_consent')
+    }
+    if (resource === 'comments' || resource === 'commentThreads') throw new AppError(502, 'Commenti non disponibili. Verifica le autorizzazioni YouTube.')
     if (response.status === 403) throw new AppError(403, 'YouTube non consente questa operazione sulla playlist.')
     if (response.status === 404) throw new AppError(404, 'YouTube non trova questa playlist o il suo contenuto.')
     throw new AppError(502, 'L’API YouTube non ha completato la richiesta.')

@@ -1,4 +1,6 @@
+import { historyControls, rememberRemoval } from './watch-history.js'
 import { newsViews, newsVideoAllowed } from '../public/news-quality.js'
+import { bookmark, playlistInfo as googlePlaylistDetails } from './library-actions.js'
 import { storyboard } from './storyboards.js'
 import { replayDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
@@ -88,7 +90,9 @@ async function clientFor(account, retrievePlayer = false, clientType = ClientTyp
   return client
 }
 
-async function withAccount(action, { player = false } = {}) {
+export function invalidateFeeds() { feeds.clear() }
+
+export async function withAccount(action, { player = false } = {}) {
   let account = currentAccount()
   if (!account) throw authError()
   try {
@@ -208,15 +212,24 @@ function searchPlaylists(feed) {
   }))
 }
 
-export async function searchYouTube(query, sessionId, cursor, type = 'all') {
-  if (!['all', 'video', 'playlist'].includes(type)) throw new AppError(400, 'Filtro di ricerca non valido.')
-  const results = await loadPage(searchPages, type + ':' + query, sessionId, cursor, async () => {
+export async function searchYouTube(query, sessionId, cursor, type = 'all', date = 'all', duration = 'all') {
+  if (!['all', 'video', 'playlist', 'channel'].includes(type) ||
+      !['all', 'today', 'week', 'month', 'year'].includes(date) ||
+      !['all', 'under_three_mins', 'three_to_twenty_mins', 'over_twenty_mins'].includes(duration)) throw new AppError(400, 'Filtro di ricerca non valido.')
+  const results = await loadPage(searchPages, [type, date, duration, query].join(':'), sessionId, cursor, async () => {
     const client = await publicClient()
+    if (type === 'channel') {
+      return sdkPage(await client.search(query, { type }), feed => ({
+        items: feed.channels.filter(row => validChannel(row.id)).map(row => ({
+          kind: 'channel', id: row.id, name: labelOf(row.author?.name), avatar: channelImage(row.author?.thumbnails)
+        }))
+      }))
+    }
     if (type === 'playlist') {
       return sdkPage(await client.search(query, { type }), feed => ({ items: searchPlaylists(feed) }))
     }
     const [feed, lists] = await Promise.all([
-      client.search(query, { type: 'video' }),
+      client.search(query, { type: 'video', upload_date: date, duration }),
       type === 'all' ? client.search(query, { type: 'playlist' }).then(searchPlaylists).catch(() => []) : []
     ])
     const page = sdkPage(feed, results => ({ items: items(results.videos) }))
@@ -419,22 +432,23 @@ function sdkPage(feed, format) {
   }
 }
 
-export function notInterested(id) {
+export function notInterested(id, channel) {
   return withAccount(async (client, account) => {
-    const result = await feedback.submit(client, account.version, id)
+    const result = await feedback.submit(client, account.version, id, channel)
     if (result.sent) feeds.clear()
     return result
   })
 }
 
-export function videoLike(id, add = false) {
+export function videoLike(id, rating) {
+  if (rating !== undefined && !['like', 'dislike', 'none'].includes(rating)) throw new AppError(400, 'Voto non valido.')
   return withAccount(async (_, account) => {
-    if (add) {
-      await youtubeData(account, 'videos/rate', { id, rating: 'like' }, { method: 'POST' })
-      return { liked: true }
+    if (rating) await youtubeData(account, 'videos/rate', { id, rating }, { method: 'POST' })
+    else {
+      const data = await youtubeData(account, 'videos/getRating', { id })
+      rating = data.items?.find(row => row.videoId === id)?.rating
     }
-    const data = await youtubeData(account, 'videos/getRating', { id })
-    return { liked: data.items?.some(row => row.videoId === id && row.rating === 'like') ?? false }
+    return { liked: rating === 'like', ...(rating === 'dislike' && { disliked: true }) }
   })
 }
 
@@ -511,8 +525,8 @@ export async function videoComments(id, sessionId, cursor, sort) {
   }, undefined, account)
 }
 
-export function commentLike(id, sessionId, key) {
-  return withAccount((client, account) => submitCommentLike(client, sessionId, account.version, id, key))
+export function commentLike(id, sessionId, key, remove) {
+  return withAccount((client, account) => submitCommentLike(client, sessionId, account.version, id, key, remove))
 }
 
 const feedIds = { home: 'FEwhat_to_watch', subscriptions: 'FEsubscriptions', music: 'FEtopics_music' }
@@ -671,7 +685,10 @@ export function feedCollection(source, id, seed, sessionId, cursor) {
 
 async function tvPage(client, browseId, cursor) {
   const response = await client.actions.execute('/browse', cursor ? { continuation: cursor } : { browseId })
-  return parseTvLibrary(response.data)
+  const page = parseTvLibrary(response.data)
+  const button = bookmark(response.data)
+  if (button) page.saved = !!button.isToggled
+  return page
 }
 
 // Fetch just the playlist metadata and a fallback, without allocating a
@@ -687,16 +704,21 @@ export function playlistCover(id) {
   })
 }
 
-async function tvHistory(client, cursor) {
-  const page = await tvPage(client, 'FEhistory', cursor)
+async function tvHistory(client, cursor, version) {
+  const { data } = await client.actions.execute('/browse', cursor ? { continuation: cursor } : { browseId: 'FEhistory' })
+  const controls = historyControls(data)
+  const content = data.contents?.tvBrowseRenderer?.content?.tvSurfaceContentRenderer?.content
+  if (content && !content.gridRenderer && controls.paused != null) return { ...controls, items: [] }
+  const page = parseTvLibrary(data, version && rememberRemoval.bind(null, version))
   return {
     items: page.items.filter(item => item.kind === 'video'),
-    more: page.cursor ? nextClient => tvHistory(nextClient, page.cursor) : null
+    ...controls,
+    more: page.cursor ? nextClient => tvHistory(nextClient, page.cursor, version) : null
   }
 }
 
 export function history(sessionId, cursor) {
-  return libraryPage('history', sessionId, cursor, client => tvHistory(client))
+  return libraryPage('history', sessionId, cursor, (client, account) => tvHistory(client, undefined, account.version))
 }
 
 async function googlePlaylists(client, account, pageToken) {
@@ -725,18 +747,6 @@ export function playlists(sessionId, cursor) {
   return libraryPage('playlists', sessionId, cursor, googlePlaylists)
 }
 
-async function googlePlaylistDetails(account, id) {
-  const [detail, identity] = await Promise.all([
-    youtubeData(account, 'playlists', { part: 'snippet', id }),
-    youtubeData(account, 'channels', { part: 'id', mine: 'true' })
-  ])
-  const row = detail.items?.[0]
-  return row ? {
-    title: row.snippet?.title || 'Playlist YouTube',
-    editable: identity.items?.some(channel => channel.id === row.snippet?.channelId) || false
-  } : null
-}
-
 async function googlePlaylist(account, id, details, pageToken) {
   const data = await youtubeData(account, 'playlistItems', { part: 'snippet,contentDetails', playlistId: id, maxResults: '50', ...(pageToken && { pageToken }) })
   return {
@@ -749,7 +759,7 @@ async function tvPlaylist(client, id, cursor, title) {
   const page = await tvPage(client, 'VL' + id, cursor)
   const displayTitle = title || page.title || { WL: 'Guarda più tardi', LL: 'Video piaciuti' }[id] || 'Playlist YouTube'
   return {
-    id, title: displayTitle, editable: false, items: page.items.filter(item => item.kind === 'video'),
+    id, title: displayTitle, editable: false, saved: page.saved, items: page.items.filter(item => item.kind === 'video'),
     more: page.cursor ? nextClient => tvPlaylist(nextClient, id, page.cursor, displayTitle) : null
   }
 }
@@ -917,6 +927,28 @@ const captions = transcriptQueue({
   load: () => read('caption-pause.json'),
   save: pause => write('caption-pause.json', pause)
 })
+
+export async function subtitles(id, language) {
+  if (language && (typeof language !== 'string' || !/^[a-zA-Z0-9_-]{1,45}$/.test(language))) {
+    throw new AppError(400, 'Lingua non valida.')
+  }
+  const account = currentAccount()
+  if (!account) throw authError()
+  const { info } = await streamInfo(account, id)
+  const tracks = info.captions?.caption_tracks || []
+  const options = tracks.map((track, i) => ({
+    id: track.language_code + '_' + i, label: labelOf(track.name) || track.language_code
+  }))
+  const index = options.findIndex(option => option.id === language)
+  if (language && index < 0) throw new AppError(400, 'Lingua non disponibile.')
+  const key = account.version + ':' + id + (language ? ':' + language : '')
+  const result = await captions(key, {}, onLimit => getCaptions(id, index < 0 ? info : {
+    captions: { caption_tracks: [tracks[index]] }, basic_info: info.basic_info
+  }, fetch, { onLimit }))
+  if (currentAccount()?.version !== account.version) throw authError()
+  const selected = index < 0 ? tracks.findIndex(track => track.language_code === result.language && (track.kind === 'asr') === result.automatic) : index
+  return { tracks: options, selected: options[selected]?.id, cues: result.cues, partial: !!result.captionsUntil }
+}
 
 export function activeMediaAccount() {
   const account = currentAccount()

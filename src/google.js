@@ -25,7 +25,7 @@ export function currentAccount() {
   return account
 }
 
-export function beginLogin(redirectUri, renew) {
+export function beginLogin(redirectUri, renew, comments = false) {
   const { client_id } = webClient()
   const now = Date.now()
   for (const [id, request] of pending) if (request.expires <= now) pending.delete(id)
@@ -36,7 +36,7 @@ export function beginLogin(redirectUri, renew) {
   const verifier = secret()
   pending.set(browser, { state, nonce, verifier, redirectUri, client_id, expires: now + loginLifetime })
   const params = new URLSearchParams({
-    client_id, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email ' + scope,
+    client_id, redirect_uri: redirectUri, response_type: 'code', scope: 'openid email ' + scope + (comments ? ' ' + scope + '.force-ssl' : ''),
     access_type: 'offline', prompt: renew || !currentAccount() ? 'select_account consent' : 'select_account',
     state, nonce, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url')

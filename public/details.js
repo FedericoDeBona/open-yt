@@ -1,3 +1,4 @@
+import { discussion } from './discussion.js'
 import { createReplayCurve } from './replay.js'
 import { viewCount, publication } from './progress.js'
 import { pullToClose } from './gestures.js'
@@ -105,7 +106,7 @@ function commentAvatar(comment) {
   return avatar
 }
 
-function commentRow(comment, seek, visitChannel, likeComment) {
+function commentRow(comment, seek, visitChannel, likeComment, thread) {
   const row = element('article', 'comment')
   const body = element('div', 'comment-body')
   const byline = element('div', 'byline')
@@ -139,20 +140,21 @@ function commentRow(comment, seek, visitChannel, likeComment) {
       button.replaceChildren(glyph('like'), count + 'Mi piace')
       button.setAttribute('aria-label', count + 'Mi piace al commento di ' + comment.author)
       button.setAttribute('aria-pressed', String(liked))
-      button.disabled = liked
+      button.disabled = false
     }
     render(comment)
     button.onclick = async () => {
       button.disabled = true
       error.textContent = ''
       try {
-        render(await likeComment(comment.likeKey))
+        render(await likeComment(comment.likeKey, button.getAttribute('aria-pressed') === 'true'))
       } catch (reason) {
         button.disabled = false
         error.textContent = reason.status ? reason.message : 'Mi piace non salvato. Riprova.'
       }
     }
     body.append(button, error)
+    thread(body, comment.likeKey)
   } else if (comment.likes && comment.likes !== '0') {
     body.append(element('span', 'like-count', comment.likes + ' Mi piace'))
   }
@@ -160,7 +162,7 @@ function commentRow(comment, seek, visitChannel, likeComment) {
   return row
 }
 
-export function createDetails(api, seek, notify, desktop, openChannel) {
+export function createDetails(api, seek, notify, desktop, openChannel, ratingChanged) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
@@ -257,23 +259,29 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
 
   // A tap supersedes any pending read. A write belongs to the video that
   // received the tap even when the queue advances before YouTube replies.
-  async function rating(add = false) {
-    const request = api('/videos/' + current + '/like', { method: add ? 'POST' : 'GET' })
+  const dislike = $('#video-dislike')
+  async function rating(value) {
+    const request = api('/videos/' + current + '/like', value ? { method: 'POST', body: { rating: value } } : {})
     ratingRequest = request
-    like.disabled = add
+    like.disabled = dislike.disabled = !!value
     try {
-      const { liked } = await request
+      const { liked, disliked } = await request
+      if (value) ratingChanged()
       if (request !== ratingRequest) return
       like.setAttribute('aria-pressed', String(liked))
-      like.disabled = liked
-      if (add && liked) notify('Mi piace salvato su YouTube')
+      dislike.setAttribute('aria-pressed', String(!!disliked))
+      like.title = liked ? 'Togli Mi piace' : 'Mi piace'
+      dislike.title = disliked ? 'Togli Non mi piace' : 'Non mi piace'
+      if (value) notify(value === 'none' ? 'Voto rimosso' : 'Voto salvato su YouTube')
     } catch (error) {
-      if (request !== ratingRequest) return
-      like.disabled = false
-      if (add) notify(error.status ? error.message : 'Impossibile salvare il Mi piace.')
+      if (request === ratingRequest && value) notify(error.message)
+    } finally {
+      if (request === ratingRequest) like.disabled = dislike.disabled = false
     }
   }
-  like.addEventListener('click', () => rating(true))
+  for (const [button, value] of [[like, 'like'], [dislike, 'dislike']]) {
+    button.onclick = () => rating(button.getAttribute('aria-pressed') === 'true' ? 'none' : value)
+  }
 
   async function loadDescription() {
     detailsRequest?.abort()
@@ -302,6 +310,13 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
       description.textContent = 'Descrizione non disponibile.'
       retry.hidden = false
     }
+  }
+
+  function renderComment(item) {
+    const path = '/videos/' + current + '/comments'
+    const likeComment = (key, remove) => api(path + '/like', { method: 'POST', body: { key, remove } })
+    const { thread } = discussion({ api, node: element, render: renderComment, path })
+    return commentRow(item, jump, visitChannel, likeComment, thread)
   }
 
   async function loadComments(next) {
@@ -339,8 +354,7 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
         if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text || first.image?.label))
         else preview.textContent = 'Nessun commento disponibile.'
       }
-      const likeComment = key => api(path + '/like', { method: 'POST', body: { key } })
-      list.append(...items.map(item => commentRow(item, jump, visitChannel, likeComment)))
+      list.append(...items.map(renderComment))
       cursor = data.next
       status.textContent = list.childElementCount || cursor ? '' : 'Nessun commento disponibile.'
       emptyPages = items.length ? 0 : emptyPages + 1
@@ -360,6 +374,18 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
   return id => {
     if (current === id) return
     current = id
+    const compose = $('#comment-compose')
+    compose.replaceChildren()
+    if (id) {
+      const { composer } = discussion({ api, node: element, render: renderComment, path: '/videos/' + id + '/comments' })
+      compose.append(composer(undefined, item => {
+        if (id === current) {
+          seenComments.add(item.id)
+          list.prepend(renderComment(item))
+          status.textContent = ''
+        }
+      }))
+    }
     setReplay(null)
     detailsRequest?.abort()
     commentsRequest?.abort()
@@ -376,6 +402,7 @@ export function createDetails(api, seek, notify, desktop, openChannel) {
     closeComments()
     count.textContent = $('#preview-count').textContent = ''
     like.setAttribute('aria-pressed', 'false')
+    dislike.setAttribute('aria-pressed', 'false')
     if (!id) return
     rating()
     loadDescription()

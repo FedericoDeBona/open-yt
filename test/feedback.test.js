@@ -62,3 +62,19 @@ test('missing action does not send feedback and unconfirmed feedback is never a 
   await assert.rejects(feedback.submit(client, 'a', id), { status: 502 })
   assert.equal(writes, 1)
 })
+
+test('dismissing a channel uses its own token and never falls back to the video action', async () => {
+  const commands = []
+  const feedback = createFeedback()
+  const client = { actions: { async execute(path, body) {
+    if (path === '/get_panel') {
+      const listItems = [menu('Non mi interessa'), menu('Non consigliare il canale')]
+      return { data: { content: { engagementPanelSectionListRenderer: { content: { listViewModel: { listItems } } } } } }
+    }
+    commands.push(body)
+    return { data: { feedbackResponses: [{ isProcessed: true }] } }
+  } } }
+  feedback.remember('user', id, panel)
+  assert.deepEqual(await feedback.submit(client, 'user', id, true), { sent: true })
+  assert.deepEqual(commands, [{ feedbackTokens: ['Non consigliare il canale-token'] }])
+})

@@ -1,0 +1,68 @@
+.library-tools, .following-row, .follow-tools {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.library-tools:not(:empty) { margin: 0 0 16px; }
+.library-action, .follow {
+  min-height: 36px; border-radius: 20px; padding: 8px 14px; background: #ffffff10; font-size: 13px; font-weight: 620;
+}
+.library-action:hover, .follow:hover { background: #ffffff20; }
+.follow[aria-pressed=false] { color: #141719; background: #f3f6f7; }
+.follow-tools { gap: 4px; }
+.follow-tools .muted { font-size: 13px; margin-inline-start: 6px; }
+.channel-profile .follow-tools { margin-top: 8px; }
+#following { width: min(94vw, 560px); }
+.following-row { flex-wrap: nowrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.following-row .item-title { overflow-wrap: anywhere; }
+.following-row .channel-avatar { width: 36px; height: 36px; }
+.watch-row { flex-wrap: wrap; }
+.watch-meta { flex: 1 1 120px; }
+#watch-follow:empty { display: none; }
+@media (max-width: 700px) {
+  .watch-actions { width: 100%; justify-content: space-between; flex-wrap: wrap; }
+  #share-video, #save-playlist { padding-inline: 9px; }
+  #share-video span, #save-playlist span { display: inline; }
+}
+#playlist-choice { border: 0; min-width: 0; margin: 8px 0; padding: 0; overflow-y: auto; max-height: 44dvh; }
+#playlist-choice .playlist-option { display: flex; align-items: center; gap: 12px; padding: 9px 5px; cursor: pointer; color: var(--bright); font-size: 15px; overflow-wrap: anywhere; }
+#playlist-choice input { flex: none; width: 20px; height: 20px; min-height: 20px; accent-color: var(--accent); }
+#edit-list textarea, .comment-form textarea {
+  width: 100%; color: var(--bright); border: 1px solid var(--line); background: #ffffff0d; padding: 12px; border-radius: 15px; font: inherit; resize: vertical;
+}
+#list .move-handle, #queue-list .move-handle { flex: none; touch-action: none; cursor: grab; padding: 0 5px; color: var(--muted); font-size: 22px; min-height: 44px; }
+.drop-before { box-shadow: inset 0 3px var(--accent); }
+.drop-after { box-shadow: inset 0 -3px var(--accent); }
+.library-tools .danger { color: #ff918c; }
+.library-tools input { flex: 1 1 180px; }
+.library-tools select { max-width: 100%; }
+#list .playlist small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
+@media (max-width: 480px) {
+  #list .result:has(.move-handle) .poster, #queue-list .result .poster { width: 68px; }
+  #list .result:has(.move-handle), #queue-list .result { gap: 1px; }
+}
+#video-dislike .glyph { transform: rotate(180deg); }
+#video-dislike[aria-pressed=true] .glyph { fill: currentColor; }
+#search-filters { flex-wrap: wrap; align-items: center; }
+#search-filters select { font-size: 13px; padding: 6px 10px; min-height: 36px; border-radius: 20px; }
+#list .channel-result { padding: 12px; background: #ffffff08; border-radius: 18px; min-height: 72px; }
+.channel-result .channel-avatar { width: 52px; height: 52px; }
+.comment-form { display: grid; justify-items: start; gap: 5px; margin-block: 10px; }
+.comment-form textarea { font-size: 16px; }
+.comment-body > .text-button { font-size: 13px; padding: 7px; }
+.replies { padding-inline-start: 10px; border-left: 1px solid var(--line); }
+#caption-line { position: absolute; z-index: 3; left: 50%; transform: translateX(-50%); bottom: 8%; width: max-content; max-width: 90%; pointer-events: none; background: #000c; color: white; font-size: clamp(15px,2vw,30px); padding: 3px 8px; text-align: center; border-radius: 5px; }
+#stage:not(.quiet) #caption-line { bottom: 24%; }
+#caption-line:empty, .floating #caption-line, #stage.audio #caption-line { display: none; }
+#transcript { width: min(94vw, 680px); }
+#transcript-lines { overflow: auto; max-height: 55dvh; }
+.cue { display: flex; width: 100%; gap: 14px; padding: 9px; text-align: left; line-height: 1.4; border-radius: 10px; overflow-wrap: anywhere; }
+.cue span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.cue:hover, .cue[aria-current] { background: #ffffff15; }
+@media (max-width: 395px) {
+  #share-video span { display: none; }
+}
+@media (max-width: 340px) {
+  #save-playlist span { display: none; }
+}
+#app .rail .result.tile .more-options { right: auto; left: 6px; background: #081519dc; color: white; }
+#app .playlist > button.item-main { min-width: 0; }
+#app .playlist > .more-options { flex: none; }

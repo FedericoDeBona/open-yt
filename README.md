@@ -61,7 +61,7 @@ If you already have a compatible installation, set `OPEN_YT_YTDLP` in `.env` to 
    OPEN_YT_OWNER_EMAIL=you@example.com
    ```
 
-NanniTube requests `openid`, `email` and the `https://www.googleapis.com/auth/youtube` scope. Playback can update watch history. Likes and playlist edits affect your YouTube account.
+NanniTube requests `openid`, `email` and the `https://www.googleapis.com/auth/youtube` scope. If YouTube requires additional consent for posting comments, **Autorizza commenti** also requests [`youtube.force-ssl`](https://developers.google.com/youtube/v3/docs/comments/insert). Subscriptions, notifications, ratings, comments, playlists and history changes affect the connected YouTube account. Comments and replies are public. Clearing watch history applies across devices.
 
 ### 4. Start and sign in
 
