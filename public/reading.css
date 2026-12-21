@@ -52,11 +52,20 @@
 .reading-rating[open] .rating-why, .reading-rating:not([open]) .rating-hide { display: none; }
 .reading-body summary::-webkit-details-marker { display: none; }
 .reading-body summary:focus-visible { outline: 2px solid var(--rose); outline-offset: -3px; }
-.reading-topic > summary .glyph { color: var(--muted); }
-.reading-topic[open] > summary .glyph { color: var(--rose); transform: rotate(180deg); }
-.reading-topic:has([aria-current]) > summary { background: var(--tint); box-shadow: inset 3px 0 var(--rose); }
-.topic-body { padding: 3px var(--pad) 9px; }
-.topic-body p { padding-block: 4px 8px; }
+.reading-topic { padding: 16px var(--pad) 10px; }
+.reading-topic h3 {
+  margin: 0 0 6px; color: var(--bright); font-size: 16px; font-weight: 680;
+  letter-spacing: -.025em; line-height: 1.3;
+}
+.reading-topic:has([aria-current]) { box-shadow: inset 3px 0 var(--rose); }
+.reading-topic:has([aria-current]) h3 { color: var(--accent-text); }
+.topic-actions { display: flex; flex-wrap: wrap; column-gap: 22px; margin-top: 3px; }
+.topic-actions button, .reading-body .claim-sources > summary {
+  gap: 6px; min-height: 42px; font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.topic-actions button[aria-expanded=true], .reading-body .claim-sources > summary { color: var(--accent-text); }
+.reading-guide .down { width: 14px; height: 14px; }
+.topic-actions button[aria-expanded=true] .down, .claim-sources[open] .down { transform: rotate(180deg); }
 .moment-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
 .moment-jump {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 9px;
@@ -75,16 +84,15 @@
 .reading-guide .moment-jump:not([aria-current]) .reading-time { margin-inline: 8px; }
 #reading [aria-current] .reading-time .glyph { display: block; }
 .reading-guide .moment-jump[aria-current] .reading-time { color: white; background: var(--accent-button); }
-.topic-check {
-  width: 100%; margin-top: 6px; border-radius: 12px; background: var(--subtle); color: var(--copy);
-  font-size: 13px; font-weight: 640;
-}
 .reading-guide p, .reading-guide blockquote {
   color: var(--copy); font-size: 14px; line-height: 1.5; font-weight: 440;
   white-space: pre-line; user-select: text; -webkit-user-select: text;
 }
-.reading-back { color: var(--muted); font-size: 12px; font-weight: 550; }
-.reading-info { color: var(--muted); font-size: 11.5px; padding: 7px 0; }
+.reading-info {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  color: var(--muted); font-size: 11.5px;
+}
+.reading-info button { margin-left: auto; }
 .reading-note {
   padding: 19px var(--pad); display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
   color: var(--muted); font-size: 14px;
@@ -95,10 +103,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .reading-note .loading { animation: orbit 1s linear infinite; }
 }
-.reading-check { padding: 5px var(--pad) 12px; }
-.reading-guide h3 { margin: 3px 0 4px; font-size: 18px; line-height: 1.25; letter-spacing: -.03em; }
-.reading-check .reading-time { min-height: 34px; }
-.reading-check h3 + .checked-claim { padding-top: 10px; }
+.reading-check, .moment-list { padding-block: 4px 8px; }
+.reading-check .reading-time { min-height: 32px; }
+.reading-body .claim-sources > summary { width: fit-content; padding: 0; }
 .checked-claim { padding-block: 0 12px; }
 .checked-claim + .checked-claim { padding-top: 16px; }
 .reading-guide .claim { padding: 12px; background: var(--subtle); border-radius: 0 10px 10px 0; color: var(--bright); border-left: 2px solid var(--muted); }
@@ -106,23 +113,22 @@
 .verdict.confirmed { color: var(--success); }
 .verdict.partial { color: var(--warning); }
 .verdict.false { color: var(--error); }
-.reading-source { display: block; margin-top: 13px; color: var(--link); font-size: 13px; text-decoration: none; }
-.reading-guide blockquote { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+.reading-source { display: block; margin: 4px 0 0; color: var(--link); font-size: 13px; text-decoration: none; }
+.reading-guide blockquote { margin: 5px 0 14px; font-size: 12.5px; color: var(--muted); }
 .reading-check .reading-note { padding: 7px 0; }
 .reading-guide .text-button { font-size: 13px; }
 @container (max-width:350px) {
   .reading-tabs button { font-size: 12.5px; gap: 4px; }
   #reading-content, .reading-note, .reading-check { --pad: 12px; }
   .moment-jump { gap: 6px; font-size: 13px; }
-  .reading-guide .topic-body p { font-size: 13.5px; }
+  .reading-guide .topic-summary { font-size: 13.5px; }
 }
 @media (min-width: 1000px), (min-width: 800px) and (pointer: fine) {
   #reading { background: var(--panel); border-radius: 16px; margin-bottom: 16px; }
 }
 @media (hover:hover) {
   .reading-rating summary:hover span { color: var(--bright); background: var(--hover); }
-  .reading-tabs button:hover, .reading-topic > summary:hover, .moment-jump:hover, .reading-back:hover { color: var(--accent-text); }
-  .topic-check:enabled:hover { background: var(--hover); }
+  .reading-tabs button:hover, .topic-actions button:hover, .moment-jump:hover { color: var(--accent-text); }
   .reading-source:hover { text-decoration: underline; }
 }
 
@@ -153,13 +159,8 @@
 #brief-preview details { border: none; border-radius: 0; padding: 0; margin: 0; }
 #brief-preview .reading-rating { margin-top: 4px; }
 #brief-preview .reading-overview { font-size: 15px; line-height: 1.55; padding-bottom: 18px; }
-#brief-preview details.reading-topic {
-  margin-inline: var(--pad); border-top: 1px solid var(--line);
-}
-#brief-preview .reading-topic > summary, #brief-preview .topic-body { padding-inline: 0; }
-#brief-preview .reading-topic > summary { min-height: 50px; }
-#brief-preview .reading-topic > summary .glyph { flex: none; }
-#brief-preview details[open] summary, #brief-preview .reading-overview, #brief-preview .topic-body p { margin-bottom: 0; }
+#brief-preview .reading-topic { margin-inline: var(--pad); padding-inline: 0; }
+#brief-preview details[open] summary, #brief-preview .reading-overview, #brief-preview .reading-topic p { margin-bottom: 0; }
 #brief-preview .apify-notice { margin: 12px var(--pad) 0; }
 #brief-preview .reading-watched {
   flex: none; width: auto; margin: 10px var(--pad) var(--pad);
@@ -172,6 +173,10 @@
   #brief-cover { width: 23%; }
   #brief-preview .reading-overview { font-size: 14px; }
   #brief-title { font-size: 17px; }
+}
+@media (max-width: 360px) {
+  .topic-actions { column-gap: 14px; }
+  .topic-actions button { gap: 4px; font-size: 12.5px; }
 }
 @media (max-width: 360px), (max-height: 450px) {
   #brief-cover { display: none; }
