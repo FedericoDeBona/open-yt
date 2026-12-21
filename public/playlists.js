@@ -53,11 +53,6 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     } catch (error) { notify(error.message) }
   }
 
-  async function saveToPlaylist(list, id) {
-    await api(path + '/' + list + '/items', { method: 'POST', body: { id } })
-    changed(list)
-  }
-
   function update() {
     submit.disabled = ![...choices.querySelectorAll('input')].some(input => input.checked !== input.defaultChecked)
   }
@@ -90,6 +85,8 @@ export function playlistEditor({ node, api, notify, changed, status }) {
         const options = await api('/videos/' + selection[0] + '/playlists')
         if (generation !== current) return
         for (const row of options) add(row)
+        // Keep the existing selection when YouTube includes WL, otherwise offer it first.
+        add({ id: 'WL' })
       } else {
         add({ id: 'WL' })
         let cursor
@@ -172,7 +169,7 @@ export function playlistEditor({ node, api, notify, changed, status }) {
       }
     }
   }
-  return { edit, destroy, choosePlaylist, saveToPlaylist }
+  return { edit, destroy, choosePlaylist }
 }
 
 // Both touch and mouse use the same row handle. Keyboard users can move one step at a time.

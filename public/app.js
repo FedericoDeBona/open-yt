@@ -4182,24 +4182,6 @@ function updateVideoActions(item) {
   showWatchedButton($('#mark-watched'), item)
 }
 
-let laterRequest = 0
-function updateWatchLater(item) {
-  const button = $('#watch-later')
-  const request = ++laterRequest
-  function render(selected) {
-    if (request !== laterRequest) return
-    button.disabled = false
-    button.dataset.remove = String(selected)
-    button.replaceChildren(glyph('clock'), selected ? 'Rimuovi da Guarda più tardi' : 'Salva in Guarda più tardi')
-  }
-  if (state.currentList === 'WL' && state.items.includes(item)) return render(true)
-  button.disabled = true
-  button.replaceChildren(glyph('clock'), 'Guarda più tardi…')
-  api('/videos/' + item.id + '/playlists')
-    .then(rows => render(rows.some(row => row.id === 'WL' && row.selected)))
-    .catch(() => render(false))
-}
-
 function enableItemActions(element, getItem, reorderable = false) {
   if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
@@ -4223,14 +4205,12 @@ function enableItemActions(element, getItem, reorderable = false) {
     updateQuickToggle(item)
     const editable = !playlist && state.currentList && item.entryId && state.items.includes(item) && state.page.responses?.[0]?.editable
     $('#remove-list-video').hidden = $('#move-list-video').hidden = !editable
-    $('#watch-later').hidden = $('#choose-playlist').hidden = playlist
+    $('#choose-playlist').hidden = playlist
     updateVideoActions(item)
     $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
-    $('#play-after').hidden = playlist || queue.items.includes(item) || item === state.now?.item
-    if (!playlist) updateWatchLater(item)
-    $('#dismiss-channel').hidden = $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
+    $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     awaitingRelease = !anchor
     showActionMenu(actions, anchor || element, anchor ? null : point)
     watchQuickLinks()
@@ -4277,7 +4257,7 @@ function enableItemActions(element, getItem, reorderable = false) {
 for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
-actions.querySelector('.action-list').addEventListener('click', async event => {
+actions.querySelector('.action-list').addEventListener('click', event => {
   const button = event.target.closest('button')
   if (!button) return
   const item = selectedItem
@@ -4293,41 +4273,31 @@ actions.querySelector('.action-list').addEventListener('click', async event => {
   }
   if (button.id === 'copy-link') return copyLink(item)
   if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
-  if (button.id === 'play-after') return addToQueue(item, true)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
   if (button.id === 'brief-action') return reading.openPreview(item)
   if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'remove-history') return removeView(item)
   if (button.id === 'unlike-video') return removeLiked(item)
-  if (button.id === 'dismiss-channel') return dismissSuggestion(item, true)
   if (button.id === 'not-interested') return dismissSuggestion(item)
   if (button.id === 'remove-list-video') return removeFromPlaylist(item)
   if (button.id === 'move-list-video') return choosePlaylist(item, { list: state.currentList, entry: item.entryId })
   if (button.id === 'choose-playlist') return choosePlaylist(item)
-  if (button.id === 'watch-later') {
-    if (button.dataset.remove === 'true') return removeLater(item)
-    try {
-      await saveToPlaylist('WL', item.id)
-      notify('Salvato in Guarda più tardi')
-    } catch (error) { notify(error.message) }
-  }
 })
 
-async function dismissSuggestion({ id }, channel = false) {
+async function dismissSuggestion({ id }) {
   try {
-    const response = await api('/videos/' + id + '/not-interested', { method: 'POST', body: { channel } })
+    const response = await api('/videos/' + id + '/not-interested', { method: 'POST' })
     if (!response.sent) return notify('YouTube non offre questa opzione per il video.')
   } catch {
     return notify('YouTube non ha confermato la preferenza.')
   }
 
   // Remove the dismissed item from already loaded recommendations.
-  const owner = channel && channelByVideo.get(id)?.id
-  const keep = item => item.id !== id && (!owner || (item.channel?.id || channelByVideo.get(item.id)?.id) !== owner)
+  const keep = item => item.id !== id
   for (const page of [homePage, stacks.music[0]]) {
     for (const response of page.responses || []) {
-      for (const shelf of response.shelves || []) {
+      for (const shelf of response.shelves || [response]) {
         shelf.items = shelf.items.filter(keep)
         if (shelf.picks) shelf.picks = shelf.picks.filter(keep)
       }
@@ -4366,7 +4336,6 @@ $('#share-video').addEventListener('click', async () => {
 
 ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
 const editor = playlistEditor({ node, api, notify, changed: libraryChanged, status })
-const { saveToPlaylist } = editor
 $('#queue-save').onclick = () => choosePlaylist(queue.view(state.now).entries)
 function choosePlaylist(item, source) {
   if (!state.connected) return openAccount()
