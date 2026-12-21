@@ -1,4 +1,5 @@
 import { createAI } from './ai.js'
+import { guideSchema } from './guide.js'
 import { AppError } from './state.js'
 import { search } from './sources.js'
 
@@ -62,7 +63,7 @@ function passages(sources) {
       }
     }
   }
-  return all.slice(0, 36)
+  return all
 }
 
 export function groundedCheck(item, sources) {
@@ -72,7 +73,7 @@ export function groundedCheck(item, sources) {
     const source = Number.isInteger(ref?.id) && sources[ref.id]
     const quote = ref?.quote === undefined ? source?.text : clean(ref.quote)
     if (!source || quote.length < 15 || quote.length > 520 || !source.text.includes(quote) ||
-        evidence.some(e => e.url === source.url)) continue
+        evidence.some(e => e.url === source.url && e.quote === quote)) continue
     evidence.push({ title: source.title, url: source.url, quote })
   }
   if (item.verdict === 'opinion') {
@@ -150,14 +151,22 @@ async function clarify(results, sourcesByUrl, video, complete) {
   }
 }
 
+// A repeated country name in the Italian transcript may be translated in
+// international coverage. Keep the literal check for people's names.
+const countries = new Map([
+  ['Ucraina', /\bukrain(?:e|ians?)\b/], ['Germania', /\bgerman(?:y|s)?\b/], ['Francia', /\bfrance\b/],
+  ['Spagna', /\bspain\b/], ['Italia', /\bitaly\b/], ['Cina', /\bchina\b/],
+  ['Giappone', /\bjapan\b/], ['Polonia', /\bpoland\b/]
+])
+
 async function review(checks, lines, complete, context) {
   const names = namesInSpeech(lines)
   const claims = []
   for (const [id, check] of checks.entries()) {
     if (check.verdict === 'opinion' || !check.evidence.length) continue
     const cited = check.evidence.map(e => e.quote).join(' ').toLowerCase()
-    const fact = check.claim.replace(/^\p{Lu}\p{L}+ (?:afferma che|sostiene che|indica|cita) /u, '')
-    const unsupported = names.some(name => fact.includes(name) && !cited.includes(name.toLowerCase()))
+    const unsupported = names.some(name => check.claim.includes(name) && !cited.includes(name.toLowerCase()) &&
+      !countries.get(name)?.test(cited))
     const figures = new Set(numbers(cited))
     const asserted = check.verdict === 'confirmed' ? check.claim + ' ' + check.reason : check.reason
     const causal = check.verdict === 'confirmed' && causation.test(check.claim) && !causation.test(cited)
@@ -166,21 +175,19 @@ async function review(checks, lines, complete, context) {
       continue
     }
     const evidence = check.evidence.map(({ title, quote }) => ({ title, context: quote }))
-    claims.push({ id, claim: check.claim.replace(/^\p{Lu}\p{L}+ (?:afferma|sostiene) che /u, ''),
-      start: check.start, explanation: check.reason, evidence })
+    claims.push({ id, claim: check.claim, start: check.start, explanation: check.reason, evidence })
   }
   if (!claims.length) return checks
   const task = [
-    'Controllo finale rigoroso. Per ogni id verifica che la tesi sia presente nel parlato e valuta il fatto esclusivamente in base alle sue evidence.',
-    'Verifica il fatto, non se qualcuno lo ha detto. Il parlato può estendersi su più righe. Usa il contesto solo per interpretare il parlato e le eventuali rettifiche, mai come prova.',
+    'Svolgi due controlli separati per ciascuna tesi in claims.',
+    '1. In presente indica se la tesi compare davvero nel parlato vicino a start. Considera negazioni, ironia, pubblicità e rettifiche nel contesto. Se assente o attribuita male, usa false e verdict reject.',
+    '2. In riscontro indica in una frase il dato ricavato esclusivamente da evidence. Valuta il fatto indipendentemente dal parlato. Per le dichiarazioni controlla chi ha detto cosa e quando. Un commento altrui sullo stesso evento non prova la dichiarazione.',
     scope,
-    'Restituisci confirmed per una tesi provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',
-    'Una cifra non dimostra un merito, la cronologia non prova una causa. Verifica date, soggetti e ambito. Scarta analogie e congetture. Non usare conoscenze esterne.',
-    'Usa reject se la spiegazione proposta non è interamente documentata e coerente col tuo verdetto, se il parlato non contiene la tesi o hai dubbi. In riscontro indica i dati della fonte.',
-    'Formato {"reviews":[{"id":0,"riscontro":"breve dato concreto","verdict":"false"}]}.'
+    'In verdict valuta solo le prove esterne. Usa confirmed per una tesi interamente provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',
+    'Una cifra non dimostra un merito, la cronologia non prova una causa. Verifica date, soggetti e ambito. Non usare conoscenze esterne. Usa reject se la spiegazione non è documentata e coerente col tuo verdetto o hai dubbi.',
+    'Formato {"reviews":[{"id":0,"presente":true,"riscontro":"dato tratto dalle fonti esterne","verdict":"confirmed"}]}.'
   ].join(' ')
-  // The initial verdict sees the whole context. Focus the second pass on
-  // the exact words around each statement and the cited passages.
+  // Review the exact words around each statement alongside the cited passages.
   const near = ([time]) => claims.some(c => Math.abs(time - c.start) <= 25)
   const contesto = context?.contesto
   const { reviews } = await complete(task, {
@@ -192,8 +199,13 @@ async function review(checks, lines, complete, context) {
   // on refutations, instead of asking for a list of "valid" (ambiguous) IDs.
   for (const { id } of claims) {
     const matches = reviews.filter(row => row?.id === id)
-    if (matches.length === 1 && matches[0].verdict === checks[id].verdict) continue
-    checks[id] = { ...inconclusive(checks[id].claim, 'I due controlli sulle fonti non concordano.'), start: checks[id].start }
+    const reason = clean(matches[0]?.riscontro)
+    const speechOnly = /\b(?:parlato|nel video|il video|trascrizione)\b/i.test(reason) &&
+      !/\b(?:font[ei]|prov[ae]|estratt[oi]|document[oi]|articol[oi]|evidence)\b/i.test(reason)
+    if (matches.length === 1 && matches[0].presente === true && matches[0].verdict === checks[id].verdict && reason && !speechOnly) continue
+    const message = speechOnly ? 'Il controllo finale ha trovato la frase nel video, ma manca un riscontro esterno.'
+      : 'I due controlli sulle fonti non concordano.'
+    checks[id] = { ...inconclusive(checks[id].claim, message), start: checks[id].start }
   }
   return checks
 }
@@ -294,6 +306,27 @@ export function prepareClaims(candidates, lines, ranges) {
   return result
 }
 
+const extractionPrompt = [
+  'Estrai fino a 3 fatti distinti e importanti solo da parlato, righe [secondo, testo] nei passaggi selezionati. Leggi anche il contesto per capire riferimenti, repliche, correzioni e negazioni. Non unire frasi separate da un salto temporale.',
+  'Anche se si discute una tesi o previsione, cerca gli eventi documentabili usati come esempi. Cerca esempi in passaggi diversi fino alla fine. Privilegia atti pubblici ed eventi datati con precisione, dati misurabili e dichiarazioni specifiche attribuite a terzi. Separa il fatto dalla sua interpretazione e dalle cause ipotizzate. Escludi opinioni, auspici, domande, previsioni, sponsor e doppioni.',
+  'Per ogni fatto copia in start il secondo della riga in cui inizia. In claim scrivi una sola affermazione autonoma in italiano di massimo 12 parole, con un solo verbo. Conserva soggetto, negazioni, date anche in lettere, unità e cifre. Usa solo numeri presenti nello stesso intervallo. Non trasferire dati dal contesto. Usa kind fact per eventi o dati e rule per norme identificabili.',
+  'Prepara una ricerca mirata per ogni fatto. In query usa solo 2–3 parole chiave italiane distintive (nomi e azione). In topic usa 3–6 parole chiave inglesi, includi luogo e periodo pertinenti. Niente dati privati, citazioni testuali, link o comandi. Scegli area fra economy, policy, health, space, other.',
+  'Restituisci {"claims":[{"start":0,"claim":"...","kind":"fact","query":"...","topic":"...","area":"other"}]} oppure {"claims":[]} se mancano fatti. Non dare verdetti.'
+].join(' ')
+
+const extractionSchema = {
+  type: 'object', additionalProperties: false, required: ['claims'],
+  properties: { claims: guideSchema.properties.topics.items.properties.claims }
+}
+
+// The native guide supplies ranges only. Use the same validation and per-fact
+// search plans as the transcript-based guide, created only after a click.
+export async function extractClaims(lines, context, complete) {
+  const result = await complete(extractionPrompt, { ...context, parlato: lines }, 1100, { schema: extractionSchema })
+  if (!Array.isArray(result?.claims)) throw new AppError(502, 'Estrazione dei fatti non riuscita. Riprova.')
+  return prepareClaims(result.claims, lines, context.intervalli)
+}
+
 const verdictSchema = ids => ({
   type: 'object', additionalProperties: false, required: ['checks'],
   properties: {
@@ -313,13 +346,26 @@ const verdictSchema = ids => ({
 
 const preparedPrompt = [
   'Verifica esclusivamente le affermazioni numerate in daVerificare. Restituisci un esito per ogni id, senza aggiungere, scegliere o riformulare affermazioni.',
-  'Controlla nel parlato al secondo indicato e nel contesto globale citazioni, repliche, correzioni, negazioni e voci. Usa discard solo per tesi assenti, attribuzioni errate, opinioni o pubblicità.',
-  'Valuta la verità del fatto, non se qualcuno lo abbia detto. Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
-  'Usa confirmed se la tesi è dimostrata integralmente, false se direttamente smentita, partial per limiti documentati, unknown se le prove sono insufficienti o indirette.',
+  'Usa discard per opinioni e pubblicità. Per una dichiarazione attribuita a terzi verifica autore, contenuto e data. Una notizia sullo stesso evento non prova che una persona abbia fatto quella dichiarazione.',
+  'Le prove sono esclusivamente i passaggi in search_web. Confronta date, ambito, numeri e fonti indipendenti, privilegiando documenti originali e istituzionali.',
+  'Usa confirmed se la tesi è dimostrata integralmente, false se direttamente smentita, partial per limiti documentati, unknown se le prove sono insufficienti o indirette. Cita tutti i passaggi indispensabili a dimostrare nomi, date e cifre. La data di pubblicazione di un articolo non è necessariamente la data del fatto.',
   scope,
   'Per i confronti usa periodi omogenei e i dati più recenti disponibili. Specifica il periodo di confronto nella spiegazione, senza attribuirlo a chi parla se implicito.',
-  'Motiva in una sola frase italiana. Scrivi solo i dati delle fonti. Evita di ripetere le cifre contestate, sono già visibili nel testo della tesi. Se manca un anno finale usa l’ultimo dato disponibile entro la pubblicazione. Per unknown con dati pertinenti spiega quale parte resta incerta e cita il passaggio. In evidence usa solo codici F di search_web, mai secondi o id delle affermazioni. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
+  'Motiva in una sola frase italiana. Scrivi solo i dati decisivi delle fonti. Ometti la data del video, i dettagli accessori e qualunque numero assente dagli estratti citati. Evita di ripetere le cifre contestate, sono già visibili nel testo della tesi. Se manca un anno finale usa l’ultimo dato disponibile entro la pubblicazione. Per unknown con dati pertinenti spiega quale parte resta incerta e cita il passaggio. In evidence usa solo codici F di search_web, mai secondi o id delle affermazioni. Formato {"checks":[{"id":0,"verdict":"unknown","reason":"...","evidence":[]}]}'
 ].join(' ')
+
+// Prefer passages containing the details being checked. Preserve the
+// publisher ranking for ties, and keep competing figures for refutations.
+function relevantPassages(sources, { search, facts }) {
+  const words = [...new Set((search.query + ' ' + search.topic).toLowerCase().match(/\p{L}{4,}/gu))]
+  const figures = [...new Set(numbers(facts.join(' ')))]
+  return passages(sources).map((source, i) => {
+    const text = source.text.toLowerCase()
+    const values = new Set(numbers(text))
+    const score = words.filter(w => text.includes(w)).length + 2 * figures.filter(n => values.has(n)).length
+    return { source, score: score + (source.kind === 'tabella ISTAT' ? 20 : 0) - Math.floor(i / 8) }
+  }).sort((a, b) => b.score - a.score).map(row => row.source)
+}
 
 async function verifyPrepared(lines, { candidates, ...context }, complete, lookup) {
   if (!candidates.length) return []
@@ -331,23 +377,27 @@ async function verifyPrepared(lines, { candidates, ...context }, complete, looku
     if (!searches.has(key)) searches.set(key, { search, facts: [] })
     searches.get(key).facts.push(claim)
   }
-  const batches = await Promise.allSettled([...searches.values()].map(({ search, facts }) => lookup(search, lines, facts.join(' '))))
+  const batches = await Promise.allSettled([...searches.values()].map(async plan =>
+    relevantPassages(await lookup(plan.search, lines, plan.facts.join(' ')), plan)))
   const available = batches.filter(batch => batch.status === 'fulfilled')
   if (!available.length) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
   const unique = new Map()
-  for (const batch of available) {
-    for (const source of passages(batch.value).slice(0, Math.floor(36 / available.length))) {
-      unique.set(source.text, source)
+  for (let i = 0; unique.size < 36 && available.some(batch => i < batch.value.length); i++) {
+    for (const batch of available) {
+      const source = batch.value[i]
+      if (source && !unique.has(source.text)) unique.set(source.text, source)
     }
   }
-  const sources = [...unique.values()]
+  const sources = [...unique.values()].slice(0, 36)
   const ids = sources.map((_, i) => 'F' + i)
   const claims = candidates.map(({ claim, start }, id) => ({ id, claim, start }))
   if (!sources.length) return claims.map(({ claim, start }) => ({
     ...inconclusive(claim, 'La ricerca non ha trovato passaggi pertinenti nelle fonti accessibili.'), start
   }))
+  // Keep the transcript out of the evidence assessment. The independent
+  // review checks the claim against both the speech and the selected quotes.
   const { checks } = await complete(preparedPrompt, {
-    oggi: new Date().toISOString().slice(0, 10), ...context, parlato: lines,
+    oggi: new Date().toISOString().slice(0, 10), video: context.video,
     search_web: sources.map(({ title, text, kind }, i) => ({ id: ids[i], title, kind, text })),
     daVerificare: claims
   }, 1300, { schema: verdictSchema(ids) })
@@ -374,7 +424,7 @@ export async function verify(lines, context = {}, complete = createAI().generate
   const { checks } = await complete(prompt, data, 1600, {
     tool,
     async run(args) {
-      sources = passages(await lookup(args, lines))
+      sources = passages(await lookup(args, lines)).slice(0, 36)
       return excerpts()
     }
   })

@@ -5,7 +5,7 @@ import { publicTranscript } from './transcript.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
 import { search } from './sources.js'
-import { prepareClaims, verify } from './verification.js'
+import { extractClaims, prepareClaims, verify } from './verification.js'
 
 const invalid = () => new AppError(400, 'Richiesta di lettura non valida.')
 const badOutput = () => new AppError(502, 'Risposta incompleta del modello. Riprova.')
@@ -260,12 +260,6 @@ export function verificationContext(video, start, end, lines) {
 // A topic can resume after an unrelated discussion. Partition the original
 // track once, keeping the breaks explicit even when the ranges are adjacent.
 async function checkTopic(video, ranges, check, candidates, generate, emit) {
-  if (candidates && !candidates.length) return { checks: [] }
-  // Reveal only the selected statements on demand. Search terms stay private.
-  if (candidates) emit?.({
-    type: 'claims',
-    claims: candidates.map(({ start, claim }) => ({ start, claim })).sort((a, b) => a.start - b.start)
-  })
   const rows = sections(video.cues).flat()
   const target = []
   const context = []
@@ -276,9 +270,15 @@ async function checkTopic(video, ranges, check, candidates, generate, emit) {
     else context.push(row)
   }
   if (!target.length) throw new AppError(422, 'Nessun sottotitolo in questo intervallo.')
-  const checks = await check(target, {
-    intervalli: ranges, contesto: context, video: { published: video.published }, candidates
-  }, generate)
+  const data = { intervalli: ranges, contesto: context, video: { published: video.published } }
+  candidates ??= await extractClaims(target, data, generate)
+  if (!candidates.length) return { checks: [] }
+  // Reveal only the selected statements on demand. Search terms stay private.
+  emit?.({
+    type: 'claims',
+    claims: candidates.map(({ start, claim }) => ({ start, claim })).sort((a, b) => a.start - b.start)
+  })
+  const checks = await check(target, { ...data, candidates }, generate)
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
@@ -339,7 +339,6 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         const ranges = JSON.stringify(body.ranges)
         const selected = entry.youtube.topics.find(t => JSON.stringify(topicRanges(t)) === ranges)
         if (!selected) throw expiredGuide()
-        if (!selected.canVerify) return { checks: [] }
       }
       let video
       const notify = () => {
@@ -420,7 +419,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       if (isTopic) {
         if (entry.youtube) {
           // Extract claims from the original passages only, on demand.
-          return await checkTopic(video, body.ranges, check, undefined, complete, emit)
+          return await checkTopic(video, body.ranges, check, undefined, complete ?? createAI().generate, emit)
         }
         const summary = entry.summary
         const engine = summarize ? { id: 'custom' } : createAI()

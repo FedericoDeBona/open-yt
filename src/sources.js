@@ -20,7 +20,8 @@ const publishers = new Set((
   'www.un.org www.oecd.org www.imf.org www.worldbank.org www.wto.org www.ipcc.ch www.iea.org ' +
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
-  'www.ansa.it www.rainews.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
+  'www.ansa.it www.rainews.it tg24.sky.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
+  'www.nato.int www.armscontrol.org www.osw.waw.pl mitsloan.mit.edu ukraine.un.org ' +
   'www.bellunopress.it www.amicodelpopolo.it www.friulioggi.it multiplayer.it blog.playstation.com news.xbox.com ' +
   'deepmind.google magenta.withgoogle.com claude.com dev.meta.ai www.minimax.io ideogram.ai ' +
   'www.wired.it openai.com www.anthropic.com blog.google www.apple.com blogs.nvidia.com www.nvidia.com blogs.microsoft.com ' +
@@ -355,9 +356,40 @@ async function headlines(words, section = 'topnews') {
   return rows.flatMap(row => relevance(text(row), words) ? publisherUrl(text(byTag(row, 'link')[0])) || [] : [])
 }
 
+const months = 'gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre'.split(' ')
+
+// Dates in publisher paths are hints for discovery only.
+function datePaths(claim) {
+  const paths = []
+  for (const [, day, month, year] of claim.toLowerCase().matchAll(/\b(?:(\d{1,2}) )?([a-z]+) (\d{4})\b/g)) {
+    const n = months.indexOf(month) + 1
+    if (!n) continue
+    const base = '/' + year + '/' + String(n).padStart(2, '0') + '/'
+    paths.push(base)
+    if (day) paths.push(base + day.padStart(2, '0') + '/')
+  }
+  return paths
+}
+
+// ANSA requires every search word. Keep the date for ranking the article
+// URLs locally. Neither the result headline nor its snippet is evidence.
+async function archive(keys) {
+  const any = keys.slice(0, 3).join(' ')
+  const html = await request(href('https://www.ansa.it/ricerca/ansait/search.shtml', { any, sort: 'score:desc' }))
+  const results = byTag(parseDocument(html), 'section').find(s => s.attribs.class === 'search-results')
+  if (!results) return []
+  return byTag(results, 'h2').flatMap(heading => {
+    const path = byTag(heading, 'a')[0]?.attribs.href
+    if (!/^\/[\w/]+\/\d{4}\/\d{2}\/\d{2}\/[^/?#]+\.html$/.test(path)) return []
+    return publisherUrl('https://www.ansa.it' + path) || []
+  })
+}
+
 // Stable entries complement live discovery when official records have opaque
 // URLs. Only passages read from the publisher at request time can be cited.
 const documents = [
+  ['Kursk, offensiva ucraina, incursione', 'https://www.osw.waw.pl/en/publikacje/osw-commentary/2025-02-24/year-three-war-russias-hopes-victory-and-a-crisis', 'advanced into kursk oblast', 'kursk'],
+  ['Russia, dottrina nucleare, deterrenza', 'https://www.armscontrol.org/act/2024-12/news/russia-revises-nuclear-use-doctrine', 'signed a decree|sovereignty and territorial integrity', 'dottrina'],
   ['Lotta evasione fiscale, recupero e riscossione', 'https://temi.camera.it/leg19/temi/19_tl18_accertamento_e_riscossione.html', 'risultati raggiunti'],
   ['Recupero evasione fiscale, Agenzia delle entrate e riscossione', 'https://www.agenziaentrateriscossione.gov.it/it/il-gruppo/lagenzia-comunica/novita/I-risultati-di-Agenzia-delle-entrate-e-Agenzia-delle-entrate-Riscossione/', 'lotta all’evasione'],
   ['Pressione fiscale, imposte e contributi sociali', 'https://www.istat.it/comunicato-stampa/precisazione-sulla-pressione-fiscale/', 'calcolata come rapporto'],
@@ -422,7 +454,6 @@ function selectSources(items, words, indexed) {
     return { ...s, matches, score: priority + relevance(s.title, words) * 2 + relevance(s.text, words) }
   }).filter(s => indexed.has(s.url) || s.kind === 'tabella ISTAT' || s.matches >= Math.min(2, words.length))
     .sort((a, b) => b.score - a.score || (b.citations || 0) - (a.citations || 0))
-  ranked.sort((a, b) => Number(a.url.startsWith('https://doi.org/')) - Number(b.url.startsWith('https://doi.org/')))
   const counts = new Map()
   for (const source of ranked) {
     const key = source.url.toLowerCase()
@@ -456,9 +487,11 @@ export async function search(args, lines = [], claim = '') {
     const acronym = record[0].match(/\b[A-Z]{4,}\b/)?.[0].toLowerCase()
     const score = tags.filter(w => subjects.has(w)).length + Number(subjects.has(acronym))
     return { record, score }
-  }).filter(({ score }) => score >= 2)
+  }).filter(({ record, score }) => score >= 2 && (!record[3] || subjects.has(record[3])))
     .sort((a, b) => b.score - a.score).slice(0, 4)
   const jobs = [web(query), references('it', query), headlines(words)]
+  const keys = keywords(query).filter(w => !months.includes(w) && !/^(?:\d+|nuov[oaie]|dichiarazion[ei])$/.test(w))
+  if (keys.length >= 2) jobs.push(archive(keys))
   if (!generic) jobs.push(references('en', topic), openAlex(topic), crossref(topic))
   for (const release of releases) {
     if (release.match.test(query + ' ' + topic + ' ' + claim)) jobs.push(istatSeries(release))
@@ -477,8 +510,10 @@ export async function search(args, lines = [], claim = '') {
     const url = publisherUrl(record[1])
     if (url) indexed.set(url, record)
   }
+  const dates = datePaths(claim || query)
+  const rank = url => relevance(url, words) + 3 * relevance(url, dates)
   const links = [...new Set(hits.filter(h => typeof h === 'string' && !indexed.has(h)))]
-    .sort((a, b) => relevance(b, words) - relevance(a, words))
+    .sort((a, b) => rank(b) - rank(a))
   const hosts = new Map()
   const pages = links.filter(link => {
     const host = new URL(link).hostname

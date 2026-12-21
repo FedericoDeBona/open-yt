@@ -153,7 +153,7 @@ test('CLI handles chat, plans a server-side lookup and reviews only the retrieve
     const data = JSON.parse(input.split('\\n')[1])
     if (!process.argv.includes('another-model') || !process.argv.includes('model_reasoning_effort="medium"')) process.exit(1)
     if (data.question) console.log('{"answer":"Prova","starts":[3]}')
-    else if (data.claims) console.log(JSON.stringify({ reviews: data.claims[0].evidence[0].context === 'Prova recuperata.' ? [{ id: 0, verdict: 'confirmed' }] : [] }))
+    else if (data.claims) console.log(JSON.stringify({ reviews: data.claims[0].evidence[0].context === 'Prova recuperata.' ? [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict: 'confirmed' }] : [] }))
     else if (data.search_web?.[0]?.text === 'Prova recuperata.') {
       console.log('{"checks":[{"claim":"Prova","start":3,"verdict":"confirmed","reason":"Test","evidence":[{"id":0}]}]}')
     } else console.log('{"query":"Prova","topic":"Test","area":"other"}')

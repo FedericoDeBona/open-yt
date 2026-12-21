@@ -257,8 +257,13 @@ test('a topic click checks only the prepared IDs with live sources and keeps the
   }
   const complete = async (prompt, data, tokens, options) => {
     calls++
-    assert.equal(data.contesto[0][0], 120)
-    if (data.claims) return { reviews: [{ id: 0, verdict: 'confirmed' }] }
+    if (data.claims) {
+      assert.equal(data.contesto[0][0], 120)
+      assert.equal(data.parlato[0][0], 4)
+      return { reviews: [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict: 'confirmed' }] }
+    }
+    assert.equal(data.parlato, undefined)
+    assert.equal(data.contesto, undefined)
     assert.equal(options.tool, undefined)
     assert.equal(data.search_web[0].text, 'Una prova diretta del fatto.')
     assert.deepEqual(data.daVerificare, [
@@ -338,7 +343,7 @@ test('Nemotron calls the web tool before checking claims and only sees retrieved
       const { claims } = JSON.parse(body.messages[1].content)
       assert.equal(claims[0].evidence[0].context, source.text)
       assert.equal(claims[0].explanation, 'Test')
-      return Response.json({ choices: [{ message: { content: '{"reviews":[{"id":0,"verdict":"confirmed"}]}' } }] })
+      return Response.json({ choices: [{ message: { content: '{"reviews":[{"id":0,"presente":true,"riscontro":"Dato esterno","verdict":"confirmed"}]}' } }] })
     }
     assert.deepEqual(JSON.parse(body.messages.at(-1).content).daVerificare, [[3, 'Una prova']])
     const result = body.messages.at(-2)
@@ -492,7 +497,7 @@ test('a passage ID quotes exactly the selected part of the original document', a
   const complete = async (_, data, tokens, tool) => {
     if (!tool) {
       assert.equal(data.claims[0].evidence[0].context, quote)
-      return { reviews: [{ id: 0, verdict: 'confirmed' }] }
+      return { reviews: [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict: 'confirmed' }] }
     }
     const passages = await tool.run({ query: 'fondo' })
     assert.equal(passages[1].text, quote)

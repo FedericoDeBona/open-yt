@@ -3,7 +3,7 @@
 const guideQuestion = `Italiano, una riga per voce, solo video, ignora sponsor. CLICKBAIT|grado (assente se titolo fedele, basso, moderato, alto, estremo)|motivo concreto
 BREVE|tesi e conclusione in 30 parole
 Per ciascun tema fino alla fine: TEMA|titolo|tesi ed esempio preciso in due frasi|mm:ss etichetta|mm:ss etichetta
-Usa 1-4 tempi reali per tema. Scrivi FATTO invece di TEMA se ci sono dati verificabili. Se classifica, righe distinte per criteri, ogni posizione e ciascun extra. Cura nomi, voci e rettifiche.`
+Usa 1-4 tempi reali per tema. Se classifica, righe distinte per criteri, ogni posizione e ciascun extra. Cura nomi, voci e rettifiche.`
 
 const newsQuestion = `In italiano, estrai le novità concrete del video dall'inizio alla fine. Fino a 12 righe in ordine cronologico, una per fatto distinto. Formato esatto per ogni riga:
 NEWS|mm:ss|descrizione
@@ -90,7 +90,7 @@ export function parseYouTubeGuide(text, duration) {
       starts.add(moment.start)
     }
     moments.sort((a, b) => a.start - b.start)
-    topics.push({ title, summary, moments, canVerify: kind.toUpperCase() === 'FATTO' })
+    topics.push({ title, summary, moments, canVerify: true })
   }
   // Reject a truncated opening excerpt on a longer video.
   if (duration >= 300 && Math.max(...starts) < duration / 2) return

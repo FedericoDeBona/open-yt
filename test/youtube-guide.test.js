@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { askYouTube, parseYouTubeGuide } from '../src/youtube-guide.js'
 import { createReader } from '../src/reading.js'
+import { verify } from '../src/verification.js'
 import { AppError } from '../src/state.js'
 
 const id = 'video000001'
@@ -30,6 +31,7 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     const input = body.formData.inputComposerFormData
     assert.ok(input.userInputText.length <= 500)
     assert.match(input.userInputText, /CLICKBAIT/)
+    assert.doesNotMatch(input.userInputText, /FATTO/)
     assert.equal(input.playerOffsetMs, '0')
     const contents = [
       { youChatItemViewModel: { text: { content: 'Prima parte' } } },
@@ -71,20 +73,30 @@ test('manual requests share one native guide per account without captions, model
   assert.equal(a, await open())
   assert.equal(asks, 1)
   assert.equal(captions, 0)
-  assert.deepEqual(a.topics.map(t => t.canVerify), [true, false])
+  assert.deepEqual(a.topics.map(t => t.canVerify), [true, true])
   assert.deepEqual(a.topics.map(t => t.moments.map(m => [m.start, m.end])), [[[9, 70], [300, 450]], [[70, 300]]])
   assert.doesNotMatch(JSON.stringify(a), /youtube|provider|continuation|FATTO/i)
   await read({ ...user, version: 'b' }, id, summary)
   assert.equal(asks, 2)
 })
 
-test('only an exact, verifiable native topic can request captions and the check uses original speech', async () => {
+test('only exact native ranges request captions and the model plans searches from original speech', async () => {
   let calls = 0
   const events = []
-  const read = createReader(undefined, async (lines, context) => {
+  const candidate = { start: 10, claim: 'Originale 10', query: 'tema principale', topic: 'main subject', area: 'other', kind: 'fact' }
+  const generate = async (_, data, tokens, options) => {
+    assert.ok(options.schema.properties.claims)
+    assert.doesNotMatch(JSON.stringify(data), /Il conduttore|Prima stima/)
+    if (data.parlato[0][0] === 70) return { claims: [] }
+    assert.deepEqual(data.parlato, [[10, 'Originale 10'], [300, 'Originale 300']])
+    return { claims: [candidate, { ...candidate, start: 70 }, { ...candidate, claim: 'Originale 300' }] }
+  }
+  const read = createReader(generate, async (lines, context, complete) => {
     assert.deepEqual(lines, [[10, 'Originale 10'], [300, 'Originale 300']])
     assert.deepEqual(context.contesto, [[70, 'Originale 70'], [150, 'Originale 150']])
-    assert.equal(context.candidates, undefined)
+    assert.equal(complete, generate)
+    assert.deepEqual(context.candidates, [{ start: 10, claim: 'Originale 10',
+      search: { query: 'tema principale', topic: 'main subject', area: 'other' } }])
     return [{ start: 300 }, { start: 10 }]
   }, assert.fail, assert.fail, { fallback: async (target, seconds, report, onApify) => {
     calls++
@@ -95,13 +107,15 @@ test('only an exact, verifiable native topic can request captions and the check 
   const check = ranges => read(user, id, { action: 'topic', ranges }, event => events.push(event))
   await read(user, id, summary)
   await assert.rejects(check([[9, 450]]), { code: 'guide_expired' })
-  assert.deepEqual(await check([[70, 300]]), { checks: [] })
   assert.equal(calls, 0)
+  assert.deepEqual(await check([[70, 300]]), { checks: [] })
+  assert.equal(calls, 1)
   for (let i = 0; i < 2; i++) {
     assert.deepEqual(await check([[9, 70], [300, 450]]), { checks: [{ start: 10 }, { start: 300 }] })
   }
   assert.equal(calls, 1)
-  assert.deepEqual(events, [{ type: 'apify' }])
+  const preview = { type: 'claims', claims: [{ start: 10, claim: 'Originale 10' }] }
+  assert.deepEqual(events, [{ type: 'apify' }, preview, preview])
 })
 
 test('missing, malformed and failed Ask results keep the public transcript pipeline and cached guide', async () => {
@@ -137,4 +151,24 @@ test('unconfirmed visibility never starts Ask or public fallbacks, and authentic
   await assert.rejects(read(user, id, summary), { status: 422 })
   assert.equal(asks, 0)
   await assert.rejects(read({ ...account, askGuide: async () => { throw new AppError(401, 'Login') } }, id, summary), { status: 401 })
+})
+
+test('all-TEMA guides allow per-fact searches on demand, even in a discussion of opinions', async () => {
+  const calls = []
+  const user = { ...account, askGuide: async () => text.replace('FATTO', 'TEMA'), transcript: async () => video }
+  const generate = async (_, data) => {
+    calls.push('extract')
+    assert.deepEqual(data.parlato, [[70, 'Originale 70'], [150, 'Originale 150']])
+    return { claims: data.parlato.map(([start, claim]) => ({
+      start, claim, kind: 'fact', area: 'other', query: 'tema ' + start, topic: 'topic ' + start
+    })) }
+  }
+  const lookup = async ({ query }) => { calls.push(query); return [] }
+  const read = createReader(generate, (lines, context, complete) => verify(lines, context, complete, lookup))
+  const guide = await read(user, id, summary)
+  assert.deepEqual(guide.topics.map(t => t.canVerify), [true, true])
+  assert.deepEqual(calls, [])
+  const result = await read(user, id, { action: 'topic', ranges: [[70, 300]] })
+  assert.deepEqual(calls, ['extract', 'tema 70', 'tema 150'])
+  assert.deepEqual(result.checks.map(c => c.verdict), ['unknown', 'unknown'])
 })

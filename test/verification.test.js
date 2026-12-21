@@ -66,7 +66,7 @@ test('a disputed decimal can be explained from the same source, subject to stric
     }
     if (data.claims) {
       assert.equal(data.claims[0].explanation, 'In crescita dal 41,6% al 42,9%.')
-      return { reviews: [{ id: 0, verdict: 'partial' }] }
+      return { reviews: [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict: 'partial' }] }
     }
     assert.deepEqual(options.schema.properties.checks.items.properties.evidence.items.enum, ['F0'])
     return { checks: [{ id: 0, verdict: 'partial', reason: 'Il dato è 42,9%, non 43,2%.', evidence: ['F0'] }] }
@@ -121,7 +121,7 @@ test('a numerical refutation requires an independent matching verdict on the ori
         assert.equal(data.claims[0].claim, lines[0][1])
         assert.equal(data.claims[0].verdict, undefined)
         assert.doesNotMatch(data.claims[0].explanation, /43,2/)
-        return { reviews: [{ id: 0, verdict }] }
+        return { reviews: [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict }] }
       }
       return { checks: [{ id: 0, verdict: 'false', reason: 'Il dato è 42,9%, non 43,2%.', evidence: ['F0'] }] }
     }
@@ -147,7 +147,7 @@ test('a time series can confirm a figure without establishing a causal explanati
       assert.deepEqual(data.cases.map(c => c.id), [1])
       return { checks: [{ id: 1, reason: 'La variazione è documentata, la causa resta incerta.' }] }
     }
-    if (data.claims) return { reviews: [{ id: 0, verdict: 'confirmed' }, { id: 1, verdict: 'reject' }] }
+    if (data.claims) return { reviews: [{ id: 0, presente: true, riscontro: 'Dato esterno', verdict: 'confirmed' }, { id: 1, verdict: 'reject' }] }
     return { checks: statements.map((_, id) => ({ id, verdict: 'confirmed', reason: table.text, evidence: ['F0'] })) }
   }
   const [figure, cause] = await verify([...statements.entries()], context, complete, async () => [table])
@@ -155,4 +155,58 @@ test('a time series can confirm a figure without establishing a causal explanati
   assert.equal(cause.verdict, 'unknown')
   assert.match(cause.reason, /nesso di causa/)
   assert.equal(cause.evidence[0].quote, table.text)
+})
+
+test('archive results prioritize the event date and supply only first-party article text', async t => {
+  const links = ['2022/09/20', '2022/09/21', '2022/09/19'].map(date => '/sito/notizie/' + date + '/evento.html')
+  const article = 'La conferenza di Torino è iniziata lunedì con la presentazione del progetto.'
+  const opened = []
+  t.mock.method(globalThis, 'fetch', async (value, options) => {
+    const url = new URL(value)
+    if (url.hostname !== 'www.ansa.it' || url.pathname.endsWith('.xml')) return new Response('', { status: 503 })
+    if (url.pathname === '/ricerca/ansait/search.shtml') {
+      assert.equal(url.searchParams.get('any'), 'conferenza torino')
+      const paths = [...links, 'https://www.ansa.it.evil.test/2022/09/19/evento.html', '/other']
+      return new Response('<section class="search-results">' +
+        paths.map(path => '<h2><a href="' + path + '">Testo del risultato</a></h2>').join('') + '</section>')
+    }
+    assert.equal(options.redirect, 'error')
+    opened.push(url.pathname)
+    return new Response('<article><p>' + article + '</p></article>')
+  })
+  const results = await search({ query: 'Conferenza Torino settembre 2022', topic: 'other' }, [], 'La conferenza del 19 settembre 2022')
+  assert.deepEqual(opened, [links[2], links[0]])
+  assert.equal(results.length, 1)
+  assert.equal(results[0].text, article)
+  assert.equal(results[0].url, 'https://www.ansa.it' + links[2])
+})
+
+test('the review can read two separate excerpts from one document and a translated country name', async () => {
+  const claim = 'La Germania ha pubblicato il rapporto nel 2024.'
+  const quotes = ['Germany published its report on public investment.', 'The report was published in 2024.']
+  const complete = async (_, data) => {
+    if (data.claims) {
+      assert.deepEqual(data.claims[0].evidence.map(e => e.context).sort(), quotes)
+      return { reviews: [{ id: 0, presente: true, verdict: 'confirmed', riscontro: 'Pubblicazione nel 2024.' }] }
+    }
+    return { checks: [{ id: 0, verdict: 'confirmed', reason: 'Il rapporto risale al 2024.', evidence: ['F0', 'F0', 'F1'] }] }
+  }
+  const [item] = await verify([[0, 'In Germania. ' + claim]], { candidates: [{ claim, start: 0, search: plan }] },
+    complete, async () => [{ ...source, text: quotes.join(' […] ') }])
+  assert.equal(item.verdict, 'confirmed')
+  assert.deepEqual(item.evidence.map(e => e.quote).sort(), quotes)
+})
+
+test('a review relying only on the transcript cannot validate an attribution', async () => {
+  const claim = 'Rossi afferma che la riunione è stata annullata.'
+  const complete = async (_, data) => {
+    if (data.claims) {
+      assert.equal(data.claims[0].claim, claim)
+      return { reviews: [{ id: 0, presente: true, verdict: 'confirmed', riscontro: 'Il parlato riporta la frase.' }] }
+    }
+    return { checks: [{ id: 0, verdict: 'confirmed', reason: 'Riunione annullata.', evidence: ['F0'] }] }
+  }
+  const [item] = await verify([[0, claim]], { candidates: [{ claim, start: 0, search: plan }] },
+    complete, async () => [{ ...source, text: 'Bianchi annuncia che la riunione con Rossi è stata annullata.' }])
+  assert.equal(item.verdict, 'unknown')
 })

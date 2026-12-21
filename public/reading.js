@@ -186,7 +186,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
   async function load(body, target, done, retry, progress) {
     const controller = new AbortController()
     request = controller
-    const message = body.action === 'summary' ? 'Riassumo…' : 'Cerco riscontri sul web…'
+    const message = body.action === 'summary' ? 'Riassumo…' : 'Individuo i fatti nei sottotitoli…'
     const status = node('div', 'reading-note', message)
     status.setAttribute('role', 'status')
     status.prepend(glyph('loading'))
@@ -384,8 +384,9 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       }
       for (const part of pending.values()) part.append(node('strong', 'verdict', 'Esclusa dalla verifica'))
       if (result.checks.length) box.append(node('div', 'reading-info', 'Verifica AI su estratti web · Controlla le fonti'))
-    }, () => verify(topic), event => {
+    }, () => verify(topic), (event, status) => {
       if (event.type !== 'claims') return
+      status.replaceChildren(glyph('loading'), 'Cerco riscontri sul web…')
       for (const item of event.claims) pending.set(key(item), showClaim(item))
     })
   }
