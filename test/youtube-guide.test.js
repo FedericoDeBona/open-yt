@@ -34,6 +34,9 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     const input = body.formData.inputComposerFormData
     assert.ok(input.userInputText.length <= 500)
     assert.match(input.userInputText, /CLICKBAIT/)
+    assert.match(input.userInputText, /fonti pubbliche indipendenti/)
+    assert.match(input.userInputText, /vita privata/)
+    assert.ok(input.userInputText.includes('FATTO|-'))
     assert.match(input.userInputText, /FATTO\|mm:ss\|/)
     assert.equal(input.playerOffsetMs, '0')
     const contents = [
@@ -196,4 +199,33 @@ test('one fact can span consecutive caption lines without borrowing a date from 
   const guide = await read(user, id, summary)
   const factId = guide.topics[0].facts[0].id
   assert.deepEqual(await read(user, id, { action: 'fact', factId }), { checks: [{ start: 9, claim }] })
+})
+
+test('personal anecdotes stay in the summary even if Ask labels all three as facts', async () => {
+  const personal = [
+    'CLICKBAIT|assente|Il titolo descrive la conversazione.',
+    'BREVE|Chiacchiere di vita quotidiana e cinema.',
+    'TEMA|Vita quotidiana|Lo streamer racconta la serata con il cane.|00:00 Salute|05:24 Passeggiata',
+    "FATTO|00:00|Lo streamer spiega che il dolore al ginocchio deriva da un'ernia al disco.",
+    'FATTO|02:14|Lo streamer dice di essere malato da due giorni assumendo farmaci vari.',
+    'FATTO|05:24|Lo streamer racconta di essere uscito alle 20:30 e di essersi rimesso a letto alle 22:30.'
+  ].join('\n')
+  const read = createReader(assert.fail, assert.fail, assert.fail, assert.fail)
+  const guide = await read({ ...account, askGuide: async () => personal }, id, summary)
+  assert.equal(guide.topics[0].summary, 'Lo streamer racconta la serata con il cane.')
+  assert.deepEqual(guide.topics[0].moments.map(m => m.start), [0, 324])
+  assert.deepEqual(guide.topics[0].facts, [])
+})
+
+test('commentary and viewing habits do not displace public claims in a mixed chapter', () => {
+  const mixed = text.replace('FATTO|5:00|Originale 300', [
+    'FATTO|00:09|Valutazione negativa della serie animata.',
+    'FATTO|00:10|Ieri ho visto il film alle 21:00.',
+    'FATTO|00:11|L’ultimo film visto dal narratore è uscito nel 2024.',
+    'FATTO|05:00|Il film ha incassato 3 milioni di euro in Italia.'
+  ].join('\n')).replace('FATTO|00:09 Originale 10', 'FATTO|00:09|La prima stagione ha vinto due premi.')
+  assert.deepEqual(parseYouTubeGuide(mixed, 450).topics[0].facts, [
+    { start: 9, claim: 'La prima stagione ha vinto due premi.' },
+    { start: 300, claim: 'Il film ha incassato 3 milioni di euro in Italia.' }
+  ])
 })

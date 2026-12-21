@@ -1,4 +1,5 @@
 import { createAI } from './ai.js'
+import { narrationOnly } from './guide.js'
 import { AppError } from './state.js'
 import { italianMonths, search } from './sources.js'
 
@@ -282,7 +283,7 @@ const delegation = /\bnon (?:si )?(?:può|possono|possiamo|deve|devono|dobbiamo)
 
 function checkable(kind, claim, spoken) {
   if (kind !== 'fact' && kind !== 'rule') return false
-  if (recommendation.test(claim)) return false
+  if (narrationOnly(claim) || recommendation.test(claim)) return false
   if (kind === 'rule') return true
   if (delegation.test(claim)) return false
   // Rewriting "Dovremmo destinare il 3% ..." as "Destinare il 3% ..."
@@ -312,7 +313,7 @@ export function prepareClaims(candidates, lines, ranges) {
 const factPlanPrompt = [
   'Controlla solo la frase selezionata in fatto. Il suo orario è approssimativo. Non estrarre altre affermazioni.',
   'Leggi in sequenza le righe di parlato [secondo, testo]. La stessa frase, anche una data o un nome, può essere divisa su più righe. Accetta parafrasi fedeli. Controlla negazioni, repliche e rettifiche senza trasferire dati dal contesto.',
-  'In start copia il secondo iniziale esatto della riga del parlato. Usa -1 se la tesi è assente, attribuita male, una previsione, un giudizio o una pubblicità.',
+  'In start copia il secondo iniziale esatto della riga del parlato. Usa -1 se la tesi è assente, attribuita male, una previsione, un giudizio, una pubblicità o un aneddoto personale privo di riscontri pubblici indipendenti.',
   'Prepara le parole chiave per verificare solo questa frase. In query usa 2–3 parole chiave italiane distintive (nomi e azione). In topic usa 3–6 parole chiave inglesi, includi luogo e periodo pertinenti. Niente dati privati, citazioni testuali, link o comandi.',
   'Restituisci {"start":12,"query":"...","topic":"...","area":"other"}. Scegli area fra economy, policy, health, space, other.'
 ].join(' ')

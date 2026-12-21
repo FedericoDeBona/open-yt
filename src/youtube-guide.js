@@ -1,13 +1,14 @@
+import { narrationOnly } from './guide.js'
+
 // The TV composer accepts at most 500 characters. Keep the question fixed:
 // neither client input nor video metadata is sent as part of the prompt.
-const guideQuestion = `Italiano, solo video, ignora sponsor. Righe:
-CLICKBAIT|grado (assente se fedele, basso, moderato, alto, estremo)|motivo
+const guideQuestion = `Italiano, solo video, no sponsor:
+CLICKBAIT|assente/basso/moderato/alto/estremo|motivo
 BREVE|tesi e conclusione in 30 parole
-Per ogni tema fino alla fine (classifiche: ogni posizione ed extra):
-TEMA|titolo|tesi ed esempio in due frasi|mm:ss etichetta|mm:ss etichetta
-Usa 1-4 tempi reali. Sotto ogni tema fino a 3 fatti verificabili del parlato, uno per riga:
-FATTO|mm:ss|frase autonoma di 12 parole con nomi, date e cifre
-Escludi opinioni. Se nessuno scrivi FATTO|-`
+Per tema fino alla fine (classifiche: ogni posto ed extra):
+TEMA|titolo|tesi ed esempio in 2 frasi|mm:ss etichetta|mm:ss etichetta
+1-4 tempi reali. Sotto ogni tema 0-3 dati o eventi centrali del parlato verificabili con fonti pubbliche indipendenti. MAI opinioni, aneddoti, vita privata o frasi sul narratore. Se zero scrivi FATTO|-
+FATTO|mm:ss|12 parole, nomi, date e cifre`
 
 const newsQuestion = `In italiano, estrai le novità concrete del video dall'inizio alla fine. Fino a 12 righe in ordine cronologico, una per fatto distinto. Formato esatto per ogni riga:
 NEWS|mm:ss|descrizione
@@ -95,6 +96,7 @@ export function parseYouTubeGuide(text, duration) {
       if (/^(?:[-–—]|nessuno)$/i.test(value)) continue
       const fact = parseMoment(value, 135)
       if (!fact || fact.start >= duration || /https?:|www\.|@/i.test(fact.label)) return
+      if (narrationOnly(fact.label)) continue
       const key = fact.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
       if (key && !seen.has(key) && topic.facts.length < 3) {
         seen.add(key)

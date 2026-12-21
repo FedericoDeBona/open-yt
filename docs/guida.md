@@ -154,7 +154,7 @@ Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Na
 
 Sotto ogni riassunto trovi due schede chiuse, ciascuna con il numero di elementi disponibili. Tocca una scheda per aprirla, l’altra per cambiare vista o quella attiva per richiuderla.
 
-- **Fatti** mostra le affermazioni individuate durante la sintesi, fino a tre per capitolo. Sono frasi da controllare. Tocca un orario per riascoltare il passaggio o **Verifica** sotto una frase per controllare solo quella. Se il conteggio è zero, la sintesi non ha individuato fatti verificabili in quel capitolo.
+- **Fatti** propone fino a tre affermazioni centrali per capitolo che puoi controllare con fonti pubbliche indipendenti dal video. Se chi parla racconta solo esperienze personali o esprime opinioni, il conteggio può restare a zero. Gli aneddoti restano nel riassunto. Tocca un orario per riascoltare il passaggio o **Verifica** sotto una frase per controllare solo quella.
 - **Minutaggi** mostra i passaggi del tema. Scegli un orario per avviare il video da quel punto. Una linea verticale collega i passaggi consecutivi. Un’interruzione indica che il video passa ad altri argomenti prima di tornare al tema.
 
 Puoi cambiare scheda senza avviare ricerche, interrompere la verifica o perdere i risultati finché tieni aperto **In breve**. **Ripeti verifica** controlla di nuovo la singola frase.

@@ -270,3 +270,16 @@ test('dates cannot be borrowed from another search, unrelated text, metadata or 
   assert.equal(item.verdict, 'unknown')
   assert.deepEqual(item.evidence, [])
 })
+
+test('a transcript guide cannot turn narration into public search terms by labeling it factual', () => {
+  const lines = [
+    [0, 'Il creator racconta che ieri ha guardato una serie.'],
+    [15, 'Lo streamer assume farmaci da due giorni.'],
+    [25, 'Oggi mi sono alzato alle 08:00.'],
+    [30, 'Lo streamer si è alzato alle 08:00.'],
+    [50, 'La piattaforma ha introdotto nuove regole per gli streamer nel 2024.'],
+    [70, 'La prima stagione della serie è uscita nel 2021.']
+  ]
+  const claims = lines.map(([start, claim]) => ({ ...plan, start, claim, kind: 'fact' }))
+  assert.deepEqual(prepareClaims(claims, lines).map(item => item.start), [50, 70])
+})
