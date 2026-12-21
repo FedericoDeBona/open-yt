@@ -426,7 +426,7 @@
         <button id="brief-action" data-icon="sparkle" aria-haspopup="dialog" aria-controls="brief-dialog" hidden>In breve</button>
         <button id="copy-link" data-icon="link">Copia link</button>
       </div>
-      <button id="quick-toggle" data-icon="bolt"><span>Aggiungi a Rapidi</span></button>
+      <button id="quick-toggle" data-icon="bolt" hidden><span>Aggiungi a Rapidi</span></button>
       <button id="open-list" data-icon="queue" hidden>Apri playlist</button>
       <button id="remove-list-video" data-icon="close" hidden>Rimuovi dalla playlist</button>
       <button id="move-list-video" data-icon="right" hidden>Sposta in un’altra playlist</button>
@@ -457,7 +457,10 @@
     </div>
     <button id="save-create" class="library-action">+ Nuova playlist</button>
     <form id="save-form">
-      <fieldset id="playlist-choice" aria-label="Playlist YouTube"></fieldset>
+      <fieldset id="playlist-choice" aria-label="Destinazioni">
+        <label class="playlist-option" hidden><input type="checkbox" id="save-quick"><span>Rapidi</span></label>
+        <div id="youtube-playlists"></div>
+      </fieldset>
       <button type="button" class="text-button" id="save-more" hidden>Riprova</button>
       <button type="submit" class="button accent" id="save-submit" disabled>Salva</button>
     </form>

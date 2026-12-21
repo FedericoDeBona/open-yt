@@ -2,16 +2,18 @@ import { readPage } from './pagination.js'
 
 const $ = selector => document.querySelector(selector)
 const path = '/library/playlists'
-export function playlistEditor({ node, api, notify, changed, status }) {
+export function playlistEditor({ node, api, notify, changed, status, isQuick, setQuick }) {
   const editor = $('#edit-list')
   const form = editor.querySelector('form')
   const dialog = $('#save-dialog')
-  const choices = $('#playlist-choice')
+  const destinations = $('#playlist-choice')
+  const choices = $('#youtube-playlists')
+  const quick = $('#save-quick')
   const submit = $('#save-submit')
   const retry = $('#save-more')
   const message = $('#save-status')
   const create = $('#save-create')
-  let editing, afterCreate, generation = 0, selection, moving
+  let editing, afterCreate, generation = 0, selection, moving, quickItem
 
   function edit(list, callback) {
     editing = list
@@ -53,8 +55,20 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     } catch (error) { notify(error.message) }
   }
 
+  function modified(input) {
+    return input.checked !== input.defaultChecked
+  }
+
   function update() {
-    submit.disabled = ![...choices.querySelectorAll('input')].some(input => input.checked !== input.defaultChecked)
+    submit.disabled = destinations.disabled || ![...destinations.querySelectorAll('input')].some(modified)
+  }
+
+  function syncQuick() {
+    if (!quickItem || destinations.disabled) return
+    const pending = modified(quick)
+    quick.defaultChecked = isQuick(quickItem)
+    if (!pending) quick.checked = quick.defaultChecked
+    update()
   }
 
   function add(row, check = false) {
@@ -70,7 +84,7 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     label.append(input, node('span', '', row.id === 'WL' ? 'Guarda più tardi' : row.title))
     if (check || row.id === 'WL') choices.prepend(label)
     else choices.append(label)
-    if (check) choices.scrollTop = 0
+    if (check) destinations.scrollTop = 0
     update()
   }
 
@@ -78,7 +92,7 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     const current = ++generation
     retry.hidden = true
     choices.replaceChildren()
-    submit.disabled = true
+    update()
     status(message, 'Caricamento playlist…')
     try {
       if (selection.length === 1) {
@@ -106,17 +120,21 @@ export function playlistEditor({ node, api, notify, changed, status }) {
   }
 
   function choosePlaylist(item, source) {
-    for (const control of [create, retry, choices]) control.disabled = false
+    for (const control of [create, retry, destinations]) control.disabled = false
     moving = source
+    quickItem = source || Array.isArray(item) ? null : item
+    quick.parentElement.hidden = !quickItem
+    quick.checked = quick.defaultChecked = !!quickItem && isQuick(quickItem)
     selection = Array.isArray(item) ? [...new Set(item.map(track => track.id))] : [item.id]
     $('#save-title').textContent = source ? 'Sposta in playlist' : Array.isArray(item) ? 'Salva coda · ' + selection.length : 'Salva in playlist'
     submit.textContent = source ? 'Sposta' : 'Salva'
     dialog.showModal()
+    destinations.scrollTop = 0
     load()
   }
 
   retry.onclick = load
-  choices.onchange = update
+  destinations.onchange = update
   create.onclick = () => edit(null, result => {
     add(result, true)
     status(message, 'Playlist creata. Conferma per aggiungere i video.')
@@ -127,8 +145,8 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     if (submit.disabled) return
     const request = ++generation
     const ids = selection, source = moving
-    const fields = [...choices.querySelectorAll('input')].filter(input => input.checked !== input.defaultChecked)
-    const controls = [create, retry, choices, submit]
+    const fields = [...choices.querySelectorAll('input')].filter(modified)
+    const controls = [create, retry, destinations, submit]
     for (const control of controls) control.disabled = true
     let completed = 0
     try {
@@ -157,8 +175,13 @@ export function playlistEditor({ node, api, notify, changed, status }) {
         changed(source.list)
       }
       if (request !== generation) return
+      let confirmation = source ? 'Video spostato' : 'Playlist aggiornate su YouTube'
+      if (quickItem && modified(quick)) {
+        if (!setQuick(quickItem, quick.checked)) throw new Error('Impossibile aggiornare i Rapidi.')
+        confirmation = fields.length ? 'Rapidi e playlist aggiornati' : quick.checked ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi'
+      }
       dialog.close()
-      notify(source ? 'Video spostato' : 'Playlist aggiornate su YouTube')
+      notify(confirmation)
     } catch (error) {
       if (completed) for (const field of fields) changed(field.value)
       if (request === generation) status(message, (source && completed ? 'Video copiato. Rimozione non riuscita. ' : '') + error.message, true)
@@ -169,7 +192,7 @@ export function playlistEditor({ node, api, notify, changed, status }) {
       }
     }
   }
-  return { edit, destroy, choosePlaylist }
+  return { edit, destroy, choosePlaylist, syncQuick }
 }
 
 // Both touch and mouse use the same row handle. Keyboard users can move one step at a time.

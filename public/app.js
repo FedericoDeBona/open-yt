@@ -3367,6 +3367,7 @@ let renderedQuick = []
 const quick = createQuickSync(api, () => {
   if (state.page === homePage) drawQuickLinks()
   if (actions.open && selectedItem) updateQuickToggle(selectedItem)
+  if (ui.saveDialog.open) editor.syncQuick()
 }, notify)
 const reorder = quickDrag(quickRow, {
   hold: card => quickMenus.get(card)?.(),
@@ -3457,7 +3458,7 @@ function drawQuickLinks() {
 }
 
 function watchQuickLinks() {
-  quick.show(!document.hidden && (state.page === homePage || actions.open))
+  quick.show(!document.hidden && (state.page === homePage || (actions.open && !quickToggle.hidden) || ui.saveDialog.open))
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) reorder.cancel()
@@ -4160,6 +4161,7 @@ async function removeFromPlaylist(item) {
 const actions = $('#item-actions')
 const quickToggle = $('#quick-toggle')
 actions.addEventListener('close', watchQuickLinks)
+ui.saveDialog.addEventListener('close', watchQuickLinks)
 let selectedItem
 // Ignore the click synthesized when a long press ends over a menu action.
 // Only act on a fresh pointer gesture or a keyboard activation.
@@ -4171,14 +4173,27 @@ actions.addEventListener('click', event => {
   event.stopImmediatePropagation()
 }, true)
 
+function isQuick(item) {
+  return quick.entries().some(other => sameShortcut(item, other))
+}
+
+function setQuick(item, add) {
+  if (!quick.edit({ action: add ? 'add' : 'remove', item: positions.classified(item) })) return false
+  if (add) quickRow.scrollLeft = 0
+  return true
+}
+
 function updateQuickToggle(item) {
-  const pinned = quick.entries().some(other => sameShortcut(item, other))
+  // Collections and disconnected accounts have no YouTube playlist picker.
+  quickToggle.hidden = item.kind !== 'playlist' && state.connected
+  if (quickToggle.hidden) return
+  const pinned = isQuick(item)
   quickToggle.querySelector('span').textContent = pinned ? 'Rimuovi da Rapidi' : 'Aggiungi a Rapidi'
   quickToggle.classList.toggle('pinned', pinned)
 }
 
 function updateVideoActions(item) {
-  $('#brief-action').hidden = !canReadVideo(item)
+  $('#brief-action').hidden = desktop.matches || !canReadVideo(item)
   showWatchedButton($('#mark-watched'), item)
 }
 
@@ -4265,9 +4280,7 @@ actions.querySelector('.action-list').addEventListener('click', event => {
   if (queueDialog.open) queueDialog.close()
   if (button === quickToggle) {
     const add = !quickToggle.classList.contains('pinned')
-    const entry = positions.classified(item)
-    if (!quick.edit({ action: add ? 'add' : 'remove', item: entry })) return notify('Impossibile aggiornare i Rapidi.')
-    if (add) quickRow.scrollLeft = 0
+    if (!setQuick(item, add)) return notify('Impossibile aggiornare i Rapidi.')
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return
   }
@@ -4335,11 +4348,12 @@ $('#share-video').addEventListener('click', async () => {
 })
 
 ui.savePlaylist.addEventListener('click', () => choosePlaylist(state.now.item))
-const editor = playlistEditor({ node, api, notify, changed: libraryChanged, status })
+const editor = playlistEditor({ node, api, notify, changed: libraryChanged, status, isQuick, setQuick })
 $('#queue-save').onclick = () => choosePlaylist(queue.view(state.now).entries)
 function choosePlaylist(item, source) {
   if (!state.connected) return openAccount()
   editor.choosePlaylist(item, source)
+  watchQuickLinks()
 }
 
 function libraryChanged(id, deleted = false) {
