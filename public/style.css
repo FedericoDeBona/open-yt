@@ -588,6 +588,10 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #setting-choices[data-setting=speed] button:first-child { grid-column: 1 / -1; }
 #setting-choices[data-setting=quality] { grid-template-columns: repeat(2, 1fr); }
 #setting-choices[data-setting=quality] button:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+#setting-choices[data-setting=chapters] { grid-auto-rows: auto; }
+#setting-choices[data-setting=chapters] button {
+  min-height: 40px; padding: 8px 10px; text-align: left; justify-content: start; overflow-wrap: anywhere;
+}
 #setting-choices button[aria-pressed=true] {
   background: #ff796f20; color: #ff9389; box-shadow: inset 0 0 0 1px #ff796f45; font-weight: 680;
 }
@@ -624,6 +628,18 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 }
 #duration { color: #ffffffcf; margin-right: auto; }
 #duration:not(:empty)::before { content: '/'; margin: 0 5px 0 2px; opacity: .75; }
+.times:has(#chapters:not([hidden])) #duration { margin-right: 0; }
+#chapters {
+  min-width: 0; min-height: 40px; margin-right: auto; padding: 0 8px;
+  text-shadow: inherit; border-radius: 12px; overflow: hidden;
+}
+#chapters strong { font-weight: inherit; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#chapters::after {
+  content: ''; flex: none; width: 6px; height: 6px; rotate: -45deg;
+  border: solid currentColor; border-width: 0 1.6px 1.6px 0;
+}
+#chapters:is(:hover,:focus-visible,[aria-expanded=true]) { background: #ffffff21; }
+.music-bar #chapters { display: none; }
 #replay-curve {
   position: absolute; pointer-events: none; left: 6.5px; width: calc(100% - 13px);
   bottom: calc(50% + 2px); height: var(--replay-height); opacity: 0;
@@ -632,7 +648,6 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   filter: drop-shadow(0 1px 3px #0009);
 }
 #replay-curve path { vector-effect: non-scaling-stroke; }
-#replay-curve + #seek { position: relative; }
 #seek-wrap:has(#replay-curve) { --replay-height: clamp(24px, 4vw, 48px); }
 #seek-wrap:has(#replay-curve) #seek-hint { bottom: calc(50% + var(--replay-height) + 7px); }
 #timeline:has(#seek-hint:not([hidden]), #seek:enabled:is(:active, :focus-visible)) #replay-curve {
@@ -646,14 +661,20 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   #timeline:has(#replay-curve):has(#seek-hint:not([hidden]), #seek:enabled:active) .times { visibility: hidden; }
 }
 .audio #timeline:has(#replay-curve):has(#seek-hint:not([hidden]), #seek:enabled:active) .times { visibility: hidden; }
-#seek {
-  display: block; width: 100%; height: 32px; appearance: none; margin: 0; background: transparent;
-  cursor: pointer; touch-action: none; --track: linear-gradient(to right,var(--accent) var(--played,0%),transparent var(--played,0%)),var(--buffered,none),var(--unplayed,#ffffff45);
+/* Mask the track independently so gaps never clip the native thumb. */
+#seek-wrap::before {
+  content: ''; position: absolute; inset: calc(50% - 2px) 6.5px auto; height: 4px; border-radius: 4px; pointer-events: none;
+  background: linear-gradient(to right,var(--accent) var(--played,0%),transparent var(--played,0%)),var(--buffered,none),var(--unplayed,#ffffff45);
+  -webkit-mask-image: var(--chapters, none); mask-image: var(--chapters, none);
 }
-#seek::-webkit-slider-runnable-track { height: 4px; border-radius: 4px; background: var(--track); }
+#seek {
+  display: block; position: relative; width: 100%; height: 32px; appearance: none; margin: 0; background: transparent;
+  cursor: pointer; touch-action: none;
+}
+#seek::-webkit-slider-runnable-track { height: 4px; background: transparent; }
 #seek::-webkit-slider-thumb { appearance: none; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); margin-top: -4.5px; }
 #seek::-moz-range-thumb { width: 13px; height: 13px; border: 0; background: var(--accent); border-radius: 50%; }
-#seek::-moz-range-track { height: 4px; border-radius: 4px; background: var(--track); }
+#seek::-moz-range-track { height: 4px; background: transparent; }
 #stage.quiet :is(.player-top,.transport,#timeline), #stage.quiet::after { opacity: 0; }
 #stage.quiet :is(.player-top,.transport,#timeline) :is(button,input) { pointer-events: none; }
 #stage.quiet, #stage.quiet #surface { cursor: none; }
@@ -686,12 +707,13 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage.audio .times { text-shadow: none; }
 #stage.audio #duration, #stage.audio [data-repeat], #stage.audio [data-shuffle] { color: var(--copy); }
 #stage.audio :is([data-repeat],[data-shuffle])[aria-pressed=true] { color: var(--rose); }
-#stage.audio #seek { --unplayed: var(--line); }
+#stage.audio #seek-wrap { --unplayed: var(--line); }
 .audio .transport [data-toggle] { color: var(--bg); background: var(--accent); width: 60px; min-height: 60px; }
 #stage.audio .transport .glyph { filter: none; }
 .audio #timeline { margin: 5px auto 0; max-width: 480px; }
 .audio .times { justify-content: space-between; margin: 15px 0 0; }
-.audio #duration { margin: 0; }
+.audio #duration { margin: 0; order: 2; }
+.audio #chapters { order: 1; margin-inline: auto; }
 .audio #duration::before { display: none; }
 /* Watch page */
 #watch-body { display: contents; }
@@ -1233,6 +1255,11 @@ noscript { display: block; padding: 22px; }
   left: clamp(42px, var(--pos), 100% - 42px); transform: translateX(-50%);
   background: #101214ce; color: white; padding: 5px 12px; font-size: 13px; font-weight: 650;
   font-variant-numeric: tabular-nums; border-radius: 18px; box-shadow: 0 2px 8px #0005;
+}
+#seek-hint span.with-chapter {
+  --width: min(280px, 85%);
+  max-width: var(--width); overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  left: clamp(var(--width) / 2, var(--pos), 100% - var(--width) / 2);
 }
 @media (prefers-reduced-motion: no-preference) {
   #seek-hint { animation: seek-in .13s ease-out; }

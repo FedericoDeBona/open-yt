@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { frameTime, sampleFrameRate, previewTile } from '../public/seeking.js'
+import { chapterBar, frameTime, sampleFrameRate, previewTile } from '../public/seeking.js'
 import { createReplayCurve } from '../public/replay.js'
-import { replaySegments } from '../src/replay.js'
+import { replaySegments, timelineDetails } from '../src/replay.js'
 import { storyboard } from '../src/storyboards.js'
 
 const url = 'https://i.ytimg.com/sb/example1234/storyboard3_L2/M$M.jpg?sigh=mock'
@@ -66,6 +66,73 @@ const marker = (start, duration, intensity) => ({
   heat_marker_intensity_score_normalized: intensity
 })
 const expected = [[0, 2.5, .2], [2.5, 6, 1], [6, 7, 0]]
+
+const chapters = [{ start: 0, title: 'Introduzione' }, { start: 60.25, title: 'Esempio' }]
+const playerInfo = markers_map => ({
+  player_overlays: { decorated_player_bar: { player_bar: { markers_map } } }
+})
+const list = (marker_key, rows = chapters) => ({
+  marker_key, value: { chapters: rows.map(({ start, title }) => ({
+    time_range_start_millis: start * 1000, title: { text: title }
+  })) }
+})
+
+test('only timed player chapters are used, with creator chapters taking priority', () => {
+  const auto = list('AUTO_CHAPTERS', [chapters[0], { start: 30, title: 'Automatico' }])
+  const creator = list('DESCRIPTION_CHAPTERS')
+  assert.deepEqual(timelineDetails(playerInfo([auto, creator])), { chapters })
+  assert.equal(timelineDetails(playerInfo([auto])).chapters[1].start, 30)
+  const markersMap = [{ key: 'DESCRIPTION_CHAPTERS', value: { chapters: chapters.map(({ start, title }) => ({
+    chapterRenderer: { title: { simpleText: title }, timeRangeStartMillis: start * 1000 }
+  })) } }]
+  const playerBar = { multiMarkersPlayerBarRenderer: { markersMap } }
+  const playerOverlayRenderer = { decoratedPlayerBarRenderer: { decoratedPlayerBarRenderer: { playerBar } } }
+  assert.deepEqual(timelineDetails(null, { playerOverlays: { playerOverlayRenderer } }), { chapters })
+})
+
+test('missing, malformed and unrelated markers leave a continuous timeline', () => {
+  assert.deepEqual(timelineDetails({ basic_info: { short_description: '0:00 Intro\n1:00 Esempio' } }), {})
+  assert.deepEqual(timelineDetails(playerInfo([list('TIMESTAMPS')])), {})
+  for (const rows of [[chapters[0]], chapters.toReversed(), [chapters[0], chapters[0]],
+    [chapters[0], { title: 'Senza orario' }], [chapters[0], { start: 2, title: '   ' }]]) {
+    assert.deepEqual(timelineDetails(playerInfo([list('DESCRIPTION_CHAPTERS', rows)])), {})
+  }
+})
+
+test('chapter taps seek exactly, dragging stays free and switching videos clears the gaps', () => {
+  const style = { setProperty(k, v) { this[k] = v }, removeProperty(k) { delete this[k] } }
+  const seek = Object.assign(new EventTarget(), {
+    parentElement: { style }, value: '59', max: 120,
+    getBoundingClientRect: () => ({ left: 0, width: 253, height: 32 })
+  })
+  const button = { setAttribute() {} }
+  const jumps = []
+  const bar = chapterBar(seek, button, { setting: () => () => {} }, time => jumps.push(time), String)
+  const pointer = (type, x) => seek.dispatchEvent(Object.assign(new Event(type), {
+    clientX: x, clientY: 16, pointerType: 'touch', button: 0
+  }))
+  bar.set(chapters)
+  assert.equal(bar.update(0, undefined), undefined)
+  assert.ok(button.hidden)
+  assert.equal(bar.update(60, 120), chapters[0])
+  assert.match(style['--chapters'], /linear-gradient/)
+  assert.equal(bar.update(60.25, 120), chapters[1])
+  pointer('pointerdown', 120)
+  bar.commit()
+  pointer('pointerdown', 127)
+  pointer('pointermove', 134)
+  seek.value = '63.8'
+  bar.commit()
+  pointer('pointerdown', 127)
+  pointer('pointercancel', 127)
+  seek.value = '70'
+  bar.commit()
+  assert.deepEqual(jumps, [60.25, 63.8, 70])
+  bar.set()
+  assert.equal(bar.update(0, 120), undefined)
+  assert.ok(button.hidden)
+  assert.equal(style['--chapters'], undefined)
+})
 
 test('direct and fallback heatmaps return the same replay segments and ignore chapters', () => {
   const heat = { heat_markers: [marker(0, 2500, .2), marker(2500, 3500, 1), marker(6000, 1000, 0)] }

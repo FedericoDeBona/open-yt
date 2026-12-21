@@ -1,6 +1,6 @@
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
-import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
+import { chapterBar, frameTime, sampleFrameRate, seekPreview } from './seeking.js'
 import { watchVideoScreen } from './screen.js'
 import { watchBuffer } from './buffer.js'
 import { setupDesktop, addRailControls, desktop } from './desktop.js'
@@ -201,7 +201,10 @@ async function detailApi(path, options) {
   return api(path, options)
 }
 
-const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel, () => libraryChanged('LL'))
+const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel, () => libraryChanged('LL'), rows => {
+  chapters.set(rows)
+  updateTimeline()
+})
 const reading = createReading(api, desktop, ui.audio, {
   seek(seconds) {
     if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
@@ -1833,7 +1836,8 @@ $$('[data-toggle]').forEach(button => button.addEventListener('click', () => {
 const seek = $('#seek')
 const miniProgress = $('#mini-progress')
 let scrubbing = false
-const setStoryboard = seekPreview(seek, $('#seek-hint'), ui.video, durationText)
+const chapters = chapterBar(seek, $('#chapters'), controls, jumpTo, durationText)
+const setStoryboard = seekPreview(seek, $('#seek-hint'), ui.video, durationText, chapters)
 sampleFrameRate(ui.video, fps => {
   if (state.now?.visual) state.now.measuredFps = fps
 })
@@ -1882,7 +1886,7 @@ function updateTimeline() {
   const media = activeMedia()
   const duration = currentDuration(state.now?.item.duration)
   const position = state.now?.finished ? duration : state.now?.initialPosition || media.currentTime || 0
-  const time = scrubbing ? Number(seek.value) : position
+  const time = scrubbing ? chapters.value() : position
   seek.disabled = !Number.isFinite(media.duration) || !media.duration
   seek.max = duration || 1
   if (!scrubbing) seek.value = time
@@ -1890,12 +1894,13 @@ function updateTimeline() {
   updateBuffer()
   miniProgress.firstElementChild.style.transform = 'translateX(' + (progress - 1) * 100 + '%)'
   miniProgress.setAttribute('aria-valuenow', Math.round(progress * 100))
-  seek.style.setProperty('--played', progress * 100 + '%')
+  seek.parentElement.style.setProperty('--played', progress * 100 + '%')
+  const chapter = chapters.update(time, duration)
   const total = durationText(Math.round(duration))
   const elapsed = time >= duration ? total : durationText(time)
   if ($('#elapsed').textContent !== elapsed) $('#elapsed').textContent = elapsed
   if ($('#duration').textContent !== total) $('#duration').textContent = total
-  seek.setAttribute('aria-valuetext', elapsed + ' / ' + total)
+  seek.setAttribute('aria-valuetext', elapsed + ' / ' + total + (chapter ? ' · ' + chapter.title : ''))
 }
 seek.addEventListener('input', () => {
   scrubbing = true
@@ -1903,7 +1908,7 @@ seek.addEventListener('input', () => {
 })
 seek.addEventListener('change', () => {
   scrubbing = false
-  jumpTo(Number(seek.value))
+  chapters.commit()
 })
 function resetScrub() {
   if (!scrubbing) return

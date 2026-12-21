@@ -36,7 +36,7 @@ export function loadingReason(now, audio, video) {
 export function watchBuffer({ audio, video, player, app }, state, pictureVisible) {
   const stage = player.querySelector('#stage')
   const indicator = player.querySelector('#buffering')
-  const seek = stage.querySelector('#seek')
+  const track = stage.querySelector('#seek-wrap')
   let pending, frame, lastTrack, lastGradient
   function pictureFor(now) {
     return now?.visual && pictureVisible() ? video : null
@@ -54,7 +54,7 @@ export function watchBuffer({ audio, video, player, app }, state, pictureVisible
     })
     const gradient = stops.length ? 'linear-gradient(to right,' + stops.join(',') + ')' : 'none'
     if (gradient !== lastGradient) {
-      seek.style.setProperty('--buffered', gradient)
+      track.style.setProperty('--buffered', gradient)
       lastGradient = gradient
     }
     const reason = loadingReason(now, audio, picture)

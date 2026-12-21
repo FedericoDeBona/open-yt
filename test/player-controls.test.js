@@ -259,6 +259,27 @@ test('settings stay open during playback and dismiss on outside tap or reset', t
   assert.ok(panel.hidden)
 })
 
+test('chapter menu opens directly and seeks even when reselecting the current chapter', t => {
+  const { get, controls, media } = setup(t)
+  const trigger = get('#chapters')
+  const choices = get('#setting-choices')
+  const update = controls.setting(trigger, [[0, 'Intro'], [20, 'Demo']], time => { media.currentTime = time })
+  update(0)
+  trigger.click()
+  assert.equal(trigger['aria-expanded'], 'true')
+  assert.equal(get('#player-settings')['aria-expanded'], 'false')
+  update(20)
+  assert.equal(choices.children[1]['aria-pressed'], 'true')
+  choices.children[1].click()
+  assert.equal(media.currentTime, 20)
+  assert.equal(document.activeElement, trigger)
+  assert.ok(get('#playback-settings').hidden)
+  trigger.click()
+  get('#settings-back').click()
+  assert.ok(get('#playback-settings').hidden)
+  assert.equal(trigger['aria-expanded'], 'false')
+})
+
 test('playback choices highlight the current value and only apply on confirmation', t => {
   const { get, controls } = setup(t)
   const gear = get('#player-settings')

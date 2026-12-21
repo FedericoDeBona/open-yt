@@ -11,6 +11,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const feedback = stage.querySelector('#skip-feedback')
   const settings = stage.querySelector('#playback-settings')
   const gear = stage.querySelector('#player-settings')
+  const chapters = stage.querySelector('#chapters')
   const back = settings.querySelector('#settings-back')
   const choices = settings.querySelector('#setting-choices')
   let currentSetting
@@ -46,7 +47,8 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   function setSettings(open) {
     if (!open) showMain()
     settings.hidden = !open
-    gear.setAttribute('aria-expanded', String(open))
+    gear.setAttribute('aria-expanded', String(open && currentSetting !== chapters))
+    chapters.setAttribute('aria-expanded', String(open && currentSetting === chapters))
     cancelTap()
     reveal()
   }
@@ -78,9 +80,13 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   // Each option has a value, a compact label and an optional longer menu label.
   function setting(trigger, options, apply) {
     let selected
+    const direct = trigger === chapters
+    const opener = direct ? trigger : gear
     function show() {
       currentSetting = trigger
+      if (direct) setSettings(true)
       settings.classList.add('choosing')
+      back.setAttribute('aria-label', direct ? 'Chiudi capitoli' : 'Torna alle impostazioni')
       settings.querySelector('#setting-title').textContent = trigger.querySelector('span').textContent
       choices.dataset.setting = trigger.id
       choices.replaceChildren(...options.map(([value, label, title]) => {
@@ -89,7 +95,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
         button.setAttribute('aria-pressed', String(value === selected))
         button.addEventListener('click', () => {
           closeSettings()
-          gear.focus({ preventScroll: true })
+          opener.focus({ preventScroll: true })
           apply(value)
         })
         return button
@@ -98,17 +104,28 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
       active.focus({ preventScroll: true })
       choices.scrollTop = Math.max(0, active.offsetTop - (choices.clientHeight - active.offsetHeight) / 2)
     }
-    trigger.addEventListener('click', show)
+    trigger.addEventListener('click', () => {
+      if (direct && currentSetting === trigger) closeSettings()
+      else show()
+    })
     return (value, updated) => {
       if (updated) options = updated
       selected = value
+      if (direct && !options.length) {
+        if (currentSetting === trigger) closeSettings()
+        return
+      }
       trigger.querySelector('strong').textContent = options.find(([key]) => key === value)?.[1] || options[0][1]
       if (currentSetting === trigger && updated) show()
+      else if (currentSetting === trigger && direct) {
+        options.forEach(([key], i) => choices.children[i].setAttribute('aria-pressed', String(key === value)))
+      }
     }
   }
   function goBack() {
     const target = currentSetting
-    showMain()
+    if (target === chapters) closeSettings()
+    else showMain()
     target?.focus({ preventScroll: true })
   }
   function visibleButtons() {
@@ -154,7 +171,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
     event.stopPropagation()
   })
   document.addEventListener('click', event => {
-    if (!settings.hidden && !gear.contains(event.target) && !settings.contains(event.target)) closeSettings()
+    if (!settings.hidden && !gear.contains(event.target) && !chapters.contains(event.target) && !settings.contains(event.target)) closeSettings()
   })
 
   function cancelTap() {

@@ -40,7 +40,101 @@ export function previewTile(board, seconds) {
   }
 }
 
-export function seekPreview(seek, hint, video, durationText) {
+function chapterMask(chapters, duration) {
+  const gaps = chapters.slice(1).map(({ start }, i) => {
+    // Narrow the gap for very short chapters so they still have a visible bar.
+    const space = Math.min(start - chapters[i].start, (chapters[i + 2]?.start ?? duration) - start)
+    const x = 100 * start / duration + '%'
+    const half = 'min(1.75px, ' + 25 * space / duration + '%)'
+    const left = 'calc(' + x + ' - ' + half + ')'
+    const right = 'calc(' + x + ' + ' + half + ')'
+    return '#000 ' + left + ',transparent ' + left + ' ' + right + ',#000 ' + right
+  })
+  return 'linear-gradient(to right,' + gaps.join(',') + ')'
+}
+
+// Keep the native slider for dragging and keyboard input. Only a stationary
+// press near a boundary should land on the exact time supplied by YouTube.
+export function chapterBar(seek, button, controls, jump, durationText) {
+  const select = controls.setting(button, [], jump)
+  let rows, duration, current, press
+  let chapters = []
+
+  function set(data) {
+    rows = data
+    duration = -1
+    press = null
+  }
+  function at(time) {
+    return chapters.findLast(row => row.start <= time)
+  }
+  function update(time, total) {
+    const changed = !Object.is(total, duration)
+    if (changed) {
+      duration = total
+      chapters = rows?.length > 1 && Number.isFinite(total) && rows.at(-1).start < total ? rows : []
+      if (chapters.length) seek.parentElement.style.setProperty('--chapters', chapterMask(chapters, total))
+      else seek.parentElement.style.removeProperty('--chapters')
+      button.hidden = !chapters.length
+    }
+    button.disabled = seek.disabled
+    const chapter = at(time)
+    if (changed || chapter !== current) {
+      current = chapter
+      const options = changed ? chapters.map(({ start, title }) => [start, title, durationText(start) + ' · ' + title]) : undefined
+      select(chapter?.start, options)
+      if (chapter) {
+        button.title = 'Capitoli · ' + chapter.title
+        button.setAttribute('aria-label', button.title)
+      }
+    }
+    return chapter
+  }
+
+  function point(event) {
+    const box = seek.getBoundingClientRect()
+    const vertical = box.height > box.width
+    const width = Math.max(1, (vertical ? box.height : box.width) - 13)
+    const offset = (vertical ? event.clientY - box.top : event.clientX - box.left) - 6.5
+    const time = Math.max(0, Math.min(1, offset / width)) * seek.max
+    let distance = event.pointerType === 'mouse' ? 6 : 12
+    let target
+    for (const { start } of chapters) {
+      const delta = Math.abs(time - start) * width / seek.max
+      if (delta <= distance) {
+        distance = delta
+        target = start
+      }
+    }
+    return { time, target }
+  }
+  function value() {
+    return press?.target ?? Number(seek.value)
+  }
+  function commit() {
+    const time = value()
+    press = null
+    jump(time)
+  }
+  seek.addEventListener('pointerdown', event => {
+    press = null
+    if (seek.disabled || !chapters.length || event.button !== 0) return
+    const { target } = point(event)
+    if (target != null) press = { target, x: event.clientX, y: event.clientY }
+  })
+  seek.addEventListener('pointermove', event => {
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) press = null
+  })
+  for (const name of ['pointercancel', 'blur']) seek.addEventListener(name, () => { press = null })
+  seek.addEventListener('pointerup', () => {
+    // Clicking on the thumb itself may leave the range unchanged.
+    const pending = press
+    if (pending) requestAnimationFrame(() => { if (press === pending) commit() })
+  })
+  return { set, update, at, point, value, commit }
+}
+
+export function seekPreview(seek, hint, video, durationText, chapters) {
   const canvas = hint.querySelector('canvas')
   const label = hint.querySelector('span')
   let board, tile, sheet, timer, dragging = false
@@ -53,10 +147,11 @@ export function seekPreview(seek, hint, video, durationText) {
     canvas.hidden = false
   }
 
-  function show(fraction) {
-    const seconds = fraction * seek.max
-    label.textContent = durationText(seconds)
-    hint.style.setProperty('--pos', fraction * 100 + '%')
+  function show(seconds) {
+    const chapter = chapters.at(seconds)
+    label.textContent = durationText(seconds) + (chapter ? ' · ' + chapter.title : '')
+    label.classList.toggle('with-chapter', !!chapter)
+    hint.style.setProperty('--pos', seconds / seek.max * 100 + '%')
     hint.hidden = false
     if (!board) return
     const previous = tile
@@ -96,15 +191,14 @@ export function seekPreview(seek, hint, video, durationText) {
   seek.addEventListener('pointerdown', () => {
     if (seek.disabled) return
     dragging = true
-    show(seek.value / seek.max)
+    show(chapters.value())
   })
   seek.addEventListener('pointermove', e => {
     if (seek.disabled || dragging || e.pointerType !== 'mouse') return
-    const box = seek.getBoundingClientRect()
-    const fraction = (e.clientX - box.left - 6.5) / Math.max(1, box.width - 13)
-    show(Math.max(0, Math.min(1, fraction)))
+    const { target, time } = chapters.point(e)
+    show(target ?? time)
   })
-  seek.addEventListener('input', () => show(seek.value / seek.max))
+  seek.addEventListener('input', () => show(chapters.value()))
   seek.addEventListener('pointerleave', () => { if (!dragging) hide() })
   for (const name of ['pointercancel', 'pointerup', 'change', 'blur']) seek.addEventListener(name, hide)
   window.addEventListener('blur', hide)

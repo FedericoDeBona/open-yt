@@ -162,7 +162,7 @@ function commentRow(comment, seek, visitChannel, likeComment, thread) {
   return row
 }
 
-export function createDetails(api, seek, notify, desktop, openChannel, ratingChanged) {
+export function createDetails(api, seek, notify, desktop, openChannel, ratingChanged, setChapters) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
@@ -294,6 +294,7 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
       if (signal.aborted) return
       details = data
       setReplay(data.replay)
+      setChapters(data.chapters)
       renderStats()
       if (!data.description?.trim()) {
         description.replaceChildren()
@@ -387,6 +388,7 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
       }))
     }
     setReplay(null)
+    setChapters()
     detailsRequest?.abort()
     commentsRequest?.abort()
     stopWatching?.()

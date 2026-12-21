@@ -22,7 +22,32 @@ export function replaySegments(heatMap, data) {
   if (segments.some(([, , score]) => score > 0)) return segments
 }
 
-export function replayDetails(heatMap, data) {
-  const replay = replaySegments(heatMap, data)
-  return replay ? { replay } : {}
+// Only use chapters attached to YouTube's player bar. Description timestamps
+// and the reading guide can refer to unrelated moments.
+function playerChapters(markers) {
+  if (!Array.isArray(markers)) return
+  for (const key of ['DESCRIPTION_CHAPTERS', 'AUTO_CHAPTERS']) {
+    const rows = markers.find(row => (row?.marker_key ?? row?.key) === key)?.value?.chapters
+    if (!Array.isArray(rows) || rows.length < 2 || rows.length > 1000) continue
+    const chapters = []
+    let previous = -1
+    for (const row of rows) {
+      const chapter = row?.chapterRenderer ?? row
+      const millis = chapter?.time_range_start_millis ?? chapter?.timeRangeStartMillis
+      const title = chapter?.title?.text ?? chapter?.title?.simpleText
+      if (!Number.isSafeInteger(millis) || millis <= previous || (!chapters.length && millis !== 0) ||
+          typeof title !== 'string' || !title.trim()) break
+      chapters.push({ start: millis / 1000, title: title.trim() })
+      previous = millis
+    }
+    if (chapters.length === rows.length) return chapters
+  }
+}
+
+export function timelineDetails(info, data) {
+  const replay = replaySegments(info?.heat_map, data)
+  const overlay = data?.playerOverlays?.playerOverlayRenderer?.decoratedPlayerBarRenderer?.decoratedPlayerBarRenderer
+  const chapters = playerChapters(info?.player_overlays?.decorated_player_bar?.player_bar?.markers_map ??
+    overlay?.playerBar?.multiMarkersPlayerBarRenderer?.markersMap)
+  return { ...(replay && { replay }), ...(chapters && { chapters }) }
 }
