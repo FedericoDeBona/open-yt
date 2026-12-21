@@ -43,7 +43,7 @@ html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-
   transform-origin: 0 44px;
   transform: translateX(calc(10px + 6px * var(--pull))) scale(calc(.8 + .2 * var(--pull)));
 }
-#page-title, #home-switch, #refresh, .top .news-menu, #search-open, footer .tabs, #app #no-matches { display: none; }
+#page-title, #refresh, .top .news-menu, #search-open, footer .tabs { display: none; }
 #app button:active { scale: 1; }
 #app .toolbar {
   display: flex; align-items: center; position: fixed; inset: 0 0 auto; height: var(--header);
@@ -139,32 +139,19 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #desktop-heading h1 { font-size: 26px; letter-spacing: -.045em; font-weight: 745; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #desktop-refresh { width: 32px; min-height: 32px; color: var(--muted); }
 #desktop-refresh .glyph { width: 17px; }
-#feed-types, #layouts {
-  display: flex; align-items: center; padding: 4px; background: var(--surface); border-radius: 24px;
-  box-shadow: var(--rim); gap: 2px;
-}
-#feed-types { margin-left: 9px; }
-#feed-types button, #search-filters button {
+#search-filters button {
   min-height: 34px; font-size: 13px; font-weight: 580; padding-inline: 14px;
   border-radius: 20px; color: var(--muted); white-space: nowrap;
 }
-#feed-types button[aria-pressed=true], #search-filters button[aria-pressed=true], #layouts [aria-pressed=true] {
+#search-filters button[aria-pressed=true] {
   background: var(--filter-bg); color: var(--filter-text); box-shadow: var(--rim);
 }
-#app:not([data-section=home]) #feed-types, #app:not([data-section=home],.search-results) #layouts { display: none; }
-#layouts { margin-left: auto; }
-#layouts button { border-radius: 18px; width: 36px; min-height: 34px; color: var(--muted); }
-#layouts .glyph { width: 17px; }
 #app #search-filters { padding: 0 0 18px; }
 #app:is([data-section=home],.search-results) #list,
 #app[data-section=channel] #list:not([data-channel-tab=community]) {
   grid-template-columns: repeat(auto-fill,minmax(min(100%,clamp(258px,19.5vw,330px)),1fr));
   gap: 27px 19px;
 }
-#app[data-section=home][data-kind=video] #list > .collection,
-#app[data-section=home][data-kind=mix] #list > .result,
-#app[data-section=home][data-kind=resume] #list > :not(.placeholder-card,:has(.resumable)) { display: none; }
-#app[data-section=home]:is([data-kind=mix]:not(:has(#list > .collection)),[data-kind=resume]:not(:has(#list .resumable)),[data-kind=video]:not(:has(#list > .result))) #view-status:empty + #list:not(:has(> .placeholder-card)) + #no-matches { display: block; }
 #app #list .result.tile:has(.tile-meta) { grid-template-columns: minmax(0,1fr) 32px; gap: 11px 2px; }
 #app #list .tile .poster { border-radius: 19px; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
@@ -186,19 +173,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 .tile .item-stats .views { display: none; }
 #app #list .collection .item-copy { padding: 0 3px; }
 #app #list .collection .poster { margin-bottom: 11px; }
-#app:is(.search-results,[data-section=home])[data-layout=list] #list { grid-template-columns: 1fr; gap: 18px; max-width: 1160px; }
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile {
-  --picture: clamp(240px,24vw,368px); display: grid; grid-template-columns: var(--picture) minmax(0,1fr) 36px;
-  gap: 20px; align-items: center; text-align: left;
-}
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile .item-main,
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile > .channel-link { grid-column: 1; }
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .collection .poster { margin: 0; }
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile .item-title { font-size: 19px; }
-#app[data-layout=list]:is(.search-results,[data-section=home]) #list > .tile > .icon-button:is(:has(.add),.preview-brief) { top: 8px; left: calc(var(--picture) - 40px); }
-#app[data-layout=list][data-section=home][data-kind=video] #list > .collection,
-#app[data-layout=list][data-section=home][data-kind=mix] #list > .result,
-#app[data-layout=list][data-section=home][data-kind=resume] #list > :not(.placeholder-card,:has(.resumable)) { display: none; }
 /* Collections, channels and music */
 .rail { margin-inline: 0; padding-inline: 0; scroll-padding: 0; gap: 18px; scrollbar-width: none; }
 .rail .tile { width: clamp(154px,13.4vw,228px); }
@@ -366,8 +340,6 @@ footer .back-top { bottom: calc(100% + 20px); }
   #app #search-panel, #app #suggestions { width: 39vw; }
   #app:has(#handoff:not([hidden])) :is(#search-panel, #suggestions) { max-width: calc(100% - 520px); }
   #app .top { gap: 8px; }
-  #feed-types { margin-left: 4px; }
-  #feed-types button { padding: 0 11px; }
 }
 @media (max-width: 999px) {
   :root { --rail: 286px; }
@@ -375,7 +347,6 @@ footer .back-top { bottom: calc(100% + 20px); }
   #player #now-title { font-size: 20px; }
   #related .result.tile { grid-template-columns: 39% minmax(0,1fr) 28px; gap: 7px; }
   #app #desktop-heading { flex-wrap: wrap; }
-  #feed-types { margin: 0; }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -388,7 +359,7 @@ footer .back-top { bottom: calc(100% + 20px); }
   .result:not(:hover) > .icon-button:is(:has(> .add),.preview-brief):not(:focus-visible,.queue-press) {
     opacity: 0; pointer-events: none;
   }
-  #feed-types button:hover:not([aria-pressed=true]), #search-filters button:hover:not([aria-pressed=true]) { background: var(--subtle); }
+  #search-filters button:hover:not([aria-pressed=true]) { background: var(--subtle); }
   #app #list .tile .more-options:hover { background-color: var(--hover); }
   .rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: var(--hover); }
   #app .playlist:hover { background: var(--control); }

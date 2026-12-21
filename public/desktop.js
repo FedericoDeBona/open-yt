@@ -124,23 +124,6 @@ export function setupDesktop(ui, state, { isIOS, skip, jumpTo, stepFrame, deskto
     item.title = item.textContent.trim()
     item.setAttribute('aria-label', item.title)
   }
-  const layout = value => {
-    app.dataset.layout = value
-    for (const b of $$('#layouts button')) {
-      b.setAttribute('aria-pressed', String(b.dataset.layout === value))
-    }
-  }
-  layout(localStorage.getItem('nt-layout') || 'grid')
-  for (const b of $$('#layouts button')) b.onclick = () => {
-    localStorage.setItem('nt-layout', b.dataset.layout)
-    layout(b.dataset.layout)
-  }
-  for (const b of $$('#feed-types button')) b.onclick = () => {
-    app.dataset.kind = state.page.kind = b.dataset.kind
-    for (const item of $$('#feed-types button')) item.setAttribute('aria-pressed', String(item === b))
-    state.page.emptyPages = 0
-    window.scrollTo({ top: 0 })
-  }
 
   new MutationObserver(() => {
     if (player.classList.contains('theater')) {

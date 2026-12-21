@@ -94,10 +94,6 @@
               <button class="brand" data-route="home"><img class="brand-icon" src="/favicon.svg?v=chi2" width="34" height="34" alt="">NanniTube</button>
             </div>
             <h1 id="page-title"></h1>
-            <div id="home-switch" role="group" aria-label="Video in Home" class="segmented glass" hidden>
-              <button data-feed="home" data-icon="spark" aria-pressed="true">Per te</button>
-              <button data-feed="subscriptions" data-icon="subscriptions" aria-pressed="false">Iscrizioni</button>
-            </div>
             <button id="refresh" class="glass icon-button" data-icon="refresh" aria-label="Aggiorna" hidden></button>
             <button id="search-open" class="glass icon-button" data-icon="search" aria-label="Cerca"></button>
             <button id="desktop-profile" data-route="account" aria-label="Account"></button>
@@ -122,16 +118,6 @@
           <div id="desktop-heading">
             <h1></h1>
             <button id="desktop-refresh" class="icon-button" data-icon="refresh" aria-label="Aggiorna" title="Aggiorna"></button>
-            <div id="feed-types" role="group" aria-label="Filtra i suggerimenti">
-              <button data-kind="all" aria-pressed="true">Tutti</button>
-              <button data-kind="video">Video</button>
-              <button data-kind="mix">Mix e playlist</button>
-              <button data-kind="resume">Da riprendere</button>
-            </div>
-            <div id="layouts" role="group" aria-label="Vista">
-              <button data-layout="grid" data-icon="grid" aria-label="Griglia" title="Griglia"></button>
-              <button data-layout="list" data-icon="list" aria-label="Elenco" title="Elenco"></button>
-            </div>
           </div>
           <section id="quick-section" aria-labelledby="quick-title" hidden>
             <div class="section-heading">
@@ -233,7 +219,6 @@
           <section id="channel-header" hidden></section>
           <p id="view-status" class="status" role="status"></p>
           <div id="list"></div>
-          <p id="no-matches" class="desktop-only muted">Nessun risultato tra i contenuti caricati.</p>
           <div id="more-status" role="status" hidden></div>
           <button class="text-button" type="button" id="load-more" hidden>Riprova</button>
         </section>

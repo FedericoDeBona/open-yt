@@ -80,10 +80,8 @@ $$('[data-toggle]').forEach(button => button.append(glyph('loading')))
 const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
 const sections = ['home', 'music', 'news', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
-const homePages = {
-  home: stacks.home[0],
-  subscriptions: { section: 'home', source: 'subscriptions' }
-}
+const homePage = stacks.home[0]
+const subscriptionsPage = { section: 'home', source: 'subscriptions' }
 const state = {
   tab: 'home', connected: false,
   get page() { return stacks[this.tab].at(-1) },
@@ -183,8 +181,8 @@ function seekFromDetails(seconds) {
 
 const follows = subscriptions({ api, node, avatar, openChannel, notify, changed() {
   previews.delete('/feeds/subscriptions')
-  delete homePages.subscriptions.responses
-  if (state.page === homePages.subscriptions) drawView()
+  delete subscriptionsPage.responses
+  if (state.page === subscriptionsPage) drawView()
 } })
 const libraryTools = $('#library-tools')
 function tool(label, run, container = libraryTools) {
@@ -2774,10 +2772,13 @@ function desktopShell() {
 }
 setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktopShell, expandPlayer, closeSuggestions, refreshView })
 
-const desktopTitles = {
-  home: 'Per te', subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
+const desktopHeading = $('#desktop-heading')
+const desktopRefresh = $('#desktop-refresh')
+const pageTitles = {
+  subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
   history: 'Cronologia', library: 'Playlist', search: 'Cerca'
 }
+const mobileTitles = { home: 'NanniTube', channel: 'Canale', ...pageTitles }
 function desktopHeader() {
   const { section, page } = state
   const route = page.listId || page.source || section
@@ -2787,11 +2788,11 @@ function desktopHeader() {
   }
   desktopShell()
   $('#desktop-profile').textContent = (state.name || 'YT').slice(0, 1).toUpperCase()
-  $('#desktop-heading h1').textContent = desktopTitles[route] || ''
-  if (section === 'search' && page.query) $('#desktop-heading h1').textContent = 'Risultati per “' + page.query + '”'
-  $('#desktop-heading').hidden = !$('#desktop-heading h1').textContent
-  ui.app.dataset.kind = page.kind || 'all'
-  for (const b of $$('#feed-types button')) b.setAttribute('aria-pressed', String(ui.app.dataset.kind === b.dataset.kind))
+  const title = section === 'search' && page.query ? 'Risultati per “' + page.query + '”' : pageTitles[route]
+  if (title) {
+    desktopHeading.querySelector('h1').textContent = title
+    if (!desktopHeading.isConnected) $('#library-view').prepend(desktopHeading)
+  } else desktopHeading.remove()
   ui.searchPanel.hidden = section !== 'search' && !desktop.matches
   ui.query.placeholder = desktop.matches ? 'Cerca video, musica e playlist'
     : state.tab === 'music' ? 'Brano, artista o link' : 'Titolo o link YouTube'
@@ -2806,16 +2807,16 @@ for (const link of $$('[data-route]')) link.addEventListener('click', () => {
   browseFromPlayer()
   const route = link.dataset.route
   rememberPage()
-  const tab = homePages[route] ? 'home' : sections.includes(route) ? route : 'account'
+  const tab = sections.includes(route) ? route : 'account'
   stacks[tab].length = 1
-  if (tab === 'home') stacks.home[0] = homePages[route]
+  if (route === 'subscriptions') stacks.account.push(subscriptionsPage)
   state.tab = tab
   if (route === 'history' || route === 'library') stacks.account.push({ section: route })
   if (route === 'WL' || route === 'LL') stacks.account.push({ section: 'library', listId: route })
   visitPage()
 })
 $('#desktop-settings').addEventListener('click', openAccount)
-$('#desktop-refresh').addEventListener('click', refreshView)
+desktopRefresh.addEventListener('click', refreshView)
 document.addEventListener('pointerdown', event => {
   if (!desktop.matches) return
   if (!event.target.closest('#search, #suggestions')) closeSuggestions()
@@ -2855,14 +2856,9 @@ async function showPage(direction = 0, restoring = false) {
   })
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
-  title.textContent = { music: 'Music', news: 'News', account: 'Account', search: 'Cerca', history: 'Cronologia', library: 'Playlist', channel: 'Canale' }[section] || ''
-  title.hidden = section === 'home'
-  $('#home-switch').hidden = section !== 'home'
-  for (const button of $$('[data-feed]')) {
-    button.setAttribute('aria-pressed', String(button.dataset.feed === (page.source || 'home')))
-  }
+  title.textContent = mobileTitles[page.source || section] || ''
   ui.refresh.hidden = !!page.story || !['history', 'library', 'news'].includes(section)
-  $('#desktop-refresh').hidden = !!page.story
+  desktopRefresh.hidden = !!page.story
   ui.accountSettings.hidden = section !== 'account'
   if (ui.accountSettings.hidden) news.closeSettings()
   $('#search-open').hidden = section === 'search'
@@ -2879,14 +2875,6 @@ async function showPage(direction = 0, restoring = false) {
   updateToolbar()
   $$('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
-
-$$('[data-feed]').forEach(button => button.addEventListener('click', () => {
-  const page = homePages[button.dataset.feed]
-  if (state.page === page) return
-  rememberPage()
-  stacks.home[0] = page
-  visitPage(page.source ? 1 : -1)
-}))
 
 const tabs = $('.tabs')
 const tabButtons = $$('.tabs [data-tab]')
@@ -3078,7 +3066,7 @@ function readingWatchedButton(item) {
 }
 
 function removeFromHome(item) {
-  if (state.page !== homePages.home) return
+  if (state.page !== homePage) return
   for (const poster of ui.list.querySelectorAll('.poster[data-video]')) {
     if (poster.dataset.video === item.id) poster.closest('.result')?.remove()
   }
@@ -3131,7 +3119,6 @@ async function markWatched(item) {
 function updateProgress(poster, item) {
   const { percent, time } = positions.get(item)
   poster.classList.toggle('watched', percent > 0)
-  poster.classList.toggle('resumable', time > 0 && percent < 100)
   poster.style.setProperty('--progress', percent + '%')
   const label = time ? 'Riprendi da ' + durationText(time) : percent === 100 ? 'Già visto' : ''
   if (label) poster.setAttribute('aria-label', label)
@@ -3254,6 +3241,7 @@ async function drawAccount(epoch, refresh) {
   updateAccount()
   if (state.connected) {
     const links = node('div', 'library-tools')
+    tool('Iscrizioni', () => pushPage(subscriptionsPage), links)
     tool('Guarda più tardi', () => setSection('library', 'WL'), links)
     tool('Video piaciuti', () => setSection('library', 'LL'), links)
     tool('+ Nuova playlist', () => editor.edit(), links)
@@ -3341,7 +3329,7 @@ function collectionContent(item) {
   const label = state.page.channelTab === 'podcasts' ? 'Podcast'
     : item.id.startsWith('RD') ? 'Mix' : /^(OLAK|MPR)/.test(item.id) ? 'Album' : 'Playlist'
   const badge = node('span', 'collection-type', item.format || label)
-  if (state.tab === 'home' || state.section === 'search') badge.append(glyph(label === 'Mix' ? 'music' : 'queue'))
+  if (state.section === 'home' || state.section === 'search') badge.append(glyph(label === 'Mix' ? 'music' : 'queue'))
   cover.append(badge)
   const copy = node('span', 'item-copy')
   copy.append(node('span', 'item-title', item.title || label))
@@ -3353,7 +3341,7 @@ function collectionContent(item) {
 
 function collectionTile(item) {
   const button = node('button', 'tile collection')
-  const publicList = state.section === 'channel' || state.section === 'search'
+  const publicList = state.section === 'home' || state.section === 'channel' || state.section === 'search'
   const source = publicList ? (state.connected ? 'home' : 'search') : state.tab
   const collection = { ...item, source }
   button.append(...collectionContent(collection))
@@ -3377,7 +3365,7 @@ const quickRow = $('#quick-row')
 const quickMenus = new WeakMap()
 let renderedQuick = []
 const quick = createQuickSync(api, () => {
-  if (state.page === homePages.home) drawQuickLinks()
+  if (state.page === homePage) drawQuickLinks()
   if (actions.open && selectedItem) updateQuickToggle(selectedItem)
 }, notify)
 const reorder = quickDrag(quickRow, {
@@ -3424,7 +3412,7 @@ async function playQuickPlaylist(item, shuffle, button) {
 }
 
 function drawQuickLinks() {
-  const home = state.page === homePages.home
+  const home = state.page === homePage
   watchQuickLinks()
   if (reorder.active()) return
   const entries = home ? quick.entries() : []
@@ -3469,7 +3457,7 @@ function drawQuickLinks() {
 }
 
 function watchQuickLinks() {
-  quick.show(!document.hidden && (state.page === homePages.home || actions.open))
+  quick.show(!document.hidden && (state.page === homePage || actions.open))
 }
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) reorder.cancel()
@@ -3600,7 +3588,7 @@ function showFeed(data) {
   const fromMusic = state.tab === 'music'
   const fresh = item => {
     if (music && item.released && !recentRelease(item.released)) return false
-    if (page === homePages.home && positions.watched(item)) return false
+    if (page === homePage && positions.watched(item)) return false
     const key = (item.kind || 'video') + ':' + item.id
     if (page.seen.has(key)) return false
     page.seen.add(key)
@@ -4029,16 +4017,7 @@ async function renderView(cursor, restore) {
     const before = ui.list.childElementCount
     page.responses.push(response)
     display(response, Boolean(cursor))
-    const filtered = desktop.matches && section === 'home' && page.kind && page.kind !== 'all'
-    let added = ui.list.childElementCount > before
-    if (filtered && added) {
-      const match = { video: '.result', mix: '.collection', resume: ':has(.resumable)' }[page.kind]
-      added = false
-      for (let i = before; i < ui.list.childElementCount; i++) {
-        if (ui.list.children[i].matches(match)) { added = true; break }
-      }
-    }
-    page.emptyPages = added ? 0 : page.emptyPages + 1
+    page.emptyPages = ui.list.childElementCount > before ? 0 : page.emptyPages + 1
     pagination(response.next)
   } catch (error) {
     if (epoch === state.viewRequest) {
@@ -4346,7 +4325,7 @@ async function dismissSuggestion({ id }, channel = false) {
   // Remove the dismissed item from already loaded recommendations.
   const owner = channel && channelByVideo.get(id)?.id
   const keep = item => item.id !== id && (!owner || (item.channel?.id || channelByVideo.get(item.id)?.id) !== owner)
-  for (const page of [homePages.home, stacks.music[0]]) {
+  for (const page of [homePage, stacks.music[0]]) {
     for (const response of page.responses || []) {
       for (const shelf of response.shelves || []) {
         shelf.items = shelf.items.filter(keep)
@@ -4355,7 +4334,7 @@ async function dismissSuggestion({ id }, channel = false) {
     }
     previews.delete(pagePath(page))
   }
-  if ((state.page === homePages.home || state.page === stacks.music[0]) && state.items.some(item => item.id === id)) {
+  if ((state.page === homePage || state.page === stacks.music[0]) && state.items.some(item => item.id === id)) {
     const rails = $$('#library-view .rail').map(rail => rail.scrollLeft)
     drawView(null, true)
     $$('#library-view .rail').forEach((rail, i) => { rail.scrollLeft = rails[i] || 0 })
@@ -4425,7 +4404,7 @@ async function refreshConnection(reset = false, connection = null) {
     pendingAvatars.clear()
     if (connection.connected) preloadTabs()
     recentSearches = []
-    for (const page of [...Object.values(homePages), ...Object.values(stacks).flat()]) {
+    for (const page of [subscriptionsPage, ...Object.values(stacks).flat()]) {
       delete page.responses
       page.pages?.clear()
       delete page.reveal
