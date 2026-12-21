@@ -144,6 +144,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
   const video = item.id
   const root = node('div', 'reading-guide')
   const content = node('div', 'reading-body')
+  const chapterGroup = 'reading-chapters-' + ++panelId
   const watched = watchedButton(item)
   root.append(content, watched)
   const requests = new Set()
@@ -240,14 +241,18 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     }
   }
 
-  function chapter(topic, index) {
-    const section = node('section', 'reading-topic')
-    const number = n => String(n).padStart(2, '0')
-    const chapterNumber = node('div', 'chapter-number', 'Capitolo ' + number(index + 1))
+  function chapter(topic) {
+    const section = node('details', 'reading-topic')
+    section.name = chapterGroup
+    const heading = node('summary', '', topic.title)
+    heading.append(glyph('down'))
     const actions = node('div', 'topic-actions')
-    section.append(chapterNumber, node('h3', '', topic.title), node('p', 'topic-summary', topic.summary), actions)
+    section.append(heading, node('p', 'topic-summary', topic.summary), actions)
+    section.ontoggle = () => {
+      if (section.open) keepChapterVisible(section)
+    }
 
-    // A chapter starts collapsed. Its two switches only change visibility.
+    // Keep the selected tab and any results when the chapter closes.
     actions.setAttribute('role', 'group')
     actions.setAttribute('aria-label', topic.title)
     let activePanel
@@ -312,7 +317,6 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       moments.append(link)
     }
     function finish(final) {
-      chapterNumber.textContent += ' di ' + number(data.topics.length)
       const items = final.facts ?? []
       factTab.ready(items.length)
       if (!items.length) facts.append(node('p', 'no-facts', 'Nessun fatto verificabile individuato in questo capitolo.'))
@@ -347,7 +351,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       if (event.type === 'clickbait') showRating(event.clickbait)
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
-        const entry = chapter(event.topic, sections.length)
+        const entry = chapter(event.topic)
         sections.push(entry)
         status.before(entry.section)
       }
@@ -370,15 +374,16 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       for (const [i, topic] of data.topics.entries()) {
         let entry = sections[i]
         if (!entry) {
-          entry = chapter(topic, i)
+          entry = chapter(topic)
           content.append(entry.section)
         } else {
           const { preview, section } = entry
           if (preview.title !== topic.title || preview.summary !== topic.summary ||
             preview.moments.length !== topic.moments.length ||
             preview.moments.some((m, j) => m.start !== topic.moments[j].start || m.label !== topic.moments[j].label)) {
-            entry = chapter(topic, i)
+            entry = chapter(topic)
             section.replaceWith(entry.section)
+            entry.section.open = section.open
             if (section.querySelector('[aria-expanded=true]')) entry.showTimes(true)
           }
         }

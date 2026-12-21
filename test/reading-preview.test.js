@@ -4,12 +4,12 @@ import { createReading } from '../public/reading.js'
 
 function setup(t, api) {
   const elements = new Map()
-  function element() {
+  function element(tag) {
     const classes = new Set()
     return Object.assign(new EventTarget(), {
       classList: { add: name => classes.add(name), contains: name => classes.has(name),
         toggle: (name, value) => value ? classes.add(name) : classes.delete(name) },
-      children: [], dataset: {},
+      tag, children: [], dataset: {},
       setAttribute(key, value) { this[key] = value },
       removeAttribute(key) { delete this[key] },
       replaceChildren(...children) { this.children = children },
@@ -63,6 +63,10 @@ test('A preview transfers an unfinished summary to the player without restarting
   assert.equal(guide.children[1].video, item.id)
   assert.deepEqual(starts, [])
   assert.equal(calls[0].path, '/videos/preview1234/reading')
+  const [chapter] = guide.querySelectorAll('.reading-topic')
+  assert.ok(!chapter.open)
+  chapter.open = true
+  guide.querySelectorAll('.topic-times')[0].onclick()
   const [link] = guide.querySelectorAll('.moment-jump')
   link.onclick()
   assert.deepEqual(starts, [[item.id, 37]])
@@ -74,6 +78,8 @@ test('A preview transfers an unfinished summary to the player without restarting
   response.resolve({ clickbait: { level: 'basso' }, overview: 'Sintesi', topics: [topic] })
   await response.promise
   assert.equal(link['aria-current'], 'true')
+  assert.equal(chapter.open, true)
+  assert.equal(guide.querySelectorAll('.moment-list')[0].hidden, false)
   reading.close()
   get('#in-brief').onclick()
   assert.equal(calls.length, 1)
@@ -93,7 +99,7 @@ test('Closing the preview cancels only its own stream', t => {
   assert.equal(get('#reading-content').hidden, false)
 })
 
-test('Summaries stay visible and a pending inline fact check follows the preview into the player', async t => {
+test('Chapters start closed and a pending inline fact check follows the preview into the player', async t => {
   const claim = { id: 'b', start: 42, claim: 'Un fatto' }
   const topic = { title: 'Tema', summary: 'Testo', moments: [{ start: 37, end: 70, label: 'Passaggio' }],
     facts: [{ id: 'a', start: 39, claim: 'Un altro fatto' }, claim] }
@@ -110,7 +116,13 @@ test('Summaries stay visible and a pending inline fact check follows the preview
   await new Promise(resolve => setImmediate(resolve))
   const guide = get('#brief-preview').children[0]
   const [first, second] = guide.querySelectorAll('.reading-topic')
-  assert.deepEqual(guide.querySelectorAll('.chapter-number').map(el => el.textContent), ['Capitolo 01 di 02', 'Capitolo 02 di 02'])
+  assert.equal(guide.querySelectorAll('.chapter-number').length, 0)
+  assert.equal(first.tag, 'details')
+  assert.equal(first.children[0].tag, 'summary')
+  assert.equal(first.children[0].textContent, topic.title)
+  assert.ok(!first.open && !second.open)
+  assert.ok(first.name && first.name === second.name)
+  first.open = true
   assert.deepEqual(guide.querySelectorAll('.topic-summary').map(p => p.textContent), ['Testo', 'Altro testo'])
   assert.equal(second.querySelectorAll('.topic-facts').length, 1)
   assert.equal(second.querySelectorAll('.no-facts').length, 1)
@@ -180,13 +192,16 @@ test('Independent topics keep their own checks running until the preview closes'
   })
   reading.openPreview({ id: 'preview1234' })
   await new Promise(resolve => setImmediate(resolve))
-  const [first, second] = get('#brief-preview').querySelectorAll('.topic-facts')
-  first.onclick()
-  second.onclick()
-  assert.equal(signals.length, 0)
-  for (const check of get('#brief-preview').querySelectorAll('.verify-fact')) check.onclick()
-  assert.equal(first['aria-expanded'], 'true')
-  assert.equal(second['aria-expanded'], 'true')
+  for (const chapter of get('#brief-preview').querySelectorAll('.reading-topic')) {
+    chapter.open = true
+    const [facts] = chapter.querySelectorAll('.topic-facts')
+    const before = signals.length
+    facts.onclick()
+    assert.equal(signals.length, before)
+    chapter.querySelectorAll('.verify-fact')[0].onclick()
+    chapter.open = false
+    assert.equal(facts['aria-expanded'], 'true')
+  }
   assert.deepEqual(signals.map(signal => signal.aborted), [false, false])
   get('#brief-dialog').close()
   assert.deepEqual(signals.map(signal => signal.aborted), [true, true])
