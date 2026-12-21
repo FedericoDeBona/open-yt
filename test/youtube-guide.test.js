@@ -50,9 +50,16 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     return { data: { onResponseReceivedCommand: { listMutationCommand: { operations: { operations } } } } }
   } } }
   assert.equal(await askYouTube(client, id), 'Prima parte\nSeconda parte')
+  const unavailable = []
+  const ask = () => askYouTube(client, id, 'summary', reason => unavailable.push(reason))
+  composer.inputFormField.textFieldViewModel.contentProperties.maxCharacterCount = 100
+  assert.equal(await ask(), undefined)
+  delete composer.continuation
+  assert.equal(await ask(), undefined)
   panel.panelIdentifier = 'other'
-  assert.equal(await askYouTube(client, id), undefined)
-  assert.deepEqual(calls, ['/next', '/get_panel', '/next'])
+  assert.equal(await ask(), undefined)
+  assert.deepEqual(unavailable, ['prompt_too_long', 'composer_missing', 'panel_missing'])
+  assert.deepEqual(calls, ['/next', '/get_panel', '/next', '/next', '/next'])
 })
 
 test('Ask parses flattened rows and long times, rejects missing fields, invalid jumps and opening fragments', () => {
@@ -279,4 +286,73 @@ test('unavailable or malformed selection keeps the native guide but never publis
     assert.equal(result.topics[0].title, 'Le cifre')
     assert.deepEqual(result.topics[0].facts, [])
   }
+})
+
+test('summary logs distinguish native guides, fact selection, concurrent reads and cache hits', async () => {
+  const reports = []
+  const read = createReader(async () => ({ F1: 'dato', F2: 'privato' }), assert.fail, assert.fail, assert.fail,
+    undefined, event => reports.push(event))
+  const user = { ...account, version: 'private-account' }
+  const open = () => read(user, id, summary)
+  await read(user, id, { ...summary, automatic: true })
+  const [first, second] = await Promise.all([open(), open()])
+  assert.equal(first, second)
+  assert.equal(await open(), first)
+  assert.deepEqual(reports.map(r => r.cache), ['miss', 'joined', 'hit'])
+  const { video: key } = reports[0]
+  assert.match(key, /^[0-9a-f]{12}$/)
+  for (const { cache, ...report } of reports) {
+    assert.deepEqual(report, {
+      video: key, youtube: 'accepted', source: 'youtube', chapters: 2, candidates: 2, facts: 1,
+      selector: 'custom', selection: 'ok', outcome: 'ok'
+    })
+  }
+  assert.doesNotMatch(JSON.stringify(first), /youtube|selector|diagnostics|cache|private-account/)
+})
+
+test('fallback logs keep the first YouTube failure on replay and omit private text and raw errors', async () => {
+  for (const [overrides, reason] of [
+    [{ summaryMetadata: async () => undefined }, { youtube: 'metadata_unavailable' }],
+    [{ summaryMetadata: async () => { throw new AppError(503, 'private') } }, { youtube: 'metadata_error', httpStatus: 503 }],
+    [{ askGuide: async () => { throw new DOMException('private', 'TimeoutError') } }, { youtube: 'ask_timeout' }],
+    [{ askGuide: async () => { throw new Error('private') } }, { youtube: 'ask_error' }],
+    [{ askGuide: async (target, purpose, unavailable) => unavailable('panel_missing') }, { youtube: 'panel_missing' }],
+    [{ askGuide: async () => '' }, { youtube: 'empty_response' }],
+    [{ askGuide: async () => text.replace('5:00', '1:10') }, { youtube: 'rejected', reason: 'duplicate_timestamp' }],
+    [{ askGuide: async () => text.replace('5:00', '1:45') }, { youtube: 'rejected', reason: 'partial_coverage' }],
+    [{ askGuide: async () => text.replace('Originale 10', 'https://private') }, { youtube: 'rejected', reason: 'fact_link' }],
+    [{ askGuide: async () => text.split('\n').filter(row => !row.startsWith('FATTO')).join('\n') },
+      { youtube: 'rejected', reason: 'missing_facts' }]
+  ]) {
+    const reports = []
+    const user = { ...account, transcript: async () => video, ...overrides }
+    const read = createReader(assert.fail, assert.fail, async () => ({
+      clickbait: { level: 'basso', reason: 'private' }, overview: 'private',
+      topics: [{ title: 'private', summary: 'private', moments: [{ start: 10, label: 'private' }] }]
+    }), assert.fail, undefined, report => reports.push(report))
+    const result = await read(user, id, summary)
+    assert.equal(await read(user, id, summary), result)
+    assert.deepEqual(reports.map(r => r.cache), ['miss', 'hit'])
+    for (const { video: key, cache, ...report } of reports) {
+      assert.deepEqual(report, {
+        ...reason, source: 'captions', model: 'custom', chapters: 1, candidates: 0, selection: 'skipped', facts: 0, outcome: 'ok'
+      })
+    }
+    assert.doesNotMatch(JSON.stringify(reports), /private|Originale|video000001/)
+  }
+})
+
+test('authentication errors stop the summary and selection errors keep a native guide', async () => {
+  const reports = []
+  const read = createReader(async () => { throw new Error('private') }, assert.fail, assert.fail, assert.fail,
+    undefined, report => reports.push(report))
+  await assert.rejects(read({ ...account, askGuide: async () => { throw new AppError(401, 'private') } },
+    id, summary), { status: 401 })
+  const result = await read(account, id, summary)
+  assert.equal(result.topics.length, 2)
+  assert.deepEqual(reports.map(r => [r.cache, r.youtube, r.httpStatus, r.source, r.selection, r.outcome]), [
+    ['miss', 'ask_error', 401, undefined, undefined, 'error'],
+    ['miss', 'accepted', undefined, 'youtube', 'error', 'ok']
+  ])
+  assert.doesNotMatch(JSON.stringify(reports), /private/)
 })

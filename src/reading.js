@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { attribution, speakerContext } from './guide.js'
 import { selectPublicFacts } from './fact-selection.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
@@ -89,8 +89,8 @@ function topicRanges(topic) {
 
 // Filter before assigning public IDs or caching search plans. The classifier
 // cannot change the statement, its timestamp or its private search terms.
-async function publishFacts(topics, plans, generate, { legacyRanges = false } = {}) {
-  const selected = await selectPublicFacts(topics, generate)
+async function publishFacts(topics, plans, generate, { legacyRanges = false, diagnostics } = {}) {
+  const selected = await selectPublicFacts(topics, generate, diagnostics)
   for (const topic of topics) {
     const ranges = topicRanges(topic)
     const candidates = topic.facts.filter(fact => selected.has(fact))
@@ -107,7 +107,7 @@ async function publishFacts(topics, plans, generate, { legacyRanges = false } = 
   }
 }
 
-export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit, generate) {
+export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit, generate, diagnostics) {
   const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const starts = new Set(lines.map(([start]) => start))
@@ -140,7 +140,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   for (const [i, topic] of topics.entries()) {
     topic.facts = prepareClaims(candidates[i], lines, topicRanges(topic))
   }
-  await publishFacts(topics, plans, generate, { legacyRanges: true })
+  await publishFacts(topics, plans, generate, { legacyRanges: true, diagnostics })
   return { clickbait, overview, topics, ...(captionsUntil && { captionsUntil }) }
 }
 
@@ -304,27 +304,42 @@ async function checkTopic(video, ranges, check, candidates, generate, emit) {
   return { checks: checks.sort((a, b) => a.start - b.start) }
 }
 
-async function optionalYouTube(request) {
+async function optionalYouTube(request, onError) {
   try {
     return await request()
   } catch (error) {
+    onError?.(error)
     if (error?.status === 401 || error?.code === 'youtube_login') throw error
   }
 }
 
-async function preferredGuide(account, id, generate) {
-  const metadata = await optionalYouTube(() => account.summaryMetadata?.(id))
-  if (metadata?.duration && account.askGuide) {
-    const text = await optionalYouTube(() => account.askGuide(id))
-    const guide = parseYouTubeGuide(text, metadata.duration)
-    if (guide) {
-      setMomentEnds(guide.topics, metadata.duration)
-      const plans = new Map()
-      await publishFacts(guide.topics, plans, generate)
-      return { guide, plans }
-    }
+async function preferredGuide(account, id, generate, diagnostics) {
+  function failure(stage, error) {
+    const status = error?.status ?? error?.response?.status
+    const timeout = ['TimeoutError', 'AbortError'].includes(error?.name) || error?.code === 'ETIMEDOUT'
+    diagnostics.youtube = stage + (timeout ? '_timeout' : '_error')
+    if (Number.isInteger(status) && status >= 400 && status <= 599) diagnostics.httpStatus = status
   }
-  return { metadata }
+  const metadata = await optionalYouTube(() => account.summaryMetadata?.(id), error => failure('metadata', error))
+  if (!metadata?.duration || !account.askGuide) {
+    diagnostics.youtube ??= !metadata?.duration ? 'metadata_unavailable' : 'ask_unavailable'
+    return { metadata }
+  }
+  const text = await optionalYouTube(() => account.askGuide(id, 'summary', reason => {
+    diagnostics.youtube = reason
+  }), error => failure('ask', error))
+  if (diagnostics.youtube) return { metadata }
+  const guide = parseYouTubeGuide(text, metadata.duration, reason => {
+    diagnostics.youtube = reason === 'empty_response' ? 'empty_response' : 'rejected'
+    if (diagnostics.youtube === 'rejected') diagnostics.reason = reason
+  })
+  if (!guide) return { metadata }
+  diagnostics.youtube = 'accepted'
+  diagnostics.source = 'youtube'
+  setMomentEnds(guide.topics, metadata.duration)
+  const plans = new Map()
+  await publishFacts(guide.topics, plans, generate, { diagnostics })
+  return { guide, plans }
 }
 
 async function summaryTranscript(account, id, metadata, transcripts) {
@@ -333,7 +348,7 @@ async function summaryTranscript(account, id, metadata, transcripts) {
   return { ...video, ...metadata }
 }
 
-export function createReader(complete, check = verify, summarize, lookup = search, transcripts) {
+export function createReader(complete, check = verify, summarize, lookup = search, transcripts, reportSummary) {
   const cache = new Map()
   let busy = 0
   return async (account, id, body, emit, signal) => {
@@ -344,18 +359,28 @@ export function createReader(complete, check = verify, summarize, lookup = searc
     if (busy >= 4) throw new AppError(429, 'Ci sono già più letture in corso. Riprova tra poco.')
     busy++
     const key = account.version + ':' + id
+    let diagnostics, reuse, guideResult
     try {
       for (const [k, item] of cache) if (item.until < Date.now()) cache.delete(k)
       let entry = cache.get(key)
       const isSummary = body.action === 'summary'
       const isFact = body.action === 'fact'
       const isCheck = isFact || body.action === 'topic'
-      if (isSummary && entry?.youtube) return entry.youtube.guide
       if (isCheck && !entry?.summary && !entry?.youtube) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
         entry = { until: Date.now() + 3600000, readers: new Set() }
         cache.set(key, entry)
+      }
+      if (isSummary) {
+        // Keep the original route with the cached guide, separate from the public response.
+        reuse = entry.diagnostics?.chapters ? 'hit' : entry.preferred ? 'joined' : 'miss'
+        if (!entry.preferred) entry.diagnostics = {}
+        diagnostics = entry.diagnostics
+        if (entry.youtube) {
+          guideResult = entry.youtube.guide
+          return guideResult
+        }
       }
 
       // Reject stale or foreign selections before any paid caption retrieval.
@@ -377,13 +402,15 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         }
         let metadata
         if (isSummary && !entry.summary) {
-          entry.preferred ??= preferredGuide(account, id, complete)
+          entry.preferred ??= preferredGuide(account, id, complete, diagnostics)
           const preferred = await entry.preferred
           if (preferred.guide) {
             entry.youtube = preferred
-            return preferred.guide
+            guideResult = preferred.guide
+            return guideResult
           }
           metadata = preferred.metadata
+          diagnostics.source = 'captions'
         }
         if (!entry.video && isCheck && entry.youtube) {
           // Recheck public visibility when the user requests captions later.
@@ -411,6 +438,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       if (isSummary) {
         const { id, guide, generate } = summarize ? { id: 'custom', guide: summarize, generate: complete } : createAI()
         if (entry.summary?.id !== id) {
+          diagnostics.model = id.split(':')[0]
           const plans = new Map()
           const events = []
           const listeners = new Set()
@@ -418,7 +446,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
             events.push(event)
             for (const listener of listeners) listener(event)
           })
-          const result = makeSummary(video, guide, plans, publish, generate).catch(error => {
+          const result = makeSummary(video, guide, plans, publish, generate, diagnostics).catch(error => {
             if (entry.summary?.result === result) {
               delete entry.summary
               delete entry.preferred
@@ -437,7 +465,10 @@ export function createReader(complete, check = verify, summarize, lookup = searc
           listeners.add(emit)
           signal?.addEventListener('abort', () => listeners.delete(emit), { once: true })
         }
-        try { return await result } finally { listeners.delete(emit) }
+        try {
+          guideResult = await result
+          return guideResult
+        } finally { listeners.delete(emit) }
       }
       if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate, emit, signal, lookup)
       if (isCheck) {
@@ -463,6 +494,16 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       return { start, end, checks: await check(lines, verificationContext(video, start, end, lines)) }
     } finally {
       busy--
+      if (diagnostics) {
+        if (guideResult && !diagnostics.chapters) {
+          diagnostics.chapters = guideResult.topics.length
+          diagnostics.facts = guideResult.topics.reduce((count, topic) => count + topic.facts.length, 0)
+        }
+        reportSummary?.({
+          video: createHash('sha256').update(id).digest('hex').slice(0, 12),
+          cache: reuse, ...diagnostics, outcome: guideResult ? 'ok' : 'error'
+        })
+      }
     }
   }
 }

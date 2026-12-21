@@ -195,7 +195,8 @@ app.use('/api/videos/:id', (req, res, next) => {
   next()
 })
 app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
-const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts)
+const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts,
+  report => console.info('In breve', JSON.stringify(report)))
 app.post('/api/videos/:id/reading', async (req, res) => {
   allow('reading', req.sessionId, 15, 60_000)
   const account = activeMediaAccount()

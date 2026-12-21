@@ -955,10 +955,10 @@ export function activeMediaAccount() {
   if (!account) return undefined
   return {
     version: account.version,
-    async askGuide(id, purpose) {
+    async askGuide(id, purpose, onUnavailable) {
       const client = await clientFor(await refresh(account))
       if (currentAccount()?.version !== account.version) throw authError()
-      const answer = await askYouTube(client, id, purpose)
+      const answer = await askYouTube(client, id, purpose, onUnavailable)
       if (currentAccount()?.version !== account.version) throw authError()
       return answer
     },
