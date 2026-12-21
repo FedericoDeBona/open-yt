@@ -54,4 +54,3 @@
   #save-playlist span { display: none; }
 }
 #app .playlist > button.item-main { min-width: 0; }
-#app .playlist > .more-options { flex: none; }

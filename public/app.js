@@ -865,15 +865,6 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
-function moreButton(item, openActions) {
-  const more = icon('more', 'Altre opzioni per ' + item.title, () => openActions(more))
-  more.setAttribute('aria-controls', 'item-actions')
-  more.setAttribute('aria-haspopup', 'dialog')
-  more.setAttribute('aria-expanded', 'false')
-  more.classList.add('desktop-only', 'more-options')
-  return more
-}
-
 function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
   const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
   const main = node('button', 'item-main')
@@ -884,7 +875,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   main.append(poster)
   if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
   else main.append(copy)
-  const openActions = enableItemActions(main, () => item)
+  enableItemActions(main, () => item)
   tapFeedback(main)
   main.addEventListener('click', () => {
     if (queued) {
@@ -911,6 +902,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const visit = node('button', 'item-subtitle', author.textContent)
     visit.addEventListener('click', () => channel.click())
     author.replaceWith(visit)
+    enableItemActions(visit.closest('.item-meta') || visit, () => item)
     byline.append(channel, copy)
     row.append(byline)
   }
@@ -952,7 +944,6 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
     tools.append(add)
-    row.append(moreButton(item, openActions))
     if (removable && item.entryId) {
       row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
       moveHandle(node, row, other => reorderPlaylist(item, other.track))
@@ -3208,7 +3199,7 @@ $('#mix-all').addEventListener('click', () => playSelection(true))
 function playlistRow(item) {
   const row = node('div', 'item-main playlist')
   const button = node('button', 'item-main')
-  const openActions = enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
+  enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
   tapFeedback(button)
   button.dataset.id = item.id
   const badge = node('span', 'playlist-icon')
@@ -3217,7 +3208,7 @@ function playlistRow(item) {
   title.append(node('small', '', ['WL', 'LL'].includes(item.id) ? 'YouTube' : item.editable ? 'Creata da te' : 'Salvata'))
   button.append(playlistPoster(item, badge), title, glyph('right'))
   button.addEventListener('click', () => setSection('library', item.id))
-  row.append(button, moreButton(item, openActions))
+  row.append(button)
   return row
 }
 
@@ -4204,10 +4195,9 @@ function enableItemActions(element, getItem, reorderable = false) {
     element.classList.remove('holding')
     press = null
   }
-  function open(anchor, point) {
+  function open(point) {
     cancel()
     const item = getItem()
-    if (anchor && anchor.getAttribute('aria-expanded') === 'true') return actions.close()
     if (!item || actions.open || !element.isConnected) return
     cancelPull()
     selectedItem = item
@@ -4221,22 +4211,22 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
-    awaitingRelease = !anchor
-    showActionMenu(actions, anchor || element, anchor ? null : point)
+    awaitingRelease = true
+    showActionMenu(actions, element, point)
     watchQuickLinks()
-    suppressClick = !anchor
+    suppressClick = true
   }
   element.addEventListener('pointerdown', event => {
     cancel()
     suppressClick = false
-    if (reorderable || !event.isPrimary || event.button !== 0) return
+    if (reorderable || event.pointerType === 'mouse' || !event.isPrimary || event.button !== 0) return
     const x = event.clientX, y = event.clientY
     // Let a normal tap or scroll pass without flashing the hold indicator.
     const feedback = setTimeout(() => {
       if (!element.isConnected || actions.open) return cancel()
       element.classList.add('holding')
     }, 90)
-    press = { x, y, feedback, timer: setTimeout(() => open(null, { clientX: x, clientY: y }), 500) }
+    press = { x, y, feedback, timer: setTimeout(() => open({ clientX: x, clientY: y }), 500) }
   })
   element.addEventListener('pointermove', event => {
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 8) cancel()
@@ -4247,7 +4237,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     // Touch long presses already have a cancellable timer. A late native
     // contextmenu must not reopen the menu after a scroll or queue swipe.
     if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || (reorderable && reorder.active())) return
-    open(null, event)
+    open(event)
   })
   element.addEventListener('keydown', event => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {

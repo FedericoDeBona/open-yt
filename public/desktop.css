@@ -152,18 +152,15 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
   grid-template-columns: repeat(auto-fill,minmax(min(100%,clamp(258px,19.5vw,330px)),1fr));
   gap: 27px 19px;
 }
-#app #list .result.tile:has(.tile-meta) { grid-template-columns: minmax(0,1fr) 32px; gap: 11px 2px; }
 #app #list .tile .poster { border-radius: 19px; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
-#app .tile-meta .channel-avatar { width: 34px; height: 34px; }
-.result.tile > .more-options { margin-top: -5px; }
+#app #list .tile-meta { grid-template-columns: 22px minmax(0,1fr); gap: 4px 7px; }
+#app #list .tile-meta .channel-avatar { width: 22px; height: 22px; }
+#app #list .tile-meta .item-subtitle { font-size: 13px; }
 #app .tile .icon-button .glyph { width: 18px; }
-#app .tile .more-options .glyph { width: 21px; }
-#app .tile-meta .item-copy { padding-inline: 0; }
-#app #list .tile-meta { padding-left: 3px; }
 #app #list .tile .item-title { font-size: 16px; line-height: 1.32; font-weight: 640; -webkit-line-clamp: 2; }
-#app #list .item-meta { display: block; }
-#app #list .tile .item-stats { max-width: 100%; margin-top: 3px; font-size: 12.5px; gap: 6px; }
+#app #list .result:not(.tile) .item-meta { display: block; }
+#app #list .rail .tile .item-stats { margin-top: 3px; font-size: 12.5px; gap: 6px; }
 .tile .item-stats span + span::before { content: '·'; margin-right: 6px; }
 .tile .item-stats .views { display: none; }
 #app #list .collection .item-copy { padding: 0 3px; }
@@ -230,20 +227,20 @@ footer .back-top { bottom: calc(100% + 20px); }
 }
 #player, #player #queue-scroll { overscroll-behavior-x: auto; }
 #watch-rail #related { display: flex; flex-direction: column; gap: 15px; }
-#related .result.tile { display: grid; grid-template-columns: 42% minmax(0,1fr) 28px; align-items: start; gap: 10px; }
+#related .result.tile { display: grid; grid-template-columns: 42% minmax(0,1fr); align-items: start; gap: 10px; }
 #related .tile .item-main { grid-column: 1; }
 #related .tile .poster { border-radius: 14px; }
 #related .tile .channel-link { display: none; }
-#related .tile .tile-meta { padding: 0; }
+#related .tile .tile-meta { display: block; padding: 0; }
+#related .tile .item-subtitle + .item-stats::before { content: none; }
 #related .tile .item-title { font-size: 14px; line-height: 1.33; -webkit-line-clamp: 2; }
 #related .tile .item-meta { display: block; margin-top: 4px; }
-#related .tile .item-subtitle { font-size: 12.5px; }
+#related .tile button.item-subtitle { min-height: 0; color: var(--muted); }
 #related .tile .item-stats { font-size: 12px; max-width: 100%; margin-top: 2px; }
 #related .tile .duration { font-size: 11px; }
 #related .tile-actions { top: 5px; left: 5px; right: auto; gap: 5px; }
 #related .tile-actions .icon-button { width: 27px; min-height: 27px; }
 #app #related .tile-actions .glyph { width: 15px; }
-#related .tile > .more-options { min-height: 30px; width: 28px; }
 #player:not(.theater) .player-details { margin: 17px 0; }
 #comment-preview, #comments [data-close] { display: none; }
 #comments { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 18px; }
@@ -327,7 +324,6 @@ footer .back-top { bottom: calc(100% + 20px); }
   padding-right: calc(var(--rail) + 27px); padding-bottom: 40px;
 }
 #player.cinema:not(.theater) #watch-rail { position: absolute; inset: 18px 0 auto auto; overflow: visible; }
-#app .result .more-options[aria-expanded=true] { color: var(--bright); background: var(--hover); }
 @media (max-width: 1199px) {
   #app { --edge: 19px; }
   #app .toolbar { padding-inline: 16px; }
@@ -340,7 +336,7 @@ footer .back-top { bottom: calc(100% + 20px); }
   :root { --rail: 286px; }
   #app .identity .brand { font-size: 19px; }
   #player #now-title { font-size: 20px; }
-  #related .result.tile { grid-template-columns: 39% minmax(0,1fr) 28px; gap: 7px; }
+  #related .result.tile { grid-template-columns: 39% minmax(0,1fr); gap: 7px; }
   #app #desktop-heading { flex-wrap: wrap; }
 }
 
