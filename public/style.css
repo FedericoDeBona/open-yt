@@ -1345,9 +1345,21 @@ noscript { display: block; padding: 22px; }
   #search-open { box-shadow: var(--rim); }
   .tile-meta { gap: 9px; }
   .tile-meta .channel-avatar { width: 34px; height: 34px; }
-  .result.tile > .more-options { margin-top: -6px; }
-  .rail .tile-actions { top: 4px; right: 4px; }
-  .rail .result.tile .tile-actions .icon-button { width: 34px; min-height: 34px; }
+  /* Only the summary stays over the cover on touch layouts. */
+  .tile-actions { display: contents; }
+  .result.tile .tile-actions .preview-brief { position: absolute; top: 8px; right: 8px; }
+  .result.tile .tile-actions .icon-button:has(.add) {
+    width: 44px; min-height: 44px; color: var(--muted); background: none; box-shadow: none;
+    -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .tile-actions .icon-button:has(.add)::after { content: none; }
+  .tile-meta ~ .more-options, .tile-meta + .tile-actions button:has(.add) { grid-area: 2 / 2; justify-self: center; }
+  .tile-meta ~ .more-options { margin-top: -6px; }
+  .tile-meta + .tile-actions button:has(.add) { margin-top: 38px; }
+  .rail .result.tile { display: grid; grid-template-columns: 1fr 1fr; }
+  .rail .result.tile .item-main { grid-column: 1 / -1; }
+  .rail .result.tile > .more-options { justify-self: end; }
+  .rail .result.tile .tile-actions .preview-brief { width: 34px; min-height: 34px; top: 4px; right: 4px; }
   .row-video { display: flex; position: relative; flex: 1; min-width: 0; }
   #app .row-video .preview-brief {
     position: absolute; left: 3px; top: 50%; translate: 0 -70%; width: 28px; min-height: 28px;
