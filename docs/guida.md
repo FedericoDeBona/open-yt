@@ -150,6 +150,8 @@ Premi **In breve** per riassumere il video. La lettura dei sottotitoli e il rias
 
 Sul telefono tieni premuta la copertina e scegli **In breve**. Sul computer trovi lo stesso comando nel menu dei tre puntini o passando il mouse sulla miniatura, accanto al pulsante della coda. Puoi leggere la sintesi e premere **Segna come visto su YouTube** senza avviare il video. Se scegli un minutaggio, il lettore si apre in quel punto con la stessa sintesi e il capitolo aperto.
 
+La dicitura **Sunto di YouTube**, **Sunto di NVIDIA**, **Sunto di Luna** o **Sunto di Codex** indica chi ha generato il riassunto e i capitoli. Se NVIDIA interviene solo per selezionare i fatti, il sunto di YouTube mantiene la sua dicitura.
+
 Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Sotto il sunto generale trovi i titoli dei capitoli. Tocca un titolo per leggere il riassunto e toccalo di nuovo per richiuderlo. Aprendo un altro capitolo si chiude il precedente. Durante la riproduzione si evidenzia il capitolo corrente senza aprirlo automaticamente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 
 Sotto ogni riassunto trovi due schede chiuse, ciascuna con il numero di elementi disponibili. Tocca una scheda per aprirla, l’altra per cambiare vista o quella attiva per richiuderla.

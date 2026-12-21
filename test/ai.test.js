@@ -55,6 +55,8 @@ test('one AI engine ignores legacy per-task overrides and never switches provide
   assert.throws(() => createAI(env), { code: 'no_model' })
   assert.equal(createAI({ ...env, NVIDIA_API_KEY: 'test-secret' }).id, 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b')
   assert.equal(createAI({ ...env, OPEN_YT_AI: 'cli:gpt-6-luna', OPEN_YT_CODEX_EFFORT: 'medium' }).id, 'cli:gpt-6-luna:medium')
+  assert.equal(createAI({ OPEN_YT_AI: 'cli:gpt-6-luna' }).summarySource, 'Luna')
+  assert.equal(createAI({ OPEN_YT_AI: 'cli:another-model' }).summarySource, 'Codex')
   for (const selector of ['', 'nvidia:', 'unknown:model', 'cli:--help', 'cli:test --help']) {
     assert.throws(() => createAI({ OPEN_YT_AI: selector }), { code: 'invalid_model' })
   }
@@ -109,6 +111,8 @@ test('changing the shared engine refreshes guides and a late failure cannot evic
   await started.promise
   process.env.OPEN_YT_AI = 'nvidia:org/second'
   const second = await summary()
+  assert.equal(second.summarySource, 'NVIDIA')
+  assert.doesNotMatch(JSON.stringify(second), /org\/second|test-secret/)
   pending.resolve(new Response(null, { status: 503 }))
   await assert.rejects(first, { code: 'model_busy' })
   assert.equal(await summary(), second)

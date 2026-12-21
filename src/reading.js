@@ -107,14 +107,14 @@ async function publishFacts(topics, plans, generate, { legacyRanges = false, dia
   }
 }
 
-export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit, generate, diagnostics) {
+export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit, generate, { diagnostics, summarySource } = {}) {
   const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const starts = new Set(lines.map(([start]) => start))
   const pending = new Set(starts)
   const onText = emit && guideUpdates(rating => {
     const clickbait = visibleRating(video, rating)
-    if (clickbait) emit({ type: 'clickbait', clickbait })
+    if (clickbait) emit({ type: 'clickbait', clickbait, summarySource })
   }, value => {
     const overview = visibleOverview(value)
     if (overview) emit({ type: 'overview', overview })
@@ -141,7 +141,7 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
     topic.facts = prepareClaims(candidates[i], lines, topicRanges(topic))
   }
   await publishFacts(topics, plans, generate, { legacyRanges: true, diagnostics })
-  return { clickbait, overview, topics, ...(captionsUntil && { captionsUntil }) }
+  return { clickbait, overview, topics, summarySource, ...(captionsUntil && { captionsUntil }) }
 }
 
 const answerInstructions = [
@@ -336,6 +336,7 @@ async function preferredGuide(account, id, generate, diagnostics) {
   if (!guide) return { metadata }
   diagnostics.youtube = 'accepted'
   diagnostics.source = 'youtube'
+  guide.summarySource = 'YouTube'
   setMomentEnds(guide.topics, metadata.duration)
   const plans = new Map()
   await publishFacts(guide.topics, plans, generate, { diagnostics })
@@ -436,7 +437,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         if (!entry.readers.size) entry.apify = false
       }
       if (isSummary) {
-        const { id, guide, generate } = summarize ? { id: 'custom', guide: summarize, generate: complete } : createAI()
+        const { id, guide, generate, summarySource } = summarize ? { id: 'custom', guide: summarize, generate: complete } : createAI()
         if (entry.summary?.id !== id) {
           diagnostics.model = id.split(':')[0]
           const plans = new Map()
@@ -446,7 +447,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
             events.push(event)
             for (const listener of listeners) listener(event)
           })
-          const result = makeSummary(video, guide, plans, publish, generate, diagnostics).catch(error => {
+          const result = makeSummary(video, guide, plans, publish, generate, { diagnostics, summarySource }).catch(error => {
             if (entry.summary?.result === result) {
               delete entry.summary
               delete entry.preferred

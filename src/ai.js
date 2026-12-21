@@ -63,5 +63,6 @@ export function createAI(env = settings(), engine = 'default') {
     return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal: options.signal })
   }
 
-  return { id: cli ? selector + ':' + effort : selector, guide, generate }
+  const summarySource = !cli ? 'NVIDIA' : model === 'gpt-6-luna' ? 'Luna' : 'Codex'
+  return { id: cli ? selector + ':' + effort : selector, summarySource, guide, generate }
 }

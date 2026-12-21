@@ -43,9 +43,12 @@
   list-style: none; touch-action: manipulation;
 }
 .reading-body .reading-rating > summary {
-  width: fit-content; min-height: 44px; padding-block: 8px; gap: 9px;
+  flex-wrap: wrap; min-height: 44px; padding-block: 8px; gap: 3px 9px;
 }
-.reading-rating summary span {
+.summary-source { font-size: 12px; font-weight: 500; color: var(--muted); }
+.summary-source:empty { display: none; }
+.rating-controls { display: flex; align-items: center; gap: 9px; }
+.rating-controls span {
   padding: 3px 8px; border-radius: 12px; background: var(--subtle);
   color: var(--copy); font-size: 12px; font-weight: 560; line-height: 1.35;
 }
@@ -137,7 +140,7 @@
   #reading { background: var(--panel); border-radius: 16px; margin-bottom: 16px; }
 }
 @media (hover:hover) {
-  .reading-rating summary:hover span { color: var(--bright); background: var(--hover); }
+  .reading-rating summary:hover .rating-controls span { color: var(--bright); background: var(--hover); }
   .reading-tabs button:hover, .reading-topic > summary:hover, .topic-actions button:not([aria-expanded=true]):hover,
   .verify-fact:hover, .moment-jump:hover { color: var(--accent-text); }
   .reading-source:hover { text-decoration: underline; }

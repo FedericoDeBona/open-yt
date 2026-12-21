@@ -54,12 +54,14 @@ test('A preview transfers an unfinished summary to the player without restarting
   const calls = []
   const { reading, get, starts, seeks } = setup(t, (path, { signal, onUpdate }) => {
     calls.push({ path, signal })
+    onUpdate({ type: 'clickbait', clickbait: { level: 'basso' }, summarySource: 'NVIDIA' })
     onUpdate({ type: 'topic', topic })
     return response.promise
   })
   reading.setVideo({ id: 'playing1234' }, false)
   reading.openPreview(item)
   const guide = get('#brief-preview').children[0]
+  assert.equal(guide.querySelectorAll('.summary-source')[0].textContent, 'Sunto di NVIDIA')
   assert.equal(guide.children[1].video, item.id)
   assert.deepEqual(starts, [])
   assert.equal(calls[0].path, '/videos/preview1234/reading')
@@ -75,7 +77,7 @@ test('A preview transfers an unfinished summary to the player without restarting
   assert.equal(calls[0].signal.aborted, false)
   link.onclick()
   assert.deepEqual(seeks, [37])
-  response.resolve({ clickbait: { level: 'basso' }, overview: 'Sintesi', topics: [topic] })
+  response.resolve({ clickbait: { level: 'basso' }, overview: 'Sintesi', summarySource: 'NVIDIA', topics: [topic] })
   await response.promise
   assert.equal(link['aria-current'], 'true')
   assert.equal(chapter.open, true)
@@ -83,6 +85,7 @@ test('A preview transfers an unfinished summary to the player without restarting
   reading.close()
   get('#in-brief').onclick()
   assert.equal(calls.length, 1)
+  assert.deepEqual(guide.querySelectorAll('.summary-source').map(el => el.textContent), ['Sunto di NVIDIA'])
 })
 
 test('Closing the preview cancels only its own stream', t => {
@@ -107,7 +110,7 @@ test('Chapters start closed and a pending inline fact check follows the preview 
   const checks = []
   const { reading, get, starts } = setup(t, async (_, { body, signal }) => {
     if (body.action === 'summary') return {
-      clickbait: { level: 'basso' }, topics: [topic, { ...topic, summary: 'Altro testo', facts: [] }]
+      clickbait: { level: 'basso' }, summarySource: 'YouTube', topics: [topic, { ...topic, summary: 'Altro testo', facts: [] }]
     }
     checks.push({ body, signal })
     return response.promise
@@ -116,6 +119,7 @@ test('Chapters start closed and a pending inline fact check follows the preview 
   await new Promise(resolve => setImmediate(resolve))
   const guide = get('#brief-preview').children[0]
   const [first, second] = guide.querySelectorAll('.reading-topic')
+  assert.equal(guide.querySelectorAll('.summary-source')[0].textContent, 'Sunto di YouTube')
   assert.equal(guide.querySelectorAll('.chapter-number').length, 0)
   assert.equal(first.tag, 'details')
   assert.equal(first.children[0].tag, 'summary')

@@ -101,7 +101,9 @@ test('manual requests share one selection per native guide without captions, sea
   assert.deepEqual(a.topics.map(t => t.facts.length), [2, 0])
   assert.equal(new Set(a.topics[0].facts.map(f => f.id)).size, 2)
   assert.deepEqual(a.topics.map(t => t.moments.map(m => [m.start, m.end])), [[[9, 70], [300, 450]], [[70, 300]]])
-  assert.doesNotMatch(JSON.stringify(a), /youtube|provider|continuation|FATTO/i)
+  const { summarySource, ...guide } = a
+  assert.equal(summarySource, 'YouTube')
+  assert.doesNotMatch(JSON.stringify(guide), /youtube|provider|continuation|FATTO/i)
   await read({ ...user, version: 'b' }, id, summary)
   assert.equal(asks, 2)
   assert.equal(calls.length, 2)
@@ -307,6 +309,7 @@ test('summary logs distinguish native guides, fact selection, concurrent reads a
       selector: 'custom', selection: 'ok', outcome: 'ok'
     })
   }
+  assert.equal(first.summarySource, 'YouTube')
   assert.doesNotMatch(JSON.stringify(first), /youtube|selector|diagnostics|cache|private-account/)
 })
 

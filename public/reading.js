@@ -329,18 +329,22 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     close()
     const rating = node('details', 'reading-rating')
     const toggle = node('summary', '')
+    const controls = node('span', 'rating-controls')
     const levelText = node('strong', '')
+    const source = node('small', 'summary-source')
     const explanation = node('p', '')
-    toggle.append(levelText, node('span', 'rating-why', 'Perché?'), node('span', 'rating-hide', 'Nascondi'))
+    controls.append(levelText, node('span', 'rating-why', 'Perché?'), node('span', 'rating-hide', 'Nascondi'))
+    toggle.append(controls, source)
     rating.append(toggle, explanation)
     const overview = node('p', 'reading-overview')
     rating.hidden = overview.hidden = true
     content.append(rating, overview)
     const sections = []
-    function showRating({ level, reason }) {
+    function showRating({ level, reason }, summarySource) {
       rating.hidden = false
       rating.dataset.level = level
       levelText.textContent = 'Clickbait – ' + level
+      source.textContent = summarySource ? 'Sunto di ' + summarySource : ''
       explanation.textContent = reason
     }
     function showOverview(text) {
@@ -348,7 +352,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       overview.hidden = !text
     }
     function progress(event, status) {
-      if (event.type === 'clickbait') showRating(event.clickbait)
+      if (event.type === 'clickbait') showRating(event.clickbait, event.summarySource)
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
         const entry = chapter(event.topic)
@@ -368,7 +372,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
         coverage.setAttribute('role', 'status')
         rating.before(coverage)
       }
-      showRating(data.clickbait)
+      showRating(data.clickbait, data.summarySource)
       showOverview(data.overview)
       // Preserve focus, open state and scroll while filling in the final ranges.
       for (const [i, topic] of data.topics.entries()) {
