@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>NanniTube · Anteprime</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="preload" href="/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="mock.css">
+  <script type="module" src="mock.js"></script>
+</head>
+<body>
+  <header>
+    <button class="brand" data-nav="home"><img src="/favicon.svg" alt="">NanniTube</button>
+    <label class="search-box">
+      <input type="search" placeholder="Cerca video, musica e podcast" aria-label="Cerca nelle anteprime">
+      <kbd>/</kbd>
+    </label>
+    <button class="open-search" aria-label="Cerca" data-action="search"></button>
+    <nav id="variants" aria-label="Cambia mock">
+      <a href="#cinema">Cinema</a>
+      <a href="#carta">Carta</a>
+      <a href="#stereo">Stereo</a>
+    </nav>
+    <button class="avatar" data-action="about" aria-label="Informazioni sulla demo">N</button>
+  </header>
+  <aside></aside>
+  <main></main>
+  <nav class="bottom" aria-label="Navigazione mobile"></nav>
+  <dialog aria-label="Azioni"></dialog>
+  <output role="status"></output>
+</body>
+</html>
