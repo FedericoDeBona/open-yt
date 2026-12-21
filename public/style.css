@@ -366,17 +366,19 @@ input::placeholder { color: var(--muted); }
 .tile { width: calc(50% - var(--edge) / 2); flex: none; position: relative; padding: 0; align-items: start; scroll-snap-align: start; }
 .tile .item-main { flex-direction: column; align-items: stretch; gap: 10px; }
 .tile .poster, [data-tab=music]:not(.search-results,[data-section=channel]) #list .tile .poster { width: 100%; border-radius: 16px; }
-.tile-actions { display: flex; flex-direction: column; align-items: center; color: var(--muted); }
-#app .tile-actions .more-options { display: inline-flex; }
+#app .result.tile > .more-options { display: inline-flex; color: var(--muted); }
+.tile-actions {
+  position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; pointer-events: none;
+}
 .rail .result.tile { flex-direction: column; }
 .rail .result.tile .item-main { width: 100%; }
-.rail .tile-actions { flex-direction: row-reverse; justify-content: space-between; width: 100%; }
-.result.tile > .preview-brief {
-  position: absolute; top: 8px; right: 8px; width: 40px; min-height: 40px;
+.rail .result.tile > .more-options { align-self: end; }
+.result.tile .tile-actions .icon-button {
+  position: relative; width: 40px; min-height: 40px; pointer-events: auto;
   color: white; background: #101011cf; box-shadow: var(--rim);
   -webkit-backdrop-filter: blur(15px); backdrop-filter: blur(15px);
 }
-.result.tile > .preview-brief::after { content: ''; position: absolute; inset: -2px; }
+.tile-actions .icon-button::after { content: ''; position: absolute; inset: -2px; }
 .tile .glyph { width: 18px; }
 .music-row { margin: 15px 0 23px; }
 .music-row .section-heading { gap: 6px; }
@@ -1343,8 +1345,9 @@ noscript { display: block; padding: 22px; }
   #search-open { box-shadow: var(--rim); }
   .tile-meta { gap: 9px; }
   .tile-meta .channel-avatar { width: 34px; height: 34px; }
-  .tile-actions { margin-top: -6px; }
-  .rail .result.tile > .preview-brief { width: 34px; min-height: 34px; top: 4px; right: 4px; }
+  .result.tile > .more-options { margin-top: -6px; }
+  .rail .tile-actions { top: 4px; right: 4px; }
+  .rail .result.tile .tile-actions .icon-button { width: 34px; min-height: 34px; }
   .row-video { display: flex; position: relative; flex: 1; min-width: 0; }
   #app .row-video .preview-brief {
     position: absolute; left: 3px; top: 50%; translate: 0 -70%; width: 28px; min-height: 28px;

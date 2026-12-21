@@ -934,13 +934,15 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     swipeToRemove(row, remove)
     row.append(icon('close', 'Rimuovi dalla coda', remove))
   } else {
+    const tools = tile ? node('div', 'tile-actions') : row
+    if (tile) row.append(tools)
     if (canReadVideo(item)) {
       const brief = icon('sparkle', 'In breve', () => reading.openPreview(item))
       brief.classList.add('preview-brief')
       brief.setAttribute('aria-label', 'In breve · ' + item.title)
       brief.setAttribute('aria-haspopup', 'dialog')
       brief.setAttribute('aria-controls', 'brief-dialog')
-      if (tile) row.append(brief)
+      if (tile) tools.append(brief)
       else {
         const video = node('div', 'row-video')
         video.append(main, brief)
@@ -949,12 +951,8 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     }
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
-    const more = moreButton(item, openActions)
-    if (tile) {
-      const tools = node('div', 'tile-actions')
-      tools.append(more, add)
-      row.append(tools)
-    } else row.append(add, more)
+    tools.append(add)
+    row.append(moreButton(item, openActions))
     if (removable && item.entryId) {
       row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
       moveHandle(node, row, other => reorderPlaylist(item, other.track))

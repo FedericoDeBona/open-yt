@@ -155,9 +155,8 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app #list .result.tile:has(.tile-meta) { grid-template-columns: minmax(0,1fr) 32px; gap: 11px 2px; }
 #app #list .tile .poster { border-radius: 19px; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
-#app #list .tile .more-options { color: var(--muted); }
 #app .tile-meta .channel-avatar { width: 34px; height: 34px; }
-.tile-actions { margin-top: -5px; }
+.result.tile > .more-options { margin-top: -5px; }
 #app .tile .icon-button .glyph { width: 18px; }
 #app .tile .more-options .glyph { width: 21px; }
 #app .tile-meta .item-copy { padding-inline: 0; }
@@ -241,9 +240,10 @@ footer .back-top { bottom: calc(100% + 20px); }
 #related .tile .item-subtitle { font-size: 12.5px; }
 #related .tile .item-stats { font-size: 12px; max-width: 100%; margin-top: 2px; }
 #related .tile .duration { font-size: 11px; }
-#app #related .result.tile > .preview-brief { top: 5px; left: 5px; right: auto; width: 27px; min-height: 27px; }
-#app #related .result.tile .preview-brief .glyph { width: 15px; }
-#related .tile-actions .icon-button { min-height: 30px; width: 28px; }
+#related .tile-actions { top: 5px; left: 5px; right: auto; gap: 5px; }
+#related .tile-actions .icon-button { width: 27px; min-height: 27px; }
+#app #related .tile-actions .glyph { width: 15px; }
+#related .tile > .more-options { min-height: 30px; width: 28px; }
 #player:not(.theater) .player-details { margin: 17px 0; }
 #comment-preview, #comments [data-close] { display: none; }
 #comments { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 18px; }
@@ -355,7 +355,7 @@ footer .back-top { bottom: calc(100% + 20px); }
     opacity: 0; pointer-events: none;
   }
   #search-filters button:hover:not([aria-pressed=true]) { background: var(--subtle); }
-  #app .result.tile > .preview-brief:hover { background-color: #101011ed; }
+  #app .tile-actions .icon-button:hover { background-color: #101011ed; }
   .rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: var(--hover); }
   #app .playlist:hover { background: var(--control); }
   .action-list button:hover { background: var(--subtle); }
