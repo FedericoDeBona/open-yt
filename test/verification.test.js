@@ -210,3 +210,63 @@ test('a review relying only on the transcript cannot validate an attribution', a
     complete, async () => [{ ...source, text: 'Bianchi annuncia che la riunione con Rossi è stata annullata.' }])
   assert.equal(item.verdict, 'unknown')
 })
+
+const datedClaim = 'La Russia ha approvato la nuova dottrina nucleare il 19 novembre 2024.'
+const datedPlan = { start: 138, claim: datedClaim, search: {
+  query: 'dottrina nucleare Russia', topic: 'Russia nuclear doctrine November 2024', area: 'policy'
+} }
+const shortDate = { ...source, title: 'Annuncio', text: 'Il 19 novembre la Russia ha approvato la nuova dottrina nucleare.' }
+const fullDate = { title: 'Analisi', url: 'https://example.org/analysis', kind: 'abstract',
+  text: 'Russia adopted the revised nuclear doctrine on November 19, 2024.' }
+
+test('a complete date missing from the selected excerpt reaches final review with the original citation', async () => {
+  for (const date of ['19 novembre 2024', '19 November 2024', 'November 19, 2024']) {
+    const article = { ...fullDate, text: fullDate.text.replace('November 19, 2024', date) }
+    const complete = async (_, data) => {
+      if (data.claims) {
+        assert.deepEqual(data.claims[0].evidence.map(e => e.context), [article.text, shortDate.text])
+        return { reviews: [{ id: 0, presente: true, verdict: 'confirmed', riscontro: 'Approvazione il 19 novembre 2024.' }] }
+      }
+      const code = data.search_web.find(s => s.text === shortDate.text).id
+      return { checks: [{ id: 0, verdict: 'confirmed', reason: datedClaim, evidence: [code] }] }
+    }
+    const [item] = await verify([[138, datedClaim]], { candidates: [datedPlan] }, complete, async () => [shortDate, article])
+    assert.equal(item.verdict, 'confirmed')
+    assert.deepEqual(item.evidence.map(e => e.quote), [article.text, shortDate.text])
+  }
+})
+
+test('an exact date alone cannot promote unknowns, invalid citations or rejected reviews', async () => {
+  for (const mode of ['unknown', 'invalid', 'reject']) {
+    let reviews = 0
+    const complete = async (_, data) => {
+      if (data.claims) {
+        reviews++
+        return { reviews: [{ id: 0, presente: true, verdict: 'reject', riscontro: 'Evento diverso.' }] }
+      }
+      const evidence = mode === 'reject' ? [data.search_web.find(s => s.text === shortDate.text).id] : ['F99']
+      return { checks: [{ id: 0, verdict: mode === 'unknown' ? 'unknown' : 'confirmed', reason: datedClaim, evidence }] }
+    }
+    const [item] = await verify([[138, datedClaim]], { candidates: [datedPlan] }, complete, async () => [shortDate, fullDate])
+    assert.equal(reviews, mode === 'reject' ? 1 : 0)
+    assert.equal(item.verdict, 'unknown')
+    assert.equal(item.evidence[0].quote, fullDate.text)
+  }
+})
+
+test('dates cannot be borrowed from another search, unrelated text, metadata or a different day', async () => {
+  const other = { start: 158, claim: 'Altro tema.', search: plan }
+  const lookup = async args => args === plan ? [fullDate] : [
+    shortDate, { ...fullDate, text: 'The exhibition opened on 19 November 2024.' },
+    { ...fullDate, text: fullDate.text.replace('19,', '18,') },
+    { ...fullDate, title: fullDate.text, text: 'Russia adopted the new nuclear doctrine in November.' }
+  ]
+  const complete = async (_, data) => {
+    assert.ok(!data.claims)
+    const code = data.search_web.find(s => s.text === shortDate.text).id
+    return { checks: [{ id: 0, verdict: 'confirmed', reason: datedClaim, evidence: [code] }] }
+  }
+  const [item] = await verify([[138, datedClaim], [158, other.claim]], { candidates: [datedPlan, other] }, complete, lookup)
+  assert.equal(item.verdict, 'unknown')
+  assert.deepEqual(item.evidence, [])
+})

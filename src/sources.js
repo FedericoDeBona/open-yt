@@ -21,7 +21,7 @@ const publishers = new Set((
   'ec.europa.eu euraxess.ec.europa.eu commission.europa.eu www.europarl.europa.eu www.consilium.europa.eu www.ecb.europa.eu ' +
   'www.nature.com www.science.org www.theguardian.com www.reuters.com apnews.com www.bbc.com www.bbc.co.uk ' +
   'www.ansa.it www.rainews.it tg24.sky.it www.tgcom24.mediaset.it www.ilpost.it www.ilsole24ore.com pagellapolitica.it facta.news ' +
-  'www.nato.int www.armscontrol.org www.osw.waw.pl mitsloan.mit.edu ukraine.un.org ' +
+  'www.nato.int www.armscontrol.org nucleartransparency.org www.osw.waw.pl mitsloan.mit.edu ukraine.un.org ' +
   'www.bellunopress.it www.amicodelpopolo.it www.friulioggi.it multiplayer.it blog.playstation.com news.xbox.com ' +
   'deepmind.google magenta.withgoogle.com claude.com dev.meta.ai www.minimax.io ideogram.ai ' +
   'www.wired.it openai.com www.anthropic.com blog.google www.apple.com blogs.nvidia.com www.nvidia.com blogs.microsoft.com ' +
@@ -356,13 +356,13 @@ async function headlines(words, section = 'topnews') {
   return rows.flatMap(row => relevance(text(row), words) ? publisherUrl(text(byTag(row, 'link')[0])) || [] : [])
 }
 
-const months = 'gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre'.split(' ')
+export const italianMonths = 'gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre'.split(' ')
 
 // Dates in publisher paths are hints for discovery only.
 function datePaths(claim) {
   const paths = []
   for (const [, day, month, year] of claim.toLowerCase().matchAll(/\b(?:(\d{1,2}) )?([a-z]+) (\d{4})\b/g)) {
-    const n = months.indexOf(month) + 1
+    const n = italianMonths.indexOf(month) + 1
     if (!n) continue
     const base = '/' + year + '/' + String(n).padStart(2, '0') + '/'
     paths.push(base)
@@ -390,6 +390,7 @@ async function archive(keys) {
 const documents = [
   ['Kursk, offensiva ucraina, incursione', 'https://www.osw.waw.pl/en/publikacje/osw-commentary/2025-02-24/year-three-war-russias-hopes-victory-and-a-crisis', 'advanced into kursk oblast', 'kursk'],
   ['Russia, dottrina nucleare, deterrenza', 'https://www.armscontrol.org/act/2024-12/news/russia-revises-nuclear-use-doctrine', 'signed a decree|sovereignty and territorial integrity', 'dottrina'],
+  ['Russia, dottrina nucleare', 'https://nucleartransparency.org/country/russia/', 'the current nuclear doctrine', 'russia'],
   ['Lotta evasione fiscale, recupero e riscossione', 'https://temi.camera.it/leg19/temi/19_tl18_accertamento_e_riscossione.html', 'risultati raggiunti'],
   ['Recupero evasione fiscale, Agenzia delle entrate e riscossione', 'https://www.agenziaentrateriscossione.gov.it/it/il-gruppo/lagenzia-comunica/novita/I-risultati-di-Agenzia-delle-entrate-e-Agenzia-delle-entrate-Riscossione/', 'lotta all’evasione'],
   ['Pressione fiscale, imposte e contributi sociali', 'https://www.istat.it/comunicato-stampa/precisazione-sulla-pressione-fiscale/', 'calcolata come rapporto'],
@@ -490,7 +491,7 @@ export async function search(args, lines = [], claim = '') {
   }).filter(({ record, score }) => score >= 2 && (!record[3] || subjects.has(record[3])))
     .sort((a, b) => b.score - a.score).slice(0, 4)
   const jobs = [web(query), references('it', query), headlines(words)]
-  const keys = keywords(query).filter(w => !months.includes(w) && !/^(?:\d+|nuov[oaie]|dichiarazion[ei])$/.test(w))
+  const keys = keywords(query).filter(w => !italianMonths.includes(w) && !/^(?:\d+|nuov[oaie]|dichiarazion[ei])$/.test(w))
   if (keys.length >= 2) jobs.push(archive(keys))
   if (!generic) jobs.push(references('en', topic), openAlex(topic), crossref(topic))
   for (const release of releases) {

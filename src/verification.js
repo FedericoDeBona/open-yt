@@ -1,7 +1,7 @@
 import { createAI } from './ai.js'
 import { guideSchema } from './guide.js'
 import { AppError } from './state.js'
-import { search } from './sources.js'
+import { italianMonths, search } from './sources.js'
 
 const tool = {
   type: 'function',
@@ -181,7 +181,7 @@ async function review(checks, lines, complete, context) {
   const task = [
     'Svolgi due controlli separati per ciascuna tesi in claims.',
     '1. In presente indica se la tesi compare davvero nel parlato vicino a start. Considera negazioni, ironia, pubblicità e rettifiche nel contesto. Se assente o attribuita male, usa false e verdict reject.',
-    '2. In riscontro indica in una frase il dato ricavato esclusivamente da evidence. Valuta il fatto indipendentemente dal parlato. Per le dichiarazioni controlla chi ha detto cosa e quando. Un commento altrui sullo stesso evento non prova la dichiarazione.',
+    '2. In riscontro indica in una frase il dato ricavato esclusivamente da evidence. Valuta il fatto indipendentemente dal parlato. Verifica che la data nelle prove riguardi proprio lo stesso evento e soggetto. Per le dichiarazioni controlla chi ha detto cosa e quando. Un commento altrui sullo stesso evento non prova la dichiarazione.',
     scope,
     'In verdict valuta solo le prove esterne. Usa confirmed per una tesi interamente provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',
     'Una cifra non dimostra un merito, la cronologia non prova una causa. Verifica date, soggetti e ambito. Non usare conoscenze esterne. Usa reject se la spiegazione non è documentata e coerente col tuo verdetto o hai dubbi.',
@@ -212,7 +212,7 @@ async function review(checks, lines, complete, context) {
 
 // Keep a closely related passage available for manual inspection when
 // the whole claim cannot be established. Never promote it to a verdict.
-function relatedPassage(check, sources) {
+function relatedPassage(check, sources, dated) {
   if (check.verdict !== 'unknown' || check.evidence.length) return check
   const fact = check.claim.toLowerCase()
   const series = sources.filter(s => s.kind === 'tabella ISTAT' && s.indicator && fact.includes(s.indicator))
@@ -222,6 +222,10 @@ function relatedPassage(check, sources) {
       ? 'La serie ISTAT mostra come cambia il dato nel tempo. Da sola non dimostra il nesso di causa ed effetto.'
       : 'Puoi confrontare le cifre con la serie ISTAT. Non ho potuto verificare l’intera affermazione.'
     return { ...check, reason, evidence: [{ title: series.title, url: series.url, quote: series.text }] }
+  }
+  if (dated) {
+    return { ...check, reason: 'Questo passaggio riporta la data e riguarda il tema, ma la verifica non è conclusiva.',
+      evidence: [dated] }
   }
   const figures = numbers(check.claim)
   if (!figures.length) return check
@@ -367,6 +371,30 @@ function relevantPassages(sources, { search, facts }) {
   }).sort((a, b) => b.score - a.score).map(row => row.source)
 }
 
+const englishMonths = 'january february march april may june july august september october november december'.split(' ')
+
+// A selected excerpt may omit the year. Look for an intact date in this
+// fact's own search results, never in the headline, URL or publication time.
+function datedPassage({ claim, search }, sources, evidence) {
+  const date = claim.toLowerCase().match(/\b(\d{1,2}) ([a-z]+) (\d{4})\b/)
+  if (!date) return
+  const [, day, month, year] = date
+  const english = englishMonths[italianMonths.indexOf(month)]
+  if (!english) return
+  const full = new RegExp(`\\b(?:${day} (?:${month}|${english})|${english} ${day}),? ${year}\\b`, 'i')
+  const cited = evidence.find(e => full.test(e.quote))
+  if (cited) return cited
+  const words = new Set((search.query + ' ' + search.topic).toLowerCase().match(/\p{L}{4,}/gu))
+  words.delete(month)
+  words.delete(english)
+  const match = sources.find(source => {
+    if (!full.test(source.text)) return false
+    const body = source.text.toLowerCase()
+    return [...words].filter(word => body.includes(word)).length >= 2
+  })
+  if (match) return { title: match.title, url: match.url, quote: match.text }
+}
+
 async function verifyPrepared(lines, { candidates, ...context }, complete, lookup) {
   if (!candidates.length) return []
   // Fetch only on demand. Reserve space for each search so the first claim
@@ -377,8 +405,11 @@ async function verifyPrepared(lines, { candidates, ...context }, complete, looku
     if (!searches.has(key)) searches.set(key, { search, facts: [] })
     searches.get(key).facts.push(claim)
   }
-  const batches = await Promise.allSettled([...searches.values()].map(async plan =>
-    relevantPassages(await lookup(plan.search, lines, plan.facts.join(' ')), plan)))
+  const batches = await Promise.allSettled([...searches.values()].map(async plan => {
+    const sources = await lookup(plan.search, lines, plan.facts.join(' '))
+    plan.passages = relevantPassages(sources, plan)
+    return plan.passages
+  }))
   const available = batches.filter(batch => batch.status === 'fulfilled')
   if (!available.length) throw new AppError(502, 'Ricerca web non disponibile. Riprova tra poco.')
   const unique = new Map()
@@ -403,17 +434,26 @@ async function verifyPrepared(lines, { candidates, ...context }, complete, looku
   }, 1300, { schema: verdictSchema(ids) })
   if (!Array.isArray(checks)) throw new AppError(502, 'Verifica non riuscita. Riprova.')
   const results = []
+  const dated = []
   for (const { id, claim, start } of claims) {
     const matching = checks.filter(check => check?.id === id)
     const item = matching.length === 1 ? matching[0] : null
     if (item?.verdict === 'discard') continue
     const evidence = Array.isArray(item?.evidence) ? item.evidence.map(code => ({ id: ids.indexOf(code) })) : []
     const checked = groundedCheck({ claim, verdict: item?.verdict, reason: item?.reason, evidence }, sources)
+    // Supplement a real citation before the normal numeric and independent
+    // checks. Never turn a missing citation or an unknown into a confirmation.
+    const plan = searches.get(JSON.stringify(candidates[id].search))
+    const passage = datedPassage(candidates[id], plan.passages ?? [], checked.evidence)
+    dated.push(passage)
+    if (checked.verdict === 'confirmed' && passage && !checked.evidence.includes(passage)) {
+      checked.evidence = [passage, ...checked.evidence.slice(0, 2)]
+    }
     results.push({ ...checked, start })
   }
   await clarify(results, new Map(sources.map(s => [s.url, s])), context.video, complete)
   const reviewed = await review(results, lines, complete, context)
-  return reviewed.map(check => relatedPassage(check, sources))
+  return reviewed.map((check, i) => relatedPassage(check, sources, dated[i]))
 }
 
 export async function verify(lines, context = {}, complete = createAI().generate, lookup = search) {
