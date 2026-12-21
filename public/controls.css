@@ -80,18 +80,8 @@ dialog.contextual {
 .contextual .dialog-heading { margin: 0 4px 3px 11px; }
 .contextual .dialog-heading h2 { font-size: 14px; }
 .contextual #news-content :is(h3,p) { font-size: 13px; margin: 6px 12px; overflow-wrap: anywhere; }
-.action-shortcuts { display: flex; gap: 6px; margin-bottom: 5px; }
-.contextual .action-shortcuts button {
-  flex: 1; justify-content: center; gap: 7px; padding-inline: 5px; background: var(--subtle);
-}
-.contextual .action-shortcuts .glyph { color: currentColor; }
-.contextual .action-shortcuts button:is(:hover, :focus-visible, :active) { background: var(--hover); }
-@media (max-width: 799px), (max-width: 999px) and (pointer: coarse) {
-  #app :is(#list, #related) .tile:has(.tile-meta) > .more-options { display: inline-flex; }
-  #app :is(#list, #related) .tile:has(.tile-meta) > button:has(.add) {
-    position: absolute; inset: 8px 8px auto auto; width: 38px; min-height: 38px;
-    background: #101011ba; color: white; border-radius: 50%;
-  }
+.action-group + .action-group:has(button:not([hidden]))::before {
+  content: ''; display: block; height: 1px; margin: 5px 10px; background: var(--line);
 }
 [data-upright] dialog.contextual { width: min(290px, 100dvh - 20px); }
 @media (prefers-reduced-motion: no-preference) {

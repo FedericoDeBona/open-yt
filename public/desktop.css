@@ -156,12 +156,8 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app #list .tile .poster { border-radius: 19px; }
 #app #list .tile .icon-button { min-height: 31px; width: 31px; }
 #app #list .tile .more-options { color: var(--muted); }
-#app .result.tile:has(.tile-meta) > .icon-button:is(:has(.add),.preview-brief) {
-  position: absolute; top: 8px; right: 8px; bottom: auto; left: auto; background: #101011dc;
-  color: #fff; border-radius: 50%; box-shadow: var(--rim);
-}
-#app .tile .icon-button.preview-brief { translate: -37px 0; color: white; }
-#app .tile .icon-button.preview-brief::after { content: none; }
+#app .tile-meta .channel-avatar { width: 34px; height: 34px; }
+.tile-actions { margin-top: -5px; }
 #app .tile .icon-button .glyph { width: 18px; }
 #app .tile .more-options .glyph { width: 21px; }
 #app .tile-meta .item-copy { padding-inline: 0; }
@@ -245,10 +241,9 @@ footer .back-top { bottom: calc(100% + 20px); }
 #related .tile .item-subtitle { font-size: 12.5px; }
 #related .tile .item-stats { font-size: 12px; max-width: 100%; margin-top: 2px; }
 #related .tile .duration { font-size: 11px; }
-#app #related .result.tile > .icon-button:is(:has(.add),.preview-brief) { top: 5px; left: 5px; right: auto; width: 25px; min-height: 25px; }
-#app #related .result.tile .icon-button:is(:has(.add),.preview-brief) .glyph { width: 14px; }
-#app #related .tile .preview-brief { translate: 30px 0; }
-#related .result.tile .more-options { right: 0; height: 28px; min-height: 28px; width: 28px; }
+#app #related .result.tile > .preview-brief { top: 5px; left: 5px; right: auto; width: 27px; min-height: 27px; }
+#app #related .result.tile .preview-brief .glyph { width: 15px; }
+#related .tile-actions .icon-button { min-height: 30px; width: 28px; }
 #player:not(.theater) .player-details { margin: 17px 0; }
 #comment-preview, #comments [data-close] { display: none; }
 #comments { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 18px; }
@@ -356,11 +351,11 @@ footer .back-top { bottom: calc(100% + 20px); }
   #suggestions .result:hover { background: var(--subtle); }
   .desktop-nav button:hover:not([aria-current]) { background: var(--subtle); color: var(--bright); }
   .desktop-nav button:hover:not([aria-current]) .glyph { color: var(--bright); }
-  .result:not(:hover) > .icon-button:is(:has(> .add),.preview-brief):not(:focus-visible,.queue-press) {
+  .result:not(:hover) .icon-button:is(:has(> .add),.preview-brief):not(:focus-visible,.queue-press) {
     opacity: 0; pointer-events: none;
   }
   #search-filters button:hover:not([aria-pressed=true]) { background: var(--subtle); }
-  #app #list .tile .more-options:hover { background-color: var(--hover); }
+  #app .result.tile > .preview-brief:hover { background-color: #101011ed; }
   .rail-tools button:not(:disabled):hover, .music-row .icon-button:hover { background: var(--hover); }
   #app .playlist:hover { background: var(--control); }
   .action-list button:hover { background: var(--subtle); }

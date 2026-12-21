@@ -908,17 +908,10 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     play.addEventListener('click', () => main.click())
     enableItemActions(play, () => item)
     title.replaceWith(play)
-    if (suggested) {
-      const visit = node('button', 'item-subtitle', author.textContent)
-      visit.addEventListener('click', () => channel.click())
-      author.replaceWith(visit)
-      byline.append(channel)
-    } else {
-      // Keep the channel and play targets separate, even when they share artwork.
-      channel.append(author)
-      row.append(channel)
-    }
-    byline.append(copy)
+    const visit = node('button', 'item-subtitle', author.textContent)
+    visit.addEventListener('click', () => channel.click())
+    author.replaceWith(visit)
+    byline.append(channel, copy)
     row.append(byline)
   }
   if (queued) {
@@ -943,16 +936,25 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   } else {
     if (canReadVideo(item)) {
       const brief = icon('sparkle', 'In breve', () => reading.openPreview(item))
-      brief.classList.add('desktop-only', 'preview-brief')
+      brief.classList.add('preview-brief')
       brief.setAttribute('aria-label', 'In breve · ' + item.title)
       brief.setAttribute('aria-haspopup', 'dialog')
       brief.setAttribute('aria-controls', 'brief-dialog')
-      row.append(brief)
+      if (tile) row.append(brief)
+      else {
+        const video = node('div', 'row-video')
+        video.append(main, brief)
+        row.append(video)
+      }
     }
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
-    row.append(add)
-    row.append(moreButton(item, openActions))
+    const more = moreButton(item, openActions)
+    if (tile) {
+      const tools = node('div', 'tile-actions')
+      tools.append(more, add)
+      row.append(tools)
+    } else row.append(add, more)
     if (removable && item.entryId) {
       row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
       moveHandle(node, row, other => reorderPlaylist(item, other.track))
@@ -3147,7 +3149,7 @@ function refreshProgress(item) {
   for (const button of $$('.reading-watched')) {
     if (button.dataset.video === item.id) showWatchedButton(button, item)
   }
-  if (actions.open && selectedItem?.id === item.id) updateVideoActions(selectedItem)
+  if (actions.open && selectedItem?.id === item.id) showWatchedButton($('#mark-watched'), selectedItem)
 }
 
 function savePosition(flush = true) {
@@ -4192,11 +4194,6 @@ function updateQuickToggle(item) {
   quickToggle.classList.toggle('pinned', pinned)
 }
 
-function updateVideoActions(item) {
-  $('#brief-action').hidden = desktop.matches || !canReadVideo(item)
-  showWatchedButton($('#mark-watched'), item)
-}
-
 function enableItemActions(element, getItem, reorderable = false) {
   if (!element.hasAttribute('aria-controls')) element.setAttribute('aria-controls', actions.id)
   element.setAttribute('aria-haspopup', 'dialog')
@@ -4221,7 +4218,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     const editable = !playlist && state.currentList && item.entryId && state.items.includes(item) && state.page.responses?.[0]?.editable
     $('#remove-list-video').hidden = $('#move-list-video').hidden = !editable
     $('#choose-playlist').hidden = playlist
-    updateVideoActions(item)
+    showWatchedButton($('#mark-watched'), item)
     $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
@@ -4288,7 +4285,6 @@ actions.querySelector('.action-list').addEventListener('click', event => {
   if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
-  if (button.id === 'brief-action') return reading.openPreview(item)
   if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'remove-history') return removeView(item)
   if (button.id === 'unlike-video') return removeLiked(item)

@@ -35,6 +35,7 @@
 #list .playlist small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 @media (max-width: 480px) {
   #list .result:has(.move-handle) .poster, #queue-list .result .poster { width: 68px; }
+  #list .result:has(.move-handle) .row-video .poster { width: 84px; }
   #list .result:has(.move-handle), #queue-list .result { gap: 1px; }
 }
 #video-dislike .glyph { transform: rotate(180deg); }
@@ -52,6 +53,5 @@
 @media (max-width: 340px) {
   #save-playlist span { display: none; }
 }
-#app .rail .result.tile .more-options { right: auto; left: 6px; background: #101011dc; color: white; }
 #app .playlist > button.item-main { min-width: 0; }
 #app .playlist > .more-options { flex: none; }
