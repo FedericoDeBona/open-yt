@@ -288,7 +288,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   const touch = matchMedia('(pointer: coarse)')
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
   const theme = document.querySelector('meta[name="theme-color"]')
-  const normalColor = theme.content
+  let normalColor = theme.content
   let autoFullscreen = false
   let pendingFullscreen = false
   let watching = false
@@ -376,6 +376,7 @@ export function playerControls(player, activeMedia, jump, pip, desktop, orientPh
   function theater(on, automatic = false) {
     pendingFullscreen = false
     autoFullscreen = on && automatic
+    if (on && !player.classList.contains('theater')) normalColor = theme.content
     theme.content = on ? '#000000' : normalColor
     resizeStage(() => {
       player.classList.toggle('theater', on)

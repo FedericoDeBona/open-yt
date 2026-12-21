@@ -27,7 +27,7 @@ function setup(t, pip, orientPhone) {
     return elements.get(name)
   }
   globalThis.document = Object.assign(new EventTarget(), { createElement: element, createElementNS: element, querySelector: get })
-  get('meta[name="theme-color"]').content = '#091215'
+  get('meta[name="theme-color"]').content = '#101011'
   const orientation = new EventTarget()
   const touch = { matches: true }
   const reduced = { matches: false }
@@ -66,6 +66,18 @@ function setup(t, pip, orientPhone) {
   }
   return { get, controls, media, tap, finger, rotate, desktop, hidden: () => get('#stage').classList.contains('quiet') }
 }
+
+test('fullscreen restores the theme selected after player initialization', t => {
+  const { get } = setup(t)
+  const theme = get('meta[name="theme-color"]')
+  for (const color of ['#eff1f5', '#101011']) {
+    theme.content = color
+    get('#fullscreen').click()
+    assert.equal(theme.content, '#000000')
+    get('#fullscreen').click()
+    assert.equal(theme.content, color)
+  }
+})
 
 test('desktop fullscreen preserves cinema mode when the browser exits', t => {
   const { get, desktop, controls } = setup(t)

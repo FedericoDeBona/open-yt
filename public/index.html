@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#091215">
+  <meta name="theme-color" content="#101011">
+  <script src="/theme.js"></script>
   <meta name="apple-mobile-web-app-title" content="NanniTube">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <link rel="icon" href="/favicon.ico?v=chi2" sizes="16x16 32x32 48x48">
@@ -56,12 +57,12 @@
         <svg width="38" height="88" viewBox="0 0 38 88">
           <defs>
             <linearGradient id="edge-fill" x2="1" y2="1">
-              <stop stop-color="#293e43"/>
-              <stop offset="1" stop-color="#0d1a1e"/>
+              <stop stop-color="#38383a"/>
+              <stop offset="1" stop-color="#171719"/>
             </linearGradient>
           </defs>
           <path class="edge-surface" d="M-1 0C0 17 35 13 35 38V50C35 75 0 71-1 88"
-                fill="url(#edge-fill)" stroke="#ff3046" stroke-width="1.75" vector-effect="non-scaling-stroke"/>
+                fill="url(#edge-fill)" stroke="var(--accent)" stroke-width="1.75" vector-effect="non-scaling-stroke"/>
           <path class="edge-arrow" d="M8 44H-8M-1.5 37.5-8 44l6.5 6.5"
                 fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
@@ -398,6 +399,12 @@
     </div>
     <p id="account-status" class="status" role="status"></p>
     <p id="account-name"></p>
+    <label class="theme-field">Tema
+      <select id="theme-choice">
+        <option value="grafite">Grafite · Scuro</option>
+        <option value="latte">Latte · Chiaro</option>
+      </select>
+    </label>
     <button class="button subtle" id="news-preferences" data-icon="news">Impostazioni News</button>
     <a class="button subtle" href="/auth/google?renew=1">Rinnova accesso a YouTube</a>
     <button class="text-button exit" type="button" id="browser-logout">Esci da questo browser</button>
