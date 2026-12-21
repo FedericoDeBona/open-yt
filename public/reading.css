@@ -130,31 +130,55 @@
 /* The preview keeps its title and YouTube action visible while the guide scrolls. */
 #reading .reading-guide:not(.has-summary) .reading-watched { display: none; }
 #brief-dialog {
-  --pad: 22px; width: min(590px, 94vw); margin: auto; padding: 0; overflow: hidden;
-  border-radius: 22px; background: var(--panel); box-shadow: var(--rim), 0 24px 80px #0007;
+  --pad: var(--gutter); width: min(590px,100% - 28px); padding: 0; overflow: hidden;
 }
 #brief-dialog[open] { display: flex; flex-direction: column; }
+/* The guide is cleared on close. Avoid fading out an empty header. */
+#brief-dialog:not([open]) { transition: none; }
 #brief-dialog header {
-  padding: 14px var(--pad) 16px; border-bottom: 1px solid var(--line);
-  background: var(--subtle);
+  padding: 14px var(--pad) 18px; border-bottom: 1px solid var(--line);
 }
-#brief-dialog .dialog-heading { margin: 0 -6px 6px 0; }
+#brief-dialog .dialog-heading { margin: 0 -6px 12px 0; }
+.brief-video { display: flex; align-items: center; gap: 14px; min-width: 0; }
+#brief-cover { flex: none; width: 20%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; }
+.brief-video > div { min-width: 0; }
 #brief-heading { color: var(--accent-text); font-size: 15px; letter-spacing: -.015em; }
 #brief-title {
   margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
   overflow: hidden; overflow-wrap: anywhere; font-size: 20px; letter-spacing: -.035em; line-height: 1.24;
 }
-#brief-author:not(:empty) { margin-top: 6px; color: var(--muted); font-size: 13px; }
+#brief-author:not(:empty) { margin-top: 5px; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #brief-preview, #brief-preview .reading-guide { display: flex; flex-direction: column; min-height: 0; }
 #brief-preview .reading-body { overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
 #brief-preview details { border: none; border-radius: 0; padding: 0; margin: 0; }
-#brief-preview details.reading-topic { border-top: 1px solid var(--line); }
+#brief-preview .reading-rating { margin-top: 4px; }
+#brief-preview .reading-overview { font-size: 15px; line-height: 1.55; padding-bottom: 18px; }
+#brief-preview details.reading-topic {
+  margin-inline: var(--pad); border-top: 1px solid var(--line);
+}
+#brief-preview .reading-topic > summary, #brief-preview .topic-body { padding-inline: 0; }
+#brief-preview .reading-topic > summary { min-height: 50px; }
+#brief-preview .reading-topic > summary .glyph { flex: none; }
 #brief-preview details[open] summary, #brief-preview .reading-overview, #brief-preview .topic-body p { margin-bottom: 0; }
 #brief-preview .apify-notice { margin: 12px var(--pad) 0; }
-#brief-preview .reading-watched { flex: none; min-height: 54px; }
+#brief-preview .reading-watched {
+  flex: none; width: auto; margin: 10px var(--pad) var(--pad);
+  min-height: 44px; border: 0; border-radius: 13px; background: var(--subtle);
+}
 #brief-preview .reading-watched:enabled:hover { background: var(--tint); }
 #brief-feedback:not(:empty) { padding: 0 var(--pad) 15px; text-align: center; }
 @media (max-width: 500px) {
-  #brief-dialog { --pad: 15px; }
+  .brief-video { gap: 10px; }
+  #brief-cover { width: 23%; }
+  #brief-preview .reading-overview { font-size: 14px; }
   #brief-title { font-size: 17px; }
+}
+@media (max-width: 360px), (max-height: 450px) {
+  #brief-cover { display: none; }
+}
+@media (max-height: 450px) {
+  #brief-dialog header { padding-block: 6px 10px; }
+  #brief-dialog .dialog-heading { margin-bottom: 2px; }
+  #brief-title { -webkit-line-clamp: 1; font-size: 16px; }
+  #brief-preview .reading-watched { margin-block: 6px 10px; }
 }

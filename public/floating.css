@@ -102,7 +102,6 @@ body > #queue-feedback {
 body.expanded > #queue-feedback { bottom: calc(60px + var(--bottom)); }
 #queue-dialog #queue-content { max-height: 62dvh; }
 #queue-dialog .queue-tools { margin-inline: 0; }
-#queue-dialog { height: auto; }
 @media (hover: hover) {
   #queue-heading:hover, .queue-tools button:hover, #queue-history button:hover, #queue-list .result:hover { background-color: var(--hover); }
 }

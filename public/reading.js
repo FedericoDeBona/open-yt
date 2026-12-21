@@ -90,9 +90,15 @@ export function createReading(api, desktop, audio, { seek, watchedButton, playMo
     preview.replaceChildren()
   }
 
-  function openPreview(item) {
+  const cover = $('#brief-cover')
+  cover.onerror = () => { cover.hidden = true }
+
+  function openPreview(item, thumbnail) {
     clearPreview()
     $('#brief-feedback').textContent = ''
+    cover.hidden = !thumbnail
+    if (thumbnail) cover.src = thumbnail
+    else cover.removeAttribute('src')
     $('#brief-title').textContent = item.title || 'Video YouTube'
     $('#brief-author').textContent = item.author || ''
     const guide = createGuide(api, item, desktop, watchedButton, seconds => {

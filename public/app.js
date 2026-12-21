@@ -929,7 +929,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const tools = tile ? node('div', 'tile-actions') : row
     if (tile) row.append(tools)
     if (canReadVideo(item)) {
-      const brief = icon('sparkle', 'In breve', () => reading.openPreview(item))
+      const brief = icon('sparkle', 'In breve', () => reading.openPreview(item, poster.querySelector('img')?.currentSrc))
       brief.classList.add('preview-brief')
       brief.setAttribute('aria-label', 'In breve · ' + item.title)
       brief.setAttribute('aria-haspopup', 'dialog')
