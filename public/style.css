@@ -352,12 +352,6 @@ input::placeholder { color: var(--muted); }
 .item-stats { flex-wrap: wrap; gap: 2px 9px; font-size: 12px; color: var(--muted); }
 .view-count { gap: 4px; }
 #list .view-count .glyph { width: 14px; height: 14px; }
-:is([data-section=home],.search-results,.related-feed) .tile .item-meta { flex-direction: row; align-items: center; gap: 8px; }
-:is([data-section=home],.search-results,.related-feed) .tile .item-stats { flex: none; max-width: 70%; font-size: 13px; }
-@media (max-width: 365px) {
-  :is([data-section=home],.search-results,.related-feed) .tile .item-meta { flex-direction: column; align-items: start; gap: 3px; }
-  :is([data-section=home],.search-results,.related-feed) .item-meta .item-subtitle, :is([data-section=home],.search-results,.related-feed) .tile .item-stats { max-width: 100%; }
-}
 .rail {
   display: flex; gap: var(--edge); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
   padding: 0 var(--edge) 8px; margin-inline: calc(-1 * var(--edge)); scroll-padding: var(--edge);
@@ -366,7 +360,7 @@ input::placeholder { color: var(--muted); }
 .tile { width: calc(50% - var(--edge) / 2); flex: none; position: relative; padding: 0; align-items: start; scroll-snap-align: start; }
 .tile .item-main { flex-direction: column; align-items: stretch; gap: 10px; }
 .tile .poster, [data-tab=music]:not(.search-results,[data-section=channel]) #list .tile .poster { width: 100%; border-radius: 16px; }
-#app .result.tile > .more-options { display: inline-flex; color: var(--muted); }
+.result.tile > .more-options { color: var(--muted); }
 .tile-actions {
   position: absolute; top: 8px; right: 8px; display: flex; gap: 6px; pointer-events: none;
 }
@@ -1343,8 +1337,28 @@ noscript { display: block; padding: 22px; }
     content: ''; width: 36px; aspect-ratio: 1; background: url(/favicon.svg?v=chi2) center/contain no-repeat; flex: none;
   }
   #search-open { box-shadow: var(--rim); }
-  .tile-meta { gap: 9px; }
-  .tile-meta .channel-avatar { width: 34px; height: 34px; }
+  /* Keep the channel and stats together under the title. */
+  .result.tile:has(.tile-meta) { row-gap: 7px; }
+  .tile-meta {
+    display: grid; grid-template-columns: 20px minmax(0,1fr);
+    gap: 2px 6px; align-items: center;
+  }
+  .tile-meta .item-copy { display: contents; }
+  #app .tile-meta .item-title {
+    grid-column: 1 / -1; font-size: 15.5px; line-height: 1.24; font-weight: 610; text-wrap: pretty; -webkit-line-clamp: 2;
+  }
+  .tile-meta .channel-link { grid-area: 2 / 1; align-items: center; min-height: 24px; }
+  .tile-meta .channel-avatar { width: 20px; height: 20px; font-size: 11px; }
+  .tile-meta .item-meta { flex-direction: row; align-items: center; gap: 6px; margin: 0; }
+  #app .tile-meta .item-subtitle {
+    margin: 0; min-height: 24px; font-size: 12.5px; color: var(--copy); font-weight: 550;
+  }
+  .tile-meta .item-stats {
+    flex: none; flex-wrap: nowrap; gap: 6px; font-size: 12.5px; white-space: nowrap;
+    max-width: 76%; overflow: hidden;
+  }
+  .tile-meta .item-subtitle:not(:empty) + .item-stats::before { content: '·'; }
+  .tile-meta .item-stats > span:last-child { overflow: hidden; text-overflow: ellipsis; }
   /* Only the summary stays over the cover on touch layouts. */
   .tile-actions { display: contents; }
   .result.tile .tile-actions .preview-brief { position: absolute; top: 8px; right: 8px; }
@@ -1353,12 +1367,8 @@ noscript { display: block; padding: 22px; }
     -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .tile-actions .icon-button:has(.add)::after { content: none; }
-  .tile-meta ~ .more-options, .tile-meta + .tile-actions button:has(.add) { grid-area: 2 / 2; justify-self: center; }
-  .tile-meta ~ .more-options { margin-top: -6px; }
-  .tile-meta + .tile-actions button:has(.add) { margin-top: 38px; }
-  .rail .result.tile { display: grid; grid-template-columns: 1fr 1fr; }
-  .rail .result.tile .item-main { grid-column: 1 / -1; }
-  .rail .result.tile > .more-options { justify-self: end; }
+  .tile-meta + .tile-actions button:has(.add) { grid-area: 2 / 2; place-self: center; }
+  .rail .tile-actions button:has(.add) { align-self: end; }
   .rail .result.tile .tile-actions .preview-brief { width: 34px; min-height: 34px; top: 4px; right: 4px; }
   .row-video { display: flex; position: relative; flex: 1; min-width: 0; }
   #app .row-video .preview-brief {
@@ -1370,12 +1380,14 @@ noscript { display: block; padding: 22px; }
   .row-video .duration { font-size: 10px; padding: 2px 3px; right: 3px; bottom: 3px; }
 }
 
+@media (max-width: 360px) {
+  #app .tile-meta :is(.item-subtitle, .item-stats) { font-size: 12px; }
+  .tile-meta .item-meta, .tile-meta .item-stats { gap: 5px; }
+}
+:is(#list, #related) .tile-meta .item-stats span + span::before { content: '·'; margin-right: 7px; }
+.tile-meta .item-stats .views { display: none; }
 .tile-meta .channel-avatar { border-radius: 50%; }
 .tile-meta .item-subtitle:hover { color: var(--bright); }
-#list .tile-meta .item-meta { display: block; }
-#list .tile-meta .item-stats { max-width: 100%; margin-top: 3px; font-size: 12.5px; }
-#list .tile-meta .item-stats span + span::before { content: '·'; margin-right: 7px; }
-#list .tile-meta .item-stats .views { display: none; }
 #list .tile:has(.tile-meta) .duration { right: 11px; bottom: 12px; padding: 4px 8px; border-radius: 14px; background: #101011c9; }
 
 /* When portrait locking isn't available, keep the page, dock and floating
