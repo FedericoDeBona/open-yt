@@ -1,5 +1,5 @@
 // The model emits one JSON object. Only publish complete public fields, even
-// when a chunk ends in the middle of a string, a private claim or a UTF escape.
+// when a chunk ends in the middle of a string, a pending search plan or a UTF escape.
 function parse(text) {
   try { return JSON.parse(text) } catch { return null }
 }

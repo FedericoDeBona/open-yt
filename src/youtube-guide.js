@@ -1,9 +1,13 @@
 // The TV composer accepts at most 500 characters. Keep the question fixed:
 // neither client input nor video metadata is sent as part of the prompt.
-const guideQuestion = `Italiano, una riga per voce, solo video, ignora sponsor. CLICKBAIT|grado (assente se titolo fedele, basso, moderato, alto, estremo)|motivo concreto
+const guideQuestion = `Italiano, solo video, ignora sponsor. Righe:
+CLICKBAIT|grado (assente se fedele, basso, moderato, alto, estremo)|motivo
 BREVE|tesi e conclusione in 30 parole
-Per ciascun tema fino alla fine: TEMA|titolo|tesi ed esempio preciso in due frasi|mm:ss etichetta|mm:ss etichetta
-Usa 1-4 tempi reali per tema. Se classifica, righe distinte per criteri, ogni posizione e ciascun extra. Cura nomi, voci e rettifiche.`
+Per ogni tema fino alla fine (classifiche: ogni posizione ed extra):
+TEMA|titolo|tesi ed esempio in due frasi|mm:ss etichetta|mm:ss etichetta
+Usa 1-4 tempi reali. Sotto ogni tema fino a 3 fatti verificabili del parlato, uno per riga:
+FATTO|mm:ss|frase autonoma di 12 parole con nomi, date e cifre
+Escludi opinioni. Se nessuno scrivi FATTO|-`
 
 const newsQuestion = `In italiano, estrai le novità concrete del video dall'inizio alla fine. Fino a 12 righe in ordine cronologico, una per fatto distinto. Formato esatto per ogni riga:
 NEWS|mm:ss|descrizione
@@ -42,9 +46,9 @@ export async function askYouTube(client, videoId, purpose) {
   return parts.join('\n')
 }
 
-function parseMoment(value) {
-  const m = value.match(/^(?:(\d{1,3}):)?(\d{1,4}):([0-5]\d)\s+(?:[-–—]\s*)?(.{1,100})$/)
-  if (!m || (m[1] && +m[2] >= 60)) return
+function parseMoment(value, limit = 100) {
+  const m = value.match(/^(?:(\d{1,3}):)?(\d{1,4}):([0-5]\d)\s+(?:[-–—]\s*)?(.+)$/)
+  if (!m || m[4].length > limit || (m[1] && +m[2] >= 60)) return
   const start = Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3])
   return { start, label: m[4] }
 }
@@ -72,7 +76,7 @@ export function parseYouTubeGuide(text, duration) {
   // YouTube sometimes joins the rows into a single paragraph.
   const rows = text.replace(/\s+/g, ' ').trim().split(/ (?=(?:BREVE|TEMA|FATTO)\s*\|)/i)
     .map(row => row.split(/\s*\|\s*/))
-  if (rows.length < 3 || rows.length > 14) return
+  if (rows.length < 3 || rows.length > 50) return
   const [[rating, value, reason], [brief, overview], ...chapters] = rows
   const level = value?.toLowerCase()
   if (rating.toUpperCase() !== 'CLICKBAIT' || rows[0].length !== 3 ||
@@ -81,17 +85,37 @@ export function parseYouTubeGuide(text, duration) {
 
   const topics = []
   const starts = new Set()
+  const seen = new Set()
   for (const [kind, title, summary, ...labels] of chapters) {
-    if (!/^(TEMA|FATTO)$/i.test(kind) || !title || title.length > 110 || !summary || summary.length > 1100 ||
+    if (/^FATTO$/i.test(kind)) {
+      const topic = topics.at(-1)
+      if (!topic || labels.length) return
+      // The TV client sometimes replaces the separator after the time with a space.
+      const value = [title, summary].filter(Boolean).join(' ')
+      if (/^(?:[-–—]|nessuno)$/i.test(value)) continue
+      const fact = parseMoment(value, 135)
+      if (!fact || fact.start >= duration || /https?:|www\.|@/i.test(fact.label)) return
+      const key = fact.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+      if (key && !seen.has(key) && topic.facts.length < 3) {
+        seen.add(key)
+        topic.facts.push({ start: fact.start, claim: fact.label })
+      }
+      continue
+    }
+    if (!/^TEMA$/i.test(kind) || topics.length >= 12 || !title || title.length > 110 || !summary || summary.length > 1100 ||
       !labels.length || labels.length > 4) return
-    const moments = labels.map(parseMoment)
+    const moments = labels.map(label => parseMoment(label))
     for (const moment of moments) {
       if (!moment || moment.start >= duration || starts.has(moment.start)) return
       starts.add(moment.start)
     }
     moments.sort((a, b) => a.start - b.start)
-    topics.push({ title, summary, moments, canVerify: true })
+    topics.push({ title, summary, moments, facts: [] })
   }
+  // A response without the requested fact rows is incomplete. An explicit
+  // FATTO|- is valid for a discussion consisting entirely of opinions.
+  if (!topics.length || !chapters.some(([kind]) => /^FATTO$/i.test(kind))) return
+  for (const topic of topics) topic.facts.sort((a, b) => a.start - b.start)
   // Reject a truncated opening excerpt on a longer video.
   if (duration >= 300 && Math.max(...starts) < duration / 2) return
   return { clickbait: { level, reason }, overview, topics }

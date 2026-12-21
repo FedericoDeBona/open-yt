@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { attribution, speakerContext } from './guide.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
@@ -5,7 +6,7 @@ import { publicTranscript } from './transcript.js'
 import { AppError } from './state.js'
 import { createAI } from './ai.js'
 import { search } from './sources.js'
-import { extractClaims, prepareClaims, verify } from './verification.js'
+import { planYouTubeFact, prepareClaims, verify } from './verification.js'
 
 const invalid = () => new AppError(400, 'Richiesta di lettura non valida.')
 const badOutput = () => new AppError(502, 'Risposta incompleta del modello. Riprova.')
@@ -14,6 +15,7 @@ const at = n => Number.isSafeInteger(n) && n >= 0 && n <= 604800
 
 function validate(body) {
   if (body?.action === 'summary') return
+  if (body?.action === 'fact' && typeof body.factId === 'string' && /^[a-f0-9-]{36}$/.test(body.factId)) return
   if (body?.action === 'recent' && at(body.time) && body.time > 0) return
   if (body?.action === 'chapter' && at(body.start) && at(body.end) && body.end > body.start) return
   if (body?.action === 'topic' && Array.isArray(body.ranges) && body.ranges.length > 0 &&
@@ -84,6 +86,17 @@ function topicRanges(topic) {
   return topic.moments.map(m => [m.start, m.end])
 }
 
+// A click can only select a statement in the cached guide. Neither the text
+// sent to the model nor the search terms come from the browser.
+function publishFacts(topic, candidates, plans) {
+  const ranges = topicRanges(topic)
+  topic.facts = candidates.map(candidate => {
+    const id = randomUUID()
+    plans.set(id, { ranges, candidate })
+    return { id, start: candidate.start, claim: candidate.claim }
+  }).sort((a, b) => a.start - b.start)
+}
+
 export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit) {
   const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
@@ -114,11 +127,12 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   }
   if (!topics.length) throw invalidGuide()
   setMomentEnds(topics, captionsUntil ?? duration)
-  // Only the visible guide is returned. The exact ranges identify a topic
-  // within this account, video and model's in-memory guide.
+  // Keep the search plans server-side, including those for older clients
+  // that still request an entire caption-based topic by its ranges.
   for (const [i, topic] of topics.entries()) {
     const ranges = topicRanges(topic)
     const prepared = prepareClaims(candidates[i], lines, ranges)
+    publishFacts(topic, prepared, plans)
     topic.canVerify = prepared.length > 0
     plans.set(JSON.stringify(ranges), prepared)
   }
@@ -271,9 +285,12 @@ async function checkTopic(video, ranges, check, candidates, generate, emit) {
   }
   if (!target.length) throw new AppError(422, 'Nessun sottotitolo in questo intervallo.')
   const data = { intervalli: ranges, contesto: context, video: { published: video.published } }
-  candidates ??= await extractClaims(target, data, generate)
   if (!candidates.length) return { checks: [] }
-  // Reveal only the selected statements on demand. Search terms stay private.
+  if (!candidates[0].search) {
+    const plan = await planYouTubeFact(candidates[0], target, data, generate)
+    if (!plan) return { checks: [] }
+    candidates = [plan]
+  }
   emit?.({
     type: 'claims',
     claims: candidates.map(({ start, claim }) => ({ start, claim })).sort((a, b) => a.start - b.start)
@@ -297,7 +314,9 @@ async function preferredGuide(account, id) {
     const guide = parseYouTubeGuide(text, metadata.duration)
     if (guide) {
       setMomentEnds(guide.topics, metadata.duration)
-      return { guide }
+      const plans = new Map()
+      for (const topic of guide.topics) publishFacts(topic, topic.facts, plans)
+      return { guide, plans }
     }
   }
   return { metadata }
@@ -324,22 +343,22 @@ export function createReader(complete, check = verify, summarize, lookup = searc
       for (const [k, item] of cache) if (item.until < Date.now()) cache.delete(k)
       let entry = cache.get(key)
       const isSummary = body.action === 'summary'
-      const isTopic = body.action === 'topic'
-      if (isSummary && entry?.youtube) return entry.youtube
-      if (isTopic && !entry?.summary && !entry?.youtube) throw expiredGuide()
+      const isFact = body.action === 'fact'
+      const isCheck = isFact || body.action === 'topic'
+      if (isSummary && entry?.youtube) return entry.youtube.guide
+      if (isCheck && !entry?.summary && !entry?.youtube) throw expiredGuide()
       if (!entry) {
         if (cache.size >= 16) cache.delete(cache.keys().next().value)
         entry = { until: Date.now() + 3600000, readers: new Set() }
         cache.set(key, entry)
       }
 
-      // Never use a generated guide as a transcript. Validate the selected
-      // ranges before a verification can start a potentially paid retrieval.
-      if (isTopic && entry.youtube) {
-        const ranges = JSON.stringify(body.ranges)
-        const selected = entry.youtube.topics.find(t => JSON.stringify(topicRanges(t)) === ranges)
+      // Reject stale or foreign selections before any paid caption retrieval.
+      let selected
+      if (isFact) {
+        selected = (entry.youtube ?? entry.summary).plans.get(body.factId)
         if (!selected) throw expiredGuide()
-      }
+      } else if (isCheck && entry.youtube) throw expiredGuide()
       let video
       const notify = () => {
         if (signal?.aborted) return
@@ -347,7 +366,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         try { emit({ type: 'apify' }) } catch {}
       }
       try {
-        if (emit && (isSummary || isTopic)) {
+        if (emit && (isSummary || isCheck)) {
           entry.readers.add(notify)
           if (entry.apify) notify()
         }
@@ -356,16 +375,16 @@ export function createReader(complete, check = verify, summarize, lookup = searc
           entry.preferred ??= preferredGuide(account, id)
           const preferred = await entry.preferred
           if (preferred.guide) {
-            entry.youtube = preferred.guide
-            return entry.youtube
+            entry.youtube = preferred
+            return preferred.guide
           }
           metadata = preferred.metadata
         }
-        if (!entry.video && isTopic && entry.youtube) {
+        if (!entry.video && isCheck && entry.youtube) {
           // Recheck public visibility when the user requests captions later.
           metadata = await optionalYouTube(() => account.summaryMetadata(id))
         }
-        entry.video ??= (isSummary || isTopic) ? summaryTranscript(account, id, metadata, {
+        entry.video ??= (isSummary || isCheck) ? summaryTranscript(account, id, metadata, {
           ...transcripts,
           onApify() {
             entry.apify = true
@@ -416,15 +435,15 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         try { return await result } finally { listeners.delete(emit) }
       }
       if (body.action === 'chat') return await chat(video, body, complete ?? createAI().generate, emit, signal, lookup)
-      if (isTopic) {
+      if (isCheck) {
         if (entry.youtube) {
-          // Extract claims from the original passages only, on demand.
-          return await checkTopic(video, body.ranges, check, undefined, complete ?? createAI().generate, emit)
+          return await checkTopic(video, selected.ranges, check, [selected.candidate], complete ?? createAI().generate)
         }
         const summary = entry.summary
         const engine = summarize ? { id: 'custom' } : createAI()
         if (summary?.id !== engine.id) throw expiredGuide()
         await summary.result
+        if (selected) return await checkTopic(video, selected.ranges, check, [selected.candidate], engine.generate)
         const candidates = summary.plans.get(JSON.stringify(body.ranges))
         if (!candidates) throw expiredGuide()
         return await checkTopic(video, body.ranges, check, candidates, engine.generate, emit)

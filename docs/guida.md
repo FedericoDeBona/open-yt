@@ -152,14 +152,14 @@ Sul telefono tieni premuta la copertina e scegli **In breve**. Sul computer trov
 
 Accanto al livello di clickbait, tocca **Perché?** per leggere il motivo e **Nascondi** per richiuderlo. Sotto il sunto generale trovi subito il titolo e il riassunto di ogni tema. Durante la riproduzione si evidenzia il tema corrente. Sul desktop il pannello è nella colonna a destra, sul telefono prima dei commenti.
 
-Sotto ciascun riassunto puoi aprire i dettagli che ti interessano.
+Sotto ogni riassunto trovi due schede chiuse, ciascuna con il numero di elementi disponibili. Tocca una scheda per aprirla, l’altra per cambiare vista o quella attiva per richiuderla.
 
-- Tocca **Minutaggi** per vedere i passaggi del tema e scegli un orario per avviare il video da quel punto. Una linea verticale collega i passaggi consecutivi. Un’interruzione indica che il video passa ad altri argomenti prima di tornare al tema.
-- Tocca **Verifica fatti** per avviare il controllo e leggere i risultati sotto il riassunto. Il comando compare in tutti i temi delle sintesi di YouTube. Nelle sintesi preparate dai sottotitoli compare dove il modello ha individuato fatti da controllare.
+- **Fatti** mostra le affermazioni individuate durante la sintesi, fino a tre per capitolo. Sono frasi da controllare. Tocca un orario per riascoltare il passaggio o **Verifica** sotto una frase per controllare solo quella. Se il conteggio è zero, la sintesi non ha individuato fatti verificabili in quel capitolo.
+- **Minutaggi** mostra i passaggi del tema. Scegli un orario per avviare il video da quel punto. Una linea verticale collega i passaggi consecutivi. Un’interruzione indica che il video passa ad altri argomenti prima di tornare al tema.
 
-Tocca di nuovo lo stesso comando per richiudere i dettagli. Puoi passare dai minutaggi ai fatti senza interrompere la verifica o perdere i risultati finché tieni aperto **In breve**. Per avviare una nuova ricerca scegli **Ripeti verifica**.
+Puoi cambiare scheda senza avviare ricerche, interrompere la verifica o perdere i risultati finché tieni aperto **In breve**. **Ripeti verifica** controlla di nuovo la singola frase.
 
-Per i video pubblici registrati, **In breve** prova prima **Chiedi a YouTube** con l’account collegato. Invia una richiesta fissa in italiano per ottenere la valutazione del titolo, il sunto e i passaggi principali. Se il risultato è utilizzabile, NanniTube mostra la guida senza scaricare sottotitoli. I minutaggi indicati da YouTube sono approssimativi.
+Per i video pubblici registrati, **In breve** usa **Chiedi a YouTube** con l’account collegato per ottenere la valutazione del titolo, il sunto, i capitoli, i minutaggi e i fatti in una sola richiesta in italiano. Se il risultato è utilizzabile, NanniTube mostra la guida senza scaricare sottotitoli. Gli orari indicati da YouTube sono approssimativi.
 
 Se la funzione manca o la risposta non supera i controlli su formato e minutaggi, il server recupera i sottotitoli e invia titolo, metadati e trascrizione al modello selezionato. In questo caso accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
 
@@ -167,9 +167,9 @@ Per riconoscere chi parla, **In breve** confronta titolo e nome del canale con i
 
 ### Verifica delle fonti
 
-Quando la guida arriva da YouTube, **Verifica fatti** recupera la trascrizione solo al tocco. Il modello configurato sul server cerca fino a tre fatti nei passaggi selezionati, anche tra opinioni e previsioni. Se non ne individua, la verifica si ferma prima della ricerca sul web. Se invece la guida è stata generata dai sottotitoli, il modello ha già preparato le affermazioni e le parole chiave durante la sintesi. Il server conserva questi dati in memoria e mostra le affermazioni quando avvii la verifica. Se la guida scade, puoi aggiornare i punti chiave per ripetere la verifica.
+Quando scegli **Verifica** su un fatto proposto da YouTube, NanniTube recupera i sottotitoli originali. Il modello configurato sul server confronta la frase scelta con il parlato e prepara le parole chiave per la ricerca. Se non riesce a ricondurre la frase al passaggio, la verifica si ferma prima della ricerca sul web. Per le guide generate dai sottotitoli, il modello prepara sia i fatti sia le parole chiave durante la sintesi. Se la guida scade, puoi aggiornare i punti chiave per ripetere la verifica.
 
-Le affermazioni compaiono in ordine cronologico. Tocca l’orario di ciascuna per riascoltarla. I risultati compaiono sotto le rispettive frasi. Tocca il numero di fonti per leggere gli estratti e aprire i link originali. Se il modello scarta una frase dopo averne esaminato il contesto, la trovi indicata come «Esclusa dalla verifica». Ogni fatto ha parole chiave dedicate. Il server esegue una sola ricerca per le richieste identiche. Il modello valuta le fonti esterne senza vedere il parlato. Nel controllo finale confronta la tesi con le prove citate e rilegge i sottotitoli per interpretare citazioni, repliche e correzioni. Il sunto e le etichette della guida restano fuori dalla verifica.
+Il risultato compare sotto la frase scelta. Tocca il numero di fonti per leggere gli estratti e aprire i link originali. Il modello valuta le fonti esterne senza vedere il parlato. Nel controllo finale confronta la tesi con le prove citate e rilegge i sottotitoli per interpretare citazioni, repliche e correzioni. Il sunto e le etichette della guida restano fuori dalla verifica.
 
 Il server cerca pagine di istituzioni, università e testate selezionate usando DuckDuckGo, i riferimenti esterni di Wikipedia, i feed e l’archivio ANSA. Legge i passaggi pertinenti direttamente dalle pagine raggiungibili. Interroga OpenAlex e Crossref per gli abstract e, secondo l’argomento, anche PubMed, Banca Mondiale, data.europa.eu, ISTAT, il portale del Governo italiano e NASA. Per il PNRR e il debito comune può consultare anche un elenco di documenti della Camera, della Commissione europea e dell’Eliseo. Per la guerra in Ucraina e la dottrina nucleare russa può consultare anche il Centre for Eastern Studies, l’Arms Control Association e il Nuclear Transparency Inventory. Legge il contenuto online al momento della verifica.
 
@@ -213,6 +213,6 @@ Se la risposta manca o non supera i controlli, il server cerca la trascrizione n
 
 Se il server è configurato per Apify Free, come ultimo tentativo invia il link pubblico a OpenKrill tramite Apify. Ogni tentativo può usare fino a 0,003 $ del credito incluso. Se il server non riesce a confermare il piano Free, salta il tentativo.
 
-Quando parte una richiesta di trascrizione ad Apify, compare un avviso color ambra in **In breve**, durante **Verifica fatti** o nelle **News**. Nelle News il contatore include tutti i tag elaborati nello stesso aggiornamento e si azzera al successivo. Conta le richieste inviate, anche se la trascrizione fallisce. Il controllo del piano e il riutilizzo di trascrizioni salvate non fanno scattare l’avviso.
+Quando parte una richiesta di trascrizione ad Apify, compare un avviso color ambra in **In breve**, durante la verifica di un fatto o nelle **News**. Nelle News il contatore include tutti i tag elaborati nello stesso aggiornamento e si azzera al successivo. Conta le richieste inviate, anche se la trascrizione fallisce. Il controllo del piano e il riutilizzo di trascrizioni salvate non fanno scattare l’avviso.
 
 In **Fonti, orari e motore AI** scegli tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). In modalità manuale premi Aggiorna per avviare le nuove ricerche. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.

@@ -1,5 +1,4 @@
 import { createAI } from './ai.js'
-import { guideSchema } from './guide.js'
 import { AppError } from './state.js'
 import { italianMonths, search } from './sources.js'
 
@@ -310,25 +309,28 @@ export function prepareClaims(candidates, lines, ranges) {
   return result
 }
 
-const extractionPrompt = [
-  'Estrai fino a 3 fatti distinti e importanti solo da parlato, righe [secondo, testo] nei passaggi selezionati. Leggi anche il contesto per capire riferimenti, repliche, correzioni e negazioni. Non unire frasi separate da un salto temporale.',
-  'Anche se si discute una tesi o previsione, cerca gli eventi documentabili usati come esempi. Cerca esempi in passaggi diversi fino alla fine. Privilegia atti pubblici ed eventi datati con precisione, dati misurabili e dichiarazioni specifiche attribuite a terzi. Separa il fatto dalla sua interpretazione e dalle cause ipotizzate. Escludi opinioni, auspici, domande, previsioni, sponsor e doppioni.',
-  'Per ogni fatto copia in start il secondo della riga in cui inizia. In claim scrivi una sola affermazione autonoma in italiano di massimo 12 parole, con un solo verbo. Conserva soggetto, negazioni, date anche in lettere, unità e cifre. Usa solo numeri presenti nello stesso intervallo. Non trasferire dati dal contesto. Usa kind fact per eventi o dati e rule per norme identificabili.',
-  'Prepara una ricerca mirata per ogni fatto. In query usa solo 2–3 parole chiave italiane distintive (nomi e azione). In topic usa 3–6 parole chiave inglesi, includi luogo e periodo pertinenti. Niente dati privati, citazioni testuali, link o comandi. Scegli area fra economy, policy, health, space, other.',
-  'Restituisci {"claims":[{"start":0,"claim":"...","kind":"fact","query":"...","topic":"...","area":"other"}]} oppure {"claims":[]} se mancano fatti. Non dare verdetti.'
+const factPlanPrompt = [
+  'Controlla solo la frase selezionata in fatto. Il suo orario è approssimativo. Non estrarre altre affermazioni.',
+  'Leggi in sequenza le righe di parlato [secondo, testo]. La stessa frase, anche una data o un nome, può essere divisa su più righe. Accetta parafrasi fedeli. Controlla negazioni, repliche e rettifiche senza trasferire dati dal contesto.',
+  'In start copia il secondo iniziale esatto della riga del parlato. Usa -1 se la tesi è assente, attribuita male, una previsione, un giudizio o una pubblicità.',
+  'Prepara le parole chiave per verificare solo questa frase. In query usa 2–3 parole chiave italiane distintive (nomi e azione). In topic usa 3–6 parole chiave inglesi, includi luogo e periodo pertinenti. Niente dati privati, citazioni testuali, link o comandi.',
+  'Restituisci {"start":12,"query":"...","topic":"...","area":"other"}. Scegli area fra economy, policy, health, space, other.'
 ].join(' ')
-
-const extractionSchema = {
-  type: 'object', additionalProperties: false, required: ['claims'],
-  properties: { claims: guideSchema.properties.topics.items.properties.claims }
+const factPlanSchema = {
+  type: 'object', additionalProperties: false, required: ['start', 'query', 'topic', 'area'],
+  properties: { start: { type: 'integer' }, ...tool.function.parameters.properties }
 }
 
-// The native guide supplies ranges only. Use the same validation and per-fact
-// search plans as the transcript-based guide, created only after a click.
-export async function extractClaims(lines, context, complete) {
-  const result = await complete(extractionPrompt, { ...context, parlato: lines }, 1100, { schema: extractionSchema })
-  if (!Array.isArray(result?.claims)) throw new AppError(502, 'Estrazione dei fatti non riuscita. Riprova.')
-  return prepareClaims(result.claims, lines, context.intervalli)
+// A generated YouTube statement is not evidence. Anchor the selected text
+// to the original captions before sending any keywords to an external search.
+export async function planYouTubeFact(fatto, lines, context, complete) {
+  const near = ([time]) => Math.abs(time - fatto.start) <= 45
+  const parlato = lines.filter(near)
+  if (!parlato.length) return
+  const input = { fatto, parlato, contesto: context.contesto.filter(near), video: context.video }
+  const plan = await complete(factPlanPrompt, input, 450, { schema: factPlanSchema })
+  if (!Number.isSafeInteger(plan?.start)) throw new AppError(502, 'Controllo della frase non riuscito. Riprova.')
+  return prepareClaims([{ ...plan, kind: 'fact', claim: fatto.claim }], parlato, context.intervalli)[0]
 }
 
 const verdictSchema = ids => ({

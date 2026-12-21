@@ -190,7 +190,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
   async function load(body, target, done, retry, progress) {
     const controller = new AbortController()
     requests.add(controller)
-    const message = body.action === 'summary' ? 'Riassumo…' : 'Individuo i fatti nei sottotitoli…'
+    const message = body.action === 'summary' ? 'Riassumo…' : 'Verifico questa affermazione…'
     const status = node('div', 'reading-note', message)
     status.setAttribute('role', 'status')
     status.prepend(glyph('loading'))
@@ -245,20 +245,17 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     const actions = node('div', 'topic-actions')
     section.append(node('h3', '', topic.title), node('p', 'topic-summary', topic.summary), actions)
 
-    // Each topic owns its two panels. Switching panels leaves a running
-    // verification and its results in place until the guide is closed.
+    // A chapter starts collapsed. Its two switches only change visibility.
+    actions.setAttribute('role', 'group')
+    actions.setAttribute('aria-label', topic.title)
     let activePanel
-    function disclosure(name, label, icon, panel, onFirstOpen) {
+    function tab(name, label, icon, panel) {
       panel.id = 'topic-panel-' + ++panelId
       panel.hidden = true
       function setOpen(open) {
         control.setAttribute('aria-expanded', String(open))
         panel.hidden = !open
         activePanel = open ? setOpen : null
-        if (open && onFirstOpen) {
-          onFirstOpen()
-          onFirstOpen = null
-        }
       }
       const control = button(name, label, () => {
         const opening = panel.hidden
@@ -268,18 +265,32 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
           keepChapterVisible(section)
         }
       }, icon)
-      control.append(glyph('down'))
-      control.setAttribute('aria-label', label + ' · ' + topic.title)
+      const count = node('span', 'topic-count')
+      control.append(count)
       control.setAttribute('aria-expanded', 'false')
       control.setAttribute('aria-controls', panel.id)
       actions.append(control)
       section.append(panel)
-      return setOpen
+      function ready(total) {
+        count.textContent = String(total)
+        control.disabled = false
+      }
+      return { control, ready, setOpen }
     }
 
+    const facts = node('div', 'reading-check')
+    const factTab = tab('topic-facts', 'Fatti', 'verify', facts)
+    factTab.control.disabled = true
     const moments = node('div', 'moment-list')
-    const count = topic.moments.length
-    const showTimes = disclosure('topic-times', count === 1 ? '1 minutaggio' : count + ' minutaggi', 'clock', moments)
+    const times = tab('topic-times', 'Minutaggi', 'clock', moments)
+    times.ready(topic.moments.length)
+    actions.onkeydown = event => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || factTab.control.disabled) return
+      event.preventDefault()
+      const next = event.target === times.control ? factTab.control : times.control
+      next.focus()
+      next.click()
+    }
     for (const moment of topic.moments) {
       const link = button('moment-jump', '', () => seek(moment.start))
       link.dataset.start = moment.start
@@ -291,11 +302,12 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       moments.append(link)
     }
     function finish(final) {
-      if (!final.canVerify) return
-      const box = node('div', 'reading-check')
-      disclosure('topic-check', 'Verifica fatti', 'verify', box, () => verify(final, box))
+      const items = final.facts ?? []
+      factTab.ready(items.length)
+      if (!items.length) facts.append(node('p', 'no-facts', 'Nessun fatto verificabile individuato in questo capitolo.'))
+      for (const item of items) facts.append(factRow(item))
     }
-    return { section, preview: topic, finish, showTimes }
+    return { section, preview: topic, finish, showTimes: times.setOpen }
   }
 
   function brief() {
@@ -381,52 +393,50 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     } else load({ action: 'summary' }, content, finish, () => brief(), progress)
   }
 
-  function verify(topic, box) {
-    box.replaceChildren()
-    const ranges = topic.moments.map(({ start, end }) => [start, end])
-    const retry = () => verify(topic, box)
-    const pending = new Map()
-    const key = item => item.start + ':' + item.claim
-    function showClaim(item) {
-      const part = node('div', 'checked-claim')
-      const claim = node('p', 'claim', item.claim)
-      claim.prepend(jump(item.start), ' ')
-      part.append(claim)
-      box.append(part)
-      return part
+  function factRow(fact) {
+    const part = node('div', 'checked-claim')
+    const claim = node('p', 'claim', fact.claim)
+    const result = node('div', 'fact-result')
+    const check = button('verify-fact', 'Verifica', verify, 'verify')
+    check.setAttribute('aria-label', 'Verifica · ' + fact.claim)
+    part.append(jump(fact.start), claim, check, result)
+    function verify() {
+      check.hidden = true
+      result.replaceChildren()
+      load({ action: 'fact', factId: fact.id }, result, showResult, verify)
     }
-    load({ action: 'topic', ranges }, box, result => {
-      if (!pending.size && !result.checks.length) {
-        box.append(node('p', '', 'Nessuna affermazione verificabile per questo argomento.'))
-      }
-      for (const item of result.checks) {
-        const part = pending.get(key(item)) ?? showClaim(item)
-        pending.delete(key(item))
+    function showResult({ checks }) {
+      const [item] = checks
+      if (item) {
         const verdict = node('strong', 'verdict ' + item.verdict, verdicts[item.verdict])
         verdict.prepend(glyph('verify'))
-        part.append(verdict, node('p', '', item.reason))
+        result.append(verdict, node('p', '', item.reason))
         if (item.evidence.length) {
           const sources = node('details', 'claim-sources')
-          const count = new Set(item.evidence.map(source => source.url)).size
+          const grouped = new Map()
+          for (const source of item.evidence) {
+            if (!grouped.has(source.url)) grouped.set(source.url, [])
+            grouped.get(source.url).push(source)
+          }
+          const count = grouped.size
           const heading = node('summary', '', count === 1 ? '1 fonte' : count + ' fonti')
           heading.append(glyph('down'))
           sources.append(heading)
-          for (const source of item.evidence) {
-            sources.append(sourceLink(source), node('blockquote', '', source.quote))
+          for (const excerpts of grouped.values()) {
+            sources.append(sourceLink(excerpts[0]))
+            for (const excerpt of excerpts) sources.append(node('blockquote', '', excerpt.quote))
           }
-          part.append(sources)
+          result.append(sources)
         }
+      } else {
+        result.append(node('p', 'no-facts', 'Non ho potuto verificare questa frase nel contesto del video.'))
       }
-      for (const part of pending.values()) part.append(node('strong', 'verdict', 'Esclusa dalla verifica'))
       const footer = node('div', 'reading-info')
-      if (result.checks.length) footer.append('Verifica AI su estratti web')
-      footer.append(button('text-button', 'Ripeti verifica', retry, 'refresh'))
-      box.append(footer)
-    }, retry, (event, status) => {
-      if (event.type !== 'claims') return
-      status.replaceChildren(glyph('loading'), 'Cerco riscontri sul web…')
-      for (const item of event.claims) pending.set(key(item), showClaim(item))
-    })
+      if (item) footer.append('Verifica AI su estratti web')
+      footer.append(button('text-button', 'Ripeti verifica', verify, 'refresh'))
+      result.append(footer)
+    }
+    return part
   }
 
   return { root, brief, sync, attachPlayer, close }

@@ -11,7 +11,7 @@ const account = { version: 'v', transcript: async () => ({
 const clickbait = { level: 'assente', reason: 'Una frase con } e "]".' }
 const first = { title: 'Uno', summary: 'Il fiume divide la città.', detail: 'Un ponte collega le sponde.',
   moments: [{ start: 10, label: 'Partenza' }, { start: 5, label: 'Errore' }],
-  claims: [{ start: 10, claim: 'Privato', kind: 'fact', query: 'riservato', topic: 'hidden', area: 'other' }] }
+  claims: [{ start: 10, claim: 'Il fiume divide la città', kind: 'fact', query: 'riservato', topic: 'hidden', area: 'other' }] }
 const last = { title: 'Due', summary: 'Altre città', moments: [{ start: 25, label: 'Arrivo' }], claims: [] }
 const overview = 'La città, detta "la perla", si trova tra due fiumi.'
 const guide = { clickbait, overview, topics: [first, last] }
@@ -25,7 +25,7 @@ function bytes(text) {
   })
 }
 
-test('streamed topics are usable before private claims, replay to new listeners and finalize ranges once', async () => {
+test('streamed topics are usable before validated facts, replay to new listeners and finalize ranges once', async () => {
   const wait = Promise.withResolvers()
   const ready = Promise.withResolvers()
   let calls = 0
@@ -62,7 +62,8 @@ test('streamed topics are usable before private claims, replay to new listeners 
   assert.equal(results[1].topics[0].summary, updates[2].topic.summary)
   assert.equal(results[1].topics[0].moments[0].end, 25)
   assert.deepEqual(results[1].topics.map(t => t.canVerify), [true, false])
-  assert.doesNotMatch(JSON.stringify({ results, joined }), /claims|Privato|riservato|hidden/)
+  assert.equal(results[1].topics[0].facts[0].claim, first.claims[0].claim)
+  assert.doesNotMatch(JSON.stringify({ results, joined }), /claims|riservato|hidden/)
   assert.equal(await read(account, 'v', { action: 'summary' }, assert.fail), results[0])
 })
 

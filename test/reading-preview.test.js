@@ -94,16 +94,16 @@ test('Closing the preview cancels only its own stream', t => {
 })
 
 test('Summaries stay visible and a pending inline fact check follows the preview into the player', async t => {
-  const topic = { title: 'Tema', summary: 'Testo', moments: [{ start: 37, end: 70, label: 'Passaggio' }], canVerify: true }
-  const claim = { start: 42, claim: 'Un fatto' }
+  const claim = { id: 'b', start: 42, claim: 'Un fatto' }
+  const topic = { title: 'Tema', summary: 'Testo', moments: [{ start: 37, end: 70, label: 'Passaggio' }],
+    facts: [{ id: 'a', start: 39, claim: 'Un altro fatto' }, claim] }
   const response = Promise.withResolvers()
   const checks = []
-  const { reading, get, starts } = setup(t, async (_, { body, signal, onUpdate }) => {
+  const { reading, get, starts } = setup(t, async (_, { body, signal }) => {
     if (body.action === 'summary') return {
-      clickbait: { level: 'basso' }, topics: [topic, { ...topic, summary: 'Altro testo', canVerify: false }]
+      clickbait: { level: 'basso' }, topics: [topic, { ...topic, summary: 'Altro testo', facts: [] }]
     }
     checks.push({ body, signal })
-    onUpdate({ type: 'claims', claims: [claim] })
     return response.promise
   })
   reading.openPreview({ id: 'preview1234' })
@@ -111,10 +111,12 @@ test('Summaries stay visible and a pending inline fact check follows the preview
   const guide = get('#brief-preview').children[0]
   const [first, second] = guide.querySelectorAll('.reading-topic')
   assert.deepEqual(guide.querySelectorAll('.topic-summary').map(p => p.textContent), ['Testo', 'Altro testo'])
-  assert.equal(second.querySelectorAll('.topic-check').length, 0)
+  assert.equal(second.querySelectorAll('.topic-facts').length, 1)
+  assert.equal(second.querySelectorAll('.no-facts').length, 1)
+  assert.equal(second.querySelectorAll('.verify-fact').length, 0)
   const [times] = first.querySelectorAll('.topic-times')
   const [moments] = first.querySelectorAll('.moment-list')
-  const [facts] = first.querySelectorAll('.topic-check')
+  const [facts] = first.querySelectorAll('.topic-facts')
   const [box] = first.querySelectorAll('.reading-check')
   assert.equal(times['aria-controls'], moments.id)
   assert.equal(facts['aria-controls'], box.id)
@@ -128,8 +130,14 @@ test('Summaries stay visible and a pending inline fact check follows the preview
   assert.equal(times['aria-expanded'], 'false')
   assert.equal(facts['aria-expanded'], 'true')
   assert.equal(box.hidden, false)
-  assert.deepEqual(checks[0].body, { action: 'topic', ranges: [[37, 70]] })
-  box.querySelectorAll('.reading-time')[0].onclick()
+  assert.deepEqual(box.querySelectorAll('.claim').map(p => p.textContent), ['Un altro fatto', 'Un fatto'])
+  assert.equal(checks.length, 0)
+  const [other, selected] = box.querySelectorAll('.verify-fact')
+  selected.onclick()
+  assert.deepEqual(checks[0].body, { action: 'fact', factId: 'b' })
+  assert.equal(selected.hidden, true)
+  assert.ok(!other.hidden)
+  box.querySelectorAll('.reading-time')[1].onclick()
   assert.deepEqual(starts, [['preview1234', 42]])
   assert.equal(get('#reading-content').children[0], guide)
   assert.equal(checks[0].signal.aborted, false)
@@ -140,7 +148,10 @@ test('Summaries stay visible and a pending inline fact check follows the preview
   await new Promise(resolve => setImmediate(resolve))
   facts.onclick()
   assert.equal(box.hidden, false)
-  assert.equal(box.querySelectorAll('.checked-claim').length, 1)
+  const [firstResult, secondResult] = box.querySelectorAll('.fact-result')
+  assert.equal(firstResult.children.length, 0)
+  assert.equal(secondResult.querySelectorAll('.claim-sources').length, 1)
+  assert.equal(box.querySelectorAll('.checked-claim').length, 2)
   assert.equal(box.querySelectorAll('.claim-sources').length, 1)
   assert.equal(box.querySelectorAll('.reading-source')[0].href, source.url)
   assert.equal(checks.length, 1)
@@ -151,7 +162,7 @@ test('Summaries stay visible and a pending inline fact check follows the preview
 
 test('Independent topics keep their own checks running until the preview closes', async t => {
   const topics = [0, 60].map(start => ({
-    title: 'Tema', summary: 'Testo', canVerify: true, moments: [{ start, end: start + 60, label: 'Passaggio' }]
+    title: 'Tema', summary: 'Testo', facts: [{ id: String(start), claim: 'Fatto', start }], moments: [{ start, end: start + 60, label: 'Passaggio' }]
   }))
   const signals = []
   const { reading, get } = setup(t, async (_, { body, signal }) => {
@@ -161,9 +172,11 @@ test('Independent topics keep their own checks running until the preview closes'
   })
   reading.openPreview({ id: 'preview1234' })
   await new Promise(resolve => setImmediate(resolve))
-  const [first, second] = get('#brief-preview').querySelectorAll('.topic-check')
+  const [first, second] = get('#brief-preview').querySelectorAll('.topic-facts')
   first.onclick()
   second.onclick()
+  assert.equal(signals.length, 0)
+  for (const check of get('#brief-preview').querySelectorAll('.verify-fact')) check.onclick()
   assert.equal(first['aria-expanded'], 'true')
   assert.equal(second['aria-expanded'], 'true')
   assert.deepEqual(signals.map(signal => signal.aborted), [false, false])

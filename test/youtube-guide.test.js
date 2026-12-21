@@ -12,8 +12,11 @@ const video = { ...metadata, cues: [10, 70, 150, 300].map(start => ({ start, tex
 const text = [
   'CLICKBAIT|assente|Il dibattito tratta i temi annunciati.',
   'BREVE|Gli ospiti discutono costi e prospettive.',
-  'FATTO|Le cifre|Gli ospiti confrontano due stime.|5:00 Seconda stima|00:09 Prima stima',
-  'TEMA|Opinioni|Il conduttore chiede un giudizio.|1:10 I pareri'
+  'TEMA|Le cifre|Gli ospiti confrontano due stime.|5:00 Seconda stima|00:09 Prima stima',
+  'FATTO|5:00|Originale 300',
+  'FATTO|00:09 Originale 10',
+  'TEMA|Opinioni|Il conduttore chiede un giudizio.|1:10 I pareri',
+  'FATTO|-'
 ].join('\n')
 const account = { version: 'a', summaryMetadata: async () => metadata, askGuide: async () => text, transcript: assert.fail }
 
@@ -31,7 +34,7 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     const input = body.formData.inputComposerFormData
     assert.ok(input.userInputText.length <= 500)
     assert.match(input.userInputText, /CLICKBAIT/)
-    assert.doesNotMatch(input.userInputText, /FATTO/)
+    assert.match(input.userInputText, /FATTO\|mm:ss\|/)
     assert.equal(input.playerOffsetMs, '0')
     const contents = [
       { youChatItemViewModel: { text: { content: 'Prima parte' } } },
@@ -51,11 +54,15 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
 
 test('Ask parses flattened rows and long times, rejects missing fields, invalid jumps and opening fragments', () => {
   assert.deepEqual(parseYouTubeGuide(text.replaceAll('\n', ' '), 450), parseYouTubeGuide(text, 450))
+  assert.deepEqual(parseYouTubeGuide(text, 450).topics.map(t => t.facts), [
+    [{ start: 9, claim: 'Originale 10' }, { start: 300, claim: 'Originale 300' }], []
+  ])
   const long = parseYouTubeGuide(text.replace('5:00', '1:05:00'), 4000)
   assert.equal(long.topics[0].moments[1].start, 3900)
   for (const bad of [null, {}, '', 'Riassunto libero', text.replace('assente', 'medio'), text.replace('BREVE', 'SOMMARIO'),
     text.replace('5:00', '7:30'), text.replace('5:00', '1:10'), text.replace('5:00', '5:61'),
-    text.replace('5:00', '1:45'), text.replace('Prima stima', ''), text + '\nTEMA|...']) {
+    text.replace('5:00', '1:45'), text.replace('Prima stima', ''), text + '\nTEMA|...', text.replace('00:09 Originale', '7:30 Originale'),
+    text.replace('Originale 10', 'https://example.org/'), text.split('\n').filter(row => !row.startsWith('FATTO')).join('\n')]) {
     assert.equal(parseYouTubeGuide(bad, 450), undefined)
   }
 })
@@ -73,23 +80,23 @@ test('manual requests share one native guide per account without captions, model
   assert.equal(a, await open())
   assert.equal(asks, 1)
   assert.equal(captions, 0)
-  assert.deepEqual(a.topics.map(t => t.canVerify), [true, true])
+  assert.deepEqual(a.topics.map(t => t.facts.length), [2, 0])
+  assert.equal(new Set(a.topics[0].facts.map(f => f.id)).size, 2)
   assert.deepEqual(a.topics.map(t => t.moments.map(m => [m.start, m.end])), [[[9, 70], [300, 450]], [[70, 300]]])
   assert.doesNotMatch(JSON.stringify(a), /youtube|provider|continuation|FATTO/i)
   await read({ ...user, version: 'b' }, id, summary)
   assert.equal(asks, 2)
 })
 
-test('only exact native ranges request captions and the model plans searches from original speech', async () => {
+test('a native fact ID selects only that statement, anchored to speech before searching', async () => {
   let calls = 0
   const events = []
-  const candidate = { start: 10, claim: 'Originale 10', query: 'tema principale', topic: 'main subject', area: 'other', kind: 'fact' }
   const generate = async (_, data, tokens, options) => {
-    assert.ok(options.schema.properties.claims)
-    assert.doesNotMatch(JSON.stringify(data), /Il conduttore|Prima stima/)
-    if (data.parlato[0][0] === 70) return { claims: [] }
-    assert.deepEqual(data.parlato, [[10, 'Originale 10'], [300, 'Originale 300']])
-    return { claims: [candidate, { ...candidate, start: 70 }, { ...candidate, claim: 'Originale 300' }] }
+    assert.equal(options.schema.properties.claims, undefined)
+    assert.deepEqual(data.fatto, { start: 9, claim: 'Originale 10' })
+    assert.doesNotMatch(JSON.stringify(data), /Il conduttore|Prima stima|Inventato/)
+    assert.deepEqual(data.parlato, [[10, 'Originale 10']])
+    return { start: 10, query: 'tema principale', topic: 'main subject', area: 'other', claim: 'Inventato' }
   }
   const read = createReader(generate, async (lines, context, complete) => {
     assert.deepEqual(lines, [[10, 'Originale 10'], [300, 'Originale 300']])
@@ -97,25 +104,26 @@ test('only exact native ranges request captions and the model plans searches fro
     assert.equal(complete, generate)
     assert.deepEqual(context.candidates, [{ start: 10, claim: 'Originale 10',
       search: { query: 'tema principale', topic: 'main subject', area: 'other' } }])
-    return [{ start: 300 }, { start: 10 }]
+    return [{ start: 10 }]
   }, assert.fail, assert.fail, { fallback: async (target, seconds, report, onApify) => {
     calls++
     onApify()
     return video
   } })
   const user = { ...account, transcript: async () => null }
-  const check = ranges => read(user, id, { action: 'topic', ranges }, event => events.push(event))
-  await read(user, id, summary)
-  await assert.rejects(check([[9, 450]]), { code: 'guide_expired' })
+  const check = factId => read(user, id, { action: 'fact', factId, claim: 'Inventato' }, event => events.push(event))
+  const guide = await read(user, id, summary)
+  const factId = guide.topics[0].facts[0].id
+  await assert.rejects(check(undefined), { status: 400 })
+  await assert.rejects(check('0'.repeat(36)), { code: 'guide_expired' })
+  await assert.rejects(read(user, id, { action: 'topic', ranges: [[9, 70], [300, 450]] }), { code: 'guide_expired' })
+  const other = await read({ ...user, version: 'b' }, id, summary)
+  await assert.rejects(check(other.topics[0].facts[0].id), { code: 'guide_expired' })
   assert.equal(calls, 0)
-  assert.deepEqual(await check([[70, 300]]), { checks: [] })
+  assert.deepEqual(await check(factId), { checks: [{ start: 10 }] })
+  assert.deepEqual(await check(factId), { checks: [{ start: 10 }] })
   assert.equal(calls, 1)
-  for (let i = 0; i < 2; i++) {
-    assert.deepEqual(await check([[9, 70], [300, 450]]), { checks: [{ start: 10 }, { start: 300 }] })
-  }
-  assert.equal(calls, 1)
-  const preview = { type: 'claims', claims: [{ start: 10, claim: 'Originale 10' }] }
-  assert.deepEqual(events, [{ type: 'apify' }, preview, preview])
+  assert.deepEqual(events, [{ type: 'apify' }])
 })
 
 test('missing, malformed and failed Ask results keep the public transcript pipeline and cached guide', async () => {
@@ -153,22 +161,39 @@ test('unconfirmed visibility never starts Ask or public fallbacks, and authentic
   await assert.rejects(read({ ...account, askGuide: async () => { throw new AppError(401, 'Login') } }, id, summary), { status: 401 })
 })
 
-test('all-TEMA guides allow per-fact searches on demand, even in a discussion of opinions', async () => {
+test('a chosen native statement gets one search and a mismatch never searches', async () => {
   const calls = []
-  const user = { ...account, askGuide: async () => text.replace('FATTO', 'TEMA'), transcript: async () => video }
-  const generate = async (_, data) => {
-    calls.push('extract')
-    assert.deepEqual(data.parlato, [[70, 'Originale 70'], [150, 'Originale 150']])
-    return { claims: data.parlato.map(([start, claim]) => ({
-      start, claim, kind: 'fact', area: 'other', query: 'tema ' + start, topic: 'topic ' + start
-    })) }
+  const user = { ...account, transcript: async () => video }
+  const generate = async (_, { fatto }) => {
+    calls.push(fatto.claim)
+    return { start: 300, query: 'secondo tema', topic: 'second topic', area: 'other' }
   }
   const lookup = async ({ query }) => { calls.push(query); return [] }
   const read = createReader(generate, (lines, context, complete) => verify(lines, context, complete, lookup))
   const guide = await read(user, id, summary)
-  assert.deepEqual(guide.topics.map(t => t.canVerify), [true, true])
+  const [first, second] = guide.topics[0].facts
   assert.deepEqual(calls, [])
-  const result = await read(user, id, { action: 'topic', ranges: [[70, 300]] })
-  assert.deepEqual(calls, ['extract', 'tema 70', 'tema 150'])
-  assert.deepEqual(result.checks.map(c => c.verdict), ['unknown', 'unknown'])
+  const result = await read(user, id, { action: 'fact', factId: second.id })
+  assert.deepEqual(calls, ['Originale 300', 'secondo tema'])
+  assert.deepEqual(result.checks.map(c => c.verdict), ['unknown'])
+  assert.deepEqual(await read(user, id, { action: 'fact', factId: first.id }), { checks: [] })
+  assert.deepEqual(calls, ['Originale 300', 'secondo tema', 'Originale 10'])
+})
+
+test('one fact can span consecutive caption lines without borrowing a date from a distant passage', async () => {
+  const spoken = [[9, 'Nel 6 agosto'], [12, '2024 il gruppo è arrivato'], [15, 'a Milano.'], [300, 'Nel 2025']]
+  const claim = 'Il gruppo è arrivato a Milano il 6 agosto 2024.'
+  const user = { ...account, askGuide: async () => text.replace('Originale 10', claim),
+    transcript: async () => ({ ...metadata, cues: spoken.map(([start, text]) => ({ start, text })) }) }
+  const read = createReader(async (_, data) => {
+    assert.deepEqual(data.parlato, spoken.slice(0, 3))
+    assert.equal(data.fatto.claim, claim)
+    return { start: 9, query: 'arrivo Milano', topic: 'Milan group arrival', area: 'other' }
+  }, async (_, { candidates }) => {
+    assert.deepEqual(candidates.map(c => c.claim), [claim])
+    return [{ start: 9, claim }]
+  })
+  const guide = await read(user, id, summary)
+  const factId = guide.topics[0].facts[0].id
+  assert.deepEqual(await read(user, id, { action: 'fact', factId }), { checks: [{ start: 9, claim }] })
 })

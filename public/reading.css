@@ -59,13 +59,22 @@
 }
 .reading-topic:has([aria-current]) { box-shadow: inset 3px 0 var(--rose); }
 .reading-topic:has([aria-current]) h3 { color: var(--accent-text); }
-.topic-actions { display: flex; flex-wrap: wrap; column-gap: 22px; margin-top: 3px; }
-.topic-actions button, .reading-body .claim-sources > summary {
-  gap: 6px; min-height: 42px; font-size: 13px; font-weight: 600; color: var(--muted);
+.topic-actions {
+  display: flex; padding: 3px; margin: 12px 0 4px; background: var(--subtle); border-radius: 12px;
 }
-.topic-actions button[aria-expanded=true], .reading-body .claim-sources > summary { color: var(--accent-text); }
+.topic-actions button, .reading-body .claim-sources > summary {
+  gap: 6px; min-height: 38px; font-size: 13px; font-weight: 600; color: var(--muted);
+}
+.topic-actions button { flex: 1; border-radius: 9px; }
+.topic-count {
+  min-width: 18px; padding: 2px 4px; background: var(--subtle); border-radius: 6px;
+  font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.topic-count:empty { display: none; }
+.topic-actions button[aria-expanded=true] { color: var(--accent-text); background: var(--tint); }
+.reading-body .claim-sources > summary { color: var(--accent-text); }
 .reading-guide .down { width: 14px; height: 14px; }
-.topic-actions button[aria-expanded=true] .down, .claim-sources[open] .down { transform: rotate(180deg); }
+.claim-sources[open] .down { transform: rotate(180deg); }
 .moment-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
 .moment-jump {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; gap: 9px;
@@ -106,10 +115,19 @@
 .reading-check, .moment-list { padding-block: 4px 8px; }
 .reading-check .reading-time { min-height: 32px; }
 .reading-body .claim-sources > summary { width: fit-content; padding: 0; }
-.checked-claim { padding-block: 0 12px; }
-.checked-claim + .checked-claim { padding-top: 16px; }
-.reading-guide .claim { padding: 12px; background: var(--subtle); border-radius: 0 10px 10px 0; color: var(--bright); border-left: 2px solid var(--muted); }
-.verdict { font-size: 14px; gap: 7px; margin: 14px 0 6px; color: var(--muted); }
+.checked-claim {
+  display: grid; grid-template-columns: auto 1fr; align-items: start;
+  gap: 6px 12px; padding-block: 12px 8px;
+}
+.reading-guide .claim { color: var(--bright); padding-top: 4px; }
+.verify-fact {
+  grid-column: 2; justify-self: start; color: var(--accent-text); font-size: 13px;
+  min-height: 36px; border-radius: 18px; font-weight: 650; gap: 5px;
+}
+.fact-result { grid-column: 1 / -1; }
+.fact-result:empty { display: none; }
+.reading-guide .no-facts { font-size: 13px; color: var(--muted); padding-block: 10px 4px; }
+.verdict { font-size: 14px; gap: 7px; margin: 8px 0 6px; color: var(--muted); }
 .verdict.confirmed { color: var(--success); }
 .verdict.partial { color: var(--warning); }
 .verdict.false { color: var(--error); }
@@ -175,7 +193,6 @@
   #brief-title { font-size: 17px; }
 }
 @media (max-width: 360px) {
-  .topic-actions { column-gap: 14px; }
   .topic-actions button { gap: 4px; font-size: 12.5px; }
 }
 @media (max-width: 360px), (max-height: 450px) {

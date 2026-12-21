@@ -208,12 +208,30 @@ test('one topic check takes only original cues across gaps and keeps every other
   const guide = await read(account, id, { action: 'summary' })
   assert.equal(calls, 0)
   assert.deepEqual(guide.topics.map(t => t.canVerify), [true, false])
-  assert.doesNotMatch(JSON.stringify(guide), /claims|candidates|Prima affermazione|parole per ricerca|search terms/)
+  assert.deepEqual(guide.topics[0].facts.map(f => [f.start, f.claim]), [[4, 'Prima affermazione'], [210, 'Seconda affermazione']])
+  assert.doesNotMatch(JSON.stringify(guide), /claims|candidates|parole per ricerca|search terms/)
   const request = { action: 'topic', ranges, claims: [candidate(4, 'Inventato')], text: 'Da ignorare' }
   const result = await read(account, id, request, event => updates.push(event))
   assert.equal(updates.length, 1)
   assert.deepEqual(result.checks, [{ start: 4 }, { start: 210 }])
   assert.equal(calls, 1)
+})
+
+test('caption summaries expose ready-to-select facts without sharing or regenerating the search terms', async () => {
+  const account = { version: 'a', transcript: async () => video }
+  const claims = [candidate(60, 'Secondo fatto'), candidate(4, 'Primo fatto')]
+  const read = createReader(assert.fail, async (_, { candidates }) => {
+    assert.deepEqual(candidates, [{ start: 60, claim: 'Secondo fatto',
+      search: { query: 'parole per ricerca', topic: 'search terms', area: 'other' } }])
+    return [{ start: 60 }]
+  }, async () => ({ clickbait, overview, topics: [{ ...topic('Tema', 4), claims }] }))
+  const guide = await read(account, id, { action: 'summary' })
+  const facts = guide.topics[0].facts
+  assert.deepEqual(facts.map(f => f.start), [4, 60])
+  assert.deepEqual(Object.keys(facts[0]).sort(), ['claim', 'id', 'start'])
+  const request = { action: 'fact', factId: facts[1].id, claim: 'Testo arbitrario', ranges: [[4, 30]] }
+  assert.deepEqual(await read(account, id, request), { checks: [{ start: 60 }] })
+  await assert.rejects(read(account, 'another', request), { code: 'guide_expired' })
 })
 
 test('topic ranges reject overlaps, invalid endpoints and non-caption times', async () => {
