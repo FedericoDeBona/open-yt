@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { attribution, speakerContext } from './guide.js'
+import { selectPublicFacts } from './fact-selection.js'
 import { guideUpdates, answerUpdates } from './reading-stream.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
@@ -86,18 +87,27 @@ function topicRanges(topic) {
   return topic.moments.map(m => [m.start, m.end])
 }
 
-// A click can only select a statement in the cached guide. Neither the text
-// sent to the model nor the search terms come from the browser.
-function publishFacts(topic, candidates, plans) {
-  const ranges = topicRanges(topic)
-  topic.facts = candidates.map(candidate => {
-    const id = randomUUID()
-    plans.set(id, { ranges, candidate })
-    return { id, start: candidate.start, claim: candidate.claim }
-  }).sort((a, b) => a.start - b.start)
+// Filter before assigning public IDs or caching search plans. The classifier
+// cannot change the statement, its timestamp or its private search terms.
+async function publishFacts(topics, plans, generate, { legacyRanges = false } = {}) {
+  const selected = await selectPublicFacts(topics, generate)
+  for (const topic of topics) {
+    const ranges = topicRanges(topic)
+    const candidates = topic.facts.filter(fact => selected.has(fact))
+    topic.facts = candidates.map(candidate => {
+      const id = randomUUID()
+      plans.set(id, { ranges, candidate })
+      return { id, start: candidate.start, claim: candidate.claim }
+    }).sort((a, b) => a.start - b.start)
+    // Older clients still request an entire caption-based topic by its ranges.
+    if (legacyRanges) {
+      topic.canVerify = candidates.length > 0
+      plans.set(JSON.stringify(ranges), candidates)
+    }
+  }
 }
 
-export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit) {
+export async function makeSummary(video, summarize = createAI().guide, plans = new Map(), emit, generate) {
   const { published, language, duration, captionsUntil } = video
   const lines = sections(video.cues).flat()
   const starts = new Set(lines.map(([start]) => start))
@@ -127,15 +137,10 @@ export async function makeSummary(video, summarize = createAI().guide, plans = n
   }
   if (!topics.length) throw invalidGuide()
   setMomentEnds(topics, captionsUntil ?? duration)
-  // Keep the search plans server-side, including those for older clients
-  // that still request an entire caption-based topic by its ranges.
   for (const [i, topic] of topics.entries()) {
-    const ranges = topicRanges(topic)
-    const prepared = prepareClaims(candidates[i], lines, ranges)
-    publishFacts(topic, prepared, plans)
-    topic.canVerify = prepared.length > 0
-    plans.set(JSON.stringify(ranges), prepared)
+    topic.facts = prepareClaims(candidates[i], lines, topicRanges(topic))
   }
+  await publishFacts(topics, plans, generate, { legacyRanges: true })
   return { clickbait, overview, topics, ...(captionsUntil && { captionsUntil }) }
 }
 
@@ -307,7 +312,7 @@ async function optionalYouTube(request) {
   }
 }
 
-async function preferredGuide(account, id) {
+async function preferredGuide(account, id, generate) {
   const metadata = await optionalYouTube(() => account.summaryMetadata?.(id))
   if (metadata?.duration && account.askGuide) {
     const text = await optionalYouTube(() => account.askGuide(id))
@@ -315,7 +320,7 @@ async function preferredGuide(account, id) {
     if (guide) {
       setMomentEnds(guide.topics, metadata.duration)
       const plans = new Map()
-      for (const topic of guide.topics) publishFacts(topic, topic.facts, plans)
+      await publishFacts(guide.topics, plans, generate)
       return { guide, plans }
     }
   }
@@ -372,7 +377,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         }
         let metadata
         if (isSummary && !entry.summary) {
-          entry.preferred ??= preferredGuide(account, id)
+          entry.preferred ??= preferredGuide(account, id, complete)
           const preferred = await entry.preferred
           if (preferred.guide) {
             entry.youtube = preferred
@@ -404,7 +409,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
         if (!entry.readers.size) entry.apify = false
       }
       if (isSummary) {
-        const { id, guide } = summarize ? { id: 'custom', guide: summarize } : createAI()
+        const { id, guide, generate } = summarize ? { id: 'custom', guide: summarize, generate: complete } : createAI()
         if (entry.summary?.id !== id) {
           const plans = new Map()
           const events = []
@@ -413,7 +418,7 @@ export function createReader(complete, check = verify, summarize, lookup = searc
             events.push(event)
             for (const listener of listeners) listener(event)
           })
-          const result = makeSummary(video, guide, plans, publish).catch(error => {
+          const result = makeSummary(video, guide, plans, publish, generate).catch(error => {
             if (entry.summary?.result === result) {
               delete entry.summary
               delete entry.preferred

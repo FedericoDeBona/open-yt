@@ -70,8 +70,12 @@ test('Ask parses flattened rows and long times, rejects missing fields, invalid 
   }
 })
 
-test('manual requests share one native guide per account without captions, model calls or Apify', async () => {
-  const read = createReader(assert.fail, assert.fail, assert.fail, assert.fail, { cache: { get: assert.fail }, fallback: assert.fail })
+test('manual requests share one selection per native guide without captions, searches or Apify', async () => {
+  const calls = []
+  const read = createReader(async (_, input) => {
+    calls.push(input)
+    return { F1: 'dato', F2: 'evento' }
+  }, assert.fail, assert.fail, assert.fail, { cache: { get: assert.fail }, fallback: assert.fail })
   let asks = 0, captions = 0
   const user = { ...account, askGuide: async target => { asks++; assert.equal(target, id); return text },
     transcript: async () => { captions++; return video } }
@@ -81,6 +85,10 @@ test('manual requests share one native guide per account without captions, model
   const [a, b] = await Promise.all([open(), open()])
   assert.equal(a, b)
   assert.equal(a, await open())
+  assert.deepEqual(calls, [{ capitoli: [{
+    titolo: 'Le cifre', contesto: 'Gli ospiti confrontano due stime.',
+    frasi: [{ id: 'F1', frase: 'Originale 10' }, { id: 'F2', frase: 'Originale 300' }]
+  }] }])
   assert.equal(asks, 1)
   assert.equal(captions, 0)
   assert.deepEqual(a.topics.map(t => t.facts.length), [2, 0])
@@ -89,12 +97,14 @@ test('manual requests share one native guide per account without captions, model
   assert.doesNotMatch(JSON.stringify(a), /youtube|provider|continuation|FATTO/i)
   await read({ ...user, version: 'b' }, id, summary)
   assert.equal(asks, 2)
+  assert.equal(calls.length, 2)
 })
 
 test('a native fact ID selects only that statement, anchored to speech before searching', async () => {
   let calls = 0
   const events = []
   const generate = async (_, data, tokens, options) => {
+    if (data.capitoli) return { F1: 'dato', F2: 'evento' }
     assert.equal(options.schema.properties.claims, undefined)
     assert.deepEqual(data.fatto, { start: 9, claim: 'Originale 10' })
     assert.doesNotMatch(JSON.stringify(data), /Il conduttore|Prima stima|Inventato/)
@@ -167,7 +177,8 @@ test('unconfirmed visibility never starts Ask or public fallbacks, and authentic
 test('a chosen native statement gets one search and a mismatch never searches', async () => {
   const calls = []
   const user = { ...account, transcript: async () => video }
-  const generate = async (_, { fatto }) => {
+  const generate = async (_, { fatto, capitoli }) => {
+    if (capitoli) return { F1: 'dato', F2: 'evento' }
     calls.push(fatto.claim)
     return { start: 300, query: 'secondo tema', topic: 'second topic', area: 'other' }
   }
@@ -189,6 +200,7 @@ test('one fact can span consecutive caption lines without borrowing a date from 
   const user = { ...account, askGuide: async () => text.replace('Originale 10', claim),
     transcript: async () => ({ ...metadata, cues: spoken.map(([start, text]) => ({ start, text })) }) }
   const read = createReader(async (_, data) => {
+    if (data.capitoli) return { F1: 'evento' }
     assert.deepEqual(data.parlato, spoken.slice(0, 3))
     assert.equal(data.fatto.claim, claim)
     return { start: 9, query: 'arrivo Milano', topic: 'Milan group arrival', area: 'other' }
@@ -210,8 +222,10 @@ test('personal anecdotes stay in the summary even if Ask labels all three as fac
     'FATTO|02:14|Lo streamer dice di essere malato da due giorni assumendo farmaci vari.',
     'FATTO|05:24|Lo streamer racconta di essere uscito alle 20:30 e di essersi rimesso a letto alle 22:30.'
   ].join('\n')
-  const read = createReader(assert.fail, assert.fail, assert.fail, assert.fail)
+  let selections = 0
+  const read = createReader(async () => { selections++ }, assert.fail, assert.fail, assert.fail)
   const guide = await read({ ...account, askGuide: async () => personal }, id, summary)
+  assert.equal(selections, 0)
   assert.equal(guide.topics[0].summary, 'Lo streamer racconta la serata con il cane.')
   assert.deepEqual(guide.topics[0].moments.map(m => m.start), [0, 324])
   assert.deepEqual(guide.topics[0].facts, [])
@@ -228,4 +242,41 @@ test('commentary and viewing habits do not displace public claims in a mixed cha
     { start: 9, claim: 'La prima stagione ha vinto due premi.' },
     { start: 300, claim: 'Il film ha incassato 3 milioni di euro in Italia.' }
   ])
+})
+
+test('impersonal anecdotes and calendar references are excluded while public claims keep their text and time', async () => {
+  const answer = [
+    'CLICKBAIT|assente|Il titolo rispecchia la conversazione.',
+    'BREVE|Chiacchiere di vita quotidiana e trasporti.',
+    'TEMA|Salute e cane|Racconta i malanni e le passeggiate del cane.|00:00 Salute|05:24 Passeggiata',
+    'FATTO|00:30|Ernia del disco citata come causa del dolore al ginocchio durante la diretta.',
+    'FATTO|01:59|Riferimento a Natale imminente tra quattro giorni e al ventiquattro dicembre.',
+    'FATTO|05:24|Uscita serale descritta tra le venti e le ventidue e trenta.',
+    'TEMA|Mobilità|Un bilancio dei trasporti cittadini.|06:00 Passeggeri',
+    'FATTO|06:05|Il sindaco dice che i passeggeri sono aumentati del 20% nel 2024.',
+    'FATTO|06:10|Il tragitto verso casa è durato due ore.'
+  ].join('\n')
+  const calls = []
+  const read = createReader(async (_, input) => {
+    calls.push(input)
+    return { F1: 'privato', F2: 'menzione', F3: 'privato', F4: 'dato', F5: 'altro', F6: 'evento' }
+  }, assert.fail, assert.fail, assert.fail)
+  const guide = await read({ ...account, askGuide: async () => answer }, id, summary)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].capitoli.map(c => c.frasi.length), [3, 2])
+  assert.equal(calls[0].capitoli[0].contesto, 'Racconta i malanni e le passeggiate del cane.')
+  assert.deepEqual(guide.topics[0].facts, [])
+  assert.equal(guide.topics[0].moments.length, 2)
+  assert.deepEqual(guide.topics[1].facts.map(f => [f.start, f.claim]),
+    [[365, 'Il sindaco dice che i passeggeri sono aumentati del 20% nel 2024.']])
+})
+
+test('unavailable or malformed selection keeps the native guide but never publishes unclassified statements', async () => {
+  for (const generate of [async () => { throw new Error('timeout') }, async () => null,
+    async () => ({ F1: true, F2: { claim: 'Aggiunta' }, F3: 'dato' })]) {
+    const read = createReader(generate, assert.fail, assert.fail, assert.fail)
+    const result = await read(account, id, summary)
+    assert.equal(result.topics[0].title, 'Le cifre')
+    assert.deepEqual(result.topics[0].facts, [])
+  }
 })

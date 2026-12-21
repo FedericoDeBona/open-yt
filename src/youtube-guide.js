@@ -7,8 +7,8 @@ CLICKBAIT|assente/basso/moderato/alto/estremo|motivo
 BREVE|tesi e conclusione in 30 parole
 Per tema fino alla fine (classifiche: ogni posto ed extra):
 TEMA|titolo|tesi ed esempio in 2 frasi|mm:ss etichetta|mm:ss etichetta
-1-4 tempi reali. Sotto ogni tema 0-3 dati o eventi centrali del parlato verificabili con fonti pubbliche indipendenti. MAI opinioni, aneddoti, vita privata o frasi sul narratore. Se zero scrivi FATTO|-
-FATTO|mm:ss|12 parole, nomi, date e cifre`
+1-4 tempi reali. Sotto ogni tema 0-3 tesi del parlato su eventi o dati centrali verificabili con fonti pubbliche indipendenti. No vita privata, opinioni, menzioni. Se zero FATTO|-
+FATTO|mm:ss|chi ha fatto cosa, quando e quanto in 12 parole`
 
 const newsQuestion = `In italiano, estrai le novità concrete del video dall'inizio alla fine. Fino a 12 righe in ordine cronologico, una per fatto distinto. Formato esatto per ogni riga:
 NEWS|mm:ss|descrizione

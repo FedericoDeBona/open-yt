@@ -29,7 +29,7 @@ test('streamed topics are usable before validated facts, replay to new listeners
   const wait = Promise.withResolvers()
   const ready = Promise.withResolvers()
   let calls = 0
-  const read = createReader(assert.fail, assert.fail, async (_, emit) => {
+  const read = createReader(async () => ({ F1: 'dato' }), assert.fail, async (_, emit) => {
     calls++
     const raw = JSON.stringify(guide)
     const cut = raw.indexOf(',"claims"')
@@ -167,7 +167,7 @@ test('an interrupted guide is never cached, and an endpoint without streaming st
     if (++calls === 1) return new Response(frame(JSON.stringify(guide)), { headers: { 'content-type': 'text/event-stream' } })
     return Response.json({ choices: [{ message: { content: JSON.stringify(guide) } }] })
   })
-  const read = createReader(assert.fail, assert.fail, ai.guide)
+  const read = createReader(async () => ({ F1: 'dato' }), assert.fail, ai.guide)
   await assert.rejects(read(account, 'v', { action: 'summary' }, () => {}), { code: 'model_error' })
   assert.equal((await read(account, 'v', { action: 'summary' }, assert.fail)).topics.length, 2)
   assert.equal(calls, 2)

@@ -159,9 +159,11 @@ Sotto ogni riassunto trovi due schede chiuse, ciascuna con il numero di elementi
 
 Puoi cambiare scheda senza avviare ricerche, interrompere la verifica o perdere i risultati finché tieni aperto **In breve**. **Ripeti verifica** controlla di nuovo la singola frase.
 
-Per i video pubblici registrati, **In breve** usa **Chiedi a YouTube** con l’account collegato per ottenere la valutazione del titolo, il sunto, i capitoli, i minutaggi e i fatti in una sola richiesta in italiano. Se il risultato è utilizzabile, NanniTube mostra la guida senza scaricare sottotitoli. Gli orari indicati da YouTube sono approssimativi.
+Per i video pubblici registrati, **In breve** usa **Chiedi a YouTube** con l’account collegato per ottenere la valutazione del titolo, il sunto, i capitoli, i minutaggi e le proposte per **Fatti** in una sola richiesta in italiano. Se il risultato è utilizzabile, NanniTube mostra la guida senza scaricare sottotitoli. Gli orari indicati da YouTube sono approssimativi.
 
 Se la funzione manca o la risposta non supera i controlli su formato e minutaggi, il server recupera i sottotitoli e invia titolo, metadati e trascrizione al modello selezionato. In questo caso accetta soltanto orari presenti nella traccia. Se la prima traccia termina con oltre 45 secondi di anticipo, prova le altre lingue. Se il divario rimane o manca il titolo, il livello di clickbait risulta non valutabile.
+
+Se ci sono proposte, il modello configurato riceve in un’unica richiesta le frasi insieme ai titoli e ai riassunti dei rispettivi capitoli. Seleziona dati misurabili ed eventi pubblici rilevanti che fonti indipendenti potrebbero confermare o smentire. Per esempio, se un ospite sostiene che i passeggeri dei treni sono aumentati del 20% in un anno, conta la cifra che sostiene. L’orario del suo viaggio personale resta fuori da **Fatti**. La selezione avviene durante la sintesi, senza cercare sul web o giudicare se le frasi siano vere. Se il modello non è disponibile per la selezione, **Fatti** resta vuota e puoi comunque leggere il riassunto e usare i minutaggi.
 
 Per riconoscere chi parla, **In breve** confronta titolo e nome del canale con il parlato. Il modello usa il nome o lo pseudonimo quando il contesto lo conferma. Se il canale pubblica un’intervista o ripropone un filmato, chi parla può essere una persona diversa da chi ha pubblicato il video.
 

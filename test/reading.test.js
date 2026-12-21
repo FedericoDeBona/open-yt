@@ -187,13 +187,15 @@ test('recent and chapter checks use only the requested caption range and never c
   }
 })
 
+const selectBoth = async () => ({ F1: 'dato', F2: 'evento' })
+
 test('one topic check takes only original cues across gaps and keeps every other line as context', async () => {
   const account = { version: 'a', transcript: async () => ({ ...video, published: '2026-12-15' }) }
   const ranges = [[4, 30], [60, 75], [75, 120], [150, 240]]
   const claims = [candidate(210, 'Seconda affermazione'), candidate(4, 'Prima affermazione')]
   const updates = []
   let calls = 0
-  const read = createReader(assert.fail, async (lines, context) => {
+  const read = createReader(selectBoth, async (lines, context) => {
     calls++
     assert.deepEqual(updates, [{ type: 'claims', claims: [
       { start: 4, claim: 'Prima affermazione' }, { start: 210, claim: 'Seconda affermazione' }
@@ -220,7 +222,7 @@ test('one topic check takes only original cues across gaps and keeps every other
 test('caption summaries expose ready-to-select facts without sharing or regenerating the search terms', async () => {
   const account = { version: 'a', transcript: async () => video }
   const claims = [candidate(60, 'Secondo fatto'), candidate(4, 'Primo fatto')]
-  const read = createReader(assert.fail, async (_, { candidates }) => {
+  const read = createReader(selectBoth, async (_, { candidates }) => {
     assert.deepEqual(candidates, [{ start: 60, claim: 'Secondo fatto',
       search: { query: 'parole per ricerca', topic: 'search terms', area: 'other' } }])
     return [{ start: 60 }]
@@ -292,7 +294,7 @@ test('a topic click checks only the prepared IDs with live sources and keeps the
       { id: 8, start: 30, claim: 'Nuova tesi', verdict: 'confirmed', reason: 'Prova', evidence: ['F0'] }
     ] }
   }
-  const read = createReader(assert.fail, (lines, context) => verify(lines, context, complete, lookup), async () => {
+  const read = createReader(selectBoth, (lines, context) => verify(lines, context, complete, lookup), async () => {
     guides++
     return { clickbait, overview, topics: [
       { ...topic('Tema', 4), claims: [candidate(4, 'Primo fatto'), candidate(4, 'Primo fatto.'), candidate(60, 'Altro fatto')] },
@@ -592,4 +594,23 @@ test('inconclusive claims can show a relevant passage for inspection without con
   assert.equal(checks[0].evidence[0].quote, quote)
   assert.equal(checks[1].evidence.length, 0)
   assert.equal(checks[2].evidence.length, 0)
+})
+
+test('caption selection hides search terms and excludes private candidates from legacy topic checks too', async () => {
+  const claims = [candidate(4, 'Uscita serale dopo cena.'), candidate(60, 'La città ha aperto la nuova linea ferroviaria.')]
+  const calls = []
+  const read = createReader(async (_, input) => {
+    calls.push(input)
+    return { F1: 'privato', F2: 'evento' }
+  }, async (_, { candidates }) => candidates, async () => ({
+    clickbait, overview, topics: [{ ...topic('Mobilità', 4), claims }]
+  }))
+  const account = { version: 'a', transcript: async () => video }
+  const guide = await read(account, id, { action: 'summary' })
+  assert.equal(calls.length, 1)
+  assert.doesNotMatch(JSON.stringify(calls), /parole per ricerca|search terms|Riga 4/)
+  assert.deepEqual(guide.topics[0].facts.map(f => f.claim), [claims[1].claim])
+  const result = await read(account, id, { action: 'topic', ranges: [[4, 240]] })
+  assert.deepEqual(result.checks.map(f => f.claim), [claims[1].claim])
+  assert.equal(calls.length, 1)
 })
