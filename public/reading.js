@@ -182,7 +182,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
   }
 
   function jump(seconds) {
-    const el = button('reading-time', timestamp(seconds), () => seek(seconds))
+    const el = button('reading-time', timestamp(seconds), () => seek(seconds), 'play')
     el.setAttribute('aria-label', 'Vai a ' + timestamp(seconds))
     return el
   }
@@ -240,21 +240,30 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     }
   }
 
-  function chapter(topic) {
+  function chapter(topic, index) {
     const section = node('section', 'reading-topic')
+    const number = n => String(n).padStart(2, '0')
+    const chapterNumber = node('div', 'chapter-number', 'Capitolo ' + number(index + 1))
     const actions = node('div', 'topic-actions')
-    section.append(node('h3', '', topic.title), node('p', 'topic-summary', topic.summary), actions)
+    section.append(chapterNumber, node('h3', '', topic.title), node('p', 'topic-summary', topic.summary), actions)
 
     // A chapter starts collapsed. Its two switches only change visibility.
     actions.setAttribute('role', 'group')
     actions.setAttribute('aria-label', topic.title)
     let activePanel
-    function tab(name, label, icon, panel) {
+    const collapse = button('topic-collapse', '', () => {
+      actions.querySelector('[aria-expanded=true]')?.focus({ preventScroll: true })
+      activePanel?.(false)
+    }, 'down')
+    collapse.hidden = true
+    collapse.setAttribute('aria-label', 'Chiudi dettagli · ' + topic.title)
+    function tab(name, label, panel) {
       panel.id = 'topic-panel-' + ++panelId
       panel.hidden = true
       function setOpen(open) {
         control.setAttribute('aria-expanded', String(open))
         panel.hidden = !open
+        collapse.hidden = !open
         activePanel = open ? setOpen : null
       }
       const control = button(name, label, () => {
@@ -264,7 +273,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
           setOpen(true)
           keepChapterVisible(section)
         }
-      }, icon)
+      })
       const count = node('span', 'topic-count')
       control.append(count)
       control.setAttribute('aria-expanded', 'false')
@@ -279,17 +288,18 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     }
 
     const facts = node('div', 'reading-check')
-    const factTab = tab('topic-facts', 'Fatti', 'verify', facts)
+    const factTab = tab('topic-facts', 'Fatti', facts)
     factTab.control.disabled = true
     const moments = node('div', 'moment-list')
-    const times = tab('topic-times', 'Minutaggi', 'clock', moments)
+    const times = tab('topic-times', 'Minutaggi', moments)
     times.ready(topic.moments.length)
+    actions.append(collapse)
     actions.onkeydown = event => {
-      if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || factTab.control.disabled) return
+      if (event.target === collapse || !['ArrowLeft', 'ArrowRight'].includes(event.key) || factTab.control.disabled) return
       event.preventDefault()
       const next = event.target === times.control ? factTab.control : times.control
       next.focus()
-      next.click()
+      if (next.getAttribute('aria-expanded') !== 'true') next.click()
     }
     for (const moment of topic.moments) {
       const link = button('moment-jump', '', () => seek(moment.start))
@@ -302,6 +312,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       moments.append(link)
     }
     function finish(final) {
+      chapterNumber.textContent += ' di ' + number(data.topics.length)
       const items = final.facts ?? []
       factTab.ready(items.length)
       if (!items.length) facts.append(node('p', 'no-facts', 'Nessun fatto verificabile individuato in questo capitolo.'))
@@ -336,7 +347,7 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       if (event.type === 'clickbait') showRating(event.clickbait)
       if (event.type === 'overview') showOverview(event.overview)
       if (event.type === 'topic') {
-        const entry = chapter(event.topic)
+        const entry = chapter(event.topic, sections.length)
         sections.push(entry)
         status.before(entry.section)
       }
@@ -359,14 +370,14 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
       for (const [i, topic] of data.topics.entries()) {
         let entry = sections[i]
         if (!entry) {
-          entry = chapter(topic)
+          entry = chapter(topic, i)
           content.append(entry.section)
         } else {
           const { preview, section } = entry
           if (preview.title !== topic.title || preview.summary !== topic.summary ||
             preview.moments.length !== topic.moments.length ||
             preview.moments.some((m, j) => m.start !== topic.moments[j].start || m.label !== topic.moments[j].label)) {
-            entry = chapter(topic)
+            entry = chapter(topic, i)
             section.replaceWith(entry.section)
             if (section.querySelector('[aria-expanded=true]')) entry.showTimes(true)
           }
@@ -397,9 +408,9 @@ function createGuide(api, item, desktop, watchedButton, seek, reveal) {
     const part = node('div', 'checked-claim')
     const claim = node('p', 'claim', fact.claim)
     const result = node('div', 'fact-result')
-    const check = button('verify-fact', 'Verifica', verify, 'verify')
+    const check = button('verify-fact', 'Verifica', verify)
     check.setAttribute('aria-label', 'Verifica · ' + fact.claim)
-    part.append(jump(fact.start), claim, check, result)
+    part.append(claim, jump(fact.start), check, result)
     function verify() {
       check.hidden = true
       result.replaceChildren()
