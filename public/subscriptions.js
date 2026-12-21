@@ -1,3 +1,4 @@
+import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 
 export function subscriptions({ api, node, avatar, openChannel, changed, notify }) {
@@ -27,7 +28,7 @@ export function subscriptions({ api, node, avatar, openChannel, changed, notify 
         selected = { id, container }
         preferences.querySelector('h2').textContent = 'Notifiche · ' + name
         preferences.querySelector('.status').textContent = ''
-        preferences.showModal()
+        showActionMenu(preferences, bell)
       }
       container.append(bell)
     }

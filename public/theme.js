@@ -13,11 +13,13 @@
 
   try { applyTheme(localStorage.getItem(key)) } catch { applyTheme('grafite') }
   document.addEventListener('DOMContentLoaded', () => {
-    const select = document.getElementById('theme-choice')
-    select.value = document.documentElement.dataset.theme
-    select.addEventListener('change', () => {
-      applyTheme(select.value)
-      try { localStorage.setItem(key, select.value) } catch { /* Use the theme for this page only. */ }
+    const group = document.getElementById('theme-choice')
+    for (const radio of group.querySelectorAll('input')) {
+      radio.checked = radio.value === document.documentElement.dataset.theme
+    }
+    group.addEventListener('change', ({ target }) => {
+      applyTheme(target.value)
+      try { localStorage.setItem(key, target.value) } catch { /* Use the theme for this page only. */ }
     })
   })
 }

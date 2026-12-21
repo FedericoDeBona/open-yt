@@ -28,6 +28,7 @@
   <title>NanniTube</title>
   <script type="module" src="/app.js"></script>
   <link rel="stylesheet" href="/library.css">
+  <link rel="stylesheet" href="/controls.css">
 </head>
 <body>
   <template id="queue-hold">
@@ -100,7 +101,6 @@
             <button id="refresh" class="glass icon-button" data-icon="refresh" aria-label="Aggiorna" hidden></button>
             <button id="search-open" class="glass icon-button" data-icon="search" aria-label="Cerca"></button>
             <button id="desktop-profile" data-route="account" aria-label="Account"></button>
-            <button id="account-open" class="glass icon-button" data-icon="settings" aria-label="Account YouTube" hidden></button>
           </header>
           <section id="search-panel" hidden>
             <form id="search">
@@ -151,13 +151,84 @@
             <button data-filter="video">Video</button>
             <button data-filter="playlist">Playlist</button>
             <button data-filter="channel">Canali</button>
-            <select id="search-date" aria-label="Data di caricamento">
-              <option value="all">Qualsiasi data</option><option value="today">Oggi</option><option value="week">Questa settimana</option><option value="month">Questo mese</option><option value="year">Quest’anno</option>
-            </select>
-            <select id="search-duration" aria-label="Durata">
-              <option value="all">Qualsiasi durata</option><option value="under_three_mins">Meno di 3 minuti</option><option value="three_to_twenty_mins">Da 3 a 20 minuti</option><option value="over_twenty_mins">Più di 20 minuti</option>
-            </select>
+            <details id="more-filters">
+              <summary data-icon="sliders">Filtri</summary>
+              <div class="filter-options">
+                <div class="choices" id="search-date" role="group" aria-label="Data di caricamento">
+                  <label><input type="radio" name="search-date" value="all" checked>Qualsiasi data</label>
+                  <label><input type="radio" name="search-date" value="today">Oggi</label>
+                  <label><input type="radio" name="search-date" value="week">Questa settimana</label>
+                  <label><input type="radio" name="search-date" value="month">Questo mese</label>
+                  <label><input type="radio" name="search-date" value="year">Quest’anno</label>
+                </div>
+                <div class="choices" id="search-duration" role="group" aria-label="Durata">
+                  <label><input type="radio" name="search-duration" value="all" checked>Qualsiasi durata</label>
+                  <label><input type="radio" name="search-duration" value="under_three_mins">Meno di 3 minuti</label>
+                  <label><input type="radio" name="search-duration" value="three_to_twenty_mins">Da 3 a 20 minuti</label>
+                  <label><input type="radio" name="search-duration" value="over_twenty_mins">Più di 20 minuti</label>
+                </div>
+              </div>
+            </details>
           </div>
+          <section id="account-settings" hidden aria-label="Account e impostazioni">
+            <header class="account-id">
+              <span class="profile-icon" aria-hidden="true"></span>
+              <div><h2 id="account-name"></h2><p class="muted" id="account-connection"></p></div>
+            </header>
+            <div class="account-row">
+              <span id="theme-label">Tema</span>
+              <div id="theme-choice" class="choices" role="group" aria-labelledby="theme-label">
+                <label><input type="radio" name="theme" value="grafite" checked>Grafite</label>
+                <label><input type="radio" name="theme" value="latte">Latte</label>
+              </div>
+            </div>
+            <button class="account-row" id="news-preferences" data-icon="news" aria-expanded="false" aria-controls="news-settings">Impostazioni News</button>
+            <section hidden id="news-settings" aria-label="Impostazioni News">
+              <form>
+                <label for="news-interests">I tuoi interessi</label>
+                <textarea id="news-interests" maxlength="800" rows="5" placeholder="Quali notizie vuoi leggere?"></textarea>
+                <label for="news-exclude">Da escludere</label>
+                <input id="news-exclude" maxlength="400" placeholder="Argomenti separati da virgole">
+                <label for="news-location">Notizie locali</label>
+                <input id="news-location" maxlength="90" placeholder="Città o regioni, separate da virgole">
+                <details id="news-rules" hidden>
+                  <summary>Argomenti e preferenze</summary>
+                  <div></div>
+                </details>
+                <details class="news-schedule">
+                  <summary>Fonti, orari e motore AI</summary>
+                  <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
+                  <span id="news-mode-label">Quando aggiornare</span>
+                  <div class="choices" id="news-mode" role="group" aria-labelledby="news-mode-label">
+                    <label><input type="radio" name="news-mode" value="manual" checked>Solo a richiesta</label>
+                    <label><input type="radio" name="news-mode" value="interval">A intervalli</label>
+                    <label><input type="radio" name="news-mode" value="daily">A orari fissi</label>
+                  </div>
+                  <label id="news-interval" hidden>Ogni <input type="number" id="news-hours" min="1" max="24" step="1" inputmode="numeric" value="1"> ore</label>
+                  <div id="news-daily" hidden>
+                    <div id="news-times"></div>
+                    <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
+                    <p class="muted">Ogni giorno, ora italiana</p>
+                  </div>
+                  <span id="news-engine-label">Modello per il confronto</span>
+                  <div class="choices" id="news-engine" role="group" aria-labelledby="news-engine-label">
+                    <label><input type="radio" name="news-engine" value="default" checked>Predefinito</label>
+                    <label><input type="radio" name="news-engine" value="luna">Luna</label>
+                    <label><input type="radio" name="news-engine" value="nvidia">NVIDIA</label>
+                  </div>
+                </details>
+                <p class="muted news-privacy">News consulta articoli sul web e usa «Chiedi» con il tuo account YouTube anche per gli aggiornamenti programmati. Il modello di confronto riceve le preferenze. Per creare le sezioni, NVIDIA riceve titoli, brevi sintesi e suggerimenti di sezione anche se scegli un altro modello. Le ricerche usano parole chiave e località. Se serve una trascrizione, i servizi esterni possono ricevere il link pubblico del video. Apify è l’ultima opzione.</p>
+                <p class="status" role="status"></p>
+                <div class="news-form-actions">
+                  <button type="submit" class="button accent">Salva</button>
+                  <button type="button" class="button subtle" id="news-cancel">Annulla</button>
+                </div>
+              </form>
+            </section>
+            <a class="account-row" href="/auth/google?renew=1" data-icon="refresh">Rinnova accesso a YouTube</a>
+            <button class="account-row exit" type="button" id="browser-logout" data-icon="user">Esci da questo browser</button>
+            <p id="account-status" class="status" role="status"></p>
+          </section>
           <div id="library-tools" class="library-tools"></div>
           <section id="channel-header" hidden></section>
           <p id="view-status" class="status" role="status"></p>
@@ -354,21 +425,17 @@
         <h2 id="comments-heading" data-icon="comments">Commenti <span id="comment-count"></span></h2>
         <button class="icon-button" data-close="comments-sheet" data-icon="close" aria-label="Chiudi"></button>
       </div>
-      <select id="comment-sort" aria-label="Ordina commenti">
-        <option value="top">Più popolari</option>
-        <option value="new">Più recenti</option>
-      </select>
+      <div class="choices" id="comment-sort" role="group" aria-label="Ordina commenti">
+        <label><input type="radio" name="comment-sort" value="top" checked>Più popolari</label>
+        <label><input type="radio" name="comment-sort" value="new">Più recenti</label>
+      </div>
       <div id="comment-compose"></div>
       <div id="comment-list"></div>
       <p id="comment-status" class="status" role="status"></p>
       <button id="comment-more" class="text-button" hidden>Riprova</button>
     </section>
   </dialog>
-  <dialog id="item-actions" aria-label="Opzioni di riproduzione">
-    <div class="dialog-heading">
-      <div id="action-preview" class="item-main"></div>
-      <button class="icon-button" data-close="item-actions" data-icon="close" aria-label="Chiudi"></button>
-    </div>
+  <dialog class="contextual" id="item-actions" aria-label="Opzioni di riproduzione">
     <div class="action-list">
       <button id="quick-toggle" data-icon="bolt"><span>Aggiungi a Rapidi</span></button>
       <button id="play-after" data-icon="first">Riproduci subito dopo</button>
@@ -391,67 +458,6 @@
       <h2 id="queue-title" data-icon="queue">Coda</h2>
       <button class="icon-button" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
     </div>
-  </dialog>
-  <dialog id="account-dialog" aria-labelledby="account-title">
-    <div class="dialog-heading">
-      <h2 id="account-title">Account YouTube</h2>
-      <button type="button" class="icon-button" data-close="account-dialog" aria-label="Chiudi">×</button>
-    </div>
-    <p id="account-status" class="status" role="status"></p>
-    <p id="account-name"></p>
-    <label class="theme-field">Tema
-      <select id="theme-choice">
-        <option value="grafite">Grafite · Scuro</option>
-        <option value="latte">Latte · Chiaro</option>
-      </select>
-    </label>
-    <button class="button subtle" id="news-preferences" data-icon="news">Impostazioni News</button>
-    <a class="button subtle" href="/auth/google?renew=1">Rinnova accesso a YouTube</a>
-    <button class="text-button exit" type="button" id="browser-logout">Esci da questo browser</button>
-  </dialog>
-
-  <dialog id="news-settings" aria-labelledby="news-heading">
-    <div class="dialog-heading">
-      <h2 id="news-heading" data-icon="news">Impostazioni News</h2>
-      <button class="icon-button" data-close="news-settings" data-icon="close" aria-label="Chiudi"></button>
-    </div>
-    <form>
-      <label for="news-interests">I tuoi interessi</label>
-      <textarea id="news-interests" maxlength="800" rows="5" placeholder="Quali notizie vuoi leggere?"></textarea>
-      <label for="news-exclude">Da escludere</label>
-      <input id="news-exclude" maxlength="400" placeholder="Argomenti separati da virgole">
-      <label for="news-location">Notizie locali</label>
-      <input id="news-location" maxlength="90" placeholder="Città o regioni, separate da virgole">
-      <details id="news-rules" hidden>
-        <summary>Argomenti e preferenze</summary>
-        <div></div>
-      </details>
-      <details class="news-schedule">
-        <summary>Fonti, orari e motore AI</summary>
-        <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
-        <label for="news-mode">Quando aggiornare</label>
-        <select id="news-mode">
-          <option value="manual">Solo a richiesta</option>
-          <option value="interval">A intervalli</option>
-          <option value="daily">A orari fissi</option>
-        </select>
-        <select id="news-hours" aria-label="Intervallo in ore" hidden></select>
-        <div id="news-daily" hidden>
-          <div id="news-times"></div>
-          <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
-          <p class="muted">Ogni giorno, ora italiana</p>
-        </div>
-        <label for="news-engine">Modello per il confronto</label>
-        <select id="news-engine">
-          <option value="default">Predefinito</option>
-          <option value="luna">Luna</option>
-          <option value="nvidia">NVIDIA</option>
-        </select>
-      </details>
-      <p class="muted news-privacy">News consulta articoli sul web e usa «Chiedi» con il tuo account YouTube anche per gli aggiornamenti programmati. Il modello di confronto riceve le preferenze. Per creare le sezioni, NVIDIA riceve titoli, brevi sintesi e suggerimenti di sezione anche se scegli un altro modello. Le ricerche usano parole chiave e località. Se serve una trascrizione, i servizi esterni possono ricevere il link pubblico del video. Apify è l’ultima opzione.</p>
-      <p class="status" role="status"></p>
-      <button type="submit" class="button accent">Salva</button>
-    </form>
   </dialog>
   <dialog id="news-sheet" aria-labelledby="news-sheet-title">
     <div class="dialog-heading">
@@ -478,8 +484,12 @@
     <form>
       <label for="list-name">Titolo</label><input id="list-name" maxlength="150" required>
       <label for="list-description">Descrizione</label><textarea id="list-description" rows="3" maxlength="5000"></textarea>
-      <label for="list-privacy">Visibilità</label>
-      <select id="list-privacy"><option value="private">Privata</option><option value="unlisted">Non in elenco</option><option value="public">Pubblica</option></select>
+      <span id="list-privacy-label">Visibilità</span>
+      <div class="choices" id="list-privacy" role="group" aria-labelledby="list-privacy-label">
+        <label><input type="radio" name="list-privacy" value="private" checked>Privata</label>
+        <label><input type="radio" name="list-privacy" value="unlisted">Non in elenco</label>
+        <label><input type="radio" name="list-privacy" value="public">Pubblica</label>
+      </div>
       <p class="status" role="status" id="edit-error"></p>
       <button type="submit" class="button accent" id="edit-submit">Crea playlist</button>
     </form>
@@ -489,7 +499,7 @@
     <div class="following-rows"></div><p role="status" class="status"></p>
     <button class="text-button following-more" hidden>Altri canali</button>
   </dialog>
-  <dialog id="notification-options" aria-label="Notifiche">
+  <dialog class="contextual" id="notification-options" aria-label="Notifiche">
     <div class="dialog-heading"><h2>Notifiche</h2><button class="icon-button" data-icon="close" data-close="notification-options" aria-label="Chiudi"></button></div>
     <div class="action-list"><button data-pref="ALL">Tutte</button><button data-pref="PERSONALIZED">Personalizzate</button><button data-pref="NONE">Nessuna</button></div>
     <p role="status" class="status"></p>

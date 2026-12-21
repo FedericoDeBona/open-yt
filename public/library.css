@@ -10,7 +10,6 @@
 .follow-tools { gap: 4px; }
 .follow-tools .muted { font-size: 13px; margin-inline-start: 6px; }
 .channel-profile .follow-tools { margin-top: 8px; }
-#following { width: min(94vw, 560px); }
 .following-row { flex-wrap: nowrap; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .following-row .item-title { overflow-wrap: anywhere; }
 .following-row .channel-avatar { width: 36px; height: 36px; }
@@ -32,8 +31,7 @@
 .drop-before { box-shadow: inset 0 3px var(--accent); }
 .drop-after { box-shadow: inset 0 -3px var(--accent); }
 .library-tools .danger { color: var(--error); }
-.library-tools input { flex: 1 1 180px; }
-.library-tools select { max-width: 100%; }
+.library-tools > input { flex: 1 1 180px; }
 #list .playlist small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 @media (max-width: 480px) {
   #list .result:has(.move-handle) .poster, #queue-list .result .poster { width: 68px; }
@@ -42,7 +40,6 @@
 #video-dislike .glyph { transform: rotate(180deg); }
 #video-dislike[aria-pressed=true] .glyph { fill: currentColor; }
 #search-filters { flex-wrap: wrap; align-items: center; }
-#search-filters select { font-size: 13px; padding: 6px 10px; min-height: 36px; border-radius: 20px; }
 #list .channel-result { padding: 12px; background: var(--panel); border-radius: 18px; min-height: 72px; }
 .channel-result .channel-avatar { width: 52px; height: 52px; }
 .comment-form { display: grid; justify-items: start; gap: 5px; margin-block: 10px; }

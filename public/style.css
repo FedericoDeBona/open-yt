@@ -333,7 +333,7 @@ html:has(#app[data-section=channel]) { scroll-padding-top: calc(114px + var(--to
 .recent .item-main { min-height: 46px; }
 .recent .glyph { color: var(--muted); width: 19px; }
 .recent .item-title { font-weight: 500; }
-input:not([type=range]), select {
+input:not([type=range],[type=radio]), select {
   color: var(--bright); border: 1px solid var(--line); background: var(--subtle);
   padding: 12px 14px; min-height: 46px; border-radius: 15px; font-size: 16px; min-width: 0; max-width: 100%;
 }
@@ -451,12 +451,8 @@ input::placeholder { color: var(--muted); }
 .group { margin-top: 20px; }
 .group h2, .group-title { margin-bottom: 12px; }
 .group-title { width: 100%; }
-.group-title .glyph, .profile>.glyph, .playlist>.glyph { width: 17px; color: var(--muted); }
-.theme-field { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-block: 16px; font-weight: 600; }
-.profile, .playlist { width: 100%; margin: 10px 0; border-radius: 21px; background: var(--surface); box-shadow: var(--rim); }
-.profile { padding: 14px; }
-.playlist { padding: 9px 14px 9px 9px; }
-.profile .item-title { font-size: 22px; letter-spacing: -.035em; }
+.group-title .glyph, .playlist>.glyph { width: 17px; color: var(--muted); }
+.playlist { width: 100%; margin: 10px 0; padding: 9px 14px 9px 9px; border-radius: 21px; background: var(--surface); box-shadow: var(--rim); }
 .profile-icon, .playlist-icon {
   display: grid; place-items: center; width: 60px; height: 60px; flex: none; border-radius: 38%;
   font-size: 20px; font-weight: 730; color: white; background: var(--accent-button);
@@ -898,7 +894,7 @@ dialog.watch-sheet {
 #description a:hover { color: var(--accent-text); }
 .timestamp { display: inline; min-height: 0; color: var(--accent-text); font-weight: 650; }
 #comment-count { margin-left: 4px; font-size: 14px; color: var(--muted); font-weight: 550; letter-spacing: -.02em; }
-#comment-sort { padding: 6px 10px; font-size: 14px; border-radius: 24px; background-color: var(--panel); }
+#comment-sort { margin-bottom: 10px; }
 .comment { position: relative; border-bottom: 1px solid var(--line); padding: 17px 0 17px 45px; }
 .initial {
   position: relative; overflow: hidden; flex: none; display: grid; place-items: center; width: 34px; height: 34px; font-size: 14px;
@@ -925,9 +921,6 @@ button.comment-author:hover { color: var(--accent-text); }
 #toast { position: fixed; bottom: calc(128px + var(--bottom)); left: 50%; transform: translateX(-50%); z-index: 14; padding: 12px 18px; color: var(--bright); background: var(--panel); border: 1px solid var(--line); font-size: 14px; border-radius: 25px; box-shadow: var(--rim), 0 8px 26px #0005; text-align: center; pointer-events: none; width: max-content; max-width: 85%; }
 .expanded #toast { bottom: calc(72px + var(--bottom)); }
 #queue-list { list-style: none; margin: 0; padding: 0; }
-#action-preview .poster { width: 84px; border-radius: 10px; }
-#action-preview .item-title { font-size: 15px; }
-#action-preview .item-subtitle { font-size: 12px; }
 .action-list { overflow: hidden; border-radius: 20px; background: var(--subtle); box-shadow: var(--rim); }
 .action-list button {
   width: 100%; justify-content: start; gap: 14px; padding: 0 16px; min-height: 53px;
@@ -984,8 +977,11 @@ button.comment-author:hover { color: var(--accent-text); }
 .gate .brand { margin-bottom: 20px; }
 #google-login { border: 1px solid var(--line); background: white; color: #1f1f1f; font-weight: 550; min-height: 46px; }
 #gate-status.error { color: var(--error); }
-dialog { width: min(500px,100%); max-height: 86dvh; margin: auto auto 0; padding: 20px 20px max(24px,var(--bottom)); border: 1px solid var(--line); border-radius: 28px 28px 0 0; color: var(--bright); background: var(--dialog); box-shadow: var(--rim); overscroll-behavior: contain; }
-dialog::backdrop { background: #0009; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+dialog {
+  width: min(460px,100%); max-width: 100%; max-height: 100dvh;
+  padding: 20px; border: 0; color: var(--bright); background: var(--panel); overscroll-behavior: contain;
+}
+dialog::backdrop { background: #0004; }
 .dialog-heading { margin-bottom: 15px; }
 #pip-dialog .dialog-heading { margin-bottom: 6px; }
 #pip-info { color: var(--muted); line-height: 1.45; }
@@ -996,7 +992,6 @@ dialog details { border: 1px solid var(--line); padding: 13px; border-radius: 17
 dialog summary { cursor: pointer; font-weight: 620; }
 dialog details[open] summary { margin-bottom: 8px; }
 dialog details p { color: var(--muted); }
-.exit { margin-top: 9px; }
 noscript { display: block; padding: 22px; }
 @media (min-width: 720px) and (min-height: 600px), (min-width: 720px) and (pointer: fine) {
   :is([data-section=home],.search-results) #library-view { padding-inline: var(--edge); }
@@ -1004,12 +999,10 @@ noscript { display: block; padding: 22px; }
   .tile { width: calc(25% - var(--edge) * .75); }
   .group:has(.result), #list:has(>.result) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 26px; }
   .group h2, .group-title, .rail { grid-column: 1/-1; }
-  dialog { margin: auto; border-radius: 24px; }
   #player:has(video:not([hidden])) { --deck-width: 960px; }
 }
 @media (max-width: 370px) {
   .top, .dialog-heading { gap: 5px; }
-  #comment-sort { padding-inline: 6px; font-size: 13px; }
   .segmented button { width: 68px; font-size: 12px; }
   #page-title { font-size: 22px; }
   .tile .item-title { font-size: 14px; }
@@ -1073,7 +1066,7 @@ noscript { display: block; padding: 22px; }
   [data-toggle] .glyph { animation: icon-in .2s var(--spring); }
 
   /* Keep the entry sequence short even for long playlists. */
-  .gate, #search-panel, .profile, .group-title, .section-heading h2:not(:empty),
+  .gate, #search-panel, .account-id, .group-title, .section-heading h2:not(:empty),
   details[open] > :not(summary) {
     animation: rise .3s var(--settle) backwards;
   }
@@ -1090,13 +1083,13 @@ noscript { display: block; padding: 22px; }
   #audio-panel { transition: scale .38s var(--settle); }
   #app:not(.playing) #audio-panel { scale: .93; }
   #audio-panel:not([hidden]), #video:not([hidden]), #cover.loaded { animation: fade-in .28s ease-out; }
-  dialog[open] { animation: sheet-in .3s var(--settle); }
+  dialog[open] { animation: fade-in .16s ease-out; }
   #comments-sheet[open]:not(.dragging) { transition: transform .22s var(--settle); }
   dialog[open]::backdrop { animation: fade-in .22s ease-out; }
   @supports (transition-behavior: allow-discrete) {
     #comments-sheet:not([open]) { transform: translateY(100%); }
     dialog:not([open]) {
-      pointer-events: none; opacity: 0; transform: translateY(36px) scale(.97);
+      pointer-events: none; opacity: 0;
       transition: opacity .16s, transform .2s ease-in, display .2s allow-discrete, overlay .2s allow-discrete;
     }
     dialog:not([open])::backdrop {
@@ -1116,7 +1109,6 @@ noscript { display: block; padding: 22px; }
   @keyframes icon-in { from { opacity: .25; transform: scale(.65) rotate(-12deg); } }
   @keyframes fade-in { from { opacity: 0; } }
   @keyframes rise { from { opacity: 0; translate: 0 10px; } }
-  @keyframes sheet-in { from { opacity: 0; transform: translateY(54px) scale(.98); } }
   @keyframes player-in { from { opacity: .15; transform: translateY(27%) scale(.9); } }
 }
 :is([data-section=home],.search-results,.related-feed) .result.tile { display: grid; grid-template-columns: minmax(0,1fr) 48px; gap: 9px 0; }
@@ -1422,5 +1414,5 @@ body[data-upright=right] { --turn: 90deg; transform: translateX(100dvw) rotate(v
 [data-upright] #queue-content { max-height: min(46dvw, 470px); }
 [data-upright] dialog:modal {
   position: fixed; inset: 50% auto auto 50%; margin: 0; translate: -50% -50%; rotate: var(--turn);
-  width: min(500px, 100dvh); max-height: 86dvw; border-radius: 24px;
+  width: 100dvh; height: 100dvw; max-height: 100dvw; border-radius: 0;
 }

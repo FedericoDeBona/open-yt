@@ -1,3 +1,4 @@
+import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 
 import { storyId, newsTheme, newsTags, tagFeed, newsStatus, clipTitle, clipGroups, citations, clipReferences, collectionInfo, deskItems } from './news-model.js'
@@ -8,7 +9,7 @@ export * from './news-model.js'
 const $ = selector => document.querySelector(selector)
 const feedbackLabels = { more: 'Più notizie come questa', less: 'Meno notizie come questa', follow: 'Segui argomento', hide: 'Nascondi argomento' }
 
-export function createNewsView({ api, node, notify, list, play, openStory, showFeed }) {
+export function createNewsView({ api, node, notify, list, play, openStory, showFeed, openAccount }) {
   const desk = newsDesk({ api, node, button, notify, play, references, resumeFeed, openStory })
   function resumeFeed() {
     if (deferred && cards.isConnected && !sheet.open && !desk.busy()) renderCards()
@@ -31,7 +32,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   filters.setAttribute('aria-label', 'I tuoi tag')
   const topics = node('div', 'news-topics')
   const moreTopics = button('news-all-topics', 'Altro', 'down', () => {
-    dialog('Argomenti')
+    dialog('Argomenti', moreTopics)
     for (const tab of filters.children) {
       const action = button('news-source', tab.title, tab.classList.contains('news-add-tag') ? 'plus' : 'right', () => {
         sheet.close()
@@ -118,10 +119,14 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return b
   }
 
-  function dialog(title) {
+  function dialog(title, anchor) {
     $('#news-sheet-title').textContent = title
     content.replaceChildren()
-    if (!sheet.open) sheet.showModal()
+    if (anchor?.isConnected && anchor.offsetWidth) showActionMenu(sheet, anchor)
+    else if (!sheet.open) {
+      sheet.classList.remove('contextual')
+      sheet.showModal()
+    }
     sheet.scrollTop = 0
   }
 
@@ -168,9 +173,9 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return meta
   }
 
-  function tune(story, reading) {
+  function tune(story, reading, anchor) {
     const topic = story.topic || story.title.slice(0, 80)
-    dialog('Personalizza il feed')
+    dialog('Personalizza il feed', anchor)
     content.append(node('h3', '', topic))
     const current = edition.rules?.find(r => r.topic === topic)?.action
     for (const [action, label] of Object.entries(feedbackLabels)) {
@@ -225,13 +230,13 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const canTune = current && (!current.original || edition.updated)
     if (!reading) {
       actions.classList.add('news-compact')
-      actions.append(button('icon-button news-more', 'Altre opzioni per ' + story.title, 'more', () => {
-        dialog('Opzioni')
+      actions.append(button('icon-button news-more', 'Altre opzioni per ' + story.title, 'more', event => {
+        dialog('Opzioni', event.currentTarget)
         content.append(node('h3', '', story.title), button('news-source', refs, 'link', () => sources(story)))
         if (canTune) content.append(button('news-source', 'Personalizza il feed', 'sliders', () => tune(story, reading)))
       }, true))
     } else {
-      if (canTune) actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', () => tune(story, reading), true))
+      if (canTune) actions.append(button('icon-button news-options', 'Personalizza il feed', 'more', event => tune(story, reading, event.currentTarget), true))
     }
     return actions
   }
@@ -306,6 +311,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   }
 
   function editTag(tag, tags) {
+    if (sheet.open) sheet.close()
     dialog(tag ? 'Modifica tag' : 'Nuovo tag')
     const editor = node('form', 'news-tag-form')
     function field(label, value, max, placeholder, multiline = false) {
@@ -367,11 +373,11 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     name.focus()
   }
 
-  function options() {
+  function options(event) {
     const tags = newsTags(edition)
     const tag = tags.find(t => t.name === category)
     const story = tagFeed({ ...edition, draft: null }, tag).find(s => s.clips?.length && !s.listing && !s.provisional)
-    dialog(tag?.name || 'News')
+    dialog(tag?.name || 'News', event.currentTarget)
     if (!desktop.matches && category !== 'Salvate' && stamp.textContent.startsWith('Aggiornato')) {
       content.append(node('p', 'muted', stamp.textContent))
     }
@@ -393,6 +399,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     }
     content.append(button('news-source', 'Impostazioni News', 'settings', () => {
       sheet.close()
+      openAccount()
       preferences()
     }))
   }
@@ -437,7 +444,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
   function refreshNews() {
     if (!edition || sending || edition.updating || category === 'Salvate') return
     if (category || !edition.settings.tags) return load(true)
-    dialog('Cosa vuoi aggiornare?')
+    dialog('Cosa vuoi aggiornare?', refresh)
     content.append(button('news-source', 'Aggiorna tutti gli argomenti', 'refresh', () => {
       sheet.close()
       load(true)
@@ -600,8 +607,11 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     clearTimeout(poll)
   }
   function scheduleMode() {
-    hours.hidden = mode.value !== 'interval'
-    $('#news-daily').hidden = mode.value !== 'daily'
+    const value = mode.querySelector(':checked').value
+    $('#news-interval').hidden = hours.disabled = value !== 'interval'
+    hours.required = !hours.disabled
+    $('#news-daily').hidden = value !== 'daily'
+    for (const input of times.querySelectorAll('input')) input.disabled = value !== 'daily'
   }
   function addTime(value) {
     const row = node('div')
@@ -616,11 +626,10 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     }, true))
     times.append(row)
   }
-  for (let i = 1; i <= 24; i++) hours.add(new Option('Ogni ' + i + (i === 1 ? ' ora' : ' ore'), i))
   mode.onchange = scheduleMode
   $('#news-add').onclick = () => {
     const used = [...times.querySelectorAll('input')].map(i => i.value)
-    const next = [...hours.options].map((_, i) => timecode((i + 12) % 24 * 60)).find(t => !used.includes(t))
+    const next = Array.from({ length: 24 }, (_, i) => timecode((i + 12) % 24 * 60)).find(t => !used.includes(t))
     if (next && used.length < 24) addTime(next)
   }
   let initialSettings
@@ -643,9 +652,21 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       rows.append(row)
     }
   }
+  const preferencesButton = $('#news-preferences')
+  let preferencesRequest = 0
+  function closeSettings() {
+    preferencesRequest++
+    settings.hidden = true
+    preferencesButton.setAttribute('aria-expanded', 'false')
+    preferencesButton.removeAttribute('aria-busy')
+  }
   async function preferences() {
+    if (!settings.hidden || preferencesButton.hasAttribute('aria-busy')) return closeSettings()
+    const request = ++preferencesRequest
+    preferencesButton.setAttribute('aria-busy', 'true')
     try {
       const { settings: s, rules } = await api('/news')
+      if (request !== preferencesRequest) return
       initialSettings = s
       for (const key of ['interests', 'location']) {
         $('#news-' + key).hidden = !!s.tags
@@ -656,27 +677,38 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       showRules(rules)
       form.querySelector('details.news-schedule').open = false
       note.textContent = ''
-      mode.value = s.mode
-      hours.value = s.hours
-      engine.value = s.engine
+      for (const group of [mode, engine]) {
+        const value = s[group.id.slice(5)]
+        const choices = [...group.querySelectorAll('input')]
+        const selected = choices.find(radio => radio.value === value) || choices[0]
+        selected.checked = true
+      }
+      hours.value = s.hours || 1
       times.replaceChildren()
       s.times.forEach(addTime)
       scheduleMode()
-      settings.showModal()
-      settings.scrollTop = 0
+      settings.hidden = false
+      preferencesButton.setAttribute('aria-expanded', 'true')
+      preferencesButton.scrollIntoView({ block: 'start' })
     } catch (error) { notify(error.message) }
+    finally { if (request === preferencesRequest) preferencesButton.removeAttribute('aria-busy') }
   }
-  $('#news-preferences').onclick = preferences
+  preferencesButton.onclick = preferences
+  $('#news-cancel').onclick = () => {
+    closeSettings()
+    preferencesButton.focus()
+  }
   form.onsubmit = async event => {
     event.preventDefault()
     const body = { interests: $('#news-interests').value, exclude: $('#news-exclude').value, location: $('#news-location').value,
-      international: $('#news-world').checked, mode: mode.value, engine: engine.value, hours: Number(hours.value),
-      times: [...times.querySelectorAll('input')].map(i => i.value) }
+      international: $('#news-world').checked, mode: mode.querySelector(':checked').value,
+      engine: engine.querySelector(':checked').value, hours: hours.disabled ? initialSettings.hours : Number(hours.value),
+      times: $('#news-daily').hidden ? initialSettings.times : [...times.querySelectorAll('input')].map(i => i.value) }
     try {
       const changed = ['interests', 'exclude', 'location', 'international'].some(key => initialSettings[key] !== body[key])
       const data = await api('/news/settings', { method: 'POST', body })
       accept(data)
-      settings.close()
+      closeSettings()
       if (changed && body.mode !== 'manual') {
         category = undefined
         if (cards.isConnected) {
@@ -688,9 +720,9 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
         }
       } else notify(changed ? 'Preferenze salvate. Aggiorna News per cercare nuove notizie.' : 'Impostazioni News salvate')
     } catch (error) {
-      if (settings.open) note.textContent = error.message
+      if (!settings.hidden) note.textContent = error.message
       else notify(error.message)
     }
   }
-  return { enter, leave, refresh: refreshNews }
+  return { enter, leave, closeSettings, refresh: refreshNews }
 }

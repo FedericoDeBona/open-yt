@@ -19,7 +19,8 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     $('#edit-title').textContent = list ? 'Modifica playlist' : 'Nuova playlist'
     $('#list-name').value = list?.title || ''
     $('#list-description').value = list?.description || ''
-    $('#list-privacy').value = list?.privacy || 'private'
+    const privacy = ['unlisted', 'public'].includes(list?.privacy) ? list.privacy : 'private'
+    $('#list-privacy [value=' + privacy + ']').checked = true
     $('#edit-submit').textContent = list ? 'Salva modifiche' : 'Crea playlist'
     $('#edit-error').textContent = ''
     editor.showModal()
@@ -30,7 +31,7 @@ export function playlistEditor({ node, api, notify, changed, status }) {
     event.preventDefault()
     const title = $('#list-name').value.trim()
     if (!title) return status($('#edit-error'), 'Scrivi un titolo.', true)
-    const body = { title, description: $('#list-description').value, privacy: $('#list-privacy').value }
+    const body = { title, description: $('#list-description').value, privacy: $('#list-privacy :checked').value }
     const list = editing, callback = afterCreate
     $('#edit-submit').disabled = true
     try {

@@ -43,7 +43,7 @@ html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-
   transform-origin: 0 44px;
   transform: translateX(calc(10px + 6px * var(--pull))) scale(calc(.8 + .2 * var(--pull)));
 }
-#page-title, #home-switch, #account-open, #refresh, .top .news-menu, #search-open, footer .tabs, #app #no-matches { display: none; }
+#page-title, #home-switch, #refresh, .top .news-menu, #search-open, footer .tabs, #app #no-matches { display: none; }
 #app button:active { scale: 1; }
 #app .toolbar {
   display: flex; align-items: center; position: fixed; inset: 0 0 auto; height: var(--header);
@@ -213,9 +213,6 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 .history-heading { display: flex; align-items: center; grid-column: 1/-1; margin-bottom: 12px; }
 .history-heading .group-title { margin: 0 auto 0 0; width: auto; }
 #app .group .rail .tile { width: clamp(226px,19vw,300px); }
-#app .profile { margin: 4px 0 25px; padding: 18px; border-radius: 24px; }
-.profile-icon { width: 54px; height: 54px; }
-.profile .item-title { font-size: 18px; }
 .playlists, #list:has(> .playlist) { display: grid; grid-template-columns: repeat(auto-fill,minmax(280px,1fr)); gap: 12px; }
 #app .playlist { margin: 0; padding: 14px; }
 .playlist-icon { border-radius: 9px; }
@@ -283,7 +280,7 @@ footer .back-top { bottom: calc(100% + 20px); }
 #comments { margin-top: 21px; border-top: 1px solid var(--line); padding-top: 18px; }
 #comments .dialog-heading { display: inline-flex; vertical-align: middle; margin: 0 18px 0 0; }
 #comments h2 { font-size: 18px; }
-#comment-sort { vertical-align: middle; padding: 8px 12px; }
+#comment-sort { vertical-align: middle; }
 #stage .player-top { display: none; }
 #resume-reload {
   position: absolute; top: 50%; left: 50%; translate: -50% -50%; z-index: 1;
@@ -361,30 +358,7 @@ footer .back-top { bottom: calc(100% + 20px); }
   padding-right: calc(var(--rail) + 27px); padding-bottom: 40px;
 }
 #player.cinema:not(.theater) #watch-rail { position: absolute; inset: 18px 0 auto auto; overflow: visible; }
-#queue-dialog:not(.docked) { width: 430px; margin: auto; }
-dialog:not(.docked) { background: var(--dialog); border-radius: 25px; }
-dialog::backdrop { backdrop-filter: blur(3px); background: #0007; }
-#item-actions { width: 375px; padding: 16px; }
-.action-list { border-radius: 12px; }
-.action-list button { font-size: 14px; min-height: 44px; }
-#item-actions.contextual {
-  position: fixed; inset: 0 auto auto 0; margin: 0; z-index: 30; width: 264px; padding: 6px;
-  border-radius: 18px; border: 1px solid var(--line); background: var(--surface);
-  -webkit-backdrop-filter: blur(24px) saturate(145%); backdrop-filter: blur(24px) saturate(145%);
-  box-shadow: 0 12px 40px #0009, 0 2px 6px #0005; transition: none; transform: none; animation: none;
-}
-#item-actions.contextual .dialog-heading { display: none; }
-.contextual .action-list { background: none; box-shadow: none; }
-.contextual .action-list button { gap: 12px; min-height: 41px; padding: 0 12px; border: none; border-radius: 11px; }
-.contextual .action-list .glyph { width: 19px; height: 19px; }
-#item-actions.contextual button:is(:hover,:focus-visible) { background: var(--hover); }
-#item-actions.contextual #copy-link { margin-top: 7px; position: relative; }
-.contextual #copy-link::before { content: ''; position: absolute; inset: -4px 10px auto; height: 1px; background: var(--line); }
 #app .result .more-options[aria-expanded=true] { color: var(--bright); background: var(--hover); }
-@media (prefers-reduced-motion: no-preference) {
-  #item-actions.contextual[open] { animation: menu-in .14s ease-out; }
-  @keyframes menu-in { from { opacity: 0; transform: scale(.96); } }
-}
 @media (max-width: 1199px) {
   #app { --edge: 19px; }
   #app .toolbar { padding-inline: 16px; }

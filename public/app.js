@@ -3,7 +3,8 @@ import { subscriptions } from './subscriptions.js'
 import { frameTime, sampleFrameRate, seekPreview } from './seeking.js'
 import { watchVideoScreen } from './screen.js'
 import { watchBuffer } from './buffer.js'
-import { setupDesktop, addRailControls, desktop, showActionMenu } from './desktop.js'
+import { setupDesktop, addRailControls, desktop } from './desktop.js'
+import { showActionMenu } from './action-menu.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
 import { playerControls } from './player-controls.js'
@@ -64,13 +65,13 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
 
 const ui = {
   gate: $('#gate'), gateStatus: $('#gate-status'), googleLogin: $('#google-login'),
-  app: $('#app'), browse: $('#browse-page'), accountOpen: $('#account-open'), search: $('#search'), query: $('#query'), searchPanel: $('#search-panel'),
+  app: $('#app'), browse: $('#browse-page'), search: $('#search'), query: $('#query'), searchPanel: $('#search-panel'),
   player: $('#player'), video: $('#video'), audio: $('#audio'), audioPanel: $('#audio-panel'), cover: $('#cover'),
   nowTitle: $('#now-title'), nowAuthor: $('#now-author'), playerStatus: $('#player-status'), historyStatus: $('#history-status'), retry: $('#player-retry'),
   next: $('#next'), savePlaylist: $('#save-playlist'), title: $('#section-title'), status: $('#view-status'),
   list: $('#list'), refresh: $('#refresh'), loadMore: $('#load-more'), queue: $('#queue-list'), queueEmpty: $('#queue-empty'),
   pullRefresh: $('#pull-refresh'), pullLabel: $('#pull-label'),
-  clear: $('#queue-clear'), accountDialog: $('#account-dialog'), accountStatus: $('#account-status'),
+  clear: $('#queue-clear'), accountSettings: $('#account-settings'), accountStatus: $('#account-status'),
   accountName: $('#account-name'), signOut: $('#browser-logout'), saveDialog: $('#save-dialog')
 }
 
@@ -1588,7 +1589,11 @@ $('#minimize').addEventListener('click', () => {
 })
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape' || $('#brief-dialog').open) return
-  if (actions.open && actions.classList.contains('contextual')) return actions.close()
+  const menu = $('dialog.contextual[open]')
+  if (menu) {
+    event.preventDefault()
+    return menu.close()
+  }
   if (event.target.closest('#reading') && !$('#reading-content').hidden) return reading.close()
   if (controls.closeSettings()) return
   if (!$('#suggestions').hidden) return closeSuggestions()
@@ -2858,7 +2863,8 @@ async function showPage(direction = 0, restoring = false) {
   }
   ui.refresh.hidden = !!page.story || !['history', 'library', 'news'].includes(section)
   $('#desktop-refresh').hidden = !!page.story
-  ui.accountOpen.hidden = section !== 'account'
+  ui.accountSettings.hidden = section !== 'account'
+  if (ui.accountSettings.hidden) news.closeSettings()
   $('#search-open').hidden = section === 'search'
   desktopHeader()
   browseScroll().scrollTo({ top: 0 })
@@ -3245,14 +3251,7 @@ function libraryGroup(label, section) {
 }
 
 async function drawAccount(epoch, refresh) {
-  const profile = node('button', 'item-main profile')
-  const badge = node('span', 'profile-icon', (state.name || 'YT').slice(0, 2).toUpperCase())
-  const copy = node('span', 'item-copy')
-  copy.append(node('span', 'item-title', state.name || 'YouTube'),
-    node('span', 'item-subtitle', state.connected ? 'Account collegato' : 'Collega il tuo account'))
-  profile.append(badge, copy, glyph('right'))
-  profile.addEventListener('click', openAccount)
-  ui.list.append(profile)
+  updateAccount()
   if (state.connected) {
     const links = node('div', 'library-tools')
     tool('Guarda più tardi', () => setSection('library', 'WL'), links)
@@ -3666,17 +3665,25 @@ function collectionTools(response) {
   search.type = 'search'
   search.placeholder = 'Cerca tra i video caricati'
   search.setAttribute('aria-label', search.placeholder)
-  const sort = node('select')
+  const sort = node('div', 'choices')
+  sort.setAttribute('role', 'group')
   sort.setAttribute('aria-label', 'Ordina video')
   for (const [label, value] of [['Ordine originale', ''], ['Titolo A–Z', 'title'], ['Canale A–Z', 'author'], ['Durata crescente', 'duration']]) {
-    sort.add(new Option(label, value))
+    const option = node('label', '', label)
+    const radio = node('input')
+    radio.type = 'radio'
+    radio.name = 'library-order'
+    radio.value = value
+    radio.checked = !value
+    option.prepend(radio)
+    sort.append(option)
   }
   function apply() {
     const filter = search.value.toLowerCase().trim()
+    const field = sort.querySelector(':checked').value
     const rows = [...ui.list.children].filter(row => row.track)
     const order = new Map(state.items.map((item, index) => [item, index]))
     rows.sort((a, b) => {
-      const field = sort.value
       if (!field) return order.get(a.track) - order.get(b.track)
       if (field === 'duration') return (a.track.duration || 0) - (b.track.duration || 0)
       return (a.track[field] || '').localeCompare(b.track[field] || '', 'it')
@@ -3684,10 +3691,10 @@ function collectionTools(response) {
     for (const row of rows) {
       row.hidden = ![row.track.title, row.track.author].join(' ').toLowerCase().includes(filter)
       const handle = row.querySelector('.move-handle')
-      if (handle) handle.hidden = !!(sort.value || filter)
+      if (handle) handle.hidden = !!(field || filter)
     }
-    if (sort.value || page.sorted) ui.list.append(...rows)
-    page.sorted = !!sort.value
+    if (field || page.sorted) ui.list.append(...rows)
+    page.sorted = !!field
     page.selection = rows.filter(row => !row.hidden).map(row => row.track)
     noMatches.hidden = !filter || !!page.selection.length
     $('#list-actions').hidden = page.selection.length < 2
@@ -3904,7 +3911,7 @@ function pagination(next, retry = false) {
 }
 
 const news = createNewsView({
-  api, node, notify, list: ui.list,
+  api, node, notify, list: ui.list, openAccount,
   openStory: story => pushPage({ section: 'news', story }),
   showFeed: () => switchTab('news'),
   play(item) {
@@ -3937,11 +3944,14 @@ async function renderView(cursor, restore) {
     if (page.source === 'subscriptions') tool('Canali seguiti', follows.show)
     ui.app.classList.toggle('search-results', searchResults)
     $('#search-filters').hidden = !searchResults
+    const filters = $('#more-filters')
+    filters.hidden = ['channel', 'playlist'].includes(page.filter)
+    if (filters.hidden || !searchResults) filters.open = false
     for (const key of ['date', 'duration']) {
-      const input = $('#search-' + key)
-      input.hidden = ['channel', 'playlist'].includes(page.filter)
-      input.value = page.filter === 'video' && page[key] || 'all'
+      const value = page.filter === 'video' && page[key] || 'all'
+      for (const radio of $$('#search-' + key + ' input')) radio.checked = radio.value === value
     }
+    filters.classList.toggle('filtered', !!filters.querySelector('input:checked:not([value=all])'))
     for (const button of $$('#search-filters button')) {
       button.setAttribute('aria-pressed', String(button.dataset.filter === (page.filter || 'all')))
     }
@@ -4149,8 +4159,8 @@ for (const button of $$('#search-filters button')) {
 }
 for (const key of ['date', 'duration']) {
   $('#search-' + key).onchange = () => {
-    state.page.date = $('#search-date').value
-    state.page.duration = $('#search-duration').value
+    state.page.date = $('#search-date :checked').value
+    state.page.duration = $('#search-duration :checked').value
     search(state.page.query, 'video')
   }
 }
@@ -4172,7 +4182,7 @@ const actions = $('#item-actions')
 const quickToggle = $('#quick-toggle')
 actions.addEventListener('close', watchQuickLinks)
 let selectedItem
-// A touch that opened the sheet can dispatch its click on the new backdrop.
+// Ignore the click synthesized when a long press ends over a menu action.
 // Only act on a fresh pointer gesture or a keyboard activation.
 let awaitingRelease = false
 actions.addEventListener('pointerdown', () => { awaitingRelease = false }, true)
@@ -4223,7 +4233,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     element.classList.remove('holding')
     press = null
   }
-  function open(anchor) {
+  function open(anchor, point) {
     cancel()
     const item = getItem()
     if (anchor && anchor.getAttribute('aria-expanded') === 'true') return actions.close()
@@ -4242,11 +4252,8 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#play-after').hidden = playlist || queue.items.includes(item) || item === state.now?.item
     if (!playlist) updateWatchLater(item)
     $('#dismiss-channel').hidden = $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
-    if (!anchor) $('#action-preview').replaceChildren(...(playlist ? collectionContent(item) : itemContent(item, false)))
     awaitingRelease = !anchor
-    actions.classList.toggle('contextual', !!anchor)
-    if (anchor) showActionMenu(actions, anchor)
-    else actions.showModal()
+    showActionMenu(actions, anchor || element, anchor ? null : point)
     watchQuickLinks()
     suppressClick = !anchor
   }
@@ -4260,7 +4267,7 @@ function enableItemActions(element, getItem, reorderable = false) {
       if (!element.isConnected || actions.open) return cancel()
       element.classList.add('holding')
     }, 90)
-    press = { x, y, feedback, timer: setTimeout(open, 500) }
+    press = { x, y, feedback, timer: setTimeout(() => open(null, { clientX: x, clientY: y }), 500) }
   })
   element.addEventListener('pointermove', event => {
     if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) >= 8) cancel()
@@ -4269,9 +4276,9 @@ function enableItemActions(element, getItem, reorderable = false) {
   element.addEventListener('contextmenu', event => {
     event.preventDefault()
     // Touch long presses already have a cancellable timer. A late native
-    // contextmenu must not reopen the sheet after a scroll or queue swipe.
+    // contextmenu must not reopen the menu after a scroll or queue swipe.
     if (event.pointerType === 'touch' || event.sourceCapabilities?.firesTouchEvents || (reorderable && reorder.active())) return
-    open()
+    open(null, event)
   })
   element.addEventListener('keydown', event => {
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -4428,15 +4435,21 @@ async function refreshConnection(reset = false, connection = null) {
     }
   }
   state.connected = connection.connected
-  ui.accountName.textContent = connection.name || ''
   state.name = connection.name || ''
+  updateAccount()
 }
-async function openAccount() {
-  if (!ui.accountDialog.open) ui.accountDialog.showModal()
+function updateAccount() {
+  ui.accountName.textContent = state.name || 'YouTube'
+  ui.accountSettings.querySelector('.profile-icon').textContent = (state.name || 'YT').slice(0, 2).toUpperCase()
+  $('#account-connection').textContent = state.connected ? 'Account collegato' : 'Collega il tuo account'
+}
+function openAccount() {
+  browseFromPlayer()
+  switchTab('account')
   status(ui.accountStatus)
-  try { await refreshConnection() } catch (error) { status(ui.accountStatus, error.message, true) }
+  $('#theme-choice :checked').focus({ preventScroll: true })
+  refreshConnection().catch(error => status(ui.accountStatus, error.message, true))
 }
-ui.accountOpen.addEventListener('click', openAccount)
 $$('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()))
 for (const dialog of [queueDialog, $('#brief-dialog'), ui.saveDialog, safariDialog, actions, ...$$('.watch-sheet')]) {
   dialog.addEventListener('click', event => {

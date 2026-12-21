@@ -325,7 +325,7 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     commentsRequest?.abort()
     commentsRequest = new AbortController()
     const { signal } = commentsRequest
-    const params = new URLSearchParams({ sort: sort.value })
+    const params = new URLSearchParams({ sort: sort.querySelector(':checked').value })
     if (!next) {
       seenComments.clear()
       emptyPages = 0
