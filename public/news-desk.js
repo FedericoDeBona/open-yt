@@ -53,7 +53,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const line = node('div', 'edition-meta')
     const icons = brandIcons(part, headline)
     if (icons) line.append(icons)
-    if (item.tag !== section) line.append(node('b', '', item.tag))
+    if (item.tag !== category && item.tag !== section) line.append(node('b', '', item.tag))
     if (part.published) line.append(node('span', '', age(part.published)))
     if (item.provisional) line.append(node('span', 'changed', 'Anteprima'))
     else if (newCount(item)) line.append(node('span', 'development-badge', newLabel(newCount(item))))
