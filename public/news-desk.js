@@ -1,4 +1,5 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
+import { brandIcons } from './news-brands.js'
 import { glyph } from './icons.js'
 import { showPicture } from './news-pictures.js'
 import { insightsFor, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews, sourcesFor } from './news-model.js'
@@ -48,8 +49,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     else for (const part of item.parts) if (part.previousId) read.delete(part.previousId)
   }
 
-  function meta(item, part, section) {
+  function meta(item, part, section, headline) {
     const line = node('div', 'edition-meta')
+    const icons = brandIcons(part, headline)
+    if (icons) line.append(icons)
     if (item.tag !== section) line.append(node('b', '', item.tag))
     if (part.published) line.append(node('span', '', age(part.published)))
     if (item.provisional) line.append(node('span', 'changed', 'Anteprima'))
@@ -145,8 +148,9 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const update = updates.get(item)
     const { part } = newsLead(item, update?.source ? undefined : update)
     const copy = node('div', 'edition-copy')
-    const line = meta(item, part, section)
-    const title = button('edition-title', newsCardTitle(item, part), null, () => open(item))
+    const headline = newsCardTitle(item, part)
+    const line = meta(item, part, section, headline)
+    const title = button('edition-title', headline, null, () => open(item))
     title.dataset.id = item.id
     const heading = node('h3')
     heading.append(title)
