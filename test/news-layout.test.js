@@ -91,3 +91,26 @@ test('Popularity counts distinct publishers for one fact before recency, then li
   assert.deepEqual(page('Salvate'), ranked)
   assert.equal(new Set(page('Scienza', 3)).size, ranked.length)
 })
+
+test('Visible themes stay together across popularity tiers and never borrow a hidden story', () => {
+  const ranked = [7, 6, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1].map((count, i) => ({
+    id: 's' + i, tag: 'Tecnologia', parts: [{ clip: {}, sources: [],
+      videos: Array.from({ length: count }, (_, n) => ({ author: 'Canale ' + n })) }]
+  }))
+  const hidden = { s5: 'Modelli', s11: 'Modelli' }
+  assert.deepEqual(newsPage(ranked, hidden, 'Tecnologia'), [{ title: '', items: ranked.slice(0, 6) }])
+  const labels = { s0: 'Sicurezza', s1: 'Strumenti', s2: 'Sicurezza', s3: 'Strumenti', s4: 'Strumenti', s5: 'Sicurezza' }
+  const page = newsPage(ranked, labels, 'Tecnologia')
+  assert.deepEqual(page, [
+    { title: 'Sicurezza', items: [ranked[0], ranked[2], ranked[5]] },
+    { title: 'Strumenti', items: [ranked[1], ranked[3], ranked[4]] }
+  ])
+  const generic = { ...labels, s0: 'Altre tecnologie', s2: 'Altre tecnologie', s5: 'Altre tecnologie' }
+  assert.deepEqual(newsPage(ranked, generic, 'Tecnologia'), [{ title: '', items: ranked.slice(0, 6) }])
+  const more = newsPage(ranked, labels, 'Tecnologia', 2)
+  assert.deepEqual(more.slice(0, 2), page)
+  assert.deepEqual(more[2].items, ranked.slice(6))
+  const filtered = ranked.slice(1, 5)
+  assert.deepEqual(newsPage(filtered, labels, 'Tecnologia'), [{ title: '', items: filtered }])
+  assert.deepEqual(newsPage([], labels, 'Tecnologia'), [])
+})

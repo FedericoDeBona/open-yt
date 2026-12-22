@@ -193,3 +193,23 @@ test('One event retains different headlines, per-video citations, secondary ment
   assert.equal(result.sources.length, 2)
   assert.ok(!JSON.stringify(result).includes('Sono disponibili le prime foto'))
 })
+
+test('Generic words shared by unrelated products cannot inflate the source count', async () => {
+  const notes = new Map([
+    [video.id, [[10, 'Aurora introduce una chat per coordinare i nuovi progetti in beta']]],
+    [second.id, [[20, 'Nebula permette di creare nuovi progetti con una chat in beta']]],
+    [third.id, [[30, 'Arrivano anche nuovi progetti con una chat in beta per Vega']]]
+  ])
+  const result = await buildHighlights({
+    roundup: { ...roundup, candidates: [video, second, third] }, prefs, rules: [], previous: [], now: 1,
+    search: async () => [], account: { transcript: async id => ({ notes: notes.get(id) }) },
+    documents: async () => [], lookup: async () => [], ai: { generate: async (_, data) => {
+      if (data.findings) return { stories: [{ best: 0, related: [1, data.mentions[0].id] }] }
+      if (data.headlines) return { assignments: [] }
+      return { clips: data.videos.filter(v => v.video !== 2).map(({ video, notes: [[start, evidence]] }) => ({
+        video, model: video ? 'Nebula' : 'Aurora', feature: evidence, novelty: evidence, start, evidence
+      })) }
+    } }
+  })
+  assert.deepEqual(result.clips.map(c => c.videoIds), [[video.id], [second.id]])
+})

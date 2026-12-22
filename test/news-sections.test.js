@@ -89,3 +89,28 @@ test('A refresh can finish while the new edition is being categorized', async ()
   await news.organize()
   assert.equal(Object.keys(news.view().sections.labels).length, 2)
 })
+
+test('Classify only the popular cards, isolating each tab from the front page and other tabs', async () => {
+  const rows = tags.map(tag => story(tag.name, Array.from({ length: 12 }, (_, i) => 'Titolo ' + i)))
+  const input = sectionInput({ settings, articles: rows })
+  const { headlines, keys } = input
+  assert.equal(headlines.length, 12)
+  assert.equal(headlines.filter(row => row.front).length, 8)
+  const indices = page => headlines.filter(row => row.page === page).map(row => row.id)
+  const a = indices(0), b = indices(1)
+  assert.equal(a.length, 6)
+  assert.ok(headlines.every(row => Number(row.title.split(' ')[1]) >= 6))
+  const front = headlines.filter(row => row.front).map(row => row.id)
+  const result = await categorize({ generate: async () => ({
+    groups: [{ title: 'Apertura', ids: front }, { title: 'Fuori pagina', ids: [...a, ...b] }],
+    panels: [{ page: 0, sections: [
+      { title: 'Mescolate', ids: [a[1], b[0]] },
+      { title: 'Prima sezione', ids: a.slice(0, 3) },
+      { title: 'Seconda sezione', ids: a.slice(3) }
+    ] }]
+  }) }, input, {}, [])
+  assert.equal(Object.keys(result.labels).length, 8)
+  assert.ok(front.every(id => result.labels[keys[id]] === 'Apertura'))
+  assert.deepEqual(a.map(id => result.panels[keys[id]]), Array(3).fill('Prima sezione').concat(Array(3).fill('Seconda sezione')))
+  assert.ok(b.every(id => !result.panels[keys[id]]))
+})

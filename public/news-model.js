@@ -266,25 +266,27 @@ export function rankNews(items) {
   return items.slice().sort((a, b) => count.get(b) - count.get(a) || b.published - a.published)
 }
 
-// Select the most reported stories before grouping. Keep related stories
-// together within a tie, without promoting a less covered story above them.
+export const newsPageSize = category => category ? 6 : 8
+
+// Select by coverage first. The most reported story in each section sets
+// its position, and the stories within it retain their popularity order.
 export function newsPage(ranked, labels, category, pages = 1) {
-  if (category === 'Salvate') return ranked.length ? [{ title: '', items: ranked }] : []
-  const names = new Map()
-  for (const group of sectionGroups(ranked, labels, !category)) {
-    for (const item of group.items) names.set(item, group.title)
-  }
-  const visible = ranked.slice(0, pages * (category ? 6 : 8))
-  const result = []
-  for (const tier of Map.groupBy(visible, popularity).values()) {
-    const titleOf = item => names.get(item) || (!category ? item.tag : '')
-    for (const [title, items] of Map.groupBy(tier, titleOf)) {
-      if (result.at(-1)?.title === title) result.at(-1).items.push(...items)
-      else result.push({ title, items })
-    }
-  }
-  if (result[0]?.title === 'Altre notizie') result[0].title = 'In evidenza'
-  return result
+  if (!ranked.length) return []
+  if (category === 'Salvate') return [{ title: '', items: ranked }]
+  const size = newsPageSize(category)
+  const first = ranked.slice(0, size)
+  const mixed = !category && new Set(first.map(item => item.tag)).size > 1
+  const groups = sectionGroups(first, labels, mixed)
+  const meaningful = groups.length >= 2 && groups.every(({ title, items }) => {
+    const name = normalize(title || '')
+    return items.length >= 2 && name && name !== normalize(category || '') && !/^(?:altr[ei]\b|altro$|in evidenza$)/.test(name)
+  })
+  if (!meaningful) return [{ title: '', items: ranked.slice(0, size * pages) }]
+  // Loading more must not reshuffle the first page or create a heading
+  // for a lone story that happens to match a later one.
+  const more = ranked.slice(size, size * pages)
+  if (more.length) groups.push({ title: '', items: more })
+  return groups.sort((a, b) => ranked.indexOf(a.items[0]) - ranked.indexOf(b.items[0]))
 }
 
 // Keep a section together even when its stories span dates or tags. The
@@ -299,7 +301,7 @@ export function sectionGroups(items, labels = {}, mixed = false) {
     grouped.get(key).items.push(item)
   }
   const groups = [...grouped.values()].filter(g => g.items.length > 1)
-  if (!groups.length) return []
+  if (!groups.length && !mixed) return []
   const assigned = new Set(groups.flatMap(g => g.items))
   for (const item of items) if (!assigned.has(item)) other.push(item)
   if (mixed) {

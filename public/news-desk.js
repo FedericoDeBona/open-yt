@@ -154,9 +154,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     return card
   }
 
-  function filters(list) {
+  function filters(list, grouped) {
     const summary = node('div', 'edition-heading')
-    summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : 'Per popolarità'))
+    const order = grouped ? 'Per popolarità in ogni sezione' : 'Per popolarità'
+    summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : order))
     const options = node('details', 'reading-filters')
     const toggle = node('summary', '', filter === 'all' ? 'Filtri' : filter === 'unread' ? 'Da leggere' : 'Più fonti')
     toggle.prepend(glyph('sliders'))
@@ -192,7 +193,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const groups = newsPage(list, labels, category, pages)
     readingOrder = groups.flatMap(group => group.items)
     root.replaceChildren()
-    if (items.length) root.append(filters(readingOrder))
+    if (items.length) root.append(filters(readingOrder, groups.length > 1))
     if (undo) {
       const message = node('div', 'notice', 'Notizie segnate come lette')
       message.append(button('', 'Annulla', null, () => {

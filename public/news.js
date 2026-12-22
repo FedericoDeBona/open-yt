@@ -485,7 +485,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       return row
     }) : []
     cards.replaceChildren(desk.root)
-    desk.render(entries, category, old, counts, tags, edition.sections?.labels)
+    desk.render(entries, category, old, counts, tags, category ? edition.sections?.panels : edition.sections?.labels)
   }
 
   function accept(data) {
