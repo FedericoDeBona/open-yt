@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { articlePhotoUrl, articlePhoto } from '../src/sources.js'
+import { articlePhotoUrl, articlePhoto, roundupSources } from '../src/sources.js'
 import { pictureChoices } from '../public/news-pictures.js'
 import { deskItems } from '../public/news-model.js'
 
@@ -45,4 +45,16 @@ test('Two facts in one video use different frames, never the general cover or an
   b.clip.imageTime = 600
   assert.deepEqual(pictureChoices(b), [])
   assert.deepEqual(pictureChoices({ ...b, shared: false }), [{ url: 'https://i.ytimg.com/vi/public_ID-1/hqdefault.jpg' }])
+})
+
+test('A linked release retains the opening announcement ahead of repeated model comparisons', async t => {
+  const url = 'https://www.anthropic.com/aurora-nebula'
+  const image = 'https://assets.claude.com/cover.jpg'
+  assert.equal(articlePhotoUrl(url, meta(image)), image)
+  assert.equal(articlePhotoUrl(page, meta(image)), undefined)
+  const lead = 'Introducing Aurora, our latest model for working with images and audio.'
+  const body = '<p>Aurora and Nebula have different results on this particular benchmark.</p>'.repeat(6)
+  t.mock.method(globalThis, 'fetch', async () => new Response('<article><p>' + lead + '</p>' + body + '</article>'))
+  const [article] = await roundupSources([url], true)
+  assert.ok(article.text.startsWith(lead))
 })

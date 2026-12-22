@@ -15,6 +15,7 @@ const choose = [
 const focus = { type: 'string', enum: ['lancio', 'funzione', 'esempio', 'altro'] }
 const productNews = [
   'Per la tecnologia identifica prima la novità che resta se cambiano i dati della demo. Nel titolo indica il prodotto e cosa permette di fare. Usa focus "lancio" per la presentazione o il rilascio documentato di un prodotto, "funzione" per una nuova capacità distinta, "altro" per le altre notizie.',
+  'Se la fonte documenta il rilascio di una versione, estrai sempre prima una voce autonoma con focus "lancio" e il nome completo nel titolo, anche se compare in previous. Usa lo stesso model con versione per gli approfondimenti su limiti, prestazioni e prezzo. Un’anticipazione o una prova non dimostra l’uscita.',
   'Distingui la novità dal risultato ottenuto in una singola prova. Un filmato creato da un utente, una partita vinta o un file modificato non bastano. Cerca prima nel testo quale funzione viene presentata o resa disponibile, descrivila in parole comuni e attribuisci le prove al loro autore.',
   'Spostare un appuntamento di prova è solo un esempio. Se documentato, la novità è il controllo del computer a voce. Metti gli esempi solo in detail. Se il passaggio mostra solo un esempio senza una novità identificabile, usa focus "esempio". Non dedurre lanci o prestazioni da una demo. Per i confronti di velocità indica fonte, misura e termine di paragone.'
 ].join(' ')
@@ -299,9 +300,10 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
   for (const id of new Set(groups.flatMap(g => Array.isArray(g?.related) ? g.related : []))) {
     if (Number.isInteger(id) && rows[id] && !groups.some(g => g?.best === id)) groups.push({ best: id })
   }
-  // Keep independent, cited articles even when comparison only returned videos.
-  for (const { id, video } of findings) {
-    if (!video && !groups.some(g => g?.best === id)) groups.push({ best: id })
+  // The comparison may select just a follow-up. Keep the grounded release
+  // and independently cited articles even when absent from the shortlist.
+  for (const { id, video, launch } of findings) {
+    if ((!video || launch) && !groups.some(g => g?.best === id)) groups.push({ best: id })
   }
   const clips = [], used = new Set()
   const key = c => norm(c.model).replaceAll(' ', '')
@@ -315,8 +317,9 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
     const related = candidates.filter((c, i) => {
       if (used.has(c)) return false
       if (c === lead) return true
-      if (c.videoId && c.videoId === lead.videoId) return key(c) === key(lead) && norm(c.label) === norm(lead.label)
       if (norm(c.label) === norm(lead.label) && key(c) === key(lead)) return true
+      if (c.videoId && c.videoId === lead.videoId) return false
+      if (c.model && !!c.launch !== !!lead.launch) return false
       return ids.has(i) && compatible(lead, c)
     })
     const best = [lead, ...related.filter(c => c.model)].sort((a, b) => rank(b) - rank(a))[0]
@@ -339,7 +342,40 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
       source: sources.values().next().value, sources: [...sources.values()] })
   }
   const coverage = clip => new Set([...clip.videoIds.map(id => channels.get(id)), ...clip.sources.map(s => URL.parse(s.url)?.hostname)]).size
-  return clips.sort((a, b) => coverage(b) - coverage(a)).slice(0, 16)
+  return clips.sort((a, b) => coverage(b) - coverage(a) || Number(!!b.launch) - Number(!!a.launch))
+}
+
+const product = clip => norm(clip.model.split(' · ')[0])
+
+// Keep a release with its follow-ups, including when a refresh only found
+// the follow-up. Reuse evidence only for that version, within the weekly
+// search window. Never renew the release date when carrying it forward.
+function withReleases(ranked, previous, chosen, now, prefs, rules) {
+  const selected = ranked.slice(0, 16)
+  const missing = new Set(selected.map(product))
+  for (const clip of selected) if (clip.launch) missing.delete(product(clip))
+  for (const clip of ranked.slice(16)) {
+    if (clip.launch && missing.delete(product(clip))) selected.push(clip)
+  }
+  const current = new Set(chosen.map(v => v.id))
+  for (const story of previous) {
+    for (const clip of story.clips || []) {
+      if (!clip.launch || !missing.has(product(clip))) continue
+      const publishedAt = clip.publishedAt || story.fetched
+      if (!publishedAt || publishedAt > now || now - publishedAt >= 7 * 86400000) continue
+      const videoIds = (clip.videoIds || [clip.videoId]).filter(id => current.has(id))
+      const sources = (clip.sources || (clip.source ? [clip.source] : [])).filter(s =>
+        prefs.international || URL.parse(s.url)?.hostname.endsWith('.it'))
+      const primary = videoIds.includes(clip.videoId)
+      if (!primary && (!sources.length || !/\d/.test(product(clip)))) continue
+      if (blocked({ title: [clip.model, clip.label, clip.detail].join(' ') }, prefs, rules)) continue
+      selected.push({ ...clip, publishedAt, sources, source: sources[0], videoIds,
+        videoId: primary ? clip.videoId : undefined, imageTime: primary ? clip.imageTime : undefined,
+        passages: clip.passages?.filter(p => videoIds.includes(p.videoId)) })
+      missing.delete(product(clip))
+    }
+  }
+  return selected
 }
 
 const sectionSchema = object({ assignments: { type: 'array', items: object({ id: int, section: str, prior: int }) } })
@@ -532,9 +568,11 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
   rows.push(...articles)
   progress?.({ stage: 'compare' })
   // Web-only results were already grouped in one request.
-  const clips = !records.length ? articles : await consolidate(ai, rows, recent, records.sort((a, b) => a.id - b.id), prefs, rules)
+  const ranked = !records.length ? articles : await consolidate(ai, rows, recent, records.sort((a, b) => a.id - b.id), prefs, rules)
+  const earlier = previous.filter(a => a.topic === roundup.topic && !blocked(a, prefs, rules))
+  const clips = roundup.category === 'IA' ? withReleases(ranked, earlier, chosen, now, prefs, rules) : ranked.slice(0, 16)
   if (clips.length > 1) progress?.({ stage: 'sections' })
-  const prior = previous.filter(a => a.topic === roundup.topic && !blocked(a, prefs, rules)).flatMap(a => a.clips || []).slice(0, 16)
+  const prior = earlier.flatMap(a => a.clips || []).slice(0, 16)
   if (clips.length) return article(await groupHighlights(ai, clips, roundup.topic, prefs, rules, prior))
 
   function article(items) {

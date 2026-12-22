@@ -4,6 +4,7 @@ import { chapters, buildHighlights, selectClips, groupHighlights } from '../src/
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
 import { clipReferences, newsFilter } from '../public/news.js'
+import { deskItems, newsLead } from '../public/news-model.js'
 
 const text = 'Thanks to our sponsor AdBot.\n00:00 Intro\n1:05 Aurora 3\n02:00 AdBot\n02:50 Nebula\n02:50 duplicate\n01:30 old\n12:00 end'
 const video = { id: 'm0delDEMO12', title: 'AI news', duration: 600, author: 'A' }
@@ -212,4 +213,73 @@ test('Generic words shared by unrelated products cannot inflate the source count
     } }
   })
   assert.deepEqual(result.clips.map(c => c.videoIds), [[video.id], [second.id]])
+})
+
+const aiTag = { name: 'Modelli', theme: 'IA' }
+const day = 86400000
+async function releaseRecap({ previous = [], now = day, compare = [], release = true, model = 'Aurora 3' } = {}) {
+  const notes = new Map([
+    [video.id, [[10, model + ' introduce nuovi limiti per i progetti di ricerca']]],
+    [second.id, [[15, model + ' è disponibile da oggi per i progetti di ricerca']]]
+  ])
+  return buildHighlights({
+    roundup: { topic: aiTag.name, category: aiTag.theme, candidates: [video, second] }, prefs, rules: [], previous, now,
+    search: async () => [], account: { transcript: async id => ({ notes: notes.get(id) }) },
+    documents: async () => [], lookup: async () => [], ai: { generate: async (_, data) => {
+      if (data.findings) return { stories: [{ best: 0, related: compare }] }
+      if (data.headlines) return { assignments: [] }
+      return { clips: data.videos.filter(v => !v.video || release).map(({ video, notes: [[start, evidence]] }) => ({
+        video, model, focus: video ? 'lancio' : 'altro', feature: evidence, novelty: evidence, start, evidence
+      })) }
+    } }
+  })
+}
+
+test('A launch survives comparison even when omitted or wrongly merged into a follow-up', async () => {
+  for (const compare of [[], [1]]) {
+    const story = await releaseRecap({ compare })
+    const items = deskItems(story, aiTag)
+    assert.equal(items.length, 1)
+    assert.equal(items[0].parts.length, 2)
+    const { part } = newsLead(items[0])
+    assert.equal(part.clip.launch, true)
+    assert.deepEqual(part.videos, [second])
+    assert.deepEqual(items[0].parts.find(p => p !== part).videos, [video])
+  }
+})
+
+test('A refresh keeps the matching release for one week without renewing its age or mixing versions', async () => {
+  const previous = [{ ...await releaseRecap(), fetched: day }]
+  const next = await releaseRecap({ previous, now: 2 * day, release: false })
+  const { part } = newsLead(deskItems(next, aiTag)[0])
+  assert.equal(part.clip.launch, true)
+  assert.equal(part.published, day)
+  assert.deepEqual(part.videos, [second])
+  assert.equal(part.clip.imageTime, 15)
+  const newer = await releaseRecap({ previous, now: 2 * day, release: false, model: 'Aurora 4' })
+  assert.equal(newer.clips.length, 1)
+  const expired = await releaseRecap({ previous: [{ ...next, fetched: 2 * day }], now: 8 * day, release: false })
+  assert.equal(expired.clips.length, 1)
+  assert.equal(expired.clips[0].launch, undefined)
+})
+
+test('A more widely covered follow-up cannot push its release past the shortlist cutoff', async () => {
+  const sources = ['one', 'two'].map(host => ({ url: 'https://' + host + '.it/news' }))
+  const findings = Array.from({ length: 16 }, (_, i) => ({
+    model: (i ? 'Altro ' + i : 'Aurora 3') + ' · Risultati', headline: 'Risultati ' + i, label: 'Risultati ' + i, sources
+  }))
+  const story = await buildHighlights({
+    roundup: { topic: aiTag.name, category: aiTag.theme, candidates: [video] },
+    prefs, rules: [], previous: [], now: day, search: async () => [], web: Promise.resolve(findings),
+    account: { transcript: async () => ({ cues: [{ start: 65, text: quote }] }) },
+    documents: async () => [], lookup: async () => [], ai: { generate: async (_, data) => {
+      if (data.findings) return { stories: findings.map((_, i) => ({ best: i + 1 })) }
+      if (data.headlines) return { assignments: [] }
+      return { clips: [{ ...chapter, video: 0, focus: 'lancio', feature: 'Esce Aurora 3' }] }
+    } }
+  })
+  const items = deskItems(story, aiTag)
+  assert.equal(items.length, 16)
+  assert.equal(newsLead(items[0]).part.title, 'Esce Aurora 3')
+  assert.equal(items[0].parts.length, 2)
 })

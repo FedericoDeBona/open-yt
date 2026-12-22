@@ -69,6 +69,7 @@ async function request(url) {
 // image URL, a redirect or an active document through the authenticated site.
 const imageHosts = new Map([
   ['openai.com', 'images.ctfassets.net'],
+  ['www.anthropic.com', 'assets.claude.com'],
   ['www.theguardian.com', 'i.guim.co.uk'],
   ['www.bbc.com', 'ichef.bbci.co.uk'],
   ['www.bbc.co.uk', 'ichef.bbci.co.uk']
@@ -303,7 +304,7 @@ export async function roundupSources(links, international, pages = new Map()) {
     if (!url || url.pathname === '/' || (!international && !url.hostname.endsWith('.it'))) continue
     const key = url.origin + url.pathname
     if (!pages.has(key) && pages.size < 12) {
-      pages.set(key, readPage(key, newsWords(url.pathname)).catch(() => []))
+      pages.set(key, readPage(key, newsWords(url.pathname), undefined, true).catch(() => []))
     }
     if (pages.has(key)) docs.add(pages.get(key))
   }
@@ -445,7 +446,7 @@ async function government(query) {
   }).slice(0, 4)
 }
 
-async function readPage(url, words, record) {
+async function readPage(url, words, record, includeLead = false) {
   const doc = parseDocument(await request(url))
   const title = text(byTag(doc, 'title')[0])
   const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
@@ -457,6 +458,9 @@ async function readPage(url, words, record) {
   })).sort((a, b) => b.score - a.score).slice(0, 4)
   if (!best[0]?.score) return []
   const indices = best.filter(p => p.score).map(p => p.index)
+  // A launch announcement often names the product just once in the lead.
+  // Later comparisons repeat its name and can crowd out the actual news.
+  if (includeLead && relevance(paragraphs[0], words)) indices.unshift(0)
   const passages = [...new Set([...indices, ...indices.map(index => index + 1)])].flatMap(index => {
     const p = paragraphs[index]
     if (!p) return []
