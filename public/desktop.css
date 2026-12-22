@@ -168,9 +168,9 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 /* Collections, channels and music */
 .rail { margin-inline: 0; padding-inline: 0; scroll-padding: 0; gap: 18px; scrollbar-width: none; }
 .rail .tile { width: clamp(154px,13.4vw,228px); }
-.music-row { margin-bottom: 32px; }
-.music-row .section-heading { gap: 6px; margin-bottom: 14px; }
-.music-row .section-heading h2, .group-title { font-size: 22px; }
+#app[data-section=music] #library-view { max-width: 1400px; margin-inline: auto; }
+#app[data-section=music] #desktop-heading { margin-bottom: 16px; }
+:is(.music-row,.music-stations) .section-heading h2, .group-title { font-size: 22px; }
 .music-row .icon-button, #list-actions button, .rail-tools button {
   min-height: 34px; width: 34px; border-radius: 50%; background: var(--subtle); box-shadow: none;
 }

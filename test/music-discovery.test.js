@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { musicHighlights } from '../src/discovery.js'
 import { radioTracks, selectSuggestions } from '../public/related.js'
-import { musicCandidates, playlistEvidence, songRadio } from '../src/music-discovery.js'
-import { musicArtists, musicMemory, musicSignal, personalRows, songLabel } from '../public/music.js'
+import { musicCandidates, songRadio } from '../src/music-discovery.js'
+import { musicArtists, musicMemory, musicSignal, personalTracks, songLabel } from '../public/music.js'
 
 const song = (id, author = id, title = id) => ({ kind: 'video', id, author, title, duration: 210 })
 const sources = [song('a'), song('b'), song('c')]
@@ -48,10 +48,9 @@ test('personal suggestions strengthen matches without making artists familiar', 
   const result = candidates({ radios, stations })
   const pick = result.find(track => track.id === shared.id)
   assert.equal(pick.familiar, false)
-  assert.equal(pick.supported, true)
   assert.equal(pick.score, result[0].score)
   assert.match(pick.reason, /a e b/)
-  assert.equal(candidates({ stations: [[sources[0], shared], [], []], radios: [radios[0], [], []] })[0].supported, false)
+  assert(pick.score > candidates({ stations: [[sources[0], shared], [], []], radios: [radios[0], [], []] })[0].score)
 })
 
 test('recordings, aliases and actual plays are excluded while other songs by a favourite remain available', () => {
@@ -75,26 +74,32 @@ test('unmatched queues, generic charts, non-songs and a single long tail cannot 
   assert.deepEqual(candidates({ shelves, stations: [[song('interview')], [], []] }), [])
 })
 
-test('community reinforces a radio candidate and never adds unrelated tracks', () => {
-  const [pick] = candidates({ stations: [[song('one')], [], []] })
-  const result = playlistEvidence([pick], [{ tracks: [song('album', 'one'), song('other')] }])
-  assert.equal(result.length, 1)
-  assert.equal(result[0].supported, true)
-  assert(result[0].score > pick.score)
-  assert.equal(pick.supported, false)
+test('native videos fill the selection without repeating songs, watched items or lessons', () => {
+  const pick = song('one', 'Band - Topic', 'Hit')
+  const result = candidates({ stations: [[pick], [], []], videos: [
+    song('video', 'Label', 'Band – Hit (Official Video)'), { ...song('old'), watchedPercent: 50 },
+    song('lesson', 'Artist', 'How to play guitar'), song('new')
+  ] })
+  assert.deepEqual(result.map(track => track.id), ['one', 'new'])
 })
 
-test('device ranking shares the pool across the three rows and respects individual credits', () => {
-  const tracks = Array.from({ length: 20 }, (_, i) => ({ ...song('item' + i), score: 30 - i, familiar: i < 4, supported: i < 12 }))
-  tracks.push({ ...song('duet', 'Guest, item0'), score: 1 })
-  const rows = personalRows(tracks, [], positions)
-  assert.deepEqual(rows.map(row => row.title), ['Per te', 'Nuovi per te', 'Esplora'])
-  assert.equal(rows[0].items[0].id, 'item0')
-  assert.equal(rows[1].items[0].id, 'item4')
-  assert.equal(rows[2].items[0].id, 'item12')
-  const all = rows.flatMap(row => row.items)
+test('one ordered selection alternates known artists and discoveries without repeating credits', () => {
+  const tracks = Array.from({ length: 20 }, (_, i) => ({ ...song('item' + i), score: 30 - i, familiar: i < 4 }))
+  tracks.push({ ...song('duet', 'Guest, item0'), score: 28 })
+  const all = personalTracks(tracks, [], positions)
+  assert.equal(all.length, 12)
+  assert.deepEqual(all.slice(0, 4).map(track => track.id), ['item0', 'item4', 'item1', 'item5'])
   assert.equal(all.length, new Set(all.flatMap(musicArtists)).size)
   assert(!all.some(track => track.id === 'duet'))
+})
+
+test('one discovery does not get its own row and the displayed artist is unique for covers', () => {
+  const tracks = [
+    song('one', 'Player', 'Game A - Intro'), song('two', 'Player', 'Game B - Title'),
+    song('three', 'Other')
+  ].map((track, i) => ({ ...track, score: 10 - i, familiar: i < 2 }))
+  assert.deepEqual(personalTracks(tracks, [], positions).map(row => row.id), ['one', 'three'])
+  assert.deepEqual(personalTracks(tracks.slice(2), [], positions).map(row => row.id), ['three'])
 })
 
 test('brief starts and pauses do not exclude an artist, skips suppress only one recording', () => {
@@ -106,17 +111,17 @@ test('brief starts and pauses do not exclude an artist, skips suppress only one 
   const taste = musicMemory('test')
   const pair = [song('first', 'Artist'), song('second', 'Artist')].map(track => ({ ...track, score: 12 }))
   taste.record(pair[0], 'skip')
-  assert.equal(personalRows(pair, taste.active(), positions)[0].items[0].id, 'second')
+  assert.equal(personalTracks(pair, taste.active(), positions)[0].id, 'second')
   assert.deepEqual(taste.listens(), [])
   taste.record(pair[1], 'played')
   assert.deepEqual(taste.listens(), ['second'])
-  assert.deepEqual(personalRows(pair, taste.active(), positions), [])
+  assert.deepEqual(personalTracks(pair, taste.active(), positions), [])
 })
 
 test('local feedback is reversible and shown tracks give way to unseen suggestions', () => {
   const taste = musicMemory('test')
   const tracks = [song('a1','A'), song('b1','B'), song('a2','A')].map((track,i) => ({ ...track, score: 15-i }))
-  const first = () => personalRows(tracks, taste.active(), positions)[0].items[0].id
+  const first = () => personalTracks(tracks, taste.active(), positions)[0].id
   assert.equal(first(), 'a1')
   taste.record(tracks[0], 'less')
   assert.equal(first(), 'b1')
@@ -133,20 +138,13 @@ const list = (id, title = id) => ({ id, title, kind: 'playlist' })
 const source = { ...track('source', 'Song'), radio: 'RDsource' }
 const station = [source, track('b', 'Song 2'), track('c', 'Song 3')]
 
-test('Music leads with distinct personal mixes, working radios, artist mixes, playlists and genres', () => {
-  const shelves = [
-    { title: 'Classifiche', items: [list('PLchart')] },
-    { title: 'Mix', items: [list('RDG1'), list('RDE1', 'Band'), list('RDE2'), list('PL1'), list('OLAKalbum')] },
-    { title: 'Mixtape per te', items: [list('RDT1'), list('RDT1'), list('RDT2'), list('RDT3')] }
-  ]
-  const highlights = musicHighlights(shelves, [source], [station])
-  assert.deepEqual(highlights.map(item => item.id), ['RDT1', 'RDsource', 'RDE2', 'PL1', 'RDG1', 'RDT2'])
+test('one mix selection deduplicates working radios and artist mixes by name or ID', () => {
+  const mixes = [list('RDT1'), list('RDT1'), list('RDT2'), list('RDE1', 'Band'), list('RDE2'), list('PL1')]
+  const highlights = musicHighlights(mixes, [source], [station])
+  assert.deepEqual(highlights.map(item => item.id), ['RDT1', 'RDsource', 'RDE2', 'RDT2'])
   assert.deepEqual([highlights[1].seed, highlights[1].title, highlights[1].author], ['source', 'Band', 'Song'])
-
-  const songs = [{ title: 'Consigliati', items: station }]
-  assert.deepEqual(musicHighlights(songs, [source], [[]]), [])
-  assert.deepEqual(musicHighlights(songs, [source], [[source, source, source]]), [])
-  assert.deepEqual(musicHighlights([{ title: 'Classifiche', items: [list('PLtop')] }], [], []), [])
+  assert.deepEqual(musicHighlights([], [source], [[]]), [])
+  assert.deepEqual(musicHighlights([], [source], [[source, source, source]]), [])
 })
 
 test('Music autoplay skips matched recordings across uploads and keeps the remaining station order', () => {
@@ -161,17 +159,17 @@ test('Music autoplay skips matched recordings across uploads and keeps the remai
 
 test('visible suggestions stay out on refresh when at least six other artists remain', () => {
   const taste = musicMemory('test')
-  const seen = { ...song('popular', 'First'), score: 80, supported: true }
+  const seen = { ...song('popular', 'First'), score: 80 }
   taste.record(seen, 'shown')
   const fresh = Array.from({ length: 6 }, (_, index) => ({ ...song('artist' + index), score: 15 }))
-  const picks = personalRows([seen, ...fresh], taste.active(), positions).flatMap(row => row.items)
+  const picks = personalTracks([seen, ...fresh], taste.active(), positions)
   assert.equal(picks.length, 6)
   assert(!picks.some(item => item.id === seen.id))
-  assert.equal(personalRows([seen], taste.active(), positions)[0].items[0].id, seen.id)
+  assert.equal(personalTracks([seen], taste.active(), positions)[0].id, seen.id)
 })
 
 test('personal suggestions exclude both device and remote progress and allow alternate tracks', () => {
   const positions = { local: new Set(['local']), remote: new Set(['remote']) }
   const tracks = ['local', 'remote', 'new'].map(id => ({ ...song(id, 'Same'), score: 15 }))
-  assert.equal(personalRows(tracks, [], positions)[0].items[0].id, 'new')
+  assert.equal(personalTracks(tracks, [], positions)[0].id, 'new')
 })

@@ -1,6 +1,15 @@
 import { songLabel } from '../public/music.js'
-import { releaseDates } from './music-shelves.js'
 import { youtubeData } from './youtube-library.js'
+
+function releaseDates(details) {
+  const dates = new Map()
+  for (const { id, snippet } of details) {
+    if (snippet?.categoryId !== '10') continue
+    const date = snippet.description?.match(/^Released on: (\d{4}-\d{2}-\d{2})\s*$/m)?.[1]
+    if (date && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().startsWith(date)) dates.set(id, date)
+  }
+  return dates
+}
 
 const formats = new Map([
   ['album', 'Album'], ['singolo', 'Singolo'], ['single', 'Singolo'], ['ep', 'EP'],

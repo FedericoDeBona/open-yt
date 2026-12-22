@@ -15,7 +15,7 @@ import {
   catchUpRate, preferNativeHls, sourcePath, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
-import { musicMemory, musicPreference, musicSignal, personalRows, recentRelease, songLabel } from './music.js'
+import { musicMemory, musicPreference, musicSignal, personalTracks, songLabel } from './music.js'
 import { createNewsView } from './news.js'
 import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
@@ -571,14 +571,6 @@ function videoPoster(item, size, progress) {
 
 const releaseDate = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-function addReleaseDate(copy, item) {
-  if (!item.released) return
-  const date = node('time', 'release-date', releaseDate.format(new Date(item.released)))
-  date.dateTime = item.released
-  copy.append(date)
-  if (item.reason) copy.append(node('span', 'release-reason', item.reason))
-}
-
 function itemContent(item, duration = true, size) {
   const poster = videoPoster(item, size, duration)
   if (duration && item.duration) poster.append(node('span', 'duration', durationText(item.duration)))
@@ -586,7 +578,6 @@ function itemContent(item, duration = true, size) {
   const label = item.fromMusic && state.section === 'music' ? songLabel(item) : item
   const subtitle = node('span', 'item-subtitle', label.author)
   copy.append(node('span', 'item-title', label.title || 'Video YouTube'), subtitle)
-  if (state.section === 'music') addReleaseDate(copy, item)
   if (duration && (state.tab !== 'music' || state.section === 'search' || state.section === 'channel')) {
     const views = viewCount(item.views)
     const published = publication(item.published)
@@ -870,18 +861,15 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
-function resultRow(item, { queued = false, removable = false, tile = false, suggested = false, songLayout } = {}) {
+function resultRow(item, { queued = false, removable = false, tile = false, suggested = false, song = false } = {}) {
   const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
   const main = node('button', 'item-main')
   const home = suggested || (tile && (state.section === 'home' || state.section === 'search'))
   let size = home ? 'hqdefault' : 'mqdefault'
   if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
-  if (songLayout) {
-    row.className = 'song ' + songLayout
-    size = songLayout === 'song-cover' ? 'music' : 'music-small'
-  }
   const [poster, copy] = itemContent(item, true, size)
-  if (songLayout) {
+  if (song) {
+    row.className = 'song'
     poster.prepend(glyph('music'))
     main.title = [item.title, item.author, item.reason].filter(Boolean).join(' · ')
   }
@@ -3339,8 +3327,6 @@ function collectionContent(item) {
   const copy = node('span', 'item-copy')
   copy.append(node('span', 'item-title', item.title || label))
   if (item.author) copy.append(node('span', 'item-subtitle', item.author))
-  addReleaseDate(copy, item)
-  if (item.matches) copy.append(node('span', 'playlist-artists', 'Con ' + item.matches.join(', ')))
   return [cover, copy]
 }
 
@@ -3353,10 +3339,6 @@ function collectionTile(item) {
   enableItemActions(button, () => collection)
   tapFeedback(button)
   button.addEventListener('click', event => {
-    if (item.tracks?.length && (item.released || event.target.closest('.poster'))) {
-      const tracks = item.tracks.slice(0, limit).map(forCurrentView)
-      return playSelection(false, tracks, { id: item.id, title: item.title })
-    }
     if (source === 'music' && !publicList && event.target.closest('.poster')) {
       return playQuickPlaylist(collection, false, button.querySelector('.collection-type'))
     }
@@ -3564,11 +3546,11 @@ function musicStations(items) {
   ui.list.append(group)
 }
 
-async function showSongReleases(rail) {
-  const cards = [...rail.children].map(row => {
+async function showSongReleases(list) {
+  const cards = [...list.children].map(row => {
     const line = node('span', 'song-edition')
     line.setAttribute('aria-busy', 'true')
-    row.querySelector('.item-main').append(line)
+    row.querySelector('.item-copy').append(line)
     return { id: row.track.id, line }
   })
   const ids = cards.map(card => card.id)
@@ -3586,28 +3568,49 @@ async function showSongReleases(rail) {
   }
 }
 
-function musicRow(title, entries, layout) {
+function musicSongs(tracks) {
+  if (!tracks.length) return
   const group = node('section', 'music-row')
   const header = node('div', 'section-heading')
-  const caption = node('div', 'item-copy')
-  caption.append(node('h2', '', title))
-  header.append(caption)
-  const tracks = entries.filter(item => item.kind !== 'playlist')
+  header.append(node('h2', 'item-copy', 'Brani per te'))
   if (tracks.length > 1) {
-    header.append(icon('play', 'Riproduci ' + title, () => playSelection(false, tracks)),
-      icon('shuffle', 'Mescola ' + title, () => playSelection(true, tracks)))
+    const play = icon('play', 'Riproduci tutti i brani', () => playSelection(false, tracks))
+    play.append(node('span', '', 'Riproduci'))
+    header.append(play, icon('shuffle', 'Mescola i brani', () => playSelection(true, tracks)))
   }
-  const rail = node('div', 'rail')
-  if (tracks.length && tracks.length === entries.length && !tracks[0].released) {
-    const compact = layout === 'list'
-    rail.classList.add(compact ? 'song-list' : 'song-gallery')
-    for (const item of tracks) {
-      const row = resultRow(item, { songLayout: compact ? 'song-line' : 'song-cover' })
-      rail.append(row)
-      if (layout) musicExposure.observe(row)
+  const list = node('div', 'song-list')
+  for (const item of tracks) {
+    const row = resultRow(item, { song: true })
+    list.append(row)
+    musicExposure.observe(row)
+  }
+  group.append(header, list)
+  if (tracks.length > 6) {
+    const more = node('button', 'more-songs')
+    function expand(open) {
+      more.setAttribute('aria-expanded', String(open))
+      more.textContent = open ? 'Mostra meno' : 'Mostra tutti i ' + tracks.length + ' brani'
+      list.classList.toggle('show-all', open)
     }
-    if (layout === 'covers') showSongReleases(rail)
-  } else rail.append(...entries.map(feedTile))
+    expand(!!state.page.allSongs)
+    more.onclick = () => {
+      state.page.allSongs = !state.page.allSongs
+      expand(state.page.allSongs)
+      if (!state.page.allSongs) more.scrollIntoView({ block: 'nearest' })
+    }
+    group.append(more)
+  }
+  ui.list.append(group)
+  showSongReleases(list)
+}
+
+function musicPlaylists(items) {
+  if (!items.length) return
+  const group = node('section', 'music-row')
+  const header = node('div', 'section-heading')
+  header.append(node('h2', 'item-copy', 'Playlist'))
+  const rail = node('div', 'rail')
+  rail.append(...items.map(collectionTile))
   addRailControls(header, rail)
   group.append(header, rail)
   ui.list.append(group)
@@ -3638,7 +3641,6 @@ function showFeed(data) {
   const music = state.section === 'music'
   const fromMusic = state.tab === 'music'
   const fresh = item => {
-    if (music && item.released && !recentRelease(item.released)) return false
     if (page === homePage && positions.watched(item)) return false
     const key = (item.kind || 'video') + ':' + item.id
     if (page.seen.has(key)) return false
@@ -3647,41 +3649,34 @@ function showFeed(data) {
   }
   // Copy the playback origin onto queue entries, leaving cached feeds untouched.
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
-  if (music && data.candidates?.length) {
+  if (music) {
     const records = taste.active()
     // Preserve the order on Back. New listens and explicit feedback still apply.
     data.exposures ??= records.filter(row => row.action === 'shown')
     const signals = [...data.exposures, ...records.filter(row => row.action !== 'shown')]
-    for (const row of personalRows(data.candidates, signals, positions)) {
-      const picks = entriesForTab(row.items)
-      if (!picks.length) continue
-      state.items.push(...picks)
-      musicRow(row.title, picks, row.layout)
-    }
+    const tracks = entriesForTab(personalTracks(data.candidates || [], signals, positions))
+    state.items.push(...tracks)
+    musicSongs(tracks)
+    musicStations(entriesForTab(data.highlights || []))
+    musicPlaylists(entriesForTab((data.shelves || []).flatMap(row => row.items).filter(item => item.kind === 'playlist')))
+    if (!ui.list.childElementCount) status(ui.status, 'Nessuna proposta musicale disponibile. Aggiorna Music per riprovare.')
+    return
   }
-  if (music && data.highlights) musicStations(entriesForTab(data.highlights))
-  const shelves = (data.shelves || [data]).filter(row => !(music && row.native && state.items.length >= 6))
-    .map(row => ({ title: row.title, items: entriesForTab(row.items) }))
-  const entries = shelves.flatMap(row => row.items)
+  const entries = entriesForTab((data.shelves || [data]).flatMap(row => row.items))
   const videos = entries.filter(item => item.kind !== 'playlist')
   if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
-  if (music) {
-    for (const row of shelves) if (row.items.length) musicRow(row.title, row.items)
-    if (!ui.list.childElementCount) status(ui.status, 'Nessuna proposta musicale disponibile. Aggiorna Music per riprovare.')
-  } else {
-    const initial = !ui.list.childElementCount
-    const tiles = entries.map(feedTile)
-    if (initial) {
-      const cover = tiles[0]?.querySelector('img')
-      if (cover) {
-        cover.fetchPriority = 'high'
-        cover.loading = 'eager'
-      }
+  const initial = !ui.list.childElementCount
+  const tiles = entries.map(feedTile)
+  if (initial) {
+    const cover = tiles[0]?.querySelector('img')
+    if (cover) {
+      cover.fetchPriority = 'high'
+      cover.loading = 'eager'
     }
-    ui.list.append(...tiles)
-    if (state.connected) loadAvatars(videos)
   }
+  ui.list.append(...tiles)
+  if (state.connected) loadAvatars(videos)
   if (!page.seen.size && page.section === 'search') status(ui.status, 'Nessun risultato.')
   else if (!page.seen.size && !data.next) status(ui.status, page.source === 'subscriptions'
     ? 'Nessun video disponibile dai canali a cui sei iscritto.' : 'YouTube non ha proposto contenuti. Riprova più tardi.')

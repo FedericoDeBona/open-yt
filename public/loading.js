@@ -35,11 +35,11 @@ function card(layout) {
 }
 
 function musicGroups(more) {
-  const covers = span('music-row placeholder-card', span('placeholder-heading'),
-    span('rail song-gallery', ...Array.from({ length: 8 }, () => span('song song-cover', art(), lines()))))
-  if (more) return [covers]
-  const songs = Array.from({ length: 12 }, () => span('song song-line', span('item-main', art(), lines())))
-  return [span('music-row placeholder-card', span('placeholder-heading'), span('rail song-list', ...songs)), covers]
+  const stations = Array.from({ length: 6 }, () => span('station', span('station-open', art(), lines())))
+  const mixes = span('music-stations placeholder-card', span('placeholder-heading'), span('rail station-grid', ...stations))
+  if (more) return [mixes]
+  const songs = Array.from({ length: 12 }, () => span('song', span('item-main', art(), lines())))
+  return [span('music-row placeholder-card', span('placeholder-heading'), span('song-list', ...songs)), mixes]
 }
 
 export function loadingCards(layout, more = false) {

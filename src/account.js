@@ -8,8 +8,7 @@ import { commentRatings, offerCommentLike, submitCommentLike } from './comment-l
 import { streamSelection } from './formats.js'
 import { listeningProfile, musicCatalog } from './music-shelves.js'
 import { createReleaseLookup } from './music-releases.js'
-import { createMusicCatalog } from './music-catalog.js'
-import { musicCandidates, playlistEvidence, songRadio } from './music-discovery.js'
+import { musicCandidates, songRadio } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Misc, Platform, UniversalCache } from 'youtubei.js'
@@ -29,8 +28,6 @@ Log.setLevel(Log.Level.NONE)
 const libraryPages = new Map()
 const feeds = createFeedCache()
 const musicHistory = createMusicHistory()
-const musicRows = createMusicCatalog()
-let discoverMix
 let musicRound
 const feedback = createFeedback()
 const commentPages = new Map()
@@ -593,41 +590,19 @@ async function firstMusicPage(client, account, remember, listens) {
     const { data } = await client.actions.execute('/browse', { continuation })
     return musicRail(data)
   })
-  // YouTube reshuffles this playlist between requests. Reuse its first
-  // page for playback and browsing, issuing independent cursors in loadPage.
-  let preview
-  if (native.discovery) {
-    const id = native.discovery.id
-    preview = tvPlaylist(client, id).catch(() => null)
-    discoverMix = { id, version: account.version, preview, expires: Date.now() + 5 * 60_000 }
-  }
   const [history, liked, replay] = await Promise.all([recent, likes, topTracks(client, native.replay)])
   const profile = listeningProfile({ history, liked, replay, shelves: native.shelves })
   if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0 }
   const round = musicRound.index++
-  const sources = musicSources(native.shelves, history, round, [...profile.values()].map(artist => artist.track))
+  const sources = musicSources(native.shelves, history, round, [...profile.values()])
   const publicMusic = await publicClient().catch(() => null)
   const [stations, radios] = await Promise.all([
     Promise.all(sources.map(seed => discovery(client, seed).catch(() => []))),
     Promise.all(sources.map(seed => songRadio(seed, id => discovery(publicMusic, { id }))))
   ])
-  const tracks = musicCandidates({ shelves: native.shelves, history, liked, replay, sources, stations, radios })
-  const rows = await musicRows({ account, profile, stations, native, client: publicMusic, tracks })
-  const candidates = playlistEvidence(tracks, rows.flatMap(row => row.items.filter(item => item.matches)))
-  const featured = native.shelves.map(row => ({ ...row, items: row.items.filter(item => /^RDE/.test(item.id)) }))
-  const personal = [native.discovery, ...native.mixes].filter(Boolean)
-  featured.unshift({ title: '', items: personal })
-  const highlights = musicHighlights(featured, sources, stations)
-  const featuredIds = new Set(highlights.map(item => item.id))
-  const discoverTracks = (await preview)?.items
-  const shelves = [
-    { title: 'Playlist di YouTube', items: native.playlists },
-    discoverTracks?.length
-      ? { title: native.discovery.title, native: true, items: discoverTracks }
-      : { title: 'Consigliati da YouTube', native: true, items: native.videos },
-    ...rows,
-    { title: 'I tuoi mix di YouTube', items: native.mixes.filter(item => !featuredIds.has(item.id)) }
-  ].filter(row => row.items.length)
+  const candidates = musicCandidates({ shelves: native.shelves, history, liked, replay, sources, stations, radios, videos: native.videos })
+  const highlights = musicHighlights(native.mixes, sources, stations)
+  const shelves = native.playlists.length ? [{ title: 'Playlist', items: native.playlists }] : []
   return { candidates, highlights, shelves }
 }
 
@@ -672,10 +647,6 @@ export function feedCollection(source, id, seed, sessionId, cursor) {
   return libraryPage(source + ':' + id + ':' + (seed || ''), sessionId, cursor,
     async (client, account) => {
       if (seed) return tvMix(client, id, seed, { requireMatch: source === 'music' && id.startsWith('RD') })
-      if (source === 'music' && discoverMix?.id === id && discoverMix.version === account.version && discoverMix.expires > Date.now()) {
-        const first = await discoverMix.preview
-        if (first) return first
-      }
       return tvPlaylist(client, id)
     })
 }

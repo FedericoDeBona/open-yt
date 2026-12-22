@@ -129,23 +129,15 @@ In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. To
 
 ## Music
 
-In cima a **Music** trovi tre selezioni di brani. Tocca un brano per ascoltarlo, oppure usa i pulsanti accanto al titolo della fila per riprodurla in ordine o mescolarla.
+**Brani per te** riunisce fino a 12 proposte in ordine di ascolto. Alterna artisti che conosci e scoperte vicine ai tuoi gusti. Tocca un brano per ascoltarlo, oppure usa **Riproduci** o **Mescola** per avviare tutta la selezione. Sul telefono vedi i primi sei brani. Premi **Mostra tutti** per leggere il resto dell’elenco.
 
-- **Per te** alterna brani di artisti che conosci e scoperte vicine ai tuoi ascolti.
-- **Nuovi per te** propone artisti che risultano nuovi nella cronologia disponibile. Hanno la precedenza quelli segnalati da radio di artisti diversi o presenti anche in playlist della community affini. Sotto l’artista trovi il formato della pubblicazione (singolo, EP, album o altro) e la data di uscita indicata dal distributore. Se manca la data completa, compare l’anno fornito da YouTube Music oppure “Data n.d.”. “Brano” indica che il formato non è confermato. Se è disponibile solo la pubblicazione su YouTube, “Video del” distingue la data del video da quella del brano.
-- **Esplora** propone altri artisti tra i primi risultati delle radio legate ai tuoi gusti. Se mancano riscontri sufficienti per distinguere le due file di scoperte, trovi solo **Nuovi per te**.
+Sotto l’artista trovi il formato della pubblicazione (singolo, EP, album o altro) e la data di uscita indicata dal distributore. Quando la data è incompleta compare l’anno, se disponibile. “Video del” indica la pubblicazione su YouTube. “Brano” e “Data n.d.” indicano rispettivamente che mancano il formato e la data.
 
-Ogni artista compare al massimo una volta nelle tre file, per quanto consentono i crediti disponibili. La semplice presenza in una radio non vale come ascolto. Aggiornando Music cambiano gli artisti di partenza, con spazio per i preferiti e gli ascolti recenti. Le visualizzazioni dei brani non influiscono sulla selezione.
+**Mix e radio** raccoglie i mix di YouTube Music e le radio basate sui tuoi ascolti. **Playlist** riunisce le raccolte consigliate da YouTube e quelle della community. Tocca una copertina per iniziare ad ascoltare o il titolo per sfogliare i brani.
 
 **Per avviare una radio**, fai clic destro sul brano o sul titolo nel lettore in basso e scegli **Avvia radio dal brano**. Sul telefono tieni premuto il brano per aprire lo stesso menu. La radio parte dal pezzo scelto. Se lo stai già ascoltando, continua dal punto in cui sei. La nuova coda sostituisce la precedente solo quando YouTube restituisce il brano e almeno un altro pezzo valido. La riproduzione casuale e la ripetizione del singolo brano si disattivano.
 
-**Per orientare i suggerimenti**, tieni premuta la copertina di un brano in Music o fai clic destro sul computer. Nel menu trovi il motivo del suggerimento. Scegli **Più da questo artista** o **Meno da questo artista**. Con “Meno” scompare il brano indicato e gli altri dello stesso artista perdono priorità. Per annullare, apri lo stesso menu su un brano dell’artista e scegli **Annulla preferenza musicale**. Queste scelte valgono per le tre selezioni su questo dispositivo e lasciano invariati i Mi piace e le raccolte di YouTube.
-
-In **Mix e radio** trovi il **Mix da scoprire** originale di YouTube Music se disponibile. Tocca la copertina per avviarlo o il titolo per sfogliarlo. Se ci sono poche proposte personali, trovi anche un’anteprima del mix o i video musicali consigliati da YouTube. **Playlist di YouTube** e **I tuoi mix di YouTube** raccolgono gli altri consigli dell’account.
-
-**Novità** mostra singoli e album usciti da non più di 20 giorni. L’app cerca gli artisti del tuo mix dei brani più ascoltati, dei tuoi Mi piace musicali e quelli di cui hai ascoltato più brani diversi. Ogni uscita riporta il motivo della scelta e la data indicata dal distributore. Tocca un singolo o un album per riprodurlo dal primo brano. Se mancano uscite con una data verificabile, la sezione resta nascosta.
-
-**Playlist della community** confronta i brani delle playlist pubbliche con i tuoi ascolti. Sotto il nome del curatore vedi alcuni artisti in comune. Almeno uno deve provenire dai tuoi ascolti o Mi piace. Possono contribuire anche artisti suggeriti da più radio.
+**Per orientare i suggerimenti**, tieni premuta la copertina di un brano in Music o fai clic destro sul computer. Nel menu trovi il motivo del suggerimento. Scegli **Più da questo artista** o **Meno da questo artista**. Con “Meno” scompare il brano indicato e gli altri dello stesso artista perdono priorità. Per annullare, apri lo stesso menu su un brano dell’artista e scegli **Annulla preferenza musicale**. Queste scelte valgono per i suggerimenti su questo dispositivo e lasciano invariati i Mi piace e le raccolte di YouTube.
 
 **Ascolti e cronologia.** Il dispositivo considera significativo l’ascolto di almeno metà brano o 90 secondi. Se premi Avanti nei primi 15 secondi, il brano viene escluso localmente per 7 giorni. Quando aggiorni Music, le proposte apparse sullo schermo nei 3 giorni precedenti lasciano spazio ad altre, se disponibili. Per ogni account il browser usa fino a 500 ascolti significativi e 100 voci per ciascun altro tipo di segnale. Gli ascolti e le preferenze esplicite valgono per 90 giorni.
 

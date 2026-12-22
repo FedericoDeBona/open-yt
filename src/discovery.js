@@ -1,4 +1,4 @@
-import { musicIdentity as identity, song } from '../public/music.js'
+import { musicIdentity as identity, song, songLabel } from '../public/music.js'
 
 export { song }
 
@@ -96,41 +96,37 @@ export function musicRadio(seed) {
   const name = parts.length > 1 ? parts.shift() : seed.author.replace(/(?:\s*-\s*topic|vevo)$/i, '')
   return {
     kind: 'playlist', id: 'RD' + seed.id, seed: seed.id, title: name.trim() || seed.author,
-    author: parts.join(' - '), thumbnail: seed.thumbnail, station: true
+    author: songLabel({ title: parts.join(' - '), author: name }).title, thumbnail: seed.thumbnail, station: true
   }
 }
 
 // Feature real collections, not a row of variations on the same station.
 // The radios reuse the verified stations already fetched for discovery.
-export function musicHighlights(shelves, sources, stations) {
+export function musicHighlights(mixes, sources, stations) {
   const radios = []
   for (const [index, seed] of sources.entries()) {
     const tracks = stations[index].filter(song)
     if (new Set(tracks.map(track => identity(track).key)).size < 3) continue
     radios.push(musicRadio(seed))
   }
-  const personal = [], artists = [], playlists = [], genres = []
-  for (const row of shelves) {
-    for (const item of row.items) {
-      if (item.kind !== 'playlist' || !item.title || item.id.startsWith('OLAK')) continue
-      if (/classifiche|charts|tendenz/i.test(row.title + ' ' + item.author)) continue
-      else if (item.id.startsWith('RDT')) personal.push(item)
-      else if (item.id.startsWith('RDE')) artists.push(item)
-      else if (item.id.startsWith('RD')) genres.push(item)
-      else playlists.push(item)
-    }
-  }
+  const personal = mixes.filter(item => item.id.startsWith('RDT'))
+  const artists = mixes.filter(item => item.id.startsWith('RDE'))
   const highlights = []
   const slots = 6
   const seen = new Set()
   const names = new Set()
-  const groups = [personal, radios, artists, playlists, genres]
+  const groups = [personal, radios, artists]
   function take(group) {
     while (group.length && highlights.length < slots) {
       const item = group.shift()
-      const name = item.title.trim().toLowerCase()
+      const name = item.title.trim().toLowerCase().replace(/\s+/g, ' ')
       if (seen.has(item.id) || names.has(name)) continue
-      highlights.push(item)
+      if (item.author && !item.station) {
+        const suffix = item.author.match(/ (?:e altri|and more)$/i)?.[0] || ''
+        const credits = item.author.slice(0, item.author.length - suffix.length)
+        const author = [...new Set(credits.split(', '))].join(', ') + suffix
+        highlights.push({ ...item, author })
+      } else highlights.push(item)
       seen.add(item.id)
       names.add(name)
       break

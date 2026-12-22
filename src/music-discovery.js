@@ -10,7 +10,7 @@ export async function songRadio(seed, load) {
 
 // A station is evidence of affinity, never proof that every song in it
 // has been played. Count distinct starting artists, not versions of a radio.
-export function musicCandidates({ shelves, history, liked, replay, sources, stations, radios }) {
+export function musicCandidates({ shelves, history, liked, replay, sources, stations, radios, videos = [] }) {
   const repeats = shelves.filter(replays).flatMap(row => row.items).filter(song)
   const known = new Set([...liked, ...replay, ...sources, ...radios.map(pool => pool[0]).filter(Boolean),
     ...history.filter(item => item.isMusic && listened(item)),
@@ -58,15 +58,17 @@ export function musicCandidates({ shelves, history, liked, replay, sources, stat
     const labels = (strong.length ? strong : links).slice(0, 2).map(link => link.label)
     const reason = 'Radio di ' + labels.join(' e ')
     const score = 20 - rank + 6 * Math.max(0, Math.min(3, strong.length - 1)) + 4 * (origins.size - 1)
-    picks.push({ ...track, score, familiar, reason, supported: strong.length > 1 })
+    picks.push({ ...track, score, familiar, reason })
+  }
+  // The account's music videos can fill a short selection without creating
+  // a second shelf or bringing back a previously played recording.
+  for (const track of videos) {
+    if (!song(track) || watched(track) || ids.has(track.id)) continue
+    const { key } = musicIdentity(track)
+    if (choices.has(key) || recordings.has(key)) continue
+    recordings.add(key)
+    picks.push({ ...track, score: 0, familiar: musicArtists(track).some(name => known.has(name)),
+      reason: 'Consigliato da YouTube Music' })
   }
   return picks.sort((a, b) => b.score - a.score)
-}
-
-// The catalog already vets playlists for overlap and removes near duplicates.
-// Use them as confirmation, never as an unfiltered supply of songs.
-export function playlistEvidence(candidates, playlists) {
-  const artists = new Set(playlists.flatMap(list => list.tracks.slice(0, 50).map(track => musicArtists(track)[0])))
-  return candidates.map(track => artists.has(musicArtists(track)[0])
-    ? { ...track, score: track.score + 3, supported: true } : track)
 }

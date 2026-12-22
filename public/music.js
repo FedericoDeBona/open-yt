@@ -1,19 +1,7 @@
-export const releaseWindow = 20 * 86_400_000
-const italianDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Rome' })
-
-// Distributor dates have no time of day. Keep the whole twentieth day,
-// including when the clocks change or a cached feed crosses midnight.
-export function recentRelease(date, now = Date.now()) {
-  const released = Date.parse(date)
-  if (!Number.isFinite(released) || !new Date(released).toISOString().startsWith(date)) return false
-  const age = Date.parse(italianDate.format(now)) - released
-  return age >= 0 && age <= releaseWindow
-}
-
 export function song(item) {
   return item.kind === 'video' && item.title && item.author?.trim() &&
     (!item.duration || (item.duration >= 60 && item.duration <= 900)) &&
-    !/\b(podcast|intervista|interview|reaction|tutorial)\b/i.test(item.author + ' ' + item.title) &&
+    !/\b(podcast|intervista|interview|reaction|tutorial|how to play|lesson|lezione di chitarra)\b/i.test(item.author + ' ' + item.title) &&
     !/\b(full album|album completo|full concert|concerto completo|compilation|full ep|dj set)\b/i.test(item.title)
 }
 
@@ -98,9 +86,8 @@ export function musicPreference(records, track) {
   return records.find(row => ['more', 'less'].includes(row.action) && row.artists[0] === artist)?.action
 }
 
-// Allocate all rows together. An artist or a collaboration can occupy just
-// one slot. Freshness adjusts relevance without overriding every other signal.
-export function personalRows(candidates, records, positions) {
+// One selection, shared by the visible list and both playback controls.
+export function personalTracks(candidates, records, positions) {
   const omitted = new Set()
   const heard = new Set()
   const recent = new Set()
@@ -124,7 +111,10 @@ export function personalRows(candidates, records, positions) {
   for (const track of candidates) {
     const { key } = musicIdentity(track)
     if (omitted.has(track.id) || omitted.has(key) || positions.local.has(track.id) || positions.remote.has(track.id)) continue
-    const names = musicArtists(track)
+    const credits = musicArtists(track)
+    // A cover can credit the original artist in its title while the same
+    // performer is displayed on several different songs.
+    const names = [...credits, ...musicArtists({ author: songLabel(track).author })]
     if (!names.length) continue
     const preference = preferences.get(names[0])
     const familiar = track.familiar || preference === 'more' || names.some(name => heard.has(name))
@@ -139,32 +129,19 @@ export function personalRows(candidates, records, positions) {
   const pool = new Set(unseen.map(row => row.names[0])).size >= 6 ? unseen : options
   const known = pool.filter(row => row.familiar)
   const fresh = pool.filter(row => !row.familiar)
-  const close = fresh.filter(row => row.track.supported)
-  const explore = fresh.filter(row => !row.track.supported)
   const used = new Set()
   const ids = new Set()
-  const rows = [
-    { title: 'Per te', layout: 'list', items: [] },
-    { title: 'Nuovi per te', layout: 'covers', items: [] },
-    { title: 'Esplora', layout: 'list', items: [] }
-  ]
-  function take(index, pool) {
-    const pick = pool.find(row => !ids.has(row.track.id) && !ids.has(row.key) && !row.names.some(name => used.has(name)))
-    if (!pick) return false
+  const results = []
+  const available = row => !ids.has(row.track.id) && !ids.has(row.key) && !row.names.some(name => used.has(name))
+  while (results.length < 12) {
+    const preferred = results.length % 2 === 0 ? known : fresh
+    const pick = preferred.find(available) || pool.find(available)
+    if (!pick) break
     ids.add(pick.track.id)
     ids.add(pick.key)
     for (const name of pick.names) used.add(name)
-    const { score, familiar, supported, ...track } = pick.track
-    rows[index].items.push(track)
-    return true
+    const { score, familiar, ...track } = pick.track
+    results.push(track)
   }
-  for (let i = 0; i < 12; i++) {
-    // Give the strongest discoveries a place even with a small catalog.
-    if (!take(0, i % 2 === 0 ? known : close)) take(0, pool)
-    if (close.length) {
-      take(1, close)
-      take(2, explore)
-    } else take(1, fresh)
-  }
-  return rows.filter(row => row.items.length)
+  return results
 }
