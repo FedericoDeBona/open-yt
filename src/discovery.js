@@ -1,11 +1,6 @@
-import { musicIdentity as identity } from '../public/music.js'
+import { musicIdentity as identity, song } from '../public/music.js'
 
-export function song(item) {
-  return item.kind === 'video' && item.title && item.author?.trim() &&
-    (!item.duration || (item.duration >= 60 && item.duration <= 900)) &&
-    !/\b(podcast|intervista|interview|reaction|tutorial)\b/i.test(item.author + ' ' + item.title) &&
-    !/\b(full album|album completo|full concert|concerto completo|compilation|full ep|dj set)\b/i.test(item.title)
-}
+export { song }
 
 export function replays(row) {
   return /preferiti|ascolta di nuovo|riprodotti di recente|riascolta|listen again|recently played|forgotten favorites/i.test(row.title)

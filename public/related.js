@@ -1,4 +1,4 @@
-import { musicIdentity } from './music.js'
+import { musicIdentity, song } from './music.js'
 import { similarItem } from './queue.js'
 
 // Common words, dates and episode numbers are poor evidence of a shared topic.
@@ -38,18 +38,7 @@ function affinity(candidate, reference) {
 export function selectSuggestions(items, current, seed, history) {
   let suggestions = items
   if (current.fromMusic) {
-    // Official audio and music videos often have different IDs for the same recording.
-    const played = [current, ...history]
-    const ids = new Set(played.map(item => item.id))
-    const songs = new Set(played.filter(item => item.title).map(item => musicIdentity(item).key))
-    suggestions = items.filter(item => {
-      if (ids.has(item.id) || item.kind === 'playlist') return false
-      const { key } = musicIdentity(item)
-      if (item.title && songs.has(key)) return false
-      ids.add(item.id)
-      songs.add(key)
-      return true
-    })
+    suggestions = distinctSongs(items, current, history)
   } else {
     const playing = topic(current)
     const original = seed && topic(seed)
@@ -63,4 +52,29 @@ export function selectSuggestions(items, current, seed, history) {
       .map(row => row.item)
   }
   return { suggestions, related: similarItem(suggestions, current, history) }
+}
+
+function distinctSongs(items, current, history) {
+  // Official audio and music videos often have different IDs for the same recording.
+  const played = [current, ...history]
+  const ids = new Set(played.map(item => item.id))
+  const songs = new Set(played.filter(item => item.title).map(item => musicIdentity(item).key))
+  return items.filter(item => {
+    if (ids.has(item.id) || item.kind === 'playlist') return false
+    const { key } = musicIdentity(item)
+    if (item.title && songs.has(key)) return false
+    ids.add(item.id)
+    songs.add(key)
+    return true
+  })
+}
+
+// A station may put its starting song partway down the list. Keep the
+// requested version first and never replace the queue with a lone seed.
+export function radioTracks(seed, items) {
+  const canonical = items.find(item => item.id === seed.id)
+  if (!canonical) return []
+  const songs = distinctSongs(items.filter(song), seed, [canonical])
+  if (!songs.length) return []
+  return [seed, ...songs].map(track => ({ ...track, fromMusic: true }))
 }

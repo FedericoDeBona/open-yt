@@ -10,8 +10,27 @@ export function recentRelease(date, now = Date.now()) {
   return age >= 0 && age <= releaseWindow
 }
 
+export function song(item) {
+  return item.kind === 'video' && item.title && item.author?.trim() &&
+    (!item.duration || (item.duration >= 60 && item.duration <= 900)) &&
+    !/\b(podcast|intervista|interview|reaction|tutorial)\b/i.test(item.author + ' ' + item.title) &&
+    !/\b(full album|album completo|full concert|concerto completo|compilation|full ep|dj set)\b/i.test(item.title)
+}
+
 function artist(name) {
   return (name || '').toLowerCase().replace(/(?:\s*-\s*topic|vevo)$/i, '').trim()
+}
+
+// Shorten display labels only. Keep the original credits on queued items.
+export function songLabel(track) {
+  const author = (track.author || '').replace(/(?:\s*-\s*topic|vevo)$/i, '').trim()
+  const original = (track.title || '').trim()
+  const parts = original.split(/\s+[-–—]\s+/)
+  const video = /\s*[(\[](?:(?:official|ufficiale)\s+)?(?:music video|video|audio|lyrics?|lyric video|visualizer)(?: ufficiale)?[)\]]$/i
+  const prefix = parts.length > 1 && (artist(parts[0]) === artist(author) ||
+    (!/ - topic$/i.test(track.author) && video.test(original)))
+  const credit = prefix ? parts.shift() : author
+  return { title: (prefix ? parts.join(' – ') : original).replace(video, '').trim() || original, author: credit }
 }
 
 // Music videos can be uploaded by a label while the audio track is on Topic.
@@ -124,7 +143,11 @@ export function personalRows(candidates, records, positions) {
   const explore = fresh.filter(row => !row.track.supported)
   const used = new Set()
   const ids = new Set()
-  const rows = ['Per te', 'Nuovi per te', 'Esplora'].map(title => ({ title, items: [] }))
+  const rows = [
+    { title: 'Per te', layout: 'list', items: [] },
+    { title: 'Nuovi per te', layout: 'covers', items: [] },
+    { title: 'Esplora', layout: 'list', items: [] }
+  ]
   function take(index, pool) {
     const pick = pool.find(row => !ids.has(row.track.id) && !ids.has(row.key) && !row.names.some(name => used.has(name)))
     if (!pick) return false

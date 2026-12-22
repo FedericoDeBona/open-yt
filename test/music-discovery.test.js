@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { musicHighlights } from '../src/discovery.js'
-import { selectSuggestions } from '../public/related.js'
+import { radioTracks, selectSuggestions } from '../public/related.js'
 import { musicCandidates, playlistEvidence, songRadio } from '../src/music-discovery.js'
-import { musicArtists, musicMemory, musicSignal, personalRows } from '../public/music.js'
+import { musicArtists, musicMemory, musicSignal, personalRows, songLabel } from '../public/music.js'
 
 const song = (id, author = id, title = id) => ({ kind: 'video', id, author, title, duration: 210 })
 const sources = [song('a'), song('b'), song('c')]
@@ -11,6 +11,34 @@ const input = { shelves: [], history: [], liked: [], replay: [], sources,
   stations: sources.map(seed => [seed]), radios: sources.map(seed => [seed]) }
 const positions = { local: new Set(), remote: new Set() }
 const candidates = overrides => musicCandidates({ ...input, ...overrides })
+
+test('Music displays concise credits and keeps version names and original metadata', () => {
+  const clip = song('clip', 'Label', 'Band – Hit (Live) [Official Music Video]')
+  assert.deepEqual(songLabel(clip), { title: 'Hit (Live)', author: 'Band' })
+  assert.equal(clip.title, 'Band – Hit (Live) [Official Music Video]')
+  assert.deepEqual(songLabel(song('audio', 'Band - Topic', 'Part I - Intro')), { title: 'Part I - Intro', author: 'Band' })
+  assert.deepEqual(songLabel(song('video', 'BandVEVO', 'Band - Hit')), { title: 'Hit', author: 'Band' })
+})
+
+test('track radio starts with the selected recording and preserves the order of distinct songs', () => {
+  const seed = song('seed', 'Band - Topic', 'Hit')
+  const other = song('other', 'Guest', 'Song')
+  const items = [other, { ...seed, author: 'Band' }, song('copy', 'Label', 'Band - Hit (Official Video)'),
+    other, song('audio', 'GuestVEVO', 'Song'), song('live', 'Band', 'Hit (Live)')]
+  const tracks = radioTracks(seed, items)
+  assert.deepEqual(tracks.map(track => track.id), ['seed', 'other', 'live'])
+  assert.equal(tracks[0].author, seed.author)
+  assert(tracks.every(track => track.fromMusic))
+  assert(!seed.fromMusic && !other.fromMusic)
+})
+
+test('a different station, a lone seed or unsuitable tracks cannot replace the queue', () => {
+  const seed = song('seed')
+  assert.deepEqual(radioTracks(seed, sources), [])
+  assert.deepEqual(radioTracks(seed, [seed]), [])
+  assert.deepEqual(radioTracks(seed, [seed, seed, song('interview'), { ...song('long'), duration: 3600 },
+    { ...song('short'), duration: 20 }, { ...song('list'), kind: 'playlist' }]), [])
+})
 
 test('personal suggestions strengthen matches without making artists familiar', () => {
   const shared = song('shared', 'Discovery')

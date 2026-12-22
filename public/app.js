@@ -15,11 +15,11 @@ import {
   catchUpRate, preferNativeHls, sourcePath, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
-import { musicMemory, musicPreference, musicSignal, personalRows, recentRelease } from './music.js'
+import { musicMemory, musicPreference, musicSignal, personalRows, recentRelease, songLabel } from './music.js'
 import { createNewsView } from './news.js'
 import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
-import { selectSuggestions } from './related.js'
+import { radioTracks, selectSuggestions } from './related.js'
 import { sameShortcut, shortcutId, playlistPath, quickTracks } from './quick.js'
 import { createQuickSync } from './quick-sync.js'
 import { quickDrag } from './quick-drag.js'
@@ -583,12 +583,10 @@ function itemContent(item, duration = true, size) {
   const poster = videoPoster(item, size, duration)
   if (duration && item.duration) poster.append(node('span', 'duration', durationText(item.duration)))
   const copy = node('span', 'item-copy')
-  const subtitle = node('span', 'item-subtitle', item.author)
-  copy.append(node('span', 'item-title', item.title || 'Video YouTube'), subtitle)
-  if (state.section === 'music') {
-    addReleaseDate(copy, item)
-    if (item.reason && !item.released) copy.append(node('span', 'music-reason', item.reason))
-  }
+  const label = item.fromMusic && state.section === 'music' ? songLabel(item) : item
+  const subtitle = node('span', 'item-subtitle', label.author)
+  copy.append(node('span', 'item-title', label.title || 'Video YouTube'), subtitle)
+  if (state.section === 'music') addReleaseDate(copy, item)
   if (duration && (state.tab !== 'music' || state.section === 'search' || state.section === 'channel')) {
     const views = viewCount(item.views)
     const published = publication(item.published)
@@ -872,13 +870,21 @@ function displayChannel(response, append) {
   if (!ui.list.childElementCount) status(ui.status, 'Nessun contenuto in questa sezione.')
 }
 
-function resultRow(item, { queued = false, removable = false, tile = false, suggested = false } = {}) {
+function resultRow(item, { queued = false, removable = false, tile = false, suggested = false, songLayout } = {}) {
   const row = node(queued ? 'li' : 'article', tile ? 'result tile' : 'result')
   const main = node('button', 'item-main')
   const home = suggested || (tile && (state.section === 'home' || state.section === 'search'))
   let size = home ? 'hqdefault' : 'mqdefault'
   if (!home && !queued && state.tab === 'music' && state.section !== 'channel') size = tile ? 'music' : 'music-small'
+  if (songLayout) {
+    row.className = 'song ' + songLayout
+    size = songLayout === 'song-cover' ? 'music' : 'music-small'
+  }
   const [poster, copy] = itemContent(item, true, size)
+  if (songLayout) {
+    poster.prepend(glyph('music'))
+    main.title = [item.title, item.author, item.reason].filter(Boolean).join(' · ')
+  }
   main.append(poster)
   if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
   else main.append(copy)
@@ -947,6 +953,12 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
         video.append(main, brief)
         row.append(video)
       }
+    }
+    if (songLayout) {
+      const radio = icon('radio', 'Avvia radio · ' + songLabel(item).title, () => startRadio(item, radio))
+      radio.classList.add('song-radio')
+      radio.append(node('span', '', 'Radio'))
+      tools.append(radio)
     }
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
@@ -1954,8 +1966,9 @@ function updateNow(item, ticket) {
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   ui.nowAuthor.textContent = item.author || 'YouTube'
   if (state.now.item.fromMusic) {
-    $('#song-info strong').textContent = ui.nowTitle.textContent
-    $('#song-info span').textContent = ui.nowAuthor.textContent
+    const label = songLabel(item)
+    $('#song-info strong').textContent = label.title || ui.nowTitle.textContent
+    $('#song-info span').textContent = label.author || ui.nowAuthor.textContent
     $('#song-info').setAttribute('aria-label', 'Apri ' + ui.nowTitle.textContent + ' · ' + ui.nowAuthor.textContent)
   }
   const channel = $('#watch-channel')
@@ -3381,32 +3394,56 @@ const reorder = quickDrag(quickRow, {
 addRailControls(quickSection.querySelector('.section-heading'), quickRow)
 
 let quickRequest
-async function playQuickPlaylist(item, shuffle, button) {
+function startRadio(track, button) {
+  const item = { id: 'RD' + track.id, source: 'music', seed: track.id, title: 'Radio · ' + songLabel(track).title }
+  return playQuickPlaylist(item, false, button, track)
+}
+
+async function playQuickPlaylist(item, shuffle, button, seed = null) {
   if (button.hasAttribute('aria-busy')) return
   quickRequest?.abort()
   const request = new AbortController()
   quickRequest = request
   button.setAttribute('aria-busy', 'true')
   const symbol = button.firstChild
-  button.replaceChildren(glyph('loading'))
+  const spinner = glyph('loading')
+  button.prepend(spinner)
+  symbol?.remove()
+  if (seed) notify('Preparo la radio…')
   // Give WebKit the initial play gesture before waiting for the playlist.
   if (isIOS && !ui.audio.hasAttribute('src')) {
     ui.audio.play().catch(() => {})
     ui.audio.pause()
   }
   try {
-    const tracks = await quickTracks(item, path => api(path, { signal: request.signal }), limit)
+    const items = await quickTracks(item, path => api(path, { signal: request.signal }), limit)
     if (request.signal.aborted) return
-    if (!tracks.length) return notify('Nessun contenuto riproducibile in questa playlist.')
+    const tracks = seed ? radioTracks(seed, items) : items
+    if (!tracks.length) return notify(seed ? 'Radio non disponibile per questo brano.' : 'Nessun contenuto riproducibile in questa playlist.')
     quickRequest = null
     positions.remember(tracks)
-    const mode = item.source === 'music' || item.fromMusic ? 'audio' : 'video'
-    playSelection(shuffle, tracks, { id: item.id, title: item.title || 'Playlist' }, mode)
+    const playlist = { id: item.id, title: item.title || 'Playlist' }
+    const now = state.now
+    if (seed && queue.repeat === 'one') queue.repeat = 'off'
+    if (seed && now?.item.id === seed.id && now.mediaStarted && !now.finished && !activeMedia().error) {
+      // Keep playing without opening a second stream or seeking back to zero.
+      queue.replace(tracks.map(item => positions.classified(item)), false)
+      queue.playlist = playlist
+      setCurrentOrder(queue.items.shift().order)
+      recent.length = 0
+      renderQueue()
+      if (activeMedia().paused) resumePlayback()
+    } else {
+      const mode = item.source === 'music' || item.fromMusic ? 'audio' : 'video'
+      playSelection(shuffle, tracks, playlist, mode)
+    }
+    if (seed) notify(item.title + ' · ' + (tracks.length - 1) + ' in coda')
   } catch (error) {
     if (!request.signal.aborted) notify(error.message)
   } finally {
     if (quickRequest === request) quickRequest = null
-    button.replaceChildren(symbol)
+    spinner.remove()
+    if (symbol) button.prepend(symbol)
     button.removeAttribute('aria-busy')
   }
 }
@@ -3492,8 +3529,11 @@ const musicExposure = new IntersectionObserver(entries => {
 function musicStations(items) {
   if (!items.length) return
   const group = node('section', 'music-stations')
-  group.append(node('h2', '', 'Mix e radio'))
-  const grid = node('div', 'station-grid')
+  const header = node('div', 'section-heading')
+  header.append(node('h2', 'item-copy', 'Mix e radio'))
+  const grid = node('div', 'rail station-grid')
+  addRailControls(header, grid)
+  group.append(header)
   for (const item of items) {
     const collection = { ...item, source: 'music' }
     const card = node('article', 'station')
@@ -3531,7 +3571,7 @@ function musicStations(items) {
   ui.list.append(group)
 }
 
-function musicRow(title, entries, personal = false) {
+function musicRow(title, entries, layout) {
   const group = node('section', 'music-row')
   const header = node('div', 'section-heading')
   const caption = node('div', 'item-copy')
@@ -3543,8 +3583,15 @@ function musicRow(title, entries, personal = false) {
       icon('shuffle', 'Mescola ' + title, () => playSelection(true, tracks)))
   }
   const rail = node('div', 'rail')
-  rail.append(...entries.map(feedTile))
-  if (personal) for (const tile of rail.children) musicExposure.observe(tile)
+  if (tracks.length && tracks.length === entries.length && !tracks[0].released) {
+    const compact = layout === 'list'
+    rail.classList.add(compact ? 'song-list' : 'song-gallery')
+    for (const item of tracks) {
+      const row = resultRow(item, { songLayout: compact ? 'song-line' : 'song-cover' })
+      rail.append(row)
+      if (layout) musicExposure.observe(row)
+    }
+  } else rail.append(...entries.map(feedTile))
   addRailControls(header, rail)
   group.append(header, rail)
   ui.list.append(group)
@@ -3593,7 +3640,7 @@ function showFeed(data) {
       const picks = entriesForTab(row.items)
       if (!picks.length) continue
       state.items.push(...picks)
-      musicRow(row.title, picks, true)
+      musicRow(row.title, picks, row.layout)
     }
   }
   if (music && data.highlights) musicStations(entriesForTab(data.highlights))
@@ -4209,6 +4256,10 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
     const music = !playlist && item.fromMusic && item.author && state.connected
+    $('#start-radio').hidden = playlist || !state.connected || !positions.isMusic(item)
+    const reason = $('#music-reason')
+    reason.hidden = !music || !item.reason
+    reason.textContent = music && item.reason || ''
     const preference = music && musicPreference(taste.active(), item)
     for (const button of $$('[data-music-preference]')) {
       const action = button.dataset.musicPreference
@@ -4260,7 +4311,7 @@ function enableItemActions(element, getItem, reorderable = false) {
   return open
 }
 
-for (const el of [$('#queue-now'), $('#surface'), ui.nowTitle]) {
+for (const el of [$('#queue-now'), $('#surface'), $('#song-info'), ui.nowTitle]) {
   enableItemActions(el, () => state.now?.item)
 }
 actions.querySelector('.action-list').addEventListener('click', event => {
@@ -4279,6 +4330,7 @@ actions.querySelector('.action-list').addEventListener('click', event => {
   if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
+  if (button.id === 'start-radio') return startRadio(item, button)
   if (button.dataset.musicPreference) {
     const action = button.dataset.musicPreference
     const change = musicPreference(taste.active(), item) === action ? 'reset' : action

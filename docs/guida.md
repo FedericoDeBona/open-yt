@@ -129,7 +129,7 @@ In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. To
 
 ## Music
 
-In cima a **Music** trovi tre selezioni di brani. Sotto ogni proposta vedi da quali radio arriva il suggerimento. Tocca un brano per ascoltarlo, oppure usa i pulsanti accanto al titolo della fila per riprodurla in ordine o mescolarla.
+In cima a **Music** trovi tre selezioni di brani. Tocca un brano per ascoltarlo, oppure usa i pulsanti accanto al titolo della fila per riprodurla in ordine o mescolarla.
 
 - **Per te** alterna brani di artisti che conosci e scoperte vicine ai tuoi ascolti.
 - **Nuovi per te** propone artisti che risultano nuovi nella cronologia disponibile. Hanno la precedenza quelli segnalati da radio di artisti diversi o presenti anche in playlist della community affini.
@@ -137,7 +137,9 @@ In cima a **Music** trovi tre selezioni di brani. Sotto ogni proposta vedi da qu
 
 Ogni artista compare al massimo una volta nelle tre file, per quanto consentono i crediti disponibili. La semplice presenza in una radio non vale come ascolto. Aggiornando Music cambiano gli artisti di partenza, con spazio per i preferiti e gli ascolti recenti. Le visualizzazioni dei brani non influiscono sulla selezione.
 
-**Per orientare i suggerimenti**, tieni premuta la copertina di un brano in Music o fai clic destro sul computer. Scegli **Più da questo artista** o **Meno da questo artista**. Con “Meno” scompare il brano indicato e gli altri dello stesso artista perdono priorità. Per annullare, apri lo stesso menu su un brano dell’artista e scegli **Annulla preferenza musicale**. Queste scelte valgono per le tre selezioni su questo dispositivo e lasciano invariati i Mi piace e le raccolte di YouTube.
+**Per avviare una radio**, tocca l’icona con le onde accanto al brano o sulla copertina in **Nuovi per te**. Puoi anche tenere premuto il brano o il titolo nel lettore in basso (clic destro sul computer) e scegliere **Avvia radio dal brano**. La radio parte dal pezzo scelto. Se lo stai già ascoltando, continua dal punto in cui sei. La nuova coda sostituisce la precedente solo quando YouTube restituisce il brano e almeno un altro pezzo valido. La riproduzione casuale e la ripetizione del singolo brano si disattivano.
+
+**Per orientare i suggerimenti**, tieni premuta la copertina di un brano in Music o fai clic destro sul computer. Nel menu trovi il motivo del suggerimento. Scegli **Più da questo artista** o **Meno da questo artista**. Con “Meno” scompare il brano indicato e gli altri dello stesso artista perdono priorità. Per annullare, apri lo stesso menu su un brano dell’artista e scegli **Annulla preferenza musicale**. Queste scelte valgono per le tre selezioni su questo dispositivo e lasciano invariati i Mi piace e le raccolte di YouTube.
 
 In **Mix e radio** trovi il **Mix da scoprire** originale di YouTube Music se disponibile. Tocca la copertina per avviarlo o il titolo per sfogliarlo. Se ci sono poche proposte personali, trovi anche un’anteprima del mix o i video musicali consigliati da YouTube. **Playlist di YouTube** e **I tuoi mix di YouTube** raccolgono gli altri consigli dell’account.
 
