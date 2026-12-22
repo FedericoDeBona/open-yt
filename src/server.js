@@ -18,7 +18,7 @@ import { beginLogin, completeLogin, currentAccount, loginLifetime } from './goog
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
   withAccount, invalidateFeeds, subtitles, activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
-  feedCollection, history, newsDescription, newsFeed, newsSearch, trailerSearch, personalFeed, playlist, playlistCover, playlists,
+  feedCollection, history, musicReleases, newsDescription, newsFeed, newsSearch, trailerSearch, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
@@ -282,6 +282,10 @@ app.get('/api/feeds/:source', async (req, res) => {
   allow('feeds', req.sessionId, 45, 60_000)
   const listens = new Set((req.get('X-Music-Listens') || '').split(',', 12).filter(id => /^[\w-]{11}$/.test(id)))
   res.json(await personalFeed(req.params.source, req.sessionId, req.query.cursor, req.query.refresh === '1', listens))
+})
+app.post('/api/music/releases', async (req, res) => {
+  allow('music-releases', req.sessionId, 15, 60_000)
+  res.json(await musicReleases(req.body?.ids))
 })
 app.get(['/api/home/collections/:id', '/api/music/collections/:id', '/api/search/collections/:id'], async (req, res) => {
   allow('collections', req.sessionId, 45, 60_000)

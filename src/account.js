@@ -7,6 +7,7 @@ import { createFeedback } from './feedback.js'
 import { commentRatings, offerCommentLike, submitCommentLike } from './comment-likes.js'
 import { streamSelection } from './formats.js'
 import { listeningProfile, musicCatalog } from './music-shelves.js'
+import { createReleaseLookup } from './music-releases.js'
 import { createMusicCatalog } from './music-catalog.js'
 import { musicCandidates, playlistEvidence, songRadio } from './music-discovery.js'
 import { createMusicHistory, musicSources, musicHighlights, song, seedCandidates } from './discovery.js'
@@ -637,6 +638,16 @@ export function personalFeed(source, sessionId, cursor, refresh = false, listens
       const remember = feedback.remember.bind(null, account.version)
       return source === 'music' ? firstMusicPage(client, account, remember, listens) : tvFeedPage(client, source, remember)
     }))
+}
+
+const lookupReleases = createReleaseLookup()
+
+export function musicReleases(ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 12 ||
+      ids.some(id => typeof id !== 'string' || videoId(id) !== id)) {
+    throw new AppError(400, 'Elenco di brani non valido.')
+  }
+  return withAccount(async (_, account) => lookupReleases([...new Set(ids)], (await publicClient()).music, account))
 }
 
 async function webMix(client, playlistId, videoId) {

@@ -954,12 +954,6 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
         row.append(video)
       }
     }
-    if (songLayout) {
-      const radio = icon('radio', 'Avvia radio · ' + songLabel(item).title, () => startRadio(item, radio))
-      radio.classList.add('song-radio')
-      radio.append(node('span', '', 'Radio'))
-      tools.append(radio)
-    }
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
     tools.append(add)
@@ -3570,6 +3564,28 @@ function musicStations(items) {
   ui.list.append(group)
 }
 
+async function showSongReleases(rail) {
+  const cards = [...rail.children].map(row => {
+    const line = node('span', 'song-edition')
+    line.setAttribute('aria-busy', 'true')
+    row.querySelector('.item-main').append(line)
+    return { id: row.track.id, line }
+  })
+  const ids = cards.map(card => card.id)
+  const data = await api('/music/releases', { method: 'POST', body: { ids } }).catch(() => [])
+  for (const { id, line } of cards) {
+    const info = Array.isArray(data) && data.find(item => item.id === id)
+    line.removeAttribute('aria-busy')
+    const date = info?.date || info?.videoDate
+    const format = info?.videoDate ? 'Video' : info?.format || 'Brano'
+    const when = date ? node('time', '', date.length === 4 ? date : releaseDate.format(new Date(date)))
+      : node('span', '', 'Data n.d.')
+    if (date) when.dateTime = date
+    if (info?.videoDate) line.title = 'Data di pubblicazione del video su YouTube'
+    line.append(node('strong', '', format), info?.videoDate ? ' del ' : ' · ', when)
+  }
+}
+
 function musicRow(title, entries, layout) {
   const group = node('section', 'music-row')
   const header = node('div', 'section-heading')
@@ -3590,6 +3606,7 @@ function musicRow(title, entries, layout) {
       rail.append(row)
       if (layout) musicExposure.observe(row)
     }
+    if (layout === 'covers') showSongReleases(rail)
   } else rail.append(...entries.map(feedTile))
   addRailControls(header, rail)
   group.append(header, rail)

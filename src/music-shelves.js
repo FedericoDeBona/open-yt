@@ -107,12 +107,13 @@ export function listeningProfile({ history, liked, replay, shelves }) {
   return profile
 }
 
-function releaseDates(details, now) {
+export function releaseDates(details, now) {
   const dates = new Map()
   for (const { id, snippet } of details) {
     if (snippet?.categoryId !== '10') continue
     const date = snippet.description?.match(/^Released on: (\d{4}-\d{2}-\d{2})\s*$/m)?.[1]
-    if (date && recentRelease(date, now)) dates.set(id, date)
+    if (!date || !Number.isFinite(Date.parse(date)) || !new Date(date).toISOString().startsWith(date)) continue
+    if (now === undefined || recentRelease(date, now)) dates.set(id, date)
   }
   return dates
 }
