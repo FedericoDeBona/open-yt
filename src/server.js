@@ -148,14 +148,16 @@ const loadPhoto = limitConcurrency(3)
 app.get('/api/news/photo/:story/:index', async (req, res) => {
   const { story, index } = req.params
   if (!/^\d{1,3}$/.test(index)) return res.sendStatus(404)
-  const article = news.view().articles.find(a => (a.id || a.videos?.[0]?.id) === story)
+  const { articles, settings } = news.view()
+  const article = articles.find(a => (a.id || a.videos?.[0]?.id) === story)
   const url = article?.sources?.[index]?.url
   if (!url) return res.sendStatus(404)
   let entry = photos.get(url)
   if (!entry || entry.until <= Date.now()) {
     allow('news-photo', req.sessionId, 50, 60_000)
     if (photos.size >= 24) photos.delete(photos.keys().next().value)
-    entry = { until: Date.now() + 300000, result: loadPhoto(() => articlePhoto(url)).catch(() => null) }
+    const sites = settings.tags?.find(tag => tag.name === article.tag)?.sites
+    entry = { until: Date.now() + 300000, result: loadPhoto(() => articlePhoto(url, sites)).catch(() => null) }
     photos.set(url, entry)
   }
   const photo = await entry.result

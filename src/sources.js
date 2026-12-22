@@ -1,6 +1,7 @@
 import { parseDocument, DomUtils } from 'htmlparser2'
 import { AppError } from './state.js'
 import { readTable } from './istat.js'
+import { siteDownload, siteFeed, siteUrl } from './news-sites.js'
 
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const terms = value => clean(value).replace(/[^\p{L}\p{N} .’'-]/gu, ' ').split(/\s+/).slice(0, 10).join(' ').slice(0, 110)
@@ -59,8 +60,8 @@ async function download(url, max = 1500000) {
   return Buffer.concat(chunks)
 }
 
-async function request(url) {
-  const bytes = await download(url)
+async function request(url, site) {
+  const bytes = site ? (await siteDownload(site, url)).bytes : await download(url)
   const legacy = /charset=["']?(?:windows-1252|iso-8859-1)/i.test(bytes.toString('ascii', 0, 2048))
   return legacy ? new TextDecoder('windows-1252').decode(bytes) : bytes.toString('utf8')
 }
@@ -75,8 +76,8 @@ const imageHosts = new Map([
   ['www.bbc.co.uk', 'ichef.bbci.co.uk']
 ])
 
-export function articlePhotoUrl(article, html) {
-  const page = URL.parse(publisherUrl(article))
+export function articlePhotoUrl(article, html, site) {
+  const page = URL.parse(site ? siteUrl(site, article) : publisherUrl(article))
   if (!page) return
   for (const { attribs } of byTag(parseDocument(html), 'meta')) {
     if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
@@ -88,12 +89,15 @@ export function articlePhotoUrl(article, html) {
   }
 }
 
-export async function articlePhoto(article) {
-  const page = publisherUrl(article)
+export async function articlePhoto(article, sites = []) {
+  const known = publisherUrl(article)
+  const site = known ? undefined : sites.map(address => URL.parse(address)?.hostname).find(host => siteUrl(host, article))
+  const page = known || siteUrl(site, article)
   if (!page) return
-  const url = articlePhotoUrl(page, await request(page))
+  const url = articlePhotoUrl(page, await request(page, site), site)
   if (!url) return
-  const bytes = await download(url, 4 * 1024 * 1024)
+  const max = 4 * 1024 * 1024
+  const bytes = site ? (await siteDownload(site, url, max)).bytes : await download(url, max)
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { bytes, type: 'image/jpeg' }
   if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return { bytes, type: 'image/png' }
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return { bytes, type: 'image/webp' }
@@ -272,19 +276,45 @@ const regions = [
 const regionFeed = region => 'https://www.ansa.it/' + region + '/notizie/' + region + '_rss.xml'
 const recent = (date, now) => date <= now + 15 * 60000 && date >= now - 72 * 3600000
 
-// Only URLs from trusted publishers enter the index. RSS text is useful when
-// the article has not yet been indexed or its HTML is unavailable.
-export function newsEntries(xml, now = Date.now()) {
+// Built-in feeds use the publisher list. A custom feed can link only to
+// articles on its own site, even when it mentions a trusted publisher.
+export function newsEntries(xml, now = Date.now(), base) {
   const doc = parseDocument(xml, { xmlMode: true })
-  return [...byTag(doc, 'item'), ...byTag(doc, 'entry')].flatMap(row => {
+  const site = base && new URL(base).hostname
+  return [...byTag(doc, 'item'), ...byTag(doc, 'entry')].slice(0, 250).flatMap(row => {
     const field = tag => text(byTag(row, tag)[0])
-    const time = Date.parse(field('pubDate') || field('updated'))
+    const time = Date.parse(field('pubDate') || field('published') || field('updated') || field('dc:date'))
     if (!recent(time, now)) return []
-    const url = publisherUrl(field('link') || byTag(row, 'link')[0]?.attribs.href || field('guid'))
+    const link = byTag(row, 'link').find(el => !el.attribs.rel || el.attribs.rel === 'alternate')
+    const value = text(link) || link?.attribs.href || field('guid')
+    const url = site ? siteUrl(site, value, base) : publisherUrl(value)
     const title = plain(field('title')).slice(0, 200)
     if (!url || !title) return []
+    if (site) {
+      const categories = byTag(row, 'category').slice(0, 10).map(c => text(c) || c.attribs.term).filter(Boolean).join(', ').slice(0, 180)
+      const content = field('content:encoded') || field('content') || field('description') || field('summary')
+      return [{ url, title, time, site, categories, text: plain(content).slice(0, 1400) }]
+    }
     return [{ url, title, time, text: plain(field('description') || field('content')).slice(0, 950) }]
   }).slice(0, 70)
+}
+
+// Some sites only expose dated previews on their home page.
+export function siteEntries({ xml, cards, base }, now) {
+  if (xml) return newsEntries(xml, now, base)
+  const site = new URL(base).hostname
+  const entries = cards.slice(0, 70).flatMap(card => {
+    const time = Date.parse(byTag(card, 'time')[0]?.attribs.datetime)
+    const heading = byTag(card, 'h2')[0] || byTag(card, 'h3')[0] || byTag(card, 'h1')[0]
+    if (!heading || !time) return []
+    const link = byTag(heading, 'a')[0] || byTag(card, 'a')[0]
+    const url = siteUrl(site, link?.attribs.href, base)
+    const title = text(heading).slice(0, 200)
+    if (!url || !title) return []
+    return [{ site, time, url, title, text: byTag(card, 'p').map(text).join(' ').slice(0, 1400) }]
+  })
+  if (!entries.length) throw new Error('No dated articles')
+  return entries.filter(item => recent(item.time, now))
 }
 
 async function recentPages(query, international, now) {
@@ -341,7 +371,7 @@ export async function recentRepositories(term, now, get = json) {
   })
 }
 
-export async function newsIndex({ international = true, location = '', region = '', queries = [], repositories = [], sport = true,
+export async function newsIndex({ international = true, location = '', region = '', queries = [], repositories = [], sites = [], sport = true,
   feedsByUrl = new Map() } = {}) {
   const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
   if (sport) feeds.push('https://www.ansa.it/sito/notizie/sport/sport_rss.xml')
@@ -349,6 +379,7 @@ export async function newsIndex({ international = true, location = '', region = 
   feeds.push(...locals)
   const now = Date.now()
   const indexed = new Map()
+  const unavailable = []
   const jobs = feeds.map(async feed => {
     if (!feedsByUrl.has(feed)) {
       feedsByUrl.set(feed, request(feed).then(xml => newsEntries(xml, now)).catch(error => {
@@ -359,6 +390,16 @@ export async function newsIndex({ international = true, location = '', region = 
     const entries = await feedsByUrl.get(feed)
     return entries.map(item => ({ ...item, regional: locals.includes(feed) }))
   })
+  for (const address of sites) {
+    const key = 'site:' + address
+    if (!feedsByUrl.has(key)) {
+      feedsByUrl.set(key, siteFeed(address).then(result => siteEntries(result, now)))
+    }
+    jobs.push(feedsByUrl.get(key).catch(() => {
+      unavailable.push(new URL(address).hostname)
+      return []
+    }))
+  }
   if (international) for (const term of repositories.slice(0, 2)) jobs.push(recentRepositories(term, now))
   const searched = new Set()
   async function expand(batch, pending = []) {
@@ -370,7 +411,9 @@ export async function newsIndex({ international = true, location = '', region = 
     for (const result of await Promise.allSettled(pending)) {
       if (result.status !== 'fulfilled') continue
       for (const entry of result.value) {
-        if (!indexed.has(entry.url)) indexed.set(entry.url, { ...entry, tags: new Set(keywords(entry.title + ' ' + entry.text)) })
+        if (!indexed.has(entry.url) || entry.site) {
+          indexed.set(entry.url, { ...entry, tags: new Set(keywords([entry.title, entry.text, entry.categories].join(' '))) })
+        }
       }
     }
     lookup.headlines = [...indexed.values()]
@@ -384,18 +427,19 @@ export async function newsIndex({ international = true, location = '', region = 
     })).filter(m => m.score >= 2).sort((a, b) => b.score - a.score)
     const hosts = new Set()
     const direct = new Set(seeds)
-    const links = [...seeds.map(url => indexed.get(url)).filter(Boolean), ...hits].filter(({ url }) => {
+    const links = [...new Set([...seeds.map(url => indexed.get(url)).filter(Boolean), ...hits])].filter(({ url }) => {
       const host = new URL(url).hostname
-      if (hosts.has(host)) return false
+      if (hosts.has(host) && !direct.has(url)) return false
       hosts.add(host)
       return true
     }).slice(0, 3)
     const pages = await Promise.all(links.map(async item => {
       if (item.repository) return [item]
-      const [page] = await readPage(item.url, newsWords(item.title)).catch(() => [])
+      const [page] = await readPage(item.url, newsWords(item.title), undefined, false, item.site).catch(() => [])
       const source = page || { ...item, title: new URL(item.url).hostname + ' · ' + item.title }
       if (!source.text || (!direct.has(item.url) && !newsMatch(titles, source))) return []
-      return [{ url: item.url, title: source.title, text: source.text, time: item.time }]
+      return [{ url: item.url, title: source.title, text: source.text, time: item.time,
+        ...(item.categories && { categories: item.categories }) }]
     }))
     const relevant = pages.flat()
     if (relevant.length || !words.length) return relevant
@@ -403,6 +447,7 @@ export async function newsIndex({ international = true, location = '', region = 
     return recentPages(query, international, now).then(items => items.filter(s => newsMatch(titles, s))).catch(() => [])
   }
   lookup.expand = expand
+  lookup.unavailable = unavailable
   await expand(queries, jobs)
   return lookup
 }
@@ -474,8 +519,8 @@ async function government(query) {
   }).slice(0, 4)
 }
 
-async function readPage(url, words, record, includeLead = false) {
-  const doc = parseDocument(await request(url))
+async function readPage(url, words, record, includeLead = false, site) {
+  const doc = parseDocument(await request(url, site))
   const title = text(byTag(doc, 'title')[0])
   const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
   const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]

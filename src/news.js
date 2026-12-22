@@ -1,4 +1,5 @@
-import { promptLimit, topicName, topicTheme } from '../public/news-topic.js'
+import { promptLimit, siteLimit, topicName, topicSites, topicTheme } from '../public/news-topic.js'
+import { siteAddress } from './news-sites.js'
 import { deskItems, newsTags, tagFeed } from '../public/news-model.js'
 import { newsViews, newsVideoAllowed, videoFirst } from '../public/news-quality.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -144,15 +145,23 @@ function excerpts(cues) {
 }
 
 export function normalizeTags(tags) {
-  const invalid = () => new AppError(400, 'Usa un argomento pubblico e un nome distinto per ogni scheda. Evita link e dati personali.')
+  const invalid = () => new AppError(400, 'Usa un argomento pubblico e un nome distinto per ogni scheda. Evita dati personali.')
   if (!Array.isArray(tags) || !tags.length || tags.length > 24) throw invalid()
   const names = new Set()
   return tags.map(tag => {
     // Migrate old search fields on read. Preserve both the seeds and the editorial constraints.
     if (!tag || typeof tag !== 'object') throw invalid()
     const seeds = typeof tag.queries === 'string' && [...new Set(tag.queries.split(',').map(q => q.trim()).filter(Boolean))].join(', ')
-    const prompt = tag.prompt ?? [seeds || tag.name, tag.scope].filter(Boolean).join('\n')
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > promptLimit) throw invalid()
+    const raw = tag.prompt ?? [seeds || tag.name, tag.scope].filter(Boolean).join('\n')
+    if (typeof raw !== 'string' || !raw.trim() || raw.length > promptLimit || raw.includes('\0')) throw invalid()
+    const { interests: prompt, sites: inline } = topicSites(raw)
+    if (!/[\p{L}\d]/u.test(prompt)) throw new AppError(400, 'Indica anche un argomento da seguire.')
+    if (tag.sites !== undefined && !Array.isArray(tag.sites)) throw invalid()
+    const sites = [...new Set([...(tag.sites || []), ...inline].map(siteAddress))]
+    if (sites.includes(undefined) || /https?:|www\./i.test(prompt)) {
+      throw new AppError(400, 'In “Siti da controllare” inserisci un dominio pubblico o un feed HTTPS senza parametri.')
+    }
+    if (sites.length > siteLimit) throw new AppError(400, 'Puoi aggiungere fino a ' + siteLimit + ' siti per tag.')
     const name = clean(tag?.name || topicName(prompt), 41)
     const key = name.toLowerCase()
     if (!name || name.length > 40 || names.has(key) || ['salvate', 'per te'].includes(key) ||
@@ -160,7 +169,7 @@ export function normalizeTags(tags) {
     if (tag.videoFirst !== undefined && typeof tag.videoFirst !== 'boolean') throw invalid()
     names.add(key)
     const theme = clean(tag.theme, 40) || topicTheme(prompt)
-    return { name, prompt: prompt.trim(), theme, videoFirst: videoFirst({ name, theme, videoFirst: tag.videoFirst }) }
+    return { name, prompt: prompt.trim(), ...(sites.length && { sites }), theme, videoFirst: videoFirst({ name, theme, videoFirst: tag.videoFirst }) }
   })
 }
 
@@ -193,7 +202,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   // Keep diagnostics aggregate. No titles, queries, account data or caption text.
   const outcomes = {}
   let analyzed = 0
-  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.name, tag.theme, prefs, rules])
+  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.name, tag.theme, tag.sites, prefs, rules])
   const key = v => scope + JSON.stringify([v.id, v.duration, v.title, v.author])
   const reuse = extractions && {
     get(video) {
@@ -471,7 +480,9 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       const old = new Map(state.settings.tags?.map(t => [t.name, t]))
       state.articles = state.articles.filter(a => !a.tag || current.has(a.tag))
       for (const article of state.articles) {
-        if (article.tag && current.get(article.tag).prompt !== old.get(article.tag)?.prompt) article.topicChanged = true
+        if (!article.tag) continue
+        const next = current.get(article.tag), prior = old.get(article.tag)
+        if (next.prompt !== prior?.prompt || JSON.stringify(next.sites) !== JSON.stringify(prior?.sites)) article.topicChanged = true
       }
     }
     state.settings = { ...state.settings, ...settings }
@@ -484,7 +495,6 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     const issues = []
     // Tags in this refresh share public feeds, never their keyword searches.
     const feedsByUrl = new Map()
-    const index = options => newsIndex({ ...options, feedsByUrl })
     const { settings, rules } = state
     const read = limitConcurrency(6), synthesize = limitConcurrency(3)
     // Include final comparisons and reviews in the provider's concurrency budget.
@@ -496,6 +506,11 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       running.set(tag.name, job)
       revision = randomUUID()
       try {
+        const index = async options => {
+          const lookup = await newsIndex({ ...options, feedsByUrl })
+          if (lookup.unavailable.length) issues.push(tag.name + ' · Impossibile leggere le notizie di ' + lookup.unavailable.join(', ') + '.')
+          return lookup
+        }
         const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
         const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe, fallback, cache, onApify, previous, now: started,

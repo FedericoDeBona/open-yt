@@ -2,7 +2,7 @@ import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 
 import { citations, newsStatus } from './news-model.js'
-import { promptLimit, topicName, topicTheme } from './news-topic.js'
+import { promptLimit, siteLimit, topicName, topicTheme } from './news-topic.js'
 import { videoFirst } from './news-quality.js'
 import { newsDesk } from './news-desk.js'
 export * from './news-model.js'
@@ -153,11 +153,11 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     const label = node('label', '', 'Cosa vuoi seguire?')
     const prompt = node('textarea')
     prompt.placeholder = 'AI news, nuovi modelli rilasciati, nuove repo SOTA'
-    prompt.rows = 5
+    prompt.rows = 3
     prompt.required = true
     prompt.maxLength = promptLimit
     prompt.value = tag?.prompt || tag?.name || ''
-    const hint = node('small', 'muted', 'Puoi indicare priorità, fonti ed esclusioni. NVIDIA prepara le ricerche a ogni aggiornamento.')
+    const hint = node('small', 'muted', 'Puoi indicare priorità ed esclusioni.')
     const count = node('small', 'muted')
     label.append(prompt, hint, count)
     const advanced = node('details')
@@ -167,7 +167,34 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     const nameLabel = node('label', '', 'Nome breve della scheda')
     nameLabel.append(name)
     advanced.append(node('summary', '', 'Personalizza il nome'), nameLabel)
-    editor.append(label, advanced)
+    const sites = node('section', 'news-sites')
+    const rows = node('div', 'news-site-rows')
+    const add = button('news-site-add', 'Aggiungi sito', 'plus', () => addSite('').focus())
+    const header = node('div', 'news-sites-head')
+    header.append(node('strong', '', 'Siti da controllare'), add)
+    sites.append(header, node('small', 'muted', 'A ogni aggiornamento cerco anche nei siti e nei feed RSS indicati qui.'), rows)
+    function addSite(value) {
+      const row = node('div', 'news-site')
+      const input = node('input')
+      input.inputMode = 'url'
+      input.autocapitalize = 'none'
+      input.autocomplete = 'off'
+      input.spellcheck = false
+      input.maxLength = 400
+      input.placeholder = 'www.studionord.news'
+      input.setAttribute('aria-label', 'Sito o feed RSS')
+      input.value = value
+      row.append(input, button('news-site-remove', 'Rimuovi sito', 'close', () => {
+        row.remove()
+        add.hidden = false
+        add.focus()
+      }, true))
+      rows.append(row)
+      add.hidden = rows.childElementCount >= siteLimit
+      return input
+    }
+    for (const site of tag?.sites || []) addSite(site)
+    editor.append(label, sites, advanced)
     const mode = node('label', 'news-video-mode')
     const enabled = node('input')
     enabled.type = 'checkbox'
@@ -203,7 +230,9 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
         sheet.close()
         accept(data)
         renderCards()
-        if (next && (!tag || tag.prompt !== next.prompt || tag.name !== next.name)) load(true)
+        const saved = data.tags.find(t => t.name === next?.name)
+        if (saved && (!tag || tag.prompt !== saved.prompt || tag.name !== saved.name ||
+            JSON.stringify(tag.sites) !== JSON.stringify(saved.sites))) load(true)
       } catch (error) {
         status.textContent = error.message
       } finally { submit.disabled = false }
@@ -218,7 +247,8 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
         status.textContent = 'Scegli un nome diverso per questa scheda.'
         return name.focus()
       }
-      save({ name: title, prompt: text, theme: tag?.theme || topicTheme(text), videoFirst: enabled.checked })
+      const sites = [...rows.querySelectorAll('input')].map(input => input.value.trim()).filter(Boolean)
+      save({ name: title, prompt: text, sites, theme: tag?.theme || topicTheme(text), videoFirst: enabled.checked })
     }
     editor.append(status, submit)
     if (tag && tags.length > 1) editor.append(remove)

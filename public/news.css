@@ -36,6 +36,15 @@
 .news-tag-form details { padding: 5px 0 15px; }
 .news-tag-form summary { cursor: pointer; font-size: 14px; color: var(--muted); }
 .news-tag-form details label { margin-top: 12px; }
+.news-sites { border-top: 1px solid var(--line); padding: 10px 0 16px; }
+.news-sites-head, .news-site { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.news-sites-head strong { font-size: 15px; }
+.news-sites .news-site-add { gap: 4px; font-size: 14px; color: var(--accent-text); min-height: 38px; }
+.news-sites .glyph { width: 17px; height: 17px; }
+.news-sites small { display: block; }
+.news-site { margin-top: 9px; }
+.news-site input { flex: 1; min-width: 0; }
+.news-site-remove { flex: none; width: 38px; min-height: 38px; background: var(--control); border-radius: 50%; }
 .news-tag-form textarea {
   color: var(--bright); font: inherit; background: var(--subtle); padding: 12px;
   min-height: 90px; border: 1px solid var(--line); border-radius: 14px; resize: vertical;

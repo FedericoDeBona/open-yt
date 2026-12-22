@@ -198,6 +198,10 @@ Le sezioni nascono dai contenuti dell’edizione. NVIDIA riceve titoli, sintesi 
 
 Con **+** scrivi quello che vuoi seguire, da «AI news» a «AI news, nuovi modelli rilasciati, nuove repo SOTA. Dai priorità ai modelli aperti ed escludi i tutorial». Hai fino a 2.000 caratteri. Usa solo informazioni pubbliche. Il nome della scheda viene dalla prima parte della richiesta e puoi personalizzarlo. I vecchi tag mantengono il proprio nome e riuniscono ricerche e criteri in un unico testo.
 
+In **Siti da controllare** premi **Aggiungi sito** per inserire fino a cinque domini pubblici o indirizzi di feed RSS o Atom per tag. Per esempio, puoi scrivere «Carnia» e aggiungere `www.studionord.news`. Anche scrivendo «Carnia, cerca anche qui www.studionord.news» il sito viene separato dall’argomento al salvataggio. Per toglierlo, apri **Modifica tag**, premi la × accanto all’indirizzo e salva.
+
+A ogni aggiornamento News cerca il feed sul sito e confronta gli articoli pertinenti delle ultime 72 ore con le altre fonti. Se manca il feed, prova a leggere le anteprime datate nella pagina indicata. Usa indirizzi pubblici senza credenziali o parametri. News apre solo pagine HTTPS dello stesso sito e segnala le fonti che non riesce a leggere.
+
 **Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
 
 Apri il titolo per leggere la notizia. Sotto il testo, tocca i pulsanti con la freccia per espandere gli approfondimenti disponibili. Tocca **Fonti** per vedere gli articoli e i video originali.

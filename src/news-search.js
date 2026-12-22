@@ -58,7 +58,7 @@ export async function discover({ planner, tag, prefs, rules, index, search, desc
     !/(?:escludi|senza|evita|no|non voglio|exclude)\b[^,;\n]*\b(?:repos?|repository|github|repositories)\b/i.test(interests)
   const repositories = wantsRepos ? clean(array(result.repositories)).slice(0, 2) : []
   if (wantsRepos && !repositories.length && tag.theme === 'IA') repositories.push(...clean(['LLM']))
-  const lookup = index({ international, queries: [...queries], repositories, location: prefs.location,
+  const lookup = index({ international, queries: [...queries], repositories, sites: tag.sites, location: prefs.location,
     sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
   const hits = new Map(), descriptions = new Map(), searches = new Map()
   const metadata = limitConcurrency(5)
