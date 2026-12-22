@@ -119,7 +119,7 @@
 .news-video-mode input[type=checkbox] { flex: none; width: 21px; height: 21px; min-height: 0; margin: 0; accent-color: var(--rose); }
 .news-video-mode small { display: block; margin-top: 5px; font-size: 13px; font-weight: 430; color: var(--muted); line-height: 1.45; }
 .news-desk { --ink: var(--bright); --soft: var(--muted); --highlight: var(--accent-text); color: var(--ink); overflow-wrap: anywhere; }
-.news-desk :is(.edition-meta,.kicker,.edition-links) { display: flex; align-items: center; gap: 10px; }
+.news-desk :is(.edition-meta,.kicker) { display: flex; align-items: center; gap: 10px; }
 .news-desk .edition-group {
   --inset: clamp(10px,1.55cqw,18px);
   border-radius: 20px; background: var(--panel); box-shadow: var(--rim); padding: var(--inset);
@@ -190,16 +190,12 @@
   --inset: clamp(24px, 5vw, 52px);
   width: min(720px,94%); max-height: 90dvh; margin: auto; padding: 0 var(--inset) 25px; background: var(--panel); border-radius: 20px;
 }
-#news-mobile .kicker { position: sticky; top: 0; padding-block: 10px; z-index: 1; gap: 6px; pointer-events: none; }
+#news-mobile .kicker { position: sticky; top: 0; justify-content: flex-end; margin-inline: calc(12px - var(--inset)); padding-block: 10px; z-index: 2; gap: 8px; pointer-events: none; }
 #news-mobile .kicker button {
   width: 42px; min-height: 42px; border-radius: 50%; pointer-events: auto; color: var(--bright);
   background: color-mix(in srgb,var(--panel) 90%,transparent); box-shadow: var(--rim), 0 2px 10px #0001;
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
-#news-mobile .kicker button:disabled { color: var(--muted); opacity: .7; }
-#news-mobile .kicker button[aria-pressed=true] { color: var(--accent-text); }
-#news-mobile .kicker .return { margin-right: auto; }
-#news-mobile .return .glyph { stroke-width: 2.6; }
 .edition-reader { user-select: text; -webkit-user-select: text; padding: 12px 0 26px; }
 .edition-reader .edition-hero:empty { display: none; }
 .edition-reader .edition-hero {
@@ -209,7 +205,7 @@
 .edition-hero > * { width: 100%; height: 100%; display: block; object-fit: cover; }
 .edition-reader .edition-meta { position: relative; margin-bottom: 12px; font-size: 13px; }
 .edition-reader h2 {
-  margin: 0 0 22px; font-size: clamp(27px, 4.7vw, 39px); font-weight: 760; line-height: 1.21; letter-spacing: -.042em; text-wrap: pretty;
+  margin: 0 0 22px; font-size: clamp(27px, 4.7vw, 39px); font-weight: 760; line-height: 1.21; letter-spacing: -.042em; text-wrap: balance;
 }
 .edition-reader h2 span {
   background: var(--subtle); padding-inline: .12em; margin-inline-start: -.12em;
@@ -232,7 +228,17 @@
 .edition-reader details > summary .glyph { width: 18px; height: 18px; flex: none; margin-left: auto; color: var(--soft); }
 .edition-reader details[open] > summary .glyph { transform: rotate(180deg); }
 .edition-reader details[open] > summary { margin-bottom: 0; }
-.edition-reader .edition-insight p { font-size: 16px; margin: 12px 4px 18px; }
+/* Use the expandable topics from In breve, with the article's own gutters. */
+.edition-reader .edition-topics { --pad: 0px; margin-top: 21px; border-bottom: 1px solid var(--line); }
+.edition-reader .edition-insight { margin: 0; border-radius: 0; border-top: 1px solid var(--line); }
+.edition-reader .edition-insight > summary {
+  width: 100%; background: transparent; padding: 12px 0; min-height: 50px; border-radius: 0;
+  font-size: 16px; line-height: 1.35; font-weight: 650; cursor: pointer;
+}
+.edition-reader .edition-insight > summary .menu { margin-left: 0; transform: none; }
+.edition-reader .edition-insight[open] > summary :is(.menu,.down) { color: var(--highlight); }
+.edition-reader .edition-insight p { font-size: 16px; margin: 0 0 18px; }
+.edition-reader .edition-insight .topic-summary { white-space: pre-line; }
 .edition-reader .news-citations > summary { color: var(--soft); background: transparent; padding: 9px 4px; font-size: 14px; gap: 7px; }
 .edition-reader .changed, .edition-reader .news-citations > summary.changed { color: var(--highlight); }
 .edition-reader .edition-developments { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 20px; }
@@ -259,8 +265,6 @@
 .news-citations .news-source strong { display: block; color: var(--accent-text); font-size: 12px; margin-bottom: 3px; font-weight: 600; }
 .news-citations .ref-number { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .news-citations .glyph { margin-left: auto; color: var(--muted); flex-shrink: 0; }
-.news-desk .edition-links { border-top: 1px solid var(--line); justify-content: space-between; padding-top: 12px; }
-.news-desk .edition-links button, .news-desk .return { gap: 6px; font-size: 14px; }
 @media (hover: hover) {
   .news-desk :is(.edition-title,.tool):hover, .news-source:hover { color: var(--accent-text); }
   .edition-reader summary:hover, #news-mobile .kicker button:not(:disabled):hover { color: var(--highlight); }

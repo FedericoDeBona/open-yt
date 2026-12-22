@@ -235,12 +235,30 @@ export function primaryVideo(part) {
   return part.videos.find(video => video.id === part.clip.videoId) || part.videos[0]
 }
 
+// Older editions and local bookmarks were generated with a hard 85 character
+// limit (84 after trimming a space). Keep the original grouping and read keys.
+export function readerTitle({ title, clip }) {
+  if (!clip?.label || clip.completeHeadline || (title.length !== 84 && title.length !== 85)) return title
+  // Prefer a self-contained announcement before an explanatory clause.
+  const [lead, tail] = title.split(/, (?=modell|nuov|soprannominat|prim|con )/i)
+  if (tail && lead.length >= 20 && /\b(rilascia|pubblica|annuncia|lancia|presenta)\w*/i.test(lead)) return lead
+  const last = title.split(/\s+/).at(-1)
+  const evidence = [clip.label, clip.detail].filter(Boolean).join(' ')
+  const words = normalize(evidence).split(' ')
+  const continued = evidence.includes(title + ' ') || words.some((word, i) => word === normalize(last) &&
+    /^\p{Lu}/u.test(last) && /^\d/.test(words[i + 1]))
+  if (/[.!?]$/.test(title) || (!continued && !/[,;:]$/.test(title) &&
+      (words.includes(normalize(last)) && last.length >= 4 || /\d+ \p{L}+$/u.test(title)))) return title
+  const sentence = clip.label.split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-ZÀ-Ü])/u)[0].trim()
+  return sentence.replace(/\.$/, '') || title
+}
+
 // A single roundup can announce many works. Use the work's own title even
 // when the trailer is still loading, and keep the headline for the reader.
 export function newsCardTitle(item, part) {
-  if (!item.videoFirst) return part.title
+  if (!item.videoFirst) return readerTitle(part)
   if (item.kind && item.topic) return item.topic
-  return primaryVideo(part)?.title || part.title
+  return primaryVideo(part)?.title || readerTitle(part)
 }
 
 // Count distinct publishers of the same fact, never raw views or separate
@@ -376,17 +394,42 @@ export function newsUpdate(item, version) {
   }
 }
 
-// Editions saved before the introduction of titled details still have a
-// context paragraph. Keep the text intact and give it a useful disclosure.
+// Older editions may have a single paragraph which repeats the lead before
+// adding new facts. Keep the extra information and group it only when its
+// subject is identifiable, otherwise it belongs in the article body.
+export function readerDetails(clip) {
+  const summary = normalize(clip.label || '')
+  const insights = (clip.insights || []).filter(({ text }) => normalize(text) !== summary)
+  let detail = clip.detail?.trim() || ''
+  if (!detail || normalize(detail) === summary) return { insights }
+  const end = summary.split(' ').slice(-6).join(' ')
+  const split = detail.search(/(?<!\b[A-Z]\.)(?<=[.!?])\s+|, (?=con )/)
+  if (end.length > 18 && split > 0 && normalize(detail.slice(0, split)).endsWith(end)) {
+    detail = detail.slice(split).replace(/^(?:, con |\s+)/, '')
+    detail = detail.charAt(0).toUpperCase() + detail.slice(1)
+  }
+  if (insights.length) return { detail, insights }
+  const body = []
+  for (const text of detail.split(/(?<!\b[A-Z]\.)(?<=[.!?])\s+(?=[A-ZÀ-Ü])/u)) {
+    if (summary.includes(normalize(text))) continue
+    const title = [
+      [/\b(prezz[io]|costa|costi|tariff[ae])\b/i, 'Costi e condizioni'],
+      [/\b(disponibil\w*|accesso|accedere|abbonati)\b/i, 'Disponibilità e accesso'],
+      [/\b(test|benchmark|prove|risultati|punteggi\w*)\b/i, 'Le prove e i risultati'],
+      [/\b(uscita|debutto|esce|in sala)\b/i, 'Quando esce'],
+      [/\b(licenza|licenze)\b/i, 'La licenza'],
+      [/\b(utenti possono|permette di|consente di)\b/i, 'Come si usa']
+    ].find(([pattern]) => pattern.test(text))?.[1]
+    if (!title) body.push(text)
+    else {
+      const match = insights.find(row => row.title === title)
+      if (match) match.text += ' ' + text
+      else insights.push({ title, text })
+    }
+  }
+  return { detail: body.join(' '), insights }
+}
+
 export function insightsFor(clip) {
-  if (clip.insights?.length) return clip.insights
-  const text = clip.detail?.trim()
-  if (!text || normalize(text) === normalize(clip.label || '')) return []
-  const title = [
-    [/\b(prezz[io]|costa|costi|tariff[ae])\b/i, 'Costi e condizioni'],
-    [/\b(disponibil\w*|accesso|accedere|possono usare|abbonati)\b/i, 'Disponibilità e accesso'],
-    [/\b(test|benchmark|prove|risultati)\b/i, 'Le prove e i risultati'],
-    [/\b(uscita|debutto|esce|in sala)\b/i, 'Quando esce']
-  ].find(([pattern]) => pattern.test(text))?.[1] || 'Il contesto'
-  return [{ title, text }]
+  return readerDetails(clip).insights
 }

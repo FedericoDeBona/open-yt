@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { articlePhotoUrl, articlePhoto, roundupSources } from '../src/sources.js'
-import { pictureChoices } from '../public/news-pictures.js'
+import { pictureChoices, showPicture } from '../public/news-pictures.js'
 import { deskItems } from '../public/news-model.js'
 
 const page = 'https://www.ansa.it/news/article.html'
@@ -57,4 +57,41 @@ test('A linked release retains the opening announcement ahead of repeated model 
   t.mock.method(globalThis, 'fetch', async () => new Response('<article><p>' + lead + '</p>' + body + '</article>'))
   const [article] = await roundupSources([url], true)
   assert.ok(article.text.startsWith(lead))
+})
+
+test('An already read page needs only the approved image request for its cover', async t => {
+  const article = 'https://www.ansa.it/news/copertina.html'
+  const image = 'https://www.ansa.it/notizie/aurora.jpg'
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    requests.push(url)
+    return new Response(url === article ? meta(image) + '<article><p>Aurora è la nuova missione per studiare gli oceani e le correnti marine.</p></article>'
+      : Buffer.from([255, 216, 255, 0]))
+  })
+  await roundupSources([article], true)
+  assert.equal((await articlePhoto(article)).type, 'image/jpeg')
+  assert.deepEqual(requests, [article, image])
+})
+
+test('A thumbnail is visible before a slow publisher responds, then the publisher photo wins', async t => {
+  const delayed = Promise.withResolvers()
+  const painted = []
+  class TestImage {
+    naturalWidth = 600
+    naturalHeight = 300
+    decode() { return this.src.startsWith('/api/') ? delayed.promise : Promise.resolve() }
+    cloneNode() { return { src: this.src } }
+  }
+  t.after(() => { delete globalThis.Image })
+  globalThis.Image = TestImage
+  const slot = { isConnected: true, replaceChildren(image) { painted.push(image.src) } }
+  const part = { photo: '/api/news/photo/test/1', clip: {}, videos: [{ id: 'public_ID-3', duration: 600, views: 10000 }] }
+  const job = showPicture(slot, part)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(painted, ['https://i.ytimg.com/vi/public_ID-3/hqdefault.jpg'])
+  delayed.resolve()
+  await job
+  assert.equal(painted.at(-1), part.photo)
+  await showPicture(slot, part)
+  assert.equal(painted.at(-1), part.photo)
 })

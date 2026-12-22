@@ -1,8 +1,9 @@
+import { showActionMenu } from './action-menu.js'
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { brandIcons } from './news-brands.js'
 import { glyph } from './icons.js'
-import { showPicture } from './news-pictures.js'
-import { insightsFor, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews } from './news-model.js'
+import { mirrorCover, showPicture } from './news-pictures.js'
+import { readerDetails, readerTitle, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -20,12 +21,14 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
   dialog.setAttribute('aria-label', 'Dettagli della notizia')
-  document.body.append(dialog)
+  const menu = node('dialog', 'contextual')
+  menu.setAttribute('aria-label', 'Azioni notizia')
+  document.body.append(dialog, menu)
   const read = stored('openyt-news-read')
   const stars = stored('openyt-news-bookmarks')
   const trailers = new Map()
   const updates = new Map()
-  let items = [], category, selected, change
+  let items = [], category, selected, selectedSection, change, disconnectCover
   let labels, readingOrder = [], pages = 1
   const lastRead = item => read.get(item.id) || read.get(item.parts.find(p => p.previousId && read.has(p.previousId))?.previousId)
   const isRead = item => !!lastRead(item) && !updates.has(item)
@@ -57,21 +60,49 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     return line
   }
 
+  function toggleSaved(item) {
+    if (stars.has(item.id)) stars.delete(item.id)
+    else stars.set(item.id, item)
+    persist(stars)
+    if (category === 'Salvate') {
+      items = items.filter(other => other !== item)
+      if (selected) closeReader()
+      drawList()
+      return
+    }
+    const card = originFor(item)?.closest('.edition-item')
+    card?.querySelector('.tool')?.replaceWith(bookmark(item))
+  }
+
   function bookmark(item) {
     const saved = stars.has(item.id)
-    const b = button('tool', saved ? 'Rimuovi dalle salvate' : 'Salva notizia', 'save', () => {
-      if (saved) stars.delete(item.id)
-      else stars.set(item.id, item)
-      persist(stars)
-      if (category === 'Salvate') {
-        items = items.filter(other => other !== item)
-        if (selected) return closeReader()
-      }
-      drawList()
-      if (selected) b.replaceWith(bookmark(item))
-    }, true)
+    const b = button('tool', saved ? 'Rimuovi dalle salvate' : 'Salva notizia', 'save', () => toggleSaved(item), true)
     b.setAttribute('aria-pressed', String(saved))
     return b
+  }
+
+  function readerActions(item) {
+    const top = node('div', 'kicker')
+    const more = button('tool', 'Opzioni notizia', 'more', () => {
+      const actions = node('div', 'action-list')
+      actions.append(
+        button('', stars.has(item.id) ? 'Rimuovi dalle salvate' : 'Salva', 'save', () => {
+          menu.close()
+          toggleSaved(item)
+        }),
+        button('', isRead(item) ? 'Segna come da leggere' : 'Segna come letta', 'watched', () => {
+          menu.close()
+          mark(item, !isRead(item))
+          persist(read)
+        })
+      )
+      menu.replaceChildren(actions)
+      showActionMenu(menu, more)
+    }, true)
+    more.setAttribute('aria-haspopup', 'dialog')
+    more.setAttribute('aria-expanded', 'false')
+    top.append(more, button('tool', 'Chiudi', 'close', closeReader, true))
+    return top
   }
 
   // Fetch pictures and trailers only as their rows approach the viewport.
@@ -81,7 +112,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       observer.unobserve(target)
       if (target.isConnected) loaders.get(target)?.()
     }
-  }, { rootMargin: '220px' })
+  }, { rootMargin: '500px' })
 
   function media(item, part, cover = false) {
     const slot = node('div', 'edition-media')
@@ -117,6 +148,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (item.videoFirst) show(original, 'Video completo')
     if (cover || item.kind) {
       async function load() {
+        const coverJob = cover && showPicture(picture, part)
         if (item.kind && item.videoFirst) {
           const key = item.kind + '/' + item.topic
           if (!trailers.has(key)) {
@@ -127,10 +159,15 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
           if (!slot.isConnected) return
           if (trailer) {
             show(trailer.video, ['Trailer', trailer.language].filter(Boolean).join(' · '), true)
-            if (!cover || await showPicture(picture, { clip: {}, videos: [trailer.video] })) return
+            if (cover) {
+              const replacement = node('div', 'edition-picture')
+              picture.after(replacement)
+              if (await showPicture(replacement, { clip: {}, videos: [trailer.video] })) picture.remove()
+              else replacement.remove()
+            }
           }
         }
-        if (cover) await showPicture(picture, part)
+        await coverJob
       }
       loaders.set(slot, () => load().catch(() => {}).finally(() => picture.classList.remove('pending')))
       observer.observe(slot)
@@ -138,14 +175,11 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     return slot
   }
 
-  function article(item, section) {
-    const card = node('article', 'edition-item' + (isRead(item) ? ' was-read' : ''))
-    const update = updates.get(item)
-    const { part } = newsLead(item, update?.source ? undefined : update)
+  function articleCopy(item, section, part) {
     const copy = node('div', 'edition-copy')
     const headline = newsCardTitle(item, part)
     const line = meta(item, part, section, headline)
-    const title = button('edition-title', headline, null, () => open(item))
+    const title = button('edition-title', headline, null, () => open(item, section))
     title.dataset.id = item.id
     const heading = node('h3')
     heading.append(title)
@@ -156,7 +190,14 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       line.append(count)
     }
     copy.append(heading, line)
-    card.append(media(item, part, true), copy, bookmark(item))
+    return copy
+  }
+
+  function article(item, section) {
+    const card = node('article', 'edition-item' + (isRead(item) ? ' was-read' : ''))
+    const update = updates.get(item)
+    const { part } = newsLead(item, update?.source ? undefined : update)
+    card.append(media(item, part, true), articleCopy(item, section, part), bookmark(item))
     return card
   }
 
@@ -191,9 +232,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       ? 'Usa il segnalibro nella notizia per ritrovarla qui.' : 'Premi Aggiorna per cercare notizie sul web e su YouTube.'))
   }
 
-  function open(item) {
+  function open(item, section) {
     if (!item) return
     selected = item
+    selectedSection = section
     change = updates.get(item)
     mark(item, true)
     persist(read)
@@ -201,31 +243,40 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (!dialog.open) dialog.showModal()
   }
 
-  function move(direction) {
-    open(readingOrder[readingOrder.indexOf(selected) + direction])
+  function originFor(item) {
+    return [...root.querySelectorAll('.edition-title')].find(el => el.dataset.id === item.id)
   }
 
-  function stop() {
+  function dismissReader() {
     selected = null
-    observer.disconnect()
+    disconnectCover?.()
+    disconnectCover = null
+    if (menu.open) menu.close()
     if (dialog.open) dialog.close()
     dialog.replaceChildren()
   }
 
   function closeReader() {
-    const id = selected?.id
-    stop()
-    drawList()
+    const item = selected
+    if (!item) return
+    dismissReader()
+    // Keep the actual cover, its in-flight request and the feed scroll position.
+    const origin = originFor(item)
+    const card = origin?.closest('.edition-item')
+    card?.classList.toggle('was-read', isRead(item))
+    if (change && card) {
+      const copy = articleCopy(item, selectedSection, newsLead(item, change.source ? undefined : change).part)
+      card.querySelector('.edition-copy').replaceWith(copy)
+    }
     resumeFeed()
-    const origin = [...root.querySelectorAll('.edition-title')].find(el => el.dataset.id === id)
-    origin?.focus({ preventScroll: true })
+    originFor(item)?.focus({ preventScroll: true })
   }
 
   function disclosure(title, text) {
-    const details = node('details', 'edition-insight')
-    const toggle = node('summary', '', title)
-    toggle.append(glyph('down'))
-    details.append(toggle, node('p', '', text))
+    const details = node('details', 'edition-insight reading-topic')
+    const toggle = node('summary')
+    toggle.append(glyph('menu'), node('span', '', title), glyph('down'))
+    details.append(toggle, node('p', 'topic-summary', text))
     return details
   }
 
@@ -235,17 +286,24 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (revision?.earlier) {
       section.append(node('h4', 'changed', 'Dall’ultima lettura'))
     }
-    if (clip.label) {
+    const { detail, insights } = readerDetails(clip)
+    const headline = readerTitle(part)
+    const summary = !revision?.earlier && headline !== part.title && clip.label?.startsWith(headline + '.') &&
+      (detail || clip.label.length > headline.length + 1)
+      ? clip.label.slice(headline.length).replace(/^\.\s*/, '') : clip.label
+    if (summary) {
       const paragraph = node('p')
-      for (const sentence of clip.label.split(/(?<=[.!?])(?=\s)/)) {
+      for (const sentence of summary.split(/(?<=[.!?])(?=\s)/)) {
         const changed = revision?.earlier && revision.text.includes(sentence.trim())
         paragraph.append(changed ? node('mark', '', sentence) : sentence)
       }
       section.append(paragraph)
     }
-    if (clip.insights?.length && clip.detail && clip.detail !== clip.label) section.append(node('p', '', clip.detail))
-    if (revision?.earlier) section.append(disclosure('Versione precedente', revision.earlier))
-    for (const { title, text } of insightsFor(clip)) section.append(disclosure(title, text))
+    if (detail) section.append(node('p', '', detail))
+    const topics = node('div', 'reading-body edition-topics')
+    if (revision?.earlier) topics.append(disclosure('Versione precedente', revision.earlier))
+    for (const { title, text } of insights) topics.append(disclosure(title, text))
+    if (topics.childElementCount) section.append(topics)
     references(section, part)
     if (revision?.source) {
       const toggle = section.querySelector('.news-citations summary')
@@ -272,7 +330,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
         line.prepend(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornato'))
         section.open = true
       }
-      toggle.append(line, node('span', 'development-title', part.title), glyph('down'))
+      toggle.append(line, node('span', 'development-title', readerTitle(part)), glyph('down'))
       section.append(toggle)
       if (item.videoFirst) section.append(media(item, part))
       contents(section, part, index)
@@ -283,58 +341,39 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function drawReader() {
     const item = selected
-    const list = readingOrder
-    const top = node('div', 'kicker')
-    const prev = button('tool', 'Notizia precedente', 'back', () => move(-1), true)
-    const next = button('tool', 'Notizia successiva', 'right', () => move(1), true)
-    prev.disabled = list.indexOf(item) <= 0
-    next.disabled = list.at(-1) === item
-    top.append(button('return', 'Torna alle News', 'back', closeReader, true), bookmark(item), prev, next)
     const body = node('article', 'edition-reader')
     const { part, index } = newsLead(item, change?.source ? undefined : change)
     const section = node('section', 'edition-part')
     const line = meta(item, part)
     if (change?.added?.includes(index)) line.append(node('span', 'development-badge', 'Nuovo sviluppo'))
     const heading = node('h2')
-    heading.append(node('span', '', part.title))
+    heading.append(node('span', '', readerTitle(part)))
     if (item.videoFirst) section.append(media(item, part))
     else {
       const hero = node('div', 'edition-hero')
       hero.setAttribute('aria-hidden', 'true')
       section.append(hero)
-      // Let the reader mount before asking the existing photo/frame cache.
-      queueMicrotask(() => showPicture(hero, part).catch(() => {}))
+      const cover = originFor(item)?.closest('.edition-item').querySelector('.edition-picture')
+      if (cover) {
+        disconnectCover = mirrorCover(cover, hero)
+        if (!cover.firstElementChild && !cover.classList.contains('pending')) showPicture(cover, part).catch(() => {})
+      } else queueMicrotask(() => showPicture(hero, part).catch(() => {}))
     }
     section.append(line, heading)
     contents(section, part, index)
     body.append(section)
     if (item.parts.length > 1) body.append(developments(item, index))
-    const actions = node('div', 'edition-links')
-    const readButton = button('', isRead(item) ? 'Segna da leggere' : 'Segna come letta', 'watched', () => {
-      mark(item, !isRead(item))
-      persist(read)
-      drawReader()
-    })
-    const onward = button('', 'Successiva', 'right', () => move(1))
-    onward.disabled = next.disabled
-    actions.append(readButton, onward)
-    dialog.replaceChildren(top, body, actions)
+    dialog.replaceChildren(readerActions(item), body)
     dialog.scrollTop = 0
   }
 
-  dialog.onclose = () => { if (!dialog.open && selected) closeReader() }
-  let touch
-  dialog.ontouchstart = event => { touch = event.touches.length === 1 && event.touches[0] }
-  dialog.ontouchend = event => {
-    if (!touch) return
-    const end = event.changedTouches[0]
-    const dx = end.clientX - touch.clientX
-    if (Math.abs(dx) > 75 && Math.abs(dx) > 2 * Math.abs(end.clientY - touch.clientY)) {
-      if (dx > 0) closeReader()
-      else move(1)
-    }
-    touch = null
+  dialog.onclick = event => {
+    if (event.target !== dialog) return
+    const box = dialog.getBoundingClientRect()
+    if (event.clientY < box.top || event.clientY > box.bottom ||
+        event.clientX < box.left || event.clientX > box.right) closeReader()
   }
+  dialog.onclose = () => { if (!dialog.open && selected) closeReader() }
 
   function collectUpdates() {
     updates.clear()
@@ -355,6 +394,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     })) : rankNews(entries)
     collectUpdates()
     drawList()
+  }
+  function stop() {
+    observer.disconnect()
+    dismissReader()
   }
   return { root, render, stop, busy: () => dialog.open }
 }

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { deskItems, insightsFor, newsUpdate } from '../public/news-model.js'
+import { deskItems, insightsFor, newsUpdate, readerDetails, readerTitle } from '../public/news-model.js'
 import { groupHighlights, selectClips, webHighlights } from '../src/news-highlights.js'
 
 const tag = { name: 'IA e modelli', theme: 'IA' }
@@ -75,4 +75,24 @@ test('A second chapter cannot substantiate the first development’s insights', 
   assert.equal(selectClips(rows, video, prefs, [])[0].insights, undefined)
   video.cues[1][0] = 10
   assert.deepEqual(selectClips(rows, video, prefs, [])[0].insights, expected)
+})
+
+test('Legacy cutoffs use a complete clause, including versions and initials, without clipping new titles', () => {
+  const title = 'Meta rilascia Muse Glimmer 1.5, modello open-weight da 30 miliardi di parametri esegu'
+  const label = 'Meta rilascia Muse Glimmer 1.5, modello open-weight da 30 miliardi di parametri con licenza Apache 2.0 eseguibile in locale e offline.'
+  const clip = { label, detail: label.replace('rilascia', 'ha rilasciato').slice(0, -1) + ', con punteggi passati da 4,4 a 74,1.' }
+  assert.equal(readerTitle({ title, clip }), 'Meta rilascia Muse Glimmer 1.5')
+  assert.equal(readerTitle({ title: label, clip }), label)
+  assert.equal(readerTitle({ title, clip: { ...clip, completeHeadline: true } }), title)
+  assert.deepEqual(insightsFor(clip), [{ title: 'Le prove e i risultati', text: 'Punteggi passati da 4,4 a 74,1.' }])
+  const survey = "L'Osservatorio Vera C. Rubin ha avviato la missione decennale Legacy Survey of Space"
+  assert.equal(readerTitle({ title: survey, clip: { label: survey + ' and Time. Proseguirà per dieci anni.' } }), survey + ' and Time')
+})
+
+test('Additional topics open independently, leaving the body outside generic disclosures', () => {
+  const clip = { label: 'Esce Aurora.', detail: 'Il progetto nasce in Italia. Il prezzo parte da 30 euro. Gli utenti possono usare il telefono.' }
+  assert.deepEqual(readerDetails(clip), { detail: 'Il progetto nasce in Italia.', insights: [
+    { title: 'Costi e condizioni', text: 'Il prezzo parte da 30 euro.' },
+    { title: 'Come si usa', text: 'Gli utenti possono usare il telefono.' }
+  ] })
 })

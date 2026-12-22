@@ -204,7 +204,7 @@ A ogni aggiornamento News cerca il feed sul sito e confronta gli articoli pertin
 
 **Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
 
-Apri il titolo per leggere la notizia. Sotto il testo, tocca i pulsanti con la freccia per espandere gli approfondimenti disponibili. Tocca **Fonti** per vedere gli articoli e i video originali.
+Apri il titolo per leggere la notizia. Sotto il testo, tocca il titolo di ciascun approfondimento per espanderlo come in **In breve**. Tocca **Fonti** per vedere gli articoli e i video originali.
 
 La sezione **Sviluppi** raccoglie gli altri fatti della stessa vicenda, dai più recenti. Ognuno ha data, dettagli e fonti propri. Se hai già letto l’articolo, la scheda segnala quanti sviluppi sono comparsi dall’ultima lettura. Quando lo apri li trovi già espansi e il contatore si azzera. In **Salvate** vedi la versione corrente se la notizia è ancora presente nella rassegna, altrimenti resta disponibile la copia salvata.
 
@@ -212,7 +212,7 @@ Con **Video in primo piano** trovi anche la copertina per aprire il video intero
 
 Il segnalibro salva una notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
 
-Aprire un titolo segna la notizia come letta. Usa le frecce per passare alle altre. Sul telefono puoi scorrere verso sinistra per la successiva o verso destra per tornare alla lista. **Dall’ultima lettura** evidenzia le frasi cambiate e permette di rileggere la versione precedente. Una sintesi riscritta può risultare **Aggiornata**. Se cambia solo la copertura, compare **Nuova fonte**. Entrambe le segnalazioni sono separate dal conteggio dei nuovi sviluppi.
+Aprire un titolo segna la notizia come letta. Dal menu **⋯** puoi salvarla o scegliere **Segna come da leggere**. Per tornare alla lista premi la **×** in alto a destra o fai clic fuori dall’articolo. **Dall’ultima lettura** evidenzia le frasi cambiate e permette di rileggere la versione precedente. Una sintesi riscritta può risultare **Aggiornata**. Se cambia solo la copertura, compare **Nuova fonte**. Entrambe le segnalazioni sono separate dal conteggio dei nuovi sviluppi.
 
 Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o aggiornarli tutti. In un tag, **Aggiorna** cerca articoli delle ultime 72 ore e video dell’ultima settimana. News elabora fino a tre tag alla volta. I video e i trailer richiedono almeno **10.000 visualizzazioni** con conteggio preciso. Per ogni ricerca News considera fino a 12 video idonei, scarta i doppioni e applica le esclusioni. Gli articoli web possono generare notizie anche in assenza di video.
 

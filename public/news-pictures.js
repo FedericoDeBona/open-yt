@@ -65,27 +65,80 @@ export function pictureChoices(part) {
   return choices
 }
 
+function loadPicture({ url, id, time }, slot) {
+  const key = url || id + '/' + time
+  let entry = pictures.get(key)
+  if (!entry) {
+    const slots = new Set()
+    const connected = () => [...slots].some(target => target.isConnected)
+    slots.add(slot)
+    const job = url ? photo(url) : frame(id, time, connected)
+    entry = { slots, job: job.catch(() => null).then(source => {
+      slots.clear()
+      if (!source && pictures.get(key) === entry) pictures.delete(key)
+      entry.source = source
+      return source
+    }) }
+    if (pictures.size >= 24) pictures.delete(pictures.keys().next().value)
+    pictures.set(key, entry)
+  } else if (!entry.source) entry.slots.add(slot)
+  return entry.job
+}
+
+function paint(slot, source) {
+  const image = source.cloneNode()
+  if (source.tagName === 'CANVAS') image.getContext('2d').drawImage(source, 0, 0)
+  else image.alt = ''
+  slot.replaceChildren(image)
+}
+
+// Mirror the visible cover, including a frame that finishes while reading.
+// A second video seek or publisher request is unnecessary.
+export function mirrorCover(cover, hero) {
+  const sync = () => {
+    if (cover.firstElementChild) paint(hero, cover.firstElementChild)
+  }
+  sync()
+  const observer = new MutationObserver(sync)
+  observer.observe(cover, { childList: true })
+  return () => observer.disconnect()
+}
+
 export async function showPicture(slot, part) {
-  for (const { url, id, time } of pictureChoices(part)) {
-    if (!slot.isConnected) return
-    if (!url && navigator.connection?.saveData) continue
-    const key = url || id + '/' + time
-    let job = pictures.get(key)
-    if (!job) {
-      job = (url ? photo(url) : frame(id, time, () => slot.isConnected)).catch(() => null)
-      if (pictures.size >= 24) pictures.delete(pictures.keys().next().value)
-      pictures.set(key, job)
+  if (!slot.isConnected) return
+  const choices = pictureChoices(part)
+  // Prefer a decoded cover immediately on returning to a topic, even if a
+  // higher priority source was unavailable on the previous visit.
+  for (const { url, id, time } of choices) {
+    const source = pictures.get(url || id + '/' + time)?.source
+    if (source) {
+      paint(slot, source)
+      return true
     }
-    const source = await job
-    if (!source) {
-      if (pictures.get(key) === job) pictures.delete(key)
-      continue
-    }
-    if (!slot.isConnected) return
-    const image = source.cloneNode()
-    if (url) image.alt = ''
-    else image.getContext('2d').drawImage(source, 0, 0)
-    slot.replaceChildren(image)
+  }
+  const thumb = choices.find(c => c.url?.startsWith('https://i.ytimg.com/'))
+  const article = choices.find(c => c.url?.startsWith('/api/'))
+  const video = !navigator.connection?.saveData && choices.find(c => c.id)
+  // Paint the first usable result, then upgrade to a more specific one.
+  // Never wait on a slow frame before showing a single-topic thumbnail.
+  let priority = 0
+  async function display(choice, rank) {
+    if (!choice || !slot.isConnected || priority >= rank) return false
+    const source = await loadPicture(choice, slot)
+    if (!source || !slot.isConnected || priority >= rank) return false
+    priority = rank
+    paint(slot, source)
     return true
   }
+  const quick = display(thumb, 1)
+  const publisher = display(article, 3)
+  // Roundups have no safe generic thumbnail. Give the publisher a head
+  // start, then allow a frame in parallel if it is still pending.
+  if (article && video && !thumb) {
+    let timer
+    await Promise.race([publisher, new Promise(resolve => { timer = setTimeout(resolve, 800) })])
+    clearTimeout(timer)
+  } else if (article) await publisher
+  await Promise.all([quick, publisher, display(video, 2)])
+  return priority > 0
 }

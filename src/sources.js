@@ -79,7 +79,11 @@ const imageHosts = new Map([
 export function articlePhotoUrl(article, html, site) {
   const page = URL.parse(site ? siteUrl(site, article) : publisherUrl(article))
   if (!page) return
-  for (const { attribs } of byTag(parseDocument(html), 'meta')) {
+  return imageFromDocument(page, parseDocument(html))
+}
+
+function imageFromDocument(page, doc) {
+  for (const { attribs } of byTag(doc, 'meta')) {
     if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
     const url = attribs.content && URL.parse(attribs.content, page)
     if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
@@ -89,12 +93,25 @@ export function articlePhotoUrl(article, html, site) {
   }
 }
 
+// News already parsed some of these pages for evidence. Remember only the
+// validated image URL, never the HTML or image bytes in this index.
+const pageImages = new Map()
+function rememberImage(article, doc, site) {
+  const page = URL.parse(site ? siteUrl(site, article) : publisherUrl(article))
+  if (!page || page.href.length > 1500) return
+  const url = imageFromDocument(page, doc)
+  if (!url || url.length > 1500) return
+  if (pageImages.size >= 96) pageImages.delete(pageImages.keys().next().value)
+  pageImages.set(page.href, { url, expires: Date.now() + 30 * 60_000 })
+}
+
 export async function articlePhoto(article, sites = []) {
   const known = publisherUrl(article)
   const site = known ? undefined : sites.map(address => URL.parse(address)?.hostname).find(host => siteUrl(host, article))
   const page = known || siteUrl(site, article)
   if (!page) return
-  const url = articlePhotoUrl(page, await request(page, site), site)
+  const cached = pageImages.get(page)
+  const url = cached?.expires > Date.now() ? cached.url : articlePhotoUrl(page, await request(page, site), site)
   if (!url) return
   const max = 4 * 1024 * 1024
   const bytes = site ? (await siteDownload(site, url, max)).bytes : await download(url, max)
@@ -521,6 +538,7 @@ async function government(query) {
 
 async function readPage(url, words, record, includeLead = false, site) {
   const doc = parseDocument(await request(url, site))
+  rememberImage(url, doc, site)
   const title = text(byTag(doc, 'title')[0])
   const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
   const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
