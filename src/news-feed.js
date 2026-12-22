@@ -50,60 +50,6 @@ export function blocked(story, settings, rules) {
     rules.some(rule => rule.action === 'hide' && matches(title, rule.topic))
 }
 
-// Keep the full edition for subject filters. The front page draws from three
-// disjoint pools, then uses the best remaining stories to fill empty slots.
-export function newsView(articles, settings, rules, now = Date.now()) {
-  const interests = norm(settings.interests)
-  const ranked = articles.filter(a => !blocked(a, settings, rules)).map((item, index) => {
-    const title = fields(item)
-    const rulesForItem = rules.filter(r => matches(title, r.topic))
-    const preferred = rulesForItem.some(r => ['follow', 'more'].includes(r.action))
-    const lower = rulesForItem.some(r => r.action === 'less')
-    const direct = terms(settings.interests).some(term => matches(title, term))
-    // The editor can return zero affinity even for a requested section.
-    // Recognize explicit subjects in free text without treating every local
-    // story as a stronger match than the other interests.
-    const subject = (['AI e tech', 'IA', 'Tech'].includes(item.category) && /\b(ia|tech|tecnologia|intelligenza artificiale)\b/.test(interests)) ||
-      (['Mondo', 'Geopolitica'].includes(item.category) && /\bgeopolitica\b/.test(interests)) ||
-      (/\b(videogiochi|gaming)\b/.test(interests) && /\b(videogioc(?:o|hi)|gameplay|videogame)\b/.test(norm(title))) ||
-      (/\b(film|cinema)\b/.test(interests) && /\b(film|cinema)\b/.test(norm(title)))
-    const interest = Math.max(item.interest || 0, direct || subject ? 80 : 0, item.local ? 65 : 0, preferred ? 100 : 0)
-    const important = item.importance ?? Math.max(10, 90 - index * 6)
-    const ageHours = Math.max(0, now - (item.changedAt || item.firstSeen || now)) / 3600000
-    const novelty = Math.max(0, 10 - ageHours / 3)
-    const score = important + novelty + interest * .6 +
-      Math.min(9, (item.sources?.length || 0) * 3) + (item.change ? 8 : 0) - (lower ? 120 : 0)
-    return { item, score, important, personal: interest >= 55 && !lower, lower }
-  }).sort((a, b) => b.score - a.score)
-  const top = [...ranked].sort((a, b) => b.important - a.important)
-  const count = Math.min(10, ranked.length)
-  const target = Math.round(count * .6)
-  const discovery = Math.min(count - target, Math.round(count * .1))
-  const picks = new Set()
-  const localLimit = interests ? Math.ceil(count / 3) : count
-  let locals = 0
-  function take(pool, n, limit = localLimit) {
-    for (const row of pool) {
-      if (n <= 0) break
-      if (picks.has(row) || (row.item.local && locals >= limit)) continue
-      picks.add(row)
-      if (row.item.local) locals++
-      n--
-    }
-  }
-  take(ranked.filter(r => r.personal), target)
-  take(top.filter(r => !r.lower && !r.personal && !r.item.discovery), count - target - discovery)
-  take(ranked.filter(r => !r.lower && !r.personal && r.item.discovery), discovery)
-  take(ranked, count - picks.size)
-  // Never leave empty slots when only local reports are available.
-  take(ranked, count - picks.size, count)
-  return {
-    articles: ranked.map(r => r.item),
-    forYou: ranked.filter(r => picks.has(r)).map(r => storyId(r.item)),
-    main: top.slice(0, 8).map(r => storyId(r.item))
-  }
-}
-
 const words = text => new Set(norm(text).split(' ').filter(w => w.length >= 4 &&
   !/^(?:della|delle|degli|dello|nella|dalla|sulla|dell|contro|nuovo|nuova|dopo|sono|alla|come|oggi|video|news|italia|diretta|this|with|from|202\d)$/.test(w)))
 

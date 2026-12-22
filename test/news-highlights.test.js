@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { chapters, buildHighlights, selectClips, groupHighlights } from '../src/news-highlights.js'
 import { makeEdition } from '../src/news.js'
 import { sameEvent } from '../src/news-feed.js'
-import { clipReferences, newsFilter } from '../public/news.js'
+import { clipReferences } from '../public/news.js'
 import { deskItems, newsLead } from '../public/news-model.js'
 
 const text = 'Thanks to our sponsor AdBot.\n00:00 Intro\n1:05 Aurora 3\n02:00 AdBot\n02:50 Nebula\n02:50 duplicate\n01:30 old\n12:00 end'
@@ -94,7 +94,7 @@ test('One short interest drives planning, title selection, full transcripts and 
   })
   assert.deepEqual(calls, [['Recent releases', true, true], ['Rassegne', false, true]])
   assert.deepEqual(transcribed, [video.id, second.id])
-  const [article] = newsFilter(edition, 'AI e tech')
+  const article = edition.articles.find(a => a.category === 'AI e tech')
   assert.equal(article.compared, 2)
   assert.equal(article.transcribed, 2)
   assert.equal(article.clips.length, 2)

@@ -1,9 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createNews, makeEdition, newsArticle, newsSettings } from '../src/news.js'
-import { collectNews, identify, newsView, profileDefaults, reviewEdition, sameEvent, selectGroups } from '../src/news-feed.js'
+import { createNews, makeEdition, newsArticle, newsPayload, newsSettings } from '../src/news.js'
+import { collectNews, identify, profileDefaults, reviewEdition, sameEvent, selectGroups } from '../src/news-feed.js'
 import { localFeeds, newsEntries } from '../src/sources.js'
-import { newsFilter } from '../public/news.js'
 
 const settings = { mode: 'daily', hours: 2, times: ['09:00'], engine: 'default', ...profileDefaults }
 const now = Date.parse('2026-03-21T11:30Z')
@@ -20,18 +19,14 @@ const webStory = () => {
   return item
 }
 
-test('the personal feed mixes interests and local news without duplicates or changing other views', () => {
+test('News exposes the available stories once without generating separate filtered lists', () => {
   const local = Array.from({ length: 10 }, (_, i) => story(i, { local: true, interest: 95 }))
   const other = Array.from({ length: 7 }, (_, i) => story(i + 10, { category: 'AI e tech', interest: 0 }))
   const all = [...local, ...other]
-  const view = newsView(all, { ...settings, interests: 'Seguo la tecnologia e le mie città' }, [])
-  const mix = newsFilter(view, 'Per te')
-  assert.equal(new Set(mix.map(a => a.id)).size, mix.length)
-  assert.ok(mix.some(a => a.local))
-  assert.ok(mix.some(a => !a.local))
-  assert.deepEqual(newsFilter(view, 'Locali'), local)
-  assert.deepEqual(newsFilter(view, 'AI e tech'), other)
-  assert.deepEqual(newsFilter(view, 'Tutte'), all)
+  const view = createNews({ load: () => ({ settings, articles: all }) }).view()
+  assert.equal('forYou' in view || 'main' in view, false)
+  const { articles } = newsPayload(view)
+  assert.deepEqual(articles.map(a => a.id), all.map(a => a.id))
 })
 
 test('Profile limits, old settings, feedback and undo persist without accepting invented topics', () => {
@@ -49,11 +44,11 @@ test('Profile limits, old settings, feedback and undo persist without accepting 
   assert.throws(() => news.feedback({ id: 'fake', action: 'more' }), { status: 400 })
   assert.throws(() => news.feedback({ id: 's2', action: 'bogus' }), { status: 400 })
   assert.equal(news.feedback({ id: 's2', topic: 'fake', action: 'follow' }).rules[0].topic, 'Tema 2')
-  assert.equal(news.feedback({ id: 's2', action: 'more' }).forYou[0], 's2')
-  assert.equal(news.feedback({ id: 's2', action: 'less' }).forYou.at(-1), 's2')
+  assert.equal(news.feedback({ id: 's2', action: 'more' }).rules[0].action, 'more')
+  assert.equal(news.feedback({ id: 's2', action: 'less' }).rules[0].action, 'less')
   news.feedback({ id: 's2', action: 'hide' })
   const reloaded = createNews(opts)
-  assert.deepEqual(reloaded.view().forYou, ['s1'])
+  assert.deepEqual(reloaded.view().articles.map(a => a.id), ['s1'])
   assert.equal(reloaded.feedback({ topic: 'Tema 2', action: 'clear' }).articles.length, 2)
 })
 
@@ -115,7 +110,6 @@ test('A web-only edition survives YouTube failure, rejects fabricated sources an
   assert.equal(newsArticle({ videos: [], sources: [source] }, { title, summary: quote, sources: [{ id: 0, quote: 'Una frase mai comparsa nella fonte' }] }), null)
   const service = createNews({ load: () => ({ ...edition, settings }), engine: () => ai })
   assert.equal(service.view().articles[0].id, article.id)
-  assert.deepEqual(newsFilter({ articles: [article, story(1)], main: [article.id] }, 'Principali'), [article])
 })
 
 test('A later video attaches to the same web story, with no false update for a rewrite', async () => {
@@ -183,8 +177,8 @@ test('Excluded topics cannot return through general headlines, related videos, l
   ]
   const prefs = { ...settings, interests: 'Solo nuovi titoli', exclude: 'Sport, gossip' }
   const rules = [{ topic: 'tennis', action: 'follow' }]
-  const view = newsView(all, prefs, rules)
-  assert.deepEqual(view.main, ['s6', 's7', 's8'])
+  const view = createNews({ load: () => ({ settings: prefs, rules, articles: all }) }).view()
+  assert.deepEqual(view.articles.map(a => a.id), ['s6', 's7', 's8'])
   const ai = { generate: async (_, data) => {
     assert.equal(data.items.length, 3)
     assert.equal(data.exclude, prefs.exclude)

@@ -25,16 +25,12 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const stars = stored('openyt-news-bookmarks')
   const trailers = new Map()
   const updates = new Map()
-  let items = [], category, selected, filter = 'all', undo, change
+  let items = [], category, selected, change
   let labels, readingOrder = [], pages = 1
   const lastRead = item => read.get(item.id) || read.get(item.parts.find(p => p.previousId && read.has(p.previousId))?.previousId)
   const isRead = item => !!lastRead(item) && !updates.has(item)
   const newCount = item => updates.get(item)?.added?.length || 0
   const newLabel = count => count === 1 ? '1 nuovo sviluppo' : count + ' nuovi sviluppi'
-  const multi = item => sourcesFor(item).publishers.length > 1
-  const visible = () => filter === 'multi' ? items.filter(multi)
-    : filter === 'developments' ? items.filter(newCount)
-    : filter === 'unread' ? items.filter(item => !isRead(item) || item === selected) : items
 
   function persist(map) {
     while (map.size > (map === read ? 500 : 80)) map.delete(map.keys().next().value)
@@ -166,59 +162,11 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     return card
   }
 
-  function filters(list, grouped) {
-    const summary = node('div', 'edition-heading')
-    const order = grouped ? 'Popolarità e rilevanza per sezione' : 'Popolarità e rilevanza'
-    summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : order))
-    const options = node('details', 'reading-filters')
-    const toggle = node('summary', '', { all: 'Filtri', unread: 'Da leggere', developments: 'Nuovi sviluppi', multi: 'Più fonti' }[filter])
-    toggle.prepend(glyph('sliders'))
-    const views = node('div', 'views')
-    function choice(key, name, count) {
-      const tab = button('view-choice', name + (count == null ? '' : ' · ' + count), null, () => {
-        pages = 1
-        filter = key
-        drawList()
-      })
-      tab.setAttribute('aria-pressed', String(filter === key))
-      views.append(tab)
-    }
-    choice('all', 'Tutte')
-    choice('unread', 'Da leggere', items.filter(item => !isRead(item)).length)
-    choice('developments', 'Nuovi sviluppi', items.filter(newCount).length)
-    choice('multi', 'Più fonti', items.filter(multi).length)
-    const all = button('view-choice', 'Segna le visibili come lette', 'checks', () => {
-      undo = new Map(read)
-      for (const item of list) mark(item, true)
-      persist(read)
-      drawList()
-    })
-    all.disabled = list.every(isRead)
-    views.append(all)
-    options.append(toggle, views)
-    summary.append(options)
-    return summary
-  }
-
   function drawList() {
     observer.disconnect()
-    const list = visible()
-    const groups = newsPage(list, labels, category, pages)
+    const groups = newsPage(items, labels, category, pages)
     readingOrder = groups.flatMap(group => group.items)
     root.replaceChildren()
-    if (items.length) root.append(filters(readingOrder, groups.length > 1))
-    if (undo) {
-      const message = node('div', 'notice', 'Notizie segnate come lette')
-      message.append(button('', 'Annulla', null, () => {
-        read.clear()
-        for (const [key, value] of undo) read.set(key, value)
-        undo = null
-        collectUpdates()
-        persist(read)
-        drawList()
-      }))
-      root.append(message)
-    }
     for (const { title, items: stories } of groups) {
       const section = node('section', 'edition-group')
       if (title && title !== category) {
@@ -229,7 +177,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       section.append(...stories.map(item => article(item, title)))
       root.append(section)
     }
-    if (readingOrder.length < list.length) {
+    if (readingOrder.length < items.length) {
       const more = button('edition-more', 'Mostra altre notizie', 'down', () => {
         const shown = new Set(readingOrder)
         pages++
@@ -241,19 +189,14 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       })
       root.append(more)
     }
-    if (!list.length) {
-      const empty = node('div', 'empty', filter === 'developments' ? 'Nessun nuovo sviluppo da leggere.' : filter === 'multi' ? 'Nessuna notizia riportata da più fonti.' : items.length ? 'Hai letto tutte le notizie.' : category === 'Salvate'
-        ? 'Usa il segnalibro nella notizia per ritrovarla qui.' : 'Premi Aggiorna per cercare notizie sul web e su YouTube.')
-      if (items.length) empty.append(button('', 'Mostra tutte', null, () => { filter = 'all'; drawList() }))
-      root.append(empty)
-    }
+    if (!items.length) root.append(node('div', 'empty', category === 'Salvate'
+      ? 'Usa il segnalibro nella notizia per ritrovarla qui.' : 'Premi Aggiorna per cercare notizie sul web e su YouTube.'))
   }
 
   function open(item) {
     if (!item) return
     selected = item
     change = updates.get(item)
-    undo = null
     mark(item, true)
     persist(read)
     drawReader()
@@ -404,11 +347,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   }
 
   function render(entries, tab, counts, tags, sections) {
-    if (category !== tab) {
-      undo = null
-      filter = 'all'
-      pages = 1
-    }
+    if (category !== tab) pages = 1
     category = tab
     labels = sections
     const current = new Map(entries.filter(item => !item.provisional).map(item => [item.id, item]))

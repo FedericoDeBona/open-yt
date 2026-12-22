@@ -40,8 +40,7 @@
   color: var(--bright); font: inherit; background: var(--subtle); padding: 12px;
   min-height: 90px; border: 1px solid var(--line); border-radius: 14px; resize: vertical;
 }
-.news-grid { --gap: clamp(22px, 3cqw, 44px); }
-.news-grid > :not([hidden]) + * { margin-top: var(--gap); }
+.news-grid { margin-top: clamp(12px, 1.6cqw, 18px); }
 .news-tab.is-updating { position: relative; }
 .news-tab.is-updating::after {
   content: ''; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px;
@@ -103,8 +102,7 @@
 .news-video-mode input[type=checkbox] { flex: none; width: 21px; height: 21px; min-height: 0; margin: 0; accent-color: var(--rose); }
 .news-video-mode small { display: block; margin-top: 5px; font-size: 13px; font-weight: 430; color: var(--muted); line-height: 1.45; }
 .news-desk { --ink: var(--bright); --soft: var(--muted); --highlight: var(--accent-text); color: var(--ink); overflow-wrap: anywhere; }
-.news-desk :is(.edition-heading,.edition-meta,.kicker,.edition-links,.notice) { display: flex; align-items: center; gap: 10px; }
-.news-desk .edition-heading { justify-content: space-between; padding: 6px 0; color: var(--soft); font-size: 13px; }
+.news-desk :is(.edition-meta,.kicker,.edition-links) { display: flex; align-items: center; gap: 10px; }
 .news-desk .edition-group {
   --inset: clamp(10px,1.55cqw,18px);
   border-radius: 20px; background: var(--panel); box-shadow: var(--rim); padding: var(--inset);
@@ -118,17 +116,8 @@
 .news-desk .grouphead span { flex: none; margin-left: auto; font-size: 12px; letter-spacing: 0; font-weight: 500; color: var(--soft); }
 .news-desk .edition-more { display: flex; margin: 22px auto; padding: 0 20px; min-height: 44px; background: var(--control); border-radius: 24px; gap: 10px; font-size: 14px; }
 .news-desk .edition-more .glyph { order: 2; }
-.news-desk .reading-filters { position: relative; }
-.news-desk .reading-filters summary { display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 13px; min-height: 38px; cursor: pointer; list-style: none; }
 .news-desk summary::-webkit-details-marker { display: none; }
-.news-desk .views { position: absolute; top: 100%; right: 0; width: min(230px,88cqw); display: grid; padding: 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 12px 30px #0005; z-index: 3; }
-.news-desk .view-choice { font-size: 14px; justify-content: flex-start; padding-inline: 10px; border-radius: 8px; }
-.news-desk .view-choice[aria-pressed=true] { color: var(--highlight); background: var(--tint); }
-.news-desk .view-choice:last-child { border-top: 1px solid var(--line); }
-.news-desk .notice { justify-content: space-between; font-size: 14px; color: var(--soft); }
-.news-desk .notice button, .news-desk .empty button { color: var(--highlight); }
 .news-desk .empty { text-align: center; padding: 54px 0; color: var(--soft); }
-.news-desk .empty button { display: block; margin: 10px auto; }
 .news-desk .edition-item {
   position: relative; isolation: isolate; overflow: hidden; border-radius: 12px; background: var(--bg);
   display: flex; align-items: center; min-height: clamp(154px,17cqw,202px); box-shadow: var(--rim);
@@ -160,7 +149,6 @@
 .news-desk .edition-meta b { font-size: 11px; font-weight: 710; letter-spacing: .085em; text-transform: uppercase; color: var(--highlight); }
 .news-desk .edition-meta .changed { color: var(--accent-text); }
 .news-desk .tool { min-height: 36px; width: 36px; border-radius: 50%; color: var(--soft); }
-.news-desk .view-choice .glyph { width: 16px; }
 .news-desk .edition-item h3 { margin: 8px 0 0; }
 .news-desk .edition-title {
   display: block; font-family: Charter, 'Iowan Old Style', Georgia, 'Times New Roman', serif; text-align: left;
@@ -255,7 +243,7 @@
 .news-desk .edition-links { border-top: 1px solid var(--line); justify-content: space-between; padding-top: 12px; }
 .news-desk .edition-links button, .news-desk .return { gap: 6px; font-size: 14px; }
 @media (hover: hover) {
-  .news-desk :is(.edition-title,.edition-by,.tool,.view-choice,.reading-filters summary):hover, .news-source:hover { color: var(--accent-text); }
+  .news-desk :is(.edition-title,.edition-by,.tool):hover, .news-source:hover { color: var(--accent-text); }
   .edition-reader summary:hover, #news-mobile .kicker button:not(:disabled):hover { color: var(--highlight); }
   .news-desk .full-video:hover img { filter: brightness(1.13); }
 }

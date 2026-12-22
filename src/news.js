@@ -8,7 +8,7 @@ import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
-import { blocked, categories, changePreference, collectNews, identify, newsView, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
+import { blocked, categories, changePreference, collectNews, identify, profile, profileDefaults, reviewEdition, sameEvent, storyId, topicOf } from './news-feed.js'
 import { collectLists, reconcileLists } from './news-lists.js'
 import { buildHighlights, limitConcurrency, webHighlights } from './news-highlights.js'
 import { categorize, sectionInput } from './news-sections.js'
@@ -395,7 +395,7 @@ export function screenNewsStory(story) {
 // lookup. Send individual stories to the reader, including in previews.
 export function newsPayload(view) {
   if (view.progressOnly) return view
-  const { active, draft, articles, main, forYou, ...state } = view
+  const { active, draft, articles, ...state } = view
   const tags = newsTags(view)
   const entries = tags.flatMap(tag => {
     const published = tagFeed({ ...view, draft: null }, tag)
@@ -448,7 +448,8 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       tag, progress, draft: draft && !blocked(draft, state.settings, state.rules) ? draft : undefined
     }))
     const first = active.find(job => job.draft) || active[0]
-    return { ...state, revision, organizing: !!organizing, ...newsView(preview || state.articles, state.settings, state.rules, now()),
+    const articles = (preview || state.articles).filter(article => !blocked(article, state.settings, state.rules))
+    return { ...state, revision, organizing: !!organizing, articles,
       active, activeTag: first?.tag, progress: first?.progress, updating: !!pending, draft: first?.draft }
   }
   function feedback({ id, action, topic } = {}) {

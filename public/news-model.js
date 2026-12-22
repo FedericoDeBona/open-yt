@@ -64,17 +64,6 @@ export function clipTitle(story, clip) {
   return title.charAt(0).toUpperCase() + title.slice(1)
 }
 
-export function newsFilter(edition, category) {
-  const { articles, main, forYou } = edition
-  if (category === 'Per te' || category === 'Principali') {
-    const ids = category === 'Per te' ? forYou : main
-    return ids ? ids.map(id => articles.find(a => storyId(a) === id)).filter(Boolean) : articles
-  }
-  if (category === 'AI e tech') return articles.filter(a => a.category === category)
-  if (category.startsWith('#')) return articles.filter(a => a.topic === category.slice(1))
-  return articles.filter(a => category === 'Tutte' || newsTheme(a) === category)
-}
-
 export function clipVideo(story, clip) {
   if (clip.videoId) return story.videos.find(v => v.id === clip.videoId)
   // Older single-video chapters had no explicit video mapping.

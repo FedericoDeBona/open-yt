@@ -206,7 +206,7 @@ La sezione **Sviluppi** raccoglie gli altri fatti della stessa vicenda, dai più
 
 Con **Video in primo piano** trovi anche la copertina per aprire il video intero nel lettore di NanniTube. Per film, serie TV e videogiochi la scheda mostra il titolo originale dell’opera. News cerca un trailer dando priorità alle versioni italiane recenti. Se manca un trailer idoneo, puoi aprire il video della rassegna quando disponibile. Nessun video parte automaticamente.
 
-In **Filtri** trovi **Da leggere**, **Nuovi sviluppi**, **Più fonti** e **Segna le visibili come lette**. Puoi annullare subito quest’ultima azione. **Più fonti** conta i siti e i canali distinti che riportano lo stesso fatto. Fonti diverse possono riprendere la stessa dichiarazione. Il segnalibro salva una notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
+Il segnalibro salva una notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
 
 Aprire un titolo segna la notizia come letta. Usa le frecce per passare alle altre. Sul telefono puoi scorrere verso sinistra per la successiva o verso destra per tornare alla lista. **Dall’ultima lettura** evidenzia le frasi cambiate e permette di rileggere la versione precedente. Una sintesi riscritta può risultare **Aggiornata**. Se cambia solo la copertura, compare **Nuova fonte**. Entrambe le segnalazioni sono separate dal conteggio dei nuovi sviluppi.
 
