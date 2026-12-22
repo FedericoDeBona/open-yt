@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { citations, sourcesFor, deskItems, newsLead, newsUpdate } from '../public/news-model.js'
+import { citations, sourcesFor, deskItems, newsCardTitle, newsLead, newsUpdate } from '../public/news-model.js'
 import { createNews, makeTagRecap } from '../src/news.js'
 import { groupHighlights } from '../src/news-highlights.js'
 
@@ -134,4 +134,28 @@ test('Queries and descriptions overlap, and successful extractions expire and re
   views = 9999
   await assert.rejects(makeTagRecap(opts), /10.000/)
   assert.equal(reads, 4)
+})
+
+test('Video-first works use only their original titles on the card, preserving the full headline in the reader', () => {
+  const title = 'iO: A New World II'
+  const headline = 'Arriva ' + title + ' su PC a maggio'
+  const story = { videos: [{ ...video, title: 'Tutti i trailer della settimana' }], sources: [],
+    clips: [{ ...clip, model: title + ' · ' + headline, headline }] }
+  for (const name of ['Videogiochi', 'Cinema e TV']) {
+    const [item] = deskItems(story, { name })
+    const { part } = newsLead(item)
+    assert.equal(newsCardTitle(item, part), title)
+    assert.equal(newsCardTitle(item, { ...part, videos: [] }), title)
+    assert.equal(newsCardTitle({ ...item, videoFirst: false }, part), headline)
+    assert.equal(part.title, headline)
+  }
+})
+
+test('Other video-first cards use the original title of the selected video when available', () => {
+  const [item] = items([clip])
+  const part = item.parts[0]
+  item.videoFirst = true
+  part.videos.unshift({ ...video, id: 'public_ID-1', title: 'Other source' })
+  assert.equal(newsCardTitle(item, part), video.title)
+  assert.equal(newsCardTitle(item, { ...part, videos: [] }), clip.headline)
 })

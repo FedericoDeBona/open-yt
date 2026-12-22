@@ -255,6 +255,18 @@ export function newsLead(item, update) {
     summary: summary && normalize(summary) !== normalize(part.title) ? summary : '' }
 }
 
+export function primaryVideo(part) {
+  return part.videos.find(video => video.id === part.clip.videoId) || part.videos[0]
+}
+
+// A single roundup can announce many works. Use the work's own title even
+// when the trailer is still loading, and keep the headline for the reader.
+export function newsCardTitle(item, part) {
+  if (!item.videoFirst) return part.title
+  if (item.kind && item.topic) return item.topic
+  return primaryVideo(part)?.title || part.title
+}
+
 // Count distinct publishers of the same fact, never raw views or separate
 // developments in a product roundup. Date breaks ties in every tab.
 export function popularity(item) {

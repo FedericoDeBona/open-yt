@@ -1,7 +1,7 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { glyph } from './icons.js'
 import { showPicture } from './news-pictures.js'
-import { newsPage, newsLead, newsUpdate, rankNews, sourcesFor } from './news-model.js'
+import { newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews, sourcesFor } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -81,7 +81,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function media(item, part, cover = false) {
     const slot = node('div', 'edition-media')
-    const original = part.videos.find(v => v.id === part.clip.videoId) || part.videos[0]
+    const original = primaryVideo(part)
     const picture = node('div', 'edition-picture pending')
     picture.setAttribute('aria-hidden', 'true')
     if (cover) slot.append(picture)
@@ -139,7 +139,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const { part } = newsLead(item, updates.get(item))
     const copy = node('div', 'edition-copy')
     const line = meta(item, part, section)
-    const title = button('edition-title', part.title, null, () => open(item))
+    const title = button('edition-title', newsCardTitle(item, part), null, () => open(item))
     title.dataset.id = item.id
     const heading = node('h3')
     heading.append(title)
