@@ -452,7 +452,7 @@ export function newsPayload(view) {
   const tags = newsTags(view)
   const waiting = new Set(view.waiting || [])
   const entries = tags.flatMap(tag => {
-    if (waiting.has(tag.name) || (view.updating && !view.settings.tags)) return []
+    if (view.organizing || waiting.has(tag.name) || (view.updating && !view.settings.tags)) return []
     return tagFeed(view, tag).flatMap(story =>
       deskItems(story, tag).map(item => ({ ...item, fetched: story.fetched || view.updated })))
   })
@@ -470,8 +470,8 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
   const running = new Map(), waiting = new Set()
   const pendingReviews = compressedMemory(now, 64 * 1024)
   const reviews = { ...pendingReviews, set: (key, story) => pendingReviews.set(key, story, now() + 10 * 60000) }
-  // Headline grouping is independent of the selected summary engine. It can
-  // finish after the articles are readable, including on an existing edition.
+  // Recover a saved edition on startup or group an edition without configured tags.
+  // Tag refreshes prepare the sections before publishing each topic.
   async function organize() {
     if (pending) return
     try {
@@ -549,11 +549,39 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     // extraction must not silently skip discovery or the omission check.
     const planner = { generate: (task, data, budget, options) => synthesize(() =>
       engine('nvidia').generate(task, data, budget, { ...options, signal: AbortSignal.timeout(25000) })) }
+    // Keep uncommitted results out of view(). The last completed analysis
+    // can plan the front page even if other tabs are still being grouped.
+    const original = view()
+    const prepared = new Map()
+    async function sectionsFor(tag, story, job) {
+      prepared.set(tag.name, story)
+      const frontPage = prepared.size === tags.length
+      if (!story && (!frontPage || ![...prepared.values()].some(Boolean))) return
+      const scope = { only: story ? tag.name : null, frontPage }
+      const before = sectionInput(original, scope)
+      const articles = [...prepared.values()].filter(Boolean).concat(original.articles.filter(a => !prepared.get(a.tag)))
+      const input = sectionInput({ settings, articles: articles.filter(a => !blocked(a, settings, rules)) }, scope)
+      const replaced = before.headlines.filter(row => row.page !== undefined).map(row => before.keys[row.id])
+      if (original.sections && before.version === input.version) return
+      let result
+      // At least two groups of two are needed to display section headings.
+      if (input.headlines.filter(h => h.front).length >= 4 || input.headlines.filter(h => h.page !== undefined).length >= 4) {
+        job.progress = { stage: 'categorize' }
+        try {
+          result = await synthesize(() => categorize(engine('nvidia'), input, settings, rules))
+        } catch {
+          // The per-story section hints remain available if NVIDIA is offline.
+          console.warn('News: sezioni NVIDIA non disponibili.')
+        }
+      }
+      return { replaced, panels: result?.panels, labels: frontPage ? result?.labels || {} : undefined }
+    }
     const queue = tags.values()
     async function update(tag) {
       const job = { tag: tag.name }
       running.set(tag.name, job)
       revision = randomUUID()
+      let story
       try {
         const index = async options => {
           const lookup = await newsIndex({ ...options, feedsByUrl })
@@ -562,20 +590,34 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         }
         const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
-        const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe: describeVideo, fallback, cache, onApify, previous, now: started,
+        story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe: describeVideo, fallback, cache, onApify, previous, now: started,
           index, planner, extractions, reviews, read: tags.length > 1 ? read : undefined,
           synthesize: limitConcurrency(tags.length > 1 ? 2 : 4),
           progress(status) {
             if (running.get(tag.name) === job) job.progress = status
           }
         })
-        if (owner.version !== account()?.version || retrySettings) return
-        state.articles = [story, ...state.articles.filter(a => a.tag !== tag.name)]
-        state.updated = now()
-        if (story.incomplete) issues.push(tag.name + ' · Alcuni video non sono stati analizzati.')
-        persist(file, state)
       } catch (error) {
         issues.push(tag.name + ' · ' + (error instanceof AppError ? error.message : 'Notizie non disponibili.'))
+      }
+      try {
+        if (owner.version !== account()?.version || retrySettings) return
+        const sections = await sectionsFor(tag, story, job)
+        if (owner.version !== account()?.version || retrySettings) return
+        // Merge against the latest committed panels, not the snapshot from
+        // before the await. Concurrent tags may have finished in any order.
+        if (sections) {
+          const panels = { ...state.sections?.panels }
+          for (const key of sections.replaced) delete panels[key]
+          Object.assign(panels, sections.panels)
+          state.sections = { panels, labels: sections.labels ?? state.sections?.labels ?? {} }
+        }
+        if (story) {
+          state.articles = [story, ...state.articles.filter(a => a.tag !== tag.name)]
+          state.updated = now()
+          if (story.incomplete) issues.push(tag.name + ' · Alcuni video non sono stati analizzati.')
+          persist(file, state)
+        }
       } finally {
         waiting.delete(tag.name)
         running.delete(tag.name)
@@ -589,6 +631,15 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       }
     }
     await Promise.all(Array.from({ length: Math.min(3, tags.length) }, worker))
+    if (state.sections && !retrySettings && owner.version === account()?.version) {
+      const { version, keys, headlines } = sectionInput(view())
+      const panels = {}
+      for (const { id, page } of headlines) {
+        const key = keys[id]
+        if (page !== undefined && state.sections.panels?.[key]) panels[key] = state.sections.panels[key]
+      }
+      state.sections = { ...state.sections, version, panels }
+    }
     state.warning = issues.join(' ') || undefined
   }
   function refresh(name) {
@@ -599,6 +650,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     const owner = account()
     if (!owner) throw new AppError(401, 'Accedi di nuovo per aggiornare le News.', 'youtube_login')
     const ai = engine(state.settings.engine)
+    organizing = null
     state.since = now()
     delete state.error
     revision = randomUUID()
@@ -640,7 +692,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         retrySettings = false
         if (state.settings.mode !== 'manual' && owner.version === account()?.version) return refresh()
       }
-      if (owner.version === account()?.version) void organize()
+      if (!tags && owner.version === account()?.version) void organize()
     })
     return pending
   }

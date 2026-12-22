@@ -260,7 +260,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   function showProgress() {
     const warning = newsStatus(edition, category)
     info.textContent = warning === 'Analisi parziale delle trascrizioni.' ? 'Alcuni video non sono stati analizzati.' : warning
-    refresh.disabled = !!edition.updating || sending
+    refresh.disabled = !!edition.updating || edition.organizing || sending
     refresh.classList.toggle('busy', refresh.disabled)
     for (const action of filters.querySelectorAll('.news-add-tag, .news-edit-tag')) action.disabled = refresh.disabled
     const countApify = edition.apifyRequests
@@ -276,17 +276,17 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     const jobs = edition.active || []
     const job = category ? jobs.find(j => j.tag === category) : jobs[0]
     const waiting = edition.waiting || jobs.map(j => j.tag)
-    const active = edition.updating && (!category || waiting.includes(category) || !edition.settings.tags)
+    const active = edition.organizing || edition.updating && (!category || waiting.includes(category) || !edition.settings.tags)
     for (const tab of filters.children) tab.classList.toggle('is-updating', waiting.includes(tab.textContent))
     activity.hidden = !active || category === 'Salvate'
     if (activity.hidden) return
     const { stage, done, total, extracting } = job?.progress || {}
     const labels = {
       plan: 'Preparo le ricerche', search: 'Cerco articoli e video', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
-      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Verifico le esclusioni', reviewRetry: 'Riprovo le verifiche mancanti'
+      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Verifico le esclusioni', reviewRetry: 'Riprovo le verifiche mancanti', categorize: 'Organizzo le sezioni'
     }
     const topics = category || jobs.map(j => j.tag).join(', ')
-    const label = category ? (job ? labels[stage] || 'Avvio ricerca' : 'In coda')
+    const label = edition.organizing ? labels.categorize : category ? (job ? labels[stage] || 'Avvio ricerca' : 'In coda')
       : topics || 'Aggiorno la rassegna'
     const overview = !category && waiting.length > 1
     const count = overview ? (edition.tags.length - waiting.length) + ' / ' + edition.tags.length + ' argomenti' : total ? done + ' / ' + total : ''
@@ -299,7 +299,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   }
 
   function refreshNews() {
-    if (!edition || sending || edition.updating || category === 'Salvate') return
+    if (!edition || sending || edition.updating || edition.organizing || category === 'Salvate') return
     if (category || !edition.settings.tags) return load(true)
     dialog('Cosa vuoi aggiornare?', refresh)
     content.append(button('news-source', 'Aggiorna tutti gli argomenti', 'refresh', () => {
@@ -370,20 +370,24 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   }
 
   function accept(data) {
-    const changed = !edition || !cards.childElementCount || edition.revision !== data.revision || edition.updating !== data.updating ||
+    // A different tag finishing should not rebuild the open tab or its covers.
+    const unchangedTab = category && category !== 'Salvate' && edition?.updating && cards.childElementCount &&
+      !edition.waiting?.includes(category) && !data.waiting?.includes(category) && edition.since === data.since
+    const changed = !edition || !cards.childElementCount || edition.revision !== data.revision || edition.updating !== data.updating || edition.organizing !== data.organizing ||
       edition.error !== data.error || edition.warning !== data.warning
     edition = data
     showProgress()
-    if (changed && cards.isConnected) {
+    if (changed && !unchangedTab && cards.isConnected) {
       if (desk.busy()) deferred = true
       else renderCards()
     }
   }
 
   async function load(update = false, initial = false) {
-    if (update && (edition?.updating || sending || category === 'Salvate')) return
+    const busy = edition?.updating || edition?.organizing
+    if (update && (busy || sending || category === 'Salvate')) return
     sending = update
-    refresh.disabled = update || !!edition?.updating
+    refresh.disabled = update || !!busy
     clearTimeout(poll)
     request?.abort()
     request = new AbortController()
@@ -412,10 +416,10 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     } catch (error) {
       if (signal.aborted) return
       sending = false
-      refresh.disabled = !!edition?.updating
+      refresh.disabled = !!busy
       if (update && edition) renderCards()
       info.textContent = error.message
-      poll = setTimeout(() => load(), edition?.updating ? 4000 : 60000)
+      poll = setTimeout(() => load(), busy ? 4000 : 60000)
     }
   }
 
