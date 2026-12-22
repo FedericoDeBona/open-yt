@@ -54,17 +54,6 @@ export function tagFeed(edition, tag) {
   return edition.settings.tags || recaps.length ? recaps : stories
 }
 
-export function clipGroups(clips) {
-  const groups = new Map()
-  for (const clip of clips) {
-    const section = clip.section?.trim() || ''
-    const key = section.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim() || clip
-    if (!groups.has(key)) groups.set(key, { key, section, items: [] })
-    groups.get(key).items.push(clip)
-  }
-  return [...groups.values()]
-}
-
 export function clipTitle(story, clip) {
   // Legacy recaps combined the subject and headline in one field. Keep product
   // names on isolated releases, but avoid repeating the section above every row.
@@ -149,7 +138,7 @@ export function deskItems(story, tag) {
     const { title, summary, videos = [], sources = [], detail, check } = story
     const published = publicationTime(story, videos[0])
     const part = { title, published, videos, sources, check, ...cover(story, sources), clip: { label: summary, detail } }
-    return [{ id: storyId(story), title, tag: tag.name, published, parts: [part], standalone: story,
+    return [{ id: storyId(story), title, tag: tag.name, published, parts: [part],
       version: JSON.stringify([[title, summary, ...videos.map(v => v.id), ...sources.map(s => s.url)]]) }]
   }
   const groups = new Map()

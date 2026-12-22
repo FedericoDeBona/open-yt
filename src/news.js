@@ -1,3 +1,4 @@
+import { deskItems, newsTags, tagFeed } from '../public/news-model.js'
 import { newsViews, newsVideoAllowed, videoFirst } from '../public/news-quality.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createAI } from './ai.js'
@@ -245,7 +246,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
     analysisMs: Date.now() - started, multiVideo: story?.clips.filter(c => c.videoIds.length > 1).length }))
   if (!story && !hits.size) throw new AppError(502, 'Nessun articolo pertinente o video recente con almeno 10.000 visualizzazioni per questo tag.')
   if (!story && !analyzed) throw new AppError(503, 'Ho trovato ' + hits.size + ' video, ma nessuna trascrizione completa. Riprova più tardi.')
-  if (!story) throw new AppError(502, outcomes['Ask.ok'] ? 'Nessuna notizia pertinente nei video analizzati.' : 'Trascrizioni disponibili, ma nessun passaggio utilizzabile per il recap.')
+  if (!story) throw new AppError(502, outcomes['Ask.ok'] ? 'Nessuna notizia pertinente nei video analizzati.' : 'Trascrizioni disponibili, ma nessun passaggio utilizzabile per le notizie.')
   story.id = 'web-' + createHash('sha256').update(JSON.stringify([tag.name, story.id])).digest('hex').slice(0, 20)
   story.weekly = true
   story.tag = tag.name
@@ -253,7 +254,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   progress?.({ stage: 'review' })
   const [accepted] = await reviewEdition([story], prefs, rules, ai)
   if (!accepted) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
-  console.info('News: recap', JSON.stringify({ ...timings, readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
+  console.info('News: notizie per tag', JSON.stringify({ ...timings, readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
   return accepted
 }
 
@@ -402,6 +403,21 @@ export function screenNewsStory(story) {
     ...(changed && { title: story.tag || story.topic || clips[0].model, summary: clips[0].label }) }
 }
 
+// Per-tag batches are internal to extraction, section planning and photo
+// lookup. Send individual stories to the reader, including in previews.
+export function newsPayload(view) {
+  if (view.progressOnly) return view
+  const { active, draft, articles, main, forYou, ...state } = view
+  const tags = newsTags(view)
+  const entries = tags.flatMap(tag => {
+    const published = tagFeed({ ...view, draft: null }, tag)
+    const preview = active.find(job => job.tag === tag.name)?.draft
+    const stories = published.length || !preview ? published : [preview]
+    return stories.flatMap(story => deskItems(story, tag).map(item => ({ ...item, fetched: story.fetched || view.updated })))
+  })
+  return { ...state, tags, articles: entries, active: active.map(({ tag, progress }) => ({ tag, progress })) }
+}
+
 export function createNews({ account, feed, search, describe, cache, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
   engine = name => createAI(undefined, name), now = Date.now } = {}) {
   const file = 'news.json'
@@ -448,7 +464,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       active, activeTag: first?.tag, progress: first?.progress, updating: !!pending, draft: first?.draft }
   }
   function feedback({ id, action, topic } = {}) {
-    const article = state.articles.find(a => id && storyId(a) === id)
+    const article = state.articles.find(a => id && !a.clips?.length && storyId(a) === id)
     const subject = action === 'clear' ? state.rules.find(r => r.topic === topic)?.topic : article && topicOf(article)
     if (!subject) throw new AppError(400, 'Argomento non disponibile. Riapri la rassegna.')
     state.rules = changePreference(state.rules, subject, action)
@@ -493,7 +509,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
           progress(status, partial) {
             if (retrySettings || owner.version !== account()?.version || running.get(tag.name) !== job) return
             job.progress = status
-            // Never replace a saved recap with interim results.
+            // Keep the published edition until the refresh completes.
             if (partial && (!job.draft || partial.clips?.length !== job.draft.clips?.length)) {
               job.draft = { ...partial, tag: tag.name, fetched: started, provisional: true }
               revision = randomUUID()
@@ -506,7 +522,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         if (story.incomplete) issues.push(tag.name + ' · Alcuni video non sono stati analizzati.')
         persist(file, state)
       } catch (error) {
-        issues.push(tag.name + ' · ' + (error instanceof AppError ? error.message : 'Recap non disponibile.'))
+        issues.push(tag.name + ' · ' + (error instanceof AppError ? error.message : 'Notizie non disponibili.'))
       } finally {
         running.delete(tag.name)
         revision = randomUUID()
@@ -582,12 +598,12 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     if (!pending && account() && due(state.settings, state.since, now())) return refresh()
   }
   async function ask({ id, question } = {}) {
-    const article = state.articles.find(a => id && storyId(a) === id)
+    const article = state.articles.find(a => id && !a.clips?.length && storyId(a) === id)
     if (!article || !clean(question, 1) || question.length > 1000) throw new AppError(400, 'Notizia o domanda non valida.')
-    const { title, summary, detail, check, sources, videos, clips } = article
+    const { title, summary, detail, check, sources, videos } = article
     const result = await engine(state.settings.engine).generate(
       'Rispondi alla domanda sulla notizia solo con i dati disponibili. Distingui resoconto e riscontri. Se manca un dato dillo. Niente link o markdown. Formato {"answer":"..."}.',
-      { title, summary, detail, check, clips: clips?.map(({ model, label, detail, videoId, videoIds }) => ({ model, label, detail, videoId, videoIds })), sources: sources.map(({ title, quote }) => ({ title, quote })), videos: videos.map(({ id, title }) => ({ id, title })), question },
+      { title, summary, detail, check, sources: sources.map(({ title, quote }) => ({ title, quote })), videos: videos.map(({ id, title }) => ({ id, title })), question },
       900, { schema: object({ answer: str }) })
     const answer = clean(result?.answer, 2600)
     if (!answer) throw new AppError(502, 'Risposta non disponibile.')

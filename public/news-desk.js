@@ -14,7 +14,7 @@ function stored(key) {
   try { return new Map(JSON.parse(localStorage.getItem(key))) } catch { return new Map() }
 }
 
-export function newsDesk({ api, node, button, notify, play, references, resumeFeed, openStory }) {
+export function newsDesk({ api, node, button, notify, play, references, resumeFeed }) {
   const root = node('section', 'news-desk')
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
@@ -24,7 +24,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const stars = stored('openyt-news-bookmarks')
   const trailers = new Map()
   const updates = new Map()
-  let items = [], legacy = [], category, selected, filter = 'all', undo, change
+  let items = [], category, selected, filter = 'all', undo, change
   let labels, readingOrder = [], pages = 1
   const isRead = item => read.get(item.id) === item.version
   const multi = item => sourcesFor(item).publishers.length > 1
@@ -228,13 +228,12 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       })
       root.append(more)
     }
-    if (!list.length && (!legacy.length || filter !== 'all')) {
+    if (!list.length) {
       const empty = node('div', 'empty', filter === 'multi' ? 'Nessuna notizia riportata da più fonti.' : items.length ? 'Hai letto tutte le notizie.' : category === 'Salvate'
         ? 'Usa il segnalibro nella notizia per ritrovarla qui.' : 'Premi Aggiorna per cercare notizie sul web e su YouTube.')
       if (items.length) empty.append(button('', 'Mostra tutte', null, () => { filter = 'all'; drawList() }))
       root.append(empty)
     }
-    if (legacy.length && filter === 'all') root.append(node('h3', 'grouphead', 'Rassegne e articoli salvati'), ...legacy)
   }
 
   function open(item) {
@@ -295,10 +294,6 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       if (change?.index !== index || !change.earlier && change.text !== part.clip.label) section.append(node('p', '', part.clip.label))
       if (part.clip.detail) section.append(node('h4', '', 'Il contesto'), node('p', '', part.clip.detail))
       references(section, part)
-      if (item.standalone) section.append(button('news-source', 'Apri articolo', 'right', () => {
-        closeReader()
-        openStory(item.standalone)
-      }))
       body.append(section)
     }
     const actions = node('div', 'edition-links')
@@ -337,7 +332,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
   }
 
-  function render(entries, tab, old, counts, tags, sections) {
+  function render(entries, tab, counts, tags, sections) {
     if (category !== tab) {
       undo = null
       filter = 'all'
@@ -345,7 +340,6 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
     category = tab
     labels = sections
-    legacy = old
     items = category === 'Salvate' ? [...stars.values()].reverse().map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),
       parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))

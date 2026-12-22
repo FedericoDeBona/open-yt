@@ -5,7 +5,7 @@ import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
 import { trailerFinder } from './news-trailers.js'
-import { createNews } from './news.js'
+import { createNews, newsPayload } from './news.js'
 import { articlePhoto } from './sources.js'
 import { limitConcurrency } from './news-highlights.js'
 import { transcriptCache } from './transcript-cache.js'
@@ -141,7 +141,7 @@ app.get('/api/account', (req, res) => res.json(connectionState()))
 
 const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
-app.get('/api/news', (req, res) => res.json(news.view(req.query.revision)))
+app.get('/api/news', (req, res) => res.json(newsPayload(news.view(req.query.revision))))
 
 const photos = new Map()
 const loadPhoto = limitConcurrency(3)
@@ -170,15 +170,15 @@ app.post('/api/news/trailer', async (req, res) => {
 app.post('/api/news/refresh', (req, res) => {
   allow('news-refresh', req.sessionId, 4, 10 * 60_000)
   news.refresh(req.body?.tag).catch(() => console.error('News: salvataggio non riuscito'))
-  res.status(202).json(news.view())
+  res.status(202).json(newsPayload(news.view()))
 })
 app.post('/api/news/settings', (req, res) => {
   allow('news-settings', req.sessionId, 15, 60_000)
-  res.json(news.configure(req.body))
+  res.json(newsPayload(news.configure(req.body)))
 })
 app.post('/api/news/feedback', (req, res) => {
   allow('news-feedback', req.sessionId, 60, 60_000)
-  res.json(news.feedback(req.body || {}))
+  res.json(newsPayload(news.feedback(req.body || {})))
 })
 app.post('/api/news/ask', async (req, res) => {
   allow('news-ask', req.sessionId, 12, 60_000)

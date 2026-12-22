@@ -2869,8 +2869,7 @@ async function showPage(direction = 0, restoring = false) {
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = mobileTitles[page.source || section] || ''
-  ui.refresh.hidden = !!page.story || !['history', 'library', 'news'].includes(section)
-  desktopRefresh.hidden = !!page.story
+  ui.refresh.hidden = !['history', 'library', 'news'].includes(section)
   ui.accountSettings.hidden = section !== 'account'
   if (ui.accountSettings.hidden) news.closeSettings()
   $('#search-open').hidden = section === 'search'
@@ -2975,7 +2974,7 @@ for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 ui.refresh.addEventListener('click', refreshView)
 
 async function refreshView() {
-  if (state.page.story || ui.pullRefresh.dataset.state === 'loading') return
+  if (ui.pullRefresh.dataset.state === 'loading') return
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
@@ -3007,7 +3006,7 @@ for (const type of ['gesturestart', 'gesturechange']) {
 }
 document.addEventListener('touchstart', event => {
   cancelPull()
-  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden || state.page.story ||
+  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden ||
       ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
       event.target.closest(`footer, #player, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
@@ -3941,8 +3940,6 @@ function pagination(next, retry = false) {
 
 const news = createNewsView({
   api, node, notify, list: ui.list, openAccount,
-  openStory: story => pushPage({ section: 'news', story }),
-  showFeed: () => switchTab('news'),
   play(item) {
     if (state.now?.item.id !== item.id) rememberCurrent()
     start({ ...item, fromNews: true }, { mode: 'video', expand: true, keepPosition: 0 })
@@ -4017,7 +4014,7 @@ async function renderView(cursor, restore) {
     ui.title.textContent = ''
   }
   status(ui.status)
-  if (section === 'news') return news.enter(page.story)
+  if (section === 'news') return news.enter()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {

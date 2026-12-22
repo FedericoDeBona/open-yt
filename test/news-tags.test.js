@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createNews, makeTagRecap, normalizeTags } from '../src/news.js'
+import { createNews, makeTagRecap, newsPayload, normalizeTags } from '../src/news.js'
 import { newsTags, taggedStories, tagFeed } from '../public/news.js'
 
 const tags = normalizeTags([{ name: ' Ricerca ', queries: 'spazio, ricerca, spazio', scope: 'Scoperte recenti' },
@@ -178,4 +178,38 @@ test('A failed tag update clears its preview and restores the last complete reca
   assert.equal(news.view().draft, undefined)
   assert.equal(news.view().progress, undefined)
   assert.deepEqual(news.view().articles, [story])
+})
+
+test('News exposes individual cards and never opens a whole tag as an article', async () => {
+  const sources = [{ url: 'https://www.esa.int/one' }, { url: 'https://www.nasa.gov/two' }]
+  const collection = { id: 'batch', title: 'Whole edition', summary: 'Aggregate', tag: tags[0].name, fetched: 100,
+    sources, videos: [], clips: [
+      { model: 'Aurora', label: 'New orbit', source: sources[0] },
+      { model: 'Nebula', label: 'New images', source: sources[1] }
+    ] }
+  const news = createNews({ load: () => ({ settings, articles: [collection] }), persist() {} })
+  const view = news.view()
+  const response = newsPayload(view)
+  assert.deepEqual(response.articles.map(item => item.title), ['Aurora', 'Nebula'])
+  assert.deepEqual(response.articles.map(item => item.parts[0].sources), [[sources[0]], [sources[1]]])
+  assert.equal(response.articles[1].parts[0].photo, '/api/news/photo/batch/1')
+  assert.equal(response.articles[1].fetched, 100)
+  assert.doesNotMatch(JSON.stringify(response), /Whole edition|Aggregate/)
+  assert.equal(view.articles[0].clips.length, 2)
+  assert.throws(() => news.feedback({ id: collection.id, action: 'hide' }), { status: 400 })
+  await assert.rejects(news.ask({ id: collection.id, question: 'What happened?' }), { status: 400 })
+  const progress = { progressOnly: true, active: [] }
+  assert.equal(newsPayload(progress), progress)
+})
+
+test('Only empty tags use checked previews and no raw draft reaches the reader', () => {
+  const batch = (tag, model) => ({ id: model, tag, title: 'Batch', sources: [], videos: [], clips: [{ model, label: model }] })
+  const articles = [batch(tags[0].name, 'Published')]
+  const active = tags.map(tag => ({ tag: tag.name, progress: { stage: 'extract' },
+    draft: { ...batch(tag.name, 'Preview ' + tag.name), provisional: true } }))
+  const data = newsPayload({ settings, articles, active, draft: active[0].draft })
+  assert.deepEqual(data.articles.map(i => i.title), ['Published', 'Preview Città'])
+  assert.equal(data.articles[1].provisional, true)
+  assert.ok(!('draft' in data) && data.active.every(job => !('draft' in job)))
+  assert.deepEqual(data.active[0].progress, active[0].progress)
 })
