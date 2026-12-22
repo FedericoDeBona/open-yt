@@ -47,7 +47,7 @@ If you already have a compatible installation, set `OPEN_YT_YTDLP` in `.env` to 
 ### 3. Connect your Google account
 
 1. In [Google Cloud](https://console.cloud.google.com/), select or create a project and enable the [YouTube Data API v3](https://developers.google.com/youtube/data/getting-started).
-2. Configure the OAuth consent screen. For an external app in **Testing**, add the Google account you plan to use as a test user.
+2. Configure the OAuth consent screen. For an external app in **Testing**, add the Google account you plan to use as a test user. With YouTube permissions, [Google expires refresh tokens after seven days in Testing](https://developers.google.com/identity/protocols/oauth2#expiration). Use **Rinnova accesso a YouTube** in the affected view or under **Account** to authorize the same account again.
 3. Create an [OAuth client for a web application](https://developers.google.com/identity/protocols/oauth2/web-server). Add the following **authorized redirect URI** exactly, including the port. You can leave authorized JavaScript origins empty.
 
    ```text

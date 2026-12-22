@@ -4,6 +4,12 @@ Per installare e configurare il server, consulta il [README in inglese](../READM
 
 [Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e verifica](#punti-chiave-e-verifica) · [News](#news)
 
+## Accesso a YouTube
+
+Se YouTube richiede una nuova autorizzazione, scegli **Rinnova accesso a YouTube** nella schermata interessata o in **Account** e conferma con lo stesso account Google. La sessione del browser in NanniTube dura 90 giorni. L’autorizzazione di Google può scadere prima.
+
+Se il rinnovo viene richiesto ogni settimana, controlla il progetto in [Google Auth Platform → Audience](https://console.cloud.google.com/auth/audience). Per i progetti esterni in **Testing**, [Google limita a sette giorni le autorizzazioni per YouTube](https://support.google.com/cloud/answer/15549945). Per togliere il limite puoi scegliere **Pubblica app** e poi rinnovare l’accesso. In produzione, anche utenti esterni all’elenco di test possono avviare il consenso Google. NanniTube continua a consentire l’accesso solo all’account configurato.
+
 ## Desktop e passaggio tra dispositivi
 
 La vista desktop si attiva da 1000 pixel di larghezza, oppure da 800 con un puntatore preciso come il mouse. Puoi comprimere il menu laterale e scegliere la griglia o l’elenco. Il browser ricorda entrambe le preferenze. I filtri della Home agiscono sui contenuti già caricati. I commenti sono già aperti sotto il video. Coda e suggerimenti restano a destra.

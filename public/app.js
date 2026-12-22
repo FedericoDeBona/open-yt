@@ -401,6 +401,19 @@ function status(element, message = '', error = false) {
   element.classList.toggle('error', error)
 }
 
+function needsYouTubeAccess(error) {
+  return error.code === 'youtube_login' || error.code === 'consent'
+}
+
+function showYouTubeRenewal() {
+  status(ui.status)
+  const prompt = node('span', 'youtube-renewal')
+  const link = node('a', 'button accent', 'Rinnova accesso a YouTube')
+  link.href = '/auth/google?renew=1'
+  prompt.append(node('span', '', 'Per continuare, conferma l’accesso a YouTube con il tuo account Google.'), link)
+  ui.status.append(prompt)
+}
+
 async function checkSession() {
   const fragment = location.hash
   let resume = pipPosition(fragment)
@@ -3256,7 +3269,14 @@ async function drawAccount(epoch, refresh) {
         : data.playlists.slice(0, 6).map(playlistRow)
       target.replaceChildren(...entries)
       if (!entries.length) target.textContent = path === 'history' ? 'Cronologia vuota.' : 'Nessuna playlist.'
-    } catch (error) { status(target, error.message, true) }
+    } catch (error) {
+      if (epoch !== state.viewRequest) return
+      if (needsYouTubeAccess(error)) {
+        // Account already has a renewal link above both library previews.
+        $('#account-connection').textContent = 'Accesso a YouTube da rinnovare'
+        target.closest('.group').remove()
+      } else status(target, error.message, true)
+    }
   }))
 }
 
@@ -4068,7 +4088,8 @@ async function renderView(cursor, restore) {
   } catch (error) {
     if (epoch === state.viewRequest) {
       for (const placeholder of placeholders) placeholder.remove()
-      if (cursor) pagination(cursor, true)
+      if (needsYouTubeAccess(error)) showYouTubeRenewal()
+      else if (cursor) pagination(cursor, true)
       else {
         status(ui.status, error.message, true)
         ui.refresh.hidden = false

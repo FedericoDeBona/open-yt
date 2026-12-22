@@ -195,6 +195,10 @@ button, .button {
 .muted, .status, .error { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .status:empty, .section-heading:has(h2:empty):has(#list-actions[hidden]) { display: none; }
 .status:not(:empty) { padding: 12px 0; }
+.youtube-renewal {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 14px;
+  max-width: 42ch; line-height: 1.5; font-size: 16px; color: var(--bright);
+}
 .apify-notice:empty { display: none; }
 .apify-notice {
   display: flex; align-items: center; gap: 7px; width: fit-content; max-width: 100%;
