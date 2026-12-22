@@ -31,6 +31,11 @@
 #list .news-status:not(:empty) { padding: 0 0 14px; color: var(--warning); }
 .news-menu .glyph { width: 21px; height: 21px; }
 .news-tag-form label { display: grid; gap: 6px; margin-bottom: 12px; }
+.news-tag-form small { font-size: 13px; font-weight: 450; line-height: 1.4; }
+.news-tag-form small:last-child { justify-self: end; font-variant-numeric: tabular-nums; }
+.news-tag-form details { padding: 5px 0 15px; }
+.news-tag-form summary { cursor: pointer; font-size: 14px; color: var(--muted); }
+.news-tag-form details label { margin-top: 12px; }
 .news-tag-form textarea {
   color: var(--bright); font: inherit; background: var(--subtle); padding: 12px;
   min-height: 90px; border: 1px solid var(--line); border-radius: 14px; resize: vertical;

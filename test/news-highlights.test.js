@@ -283,3 +283,16 @@ test('A more widely covered follow-up cannot push its release past the shortlist
   assert.equal(newsLead(items[0]).part.title, 'Esce Aurora 3')
   assert.equal(items[0].parts.length, 2)
 })
+
+test('A recent official model release survives a complete change in search results without gaining a new date', async () => {
+  const sources = [{ url: 'https://www.anthropic.com/news/model', quote: 'We are releasing a new version of Claude' }]
+  const official = { model: 'Claude Opus 5.6', label: 'Nuova versione', launch: true, sources, videoIds: [], publishedAt: day }
+  const previous = [{ topic: aiTag.name, clips: [official], fetched: 2 * day }]
+  const fresh = await releaseRecap({ previous, now: 3 * day, release: false })
+  const kept = fresh.clips.find(c => c.launch)
+  assert.equal(kept.model, official.model)
+  assert.deepEqual(kept.sources, sources)
+  assert.equal(kept.publishedAt, day)
+  const expired = await releaseRecap({ previous: [{ ...fresh, fetched: 3 * day }], now: 8 * day, release: false })
+  assert.ok(!expired.clips.some(c => c.launch))
+})

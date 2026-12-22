@@ -323,7 +323,25 @@ export function localFeeds(location, region) {
   return urls
 }
 
-export async function newsIndex({ international = true, location = '', region = '', queries = [], sport = true,
+// Use repository metadata only. Never fetch user-provided links or execute project code.
+export async function recentRepositories(term, now, get = json) {
+  const since = now - 7 * 86400000
+  const result = await get('https://api.github.com/search/repositories', {
+    q: terms(term) + ' created:>=' + new Date(since).toISOString().slice(0, 10) + ' fork:false',
+    sort: 'stars', order: 'desc', per_page: '8'
+  })
+  return result.items.flatMap(repo => {
+    const time = Date.parse(repo.created_at)
+    const name = repo.full_name
+    const description = clean(repo.description).slice(0, 600)
+    if (!/^[a-z0-9-]+\/[a-z0-9_-][a-z0-9._-]*$/i.test(name) || !description || repo.fork || repo.private ||
+        !Number.isFinite(time) || time < since || time > now) return []
+    return [{ title: name + ' · GitHub', url: 'https://github.com/' + name, time, repository: true,
+      text: 'Repository ' + name + ' creato su GitHub il ' + new Date(time).toISOString().slice(0, 10) + '. Descrizione degli autori: ' + description }]
+  })
+}
+
+export async function newsIndex({ international = true, location = '', region = '', queries = [], repositories = [], sport = true,
   feedsByUrl = new Map() } = {}) {
   const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
   if (sport) feeds.push('https://www.ansa.it/sito/notizie/sport/sport_rss.xml')
@@ -341,13 +359,21 @@ export async function newsIndex({ international = true, location = '', region = 
     const entries = await feedsByUrl.get(feed)
     return entries.map(item => ({ ...item, regional: locals.includes(feed) }))
   })
-  for (const q of queries.slice(0, 7)) jobs.push(recentPages(q, international, now))
-  const results = await Promise.allSettled(jobs)
-  for (const result of results) {
-    if (result.status !== 'fulfilled') continue
-    for (const entry of result.value) {
-      if (!indexed.has(entry.url)) indexed.set(entry.url, { ...entry, tags: new Set(keywords(entry.title + ' ' + entry.text)) })
+  if (international) for (const term of repositories.slice(0, 2)) jobs.push(recentRepositories(term, now))
+  const searched = new Set()
+  async function expand(batch, pending = []) {
+    for (const q of batch.slice(0, 7)) {
+      if (searched.has(q.toLowerCase())) continue
+      searched.add(q.toLowerCase())
+      pending.push(recentPages(q, international, now))
     }
+    for (const result of await Promise.allSettled(pending)) {
+      if (result.status !== 'fulfilled') continue
+      for (const entry of result.value) {
+        if (!indexed.has(entry.url)) indexed.set(entry.url, { ...entry, tags: new Set(keywords(entry.title + ' ' + entry.text)) })
+      }
+    }
+    lookup.headlines = [...indexed.values()]
   }
 
   async function lookup(topic, titles, seeds = []) {
@@ -365,6 +391,7 @@ export async function newsIndex({ international = true, location = '', region = 
       return true
     }).slice(0, 3)
     const pages = await Promise.all(links.map(async item => {
+      if (item.repository) return [item]
       const [page] = await readPage(item.url, newsWords(item.title)).catch(() => [])
       const source = page || { ...item, title: new URL(item.url).hostname + ' · ' + item.title }
       if (!source.text || (!direct.has(item.url) && !newsMatch(titles, source))) return []
@@ -375,7 +402,8 @@ export async function newsIndex({ international = true, location = '', region = 
     const query = [...new Set([...focus, ...words])].slice(0, 7).join(' ')
     return recentPages(query, international, now).then(items => items.filter(s => newsMatch(titles, s))).catch(() => [])
   }
-  lookup.headlines = [...indexed.values()]
+  lookup.expand = expand
+  await expand(queries, jobs)
   return lookup
 }
 

@@ -156,7 +156,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function filters(list, grouped) {
     const summary = node('div', 'edition-heading')
-    const order = grouped ? 'Per popolarità in ogni sezione' : 'Per popolarità'
+    const order = grouped ? 'Popolarità e rilevanza per sezione' : 'Popolarità e rilevanza'
     summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : order))
     const options = node('details', 'reading-filters')
     const toggle = node('summary', '', filter === 'all' ? 'Filtri' : filter === 'unread' ? 'Da leggere' : 'Più fonti')

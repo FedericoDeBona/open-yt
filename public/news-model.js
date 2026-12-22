@@ -20,7 +20,7 @@ export function newsTheme(story) {
 export function newsTags(edition) {
   if (edition.settings?.tags?.length) return edition.settings.tags
   const names = new Set(edition.articles.map(newsTheme))
-  return [...names].map(name => ({ name, theme: name, queries: name, scope: '' }))
+  return [...names].map(name => ({ name, theme: name, prompt: name }))
 }
 
 // Scheduled updates can return several “tag · message” warnings together.
@@ -73,15 +73,6 @@ export function newsFilter(edition, category) {
   if (category === 'AI e tech') return articles.filter(a => a.category === category)
   if (category.startsWith('#')) return articles.filter(a => a.topic === category.slice(1))
   return articles.filter(a => category === 'Tutte' || newsTheme(a) === category)
-}
-
-export function newsSections(stories) {
-  const headlines = [], local = [], roundups = [], releases = []
-  for (const story of stories) {
-    if (story.clips?.length) (story.listing ? releases : roundups).push(story)
-    else (story.local ? local : headlines).push(story)
-  }
-  return { opening: headlines.slice(0, 3), roundups, releases, local, more: headlines.slice(3) }
 }
 
 export function clipVideo(story, clip) {
@@ -257,20 +248,50 @@ export function newsCardTitle(item, part) {
 }
 
 // Count distinct publishers of the same fact, never raw views or separate
-// developments in a product roundup. Date breaks ties in every tab.
+// developments in a product roundup.
 export function popularity(item) {
   return Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length)
 }
 
-export function rankNews(items) {
-  const count = new Map(items.map(item => [item, popularity(item)]))
-  return items.slice().sort((a, b) => count.get(b) - count.get(a) || b.published - a.published)
+const official = new Map([
+  ['anthropic.com', /\b(anthropic|claude|opus|sonnet|haiku)\b/i],
+  ['claude.com', /\b(anthropic|claude|opus|sonnet|haiku)\b/i],
+  ['openai.com', /\b(openai|chatgpt|gpt|codex|sora|skydive)\b/i],
+  ['blog.google', /\b(google|gemini|deepmind|android|veo)\b/i],
+  ['deepmind.google', /\b(deepmind|google|gemini|veo)\b/i],
+  ['apple.com', /\b(apple|iphone|ios|macos)\b/i],
+  ['blogs.microsoft.com', /\b(microsoft|windows|copilot)\b/i],
+  ['nasa.gov', /\bnasa\b/i], ['esa.int', /\besa\b/i]
+])
+
+export function officialSource(clip, sources) {
+  return citations({ sources }).some(s => s.quote && official.get(s.publisher)?.test(clip.model || clip.headline))
+}
+
+function scorePart(part, now) {
+  const primary = officialSource(part.clip, part.sources)
+  const importance = part.clip.importance ?? (part.clip.launch ? 9 : 5)
+  const days = Math.max(0, now - (part.published || 0)) / 86400000
+  const count = popularity({ parts: [part] })
+  // Diminishing returns keep syndicated stories from overwhelming new releases.
+  const score = 45 * count / (count + 2) + 3 * importance + 15 * Math.max(0, 1 - days / 7) + (primary ? 10 : 0)
+  return { score, priority: !!part.clip.launch && primary && importance >= 8 && days < 7 }
+}
+
+export function rankNews(items, now = Date.now()) {
+  const ranked = items.map(item => {
+    const parts = item.parts.map(p => scorePart({ ...p, published: p.published || item.published }, now))
+    return { item, score: Math.max(...parts.map(p => p.score)), priority: parts.some(p => p.priority) }
+  }).sort((a, b) => b.score - a.score || b.item.published - a.item.published)
+  const firstRelease = ranked.findIndex(row => row.priority)
+  const size = newsPageSize(true)
+  if (firstRelease >= size) ranked.splice(size - 1, 0, ...ranked.splice(firstRelease, 1))
+  return ranked.map(row => row.item)
 }
 
 export const newsPageSize = category => category ? 6 : 8
 
-// Select by coverage first. The most reported story in each section sets
-// its position, and the stories within it retain their popularity order.
+// The highest ranked story in each section sets its position.
 export function newsPage(ranked, labels, category, pages = 1) {
   if (!ranked.length) return []
   if (category === 'Salvate') return [{ title: '', items: ranked }]

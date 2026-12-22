@@ -100,12 +100,11 @@ test('Clustering drops out-of-range IDs and unrelated clips, and deduplicates re
   assert(!sameEvent(story(0, rows[0]), story(1, rows[1])))
 })
 
-test('A web-only edition survives YouTube failure, rejects fabricated sources and can be queried by stable ID', async () => {
+test('A web-only edition survives YouTube failure, rejects fabricated sources and retains its stable ID', async () => {
   const lookup = async () => [source]
   lookup.headlines = [{ ...source, tags: new Set(['udine']) }]
   const ai = { generate: async (_, data) => {
     if (data.headlines) return { events: [{ items: [0], topic: 'Fotografia' }] }
-    if (data.question) { assert.deepEqual(data.videos, []); return { answer: 'Sabato' } }
     return { articles: [{ group: 0, title, summary: quote, video: '', sources: [{ id: 0, quote }] }] }
   } }
   const edition = await makeEdition({ ai, index: async () => lookup, feed: async () => { throw Error('offline') },
@@ -115,7 +114,7 @@ test('A web-only edition survives YouTube failure, rejects fabricated sources an
   assert.deepEqual(article.videos, [])
   assert.equal(newsArticle({ videos: [], sources: [source] }, { title, summary: quote, sources: [{ id: 0, quote: 'Una frase mai comparsa nella fonte' }] }), null)
   const service = createNews({ load: () => ({ ...edition, settings }), engine: () => ai })
-  assert.deepEqual(await service.ask({ id: article.id, question: 'Quando?' }), { answer: 'Sabato' })
+  assert.equal(service.view().articles[0].id, article.id)
   assert.deepEqual(newsFilter({ articles: [article, story(1)], main: [article.id] }, 'Principali'), [article])
 })
 

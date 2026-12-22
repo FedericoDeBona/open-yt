@@ -180,10 +180,6 @@ app.post('/api/news/feedback', (req, res) => {
   allow('news-feedback', req.sessionId, 60, 60_000)
   res.json(newsPayload(news.feedback(req.body || {})))
 })
-app.post('/api/news/ask', async (req, res) => {
-  allow('news-ask', req.sessionId, 12, 60_000)
-  res.json(await news.ask(req.body || {}))
-})
 
 app.get('/api/search/suggestions', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''

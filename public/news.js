@@ -2,6 +2,7 @@ import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 
 import { citations, newsStatus } from './news-model.js'
+import { promptLimit, topicName, topicTheme } from './news-topic.js'
 import { videoFirst } from './news-quality.js'
 import { newsDesk } from './news-desk.js'
 export * from './news-model.js'
@@ -147,27 +148,37 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     if (sheet.open) sheet.close()
     dialog(tag ? 'Modifica tag' : 'Nuovo tag')
     const editor = node('form', 'news-tag-form')
-    function field(label, value, max, placeholder, multiline = false) {
-      const field = node(multiline ? 'textarea' : 'input')
-      const wrap = node('label', '', label)
-      field.value = value || ''
-      field.maxLength = max
-      field.placeholder = placeholder
-      wrap.append(field)
-      editor.append(wrap)
-      return field
-    }
-    const name = field('Nome del tag', tag?.name, 40, 'Es. Robotica')
-    name.required = true
-    const queries = field('Ricerche sul web e su YouTube', tag?.queries, 250, 'Parole chiave separate da virgole', true)
-    const scope = field('Cosa includere nella rassegna', tag?.scope, 320, 'Es. Nuovi robot e dimostrazioni pratiche', true)
+    const label = node('label', '', 'Cosa vuoi seguire?')
+    const prompt = node('textarea')
+    prompt.placeholder = 'AI news, nuovi modelli rilasciati, nuove repo SOTA'
+    prompt.rows = 5
+    prompt.required = true
+    prompt.maxLength = promptLimit
+    prompt.value = tag?.prompt || tag?.name || ''
+    const hint = node('small', 'muted', 'Puoi indicare priorità, fonti ed esclusioni. NVIDIA prepara le ricerche a ogni aggiornamento.')
+    const count = node('small', 'muted')
+    label.append(prompt, hint, count)
+    const advanced = node('details')
+    const name = node('input')
+    name.maxLength = 40
+    name.value = tag?.name || ''
+    const nameLabel = node('label', '', 'Nome breve della scheda')
+    nameLabel.append(name)
+    advanced.append(node('summary', '', 'Personalizza il nome'), nameLabel)
+    editor.append(label, advanced)
     const mode = node('label', 'news-video-mode')
     const enabled = node('input')
     enabled.type = 'checkbox'
     enabled.checked = !!tag && videoFirst(tag)
     let manual = !!tag
     enabled.onchange = () => { manual = true }
-    name.oninput = () => { if (!manual) enabled.checked = videoFirst({ name: name.value }) }
+    function sync() {
+      name.placeholder = topicName(prompt.value) || 'Automatico'
+      count.textContent = prompt.value.length + ' / ' + promptLimit
+      if (!manual) enabled.checked = videoFirst({ name: name.value || name.placeholder, theme: topicTheme(prompt.value) })
+    }
+    prompt.oninput = name.oninput = sync
+    sync()
     const description = node('span', '', 'Video in primo piano')
     description.append(node('small', '', 'Mostra i video interi e, per film e giochi, i trailer. Se disattivato, YouTube compare solo tra le fonti.'))
     mode.append(enabled, description)
@@ -190,20 +201,27 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
         sheet.close()
         accept(data)
         renderCards()
-        if (next && (!tag || tag.queries !== next.queries || tag.scope !== next.scope || tag.name !== next.name)) load(true)
+        if (next && (!tag || tag.prompt !== next.prompt || tag.name !== next.name)) load(true)
       } catch (error) {
         status.textContent = error.message
       } finally { submit.disabled = false }
     }
     editor.onsubmit = event => {
       event.preventDefault()
-      save({ name: name.value.trim(), queries: queries.value.trim() || name.value.trim(),
-        scope: scope.value.trim(), theme: tag?.theme || '', videoFirst: enabled.checked })
+      const text = prompt.value.trim()
+      if (!text) return prompt.focus()
+      const title = name.value.trim() || topicName(text)
+      if (tags.some(t => t !== tag && t.name.toLowerCase() === title.toLowerCase())) {
+        advanced.open = true
+        status.textContent = 'Scegli un nome diverso per questa scheda.'
+        return name.focus()
+      }
+      save({ name: title, prompt: text, theme: tag?.theme || topicTheme(text), videoFirst: enabled.checked })
     }
     editor.append(status, submit)
     if (tag && tags.length > 1) editor.append(remove)
     content.append(editor)
-    name.focus()
+    prompt.focus()
   }
 
   function showProgress() {
@@ -230,8 +248,8 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     if (activity.hidden) return
     const { stage, done, total, extracting } = job?.progress || edition.progress || {}
     const labels = {
-      search: 'Cerco articoli e video', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
-      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', sections: 'Raggruppo le notizie', review: 'Controlli finali'
+      plan: 'Preparo le ricerche', search: 'Cerco articoli e video', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
+      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', review: 'Controlli finali'
     }
     const label = active + (jobs.length > 1 ? ' (+1)' : '') + ' · ' + (labels[stage] || 'Aggiornamento in corso')
     const count = total ? done + ' / ' + total : ''

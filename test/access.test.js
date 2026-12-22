@@ -44,7 +44,7 @@ test('only sessions bound to the Google owner can use private routes', async t =
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
   const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
-  for (const path of ['/news/refresh', '/news/trailer', '/news/settings', '/news/feedback', '/news/ask', video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
+  for (const path of ['/news/refresh', '/news/trailer', '/news/settings', '/news/feedback', video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
     assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
     assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
   }
@@ -55,7 +55,7 @@ test('only sessions bound to the Google owner can use private routes', async t =
   assert.equal(malformedReading.status, 400)
   assert.equal(malformedReading.headers.get('cache-control'), 'no-store')
   assert.equal((await fetch(origin + '/.env')).status, 404)
-  for (const path of ['/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
+  for (const path of ['/news/ask', '/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
     assert.equal((await post(path)).status, 404, path)
   }
   const account = await get('/account')

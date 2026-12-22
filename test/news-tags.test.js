@@ -24,14 +24,14 @@ test('Configured tags show recaps without appending or falling back to old stand
 
 test('The News bar uses the saved tags in order, even when a topic has no recap yet', () => {
   assert.deepEqual(newsTags({ settings, articles: [] }).map(t => t.name), ['Ricerca', 'Città'])
-  assert.equal(tags[0].queries, 'spazio, ricerca')
-  assert.equal(tags[1].queries, 'Città')
+  assert.equal(tags[0].prompt, 'spazio, ricerca\nScoperte recenti')
+  assert.equal(tags[1].prompt, 'Città')
   const local = { title: 'Città, nuovi mezzi', local: true }
   const stories = [local, { title: 'Altra zona', local: true }, { tag: 'Ricerca', title: 'Città', local: true }]
   assert.deepEqual(taggedStories(stories, tags[1]), [local])
   assert.deepEqual(taggedStories(stories, tags[0]), [stories[2]])
   for (const bad of [[], [null], [{ name: 'x', queries: 'a@b.c' }], [{ name: 'Salvate' }],
-    [{ name: 'a' }, { name: 'A' }], [{ name: 'a', queries: 'a,b,c,d,e' }]]) {
+    [{ name: 'a' }, { name: 'A' }], [{ name: 'a', prompt: 'x'.repeat(2001) }]]) {
     assert.throws(() => normalizeTags(bad), { status: 400 })
   }
 })
@@ -156,7 +156,7 @@ test('A tag publishes reviewed passages while other batches are running, without
   assert.equal(view.draft.videos[0].cues, undefined)
   resume.resolve()
   await job
-  assert.deepEqual([...stages], ['search', 'captions', 'sources', 'extract', 'compare', 'review'])
+  assert.deepEqual([...stages], ['plan', 'search', 'explore', 'captions', 'sources', 'extract', 'compare', 'audit', 'review'])
   assert.equal(news.view().articles[0].clips[0].start, undefined)
   assert.equal(news.view().draft, undefined)
   assert.equal(news.view().progress, undefined)
@@ -197,7 +197,6 @@ test('News exposes individual cards and never opens a whole tag as an article', 
   assert.doesNotMatch(JSON.stringify(response), /Whole edition|Aggregate/)
   assert.equal(view.articles[0].clips.length, 2)
   assert.throws(() => news.feedback({ id: collection.id, action: 'hide' }), { status: 400 })
-  await assert.rejects(news.ask({ id: collection.id, question: 'What happened?' }), { status: 400 })
   const progress = { progressOnly: true, active: [] }
   assert.equal(newsPayload(progress), progress)
 })

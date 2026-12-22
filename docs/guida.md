@@ -200,11 +200,13 @@ Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per
 
 ## News
 
-**Per te** mostra fino a otto notizie. Seleziona un tag per vedere le sue prime sei. Le notizie più riportate hanno la precedenza e, quando ci sono più sezioni, l’ordine per popolarità vale dentro ciascuna. Premi **Mostra altre notizie** per continuare. Nel menu **Altro** trovi i tag che non entrano sullo schermo.
+**Per te** mostra fino a otto notizie. Seleziona un tag per vedere le sue prime sei. Il punteggio combina numero di fonti distinte sullo stesso fatto (45%), importanza per il tag (30%), attualità (15%) e riscontro ufficiale riconosciuto (10%). Un lancio importante documentato da una fonte ufficiale nell’ultima settimana può entrare tra le prime sei anche con poche fonti. Premi **Mostra altre notizie** per continuare. Nel menu **Altro** trovi i tag che non entrano sullo schermo.
 
 Le sezioni nascono dai contenuti dell’edizione. NVIDIA riceve titoli, sintesi brevi e gli eventuali suggerimenti di sezione, anche quando scegli un altro modello per il confronto. Il raggruppamento avviene in background e viene riutilizzato finché i contenuti restano gli stessi. Se il modello è indisponibile, puoi comunque leggere le notizie. Gli articoli mantengono le proprie fonti e il proprio segnalibro.
 
-Con **+** puoi aggiungere un tag indicando un nome, fino a quattro ricerche separate da virgole e cosa includere. **Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
+Con **+** scrivi quello che vuoi seguire, da «AI news» a «AI news, nuovi modelli rilasciati, nuove repo SOTA. Dai priorità ai modelli aperti ed escludi i tutorial». Hai fino a 2.000 caratteri. Usa solo informazioni pubbliche. Il nome della scheda viene dalla prima parte della richiesta e puoi personalizzarlo. I vecchi tag mantengono il proprio nome e riuniscono ricerche e criteri in un unico testo.
+
+**Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
 
 In modalità lettura, apri il titolo per leggere la sintesi, il contesto disponibile e le fonti. I link portano agli articoli e ai video originali. Con **Video in primo piano** trovi anche la copertina per aprire il video intero nel lettore di NanniTube. Per film, serie TV e videogiochi la scheda mostra il titolo originale dell’opera. News cerca un trailer dando priorità alle versioni italiane recenti. Se manca un trailer idoneo, puoi aprire il video della rassegna quando disponibile. Nessun video parte automaticamente.
 
@@ -217,6 +219,10 @@ Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o ag
 Durante l’aggiornamento continui a vedere le notizie già disponibili. Per i tag ancora vuoti, le prime notizie controllate compaiono con la dicitura **Anteprima**. Il dettaglio aperto resta stabile finché non torni alla lista. L’ingranaggio apre **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
 
 ### Come vengono preparate le News
+
+A ogni aggiornamento NVIDIA riceve il testo del tag e le esclusioni e prepara le ricerche in italiano e, se abilitato, in inglese. Legge titoli, capitoli e brevi estratti per cercare fino a tre eventi specifici emersi dalle fonti. Dopo il confronto valuta l’importanza delle notizie e può segnalare fino a due omissioni per una nuova verifica. Un suggerimento da solo non basta per pubblicare un fatto. Se cambiano tutti i risultati di un tag IA rimasto invariato, News può conservare un annuncio ufficiale importante della settimana con la sua data originale. Se NVIDIA è indisponibile, News può cercare direttamente le parole del tag e usare il modello di confronto configurato, se disponibile.
+
+Se chiedi repository e abiliti le fonti internazionali, News può cercare anche progetti pubblici creati su GitHub nell’ultima settimana. Le stelle aiutano a trovare progetti popolari. Le prestazioni dichiarate dagli autori richiedono riscontri indipendenti.
 
 News legge fino a quattro video alla volta per un singolo tag o sei in totale quando aggiorna più tag. Le ricerche e il controllo delle visualizzazioni si ripetono a ogni aggiornamento. Per quattro ore il server può riutilizzare in memoria le estrazioni riuscite per lo stesso account, video, argomento, modello e filtri. I passaggi riutilizzati entrano nel confronto e nei controlli finali insieme a quelli nuovi. Appena ha materiale sufficiente, inizia a selezionare le notizie mentre continua a leggere gli altri video. In parallelo News consulta le testate e controlla che le citazioni corrispondano al testo delle fonti. Il confronto finale dà priorità ai fatti riportati da più fonti e tiene separati gli sviluppi diversi della stessa vicenda.
 

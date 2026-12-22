@@ -1,7 +1,9 @@
+import { promptLimit, topicName, topicTheme } from '../public/news-topic.js'
 import { deskItems, newsTags, tagFeed } from '../public/news-model.js'
 import { newsViews, newsVideoAllowed, videoFirst } from '../public/news-quality.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { createAI } from './ai.js'
+import { discover } from './news-search.js'
 import { newsIndex } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
@@ -142,21 +144,23 @@ function excerpts(cues) {
 }
 
 export function normalizeTags(tags) {
-  const invalid = () => new AppError(400, 'Controlla i tag. Usa nomi distinti e fino a quattro ricerche pubbliche per tag.')
+  const invalid = () => new AppError(400, 'Usa un argomento pubblico e un nome distinto per ogni scheda. Evita link e dati personali.')
   if (!Array.isArray(tags) || !tags.length || tags.length > 24) throw invalid()
   const names = new Set()
   return tags.map(tag => {
-    const name = clean(tag?.name, 41)
+    // Migrate old search fields on read. Preserve both the seeds and the editorial constraints.
+    if (!tag || typeof tag !== 'object') throw invalid()
+    const seeds = typeof tag.queries === 'string' && [...new Set(tag.queries.split(',').map(q => q.trim()).filter(Boolean))].join(', ')
+    const prompt = tag.prompt ?? [seeds || tag.name, tag.scope].filter(Boolean).join('\n')
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > promptLimit) throw invalid()
+    const name = clean(tag?.name || topicName(prompt), 41)
     const key = name.toLowerCase()
-    const queries = [...new Set(clean(tag?.queries || name, 251).split(',').map(q => q.trim()).filter(Boolean))]
-    const scope = clean(tag?.scope, 321)
-    if (!name || name.length > 40 || names.has(key) || key === 'salvate' || scope.length > 320 ||
-        !queries.length || queries.length > 4 || queries.join(', ').length > 250 ||
-        queries.some(q => q.length > 85 || /@|https?:|www\.|\d{6}/i.test(q))) throw invalid()
+    if (!name || name.length > 40 || names.has(key) || ['salvate', 'per te'].includes(key) ||
+        /@|https?:|www\.|\d{6}/i.test(name + ' ' + prompt)) throw invalid()
     if (tag.videoFirst !== undefined && typeof tag.videoFirst !== 'boolean') throw invalid()
     names.add(key)
-    const theme = clean(tag.theme, 40)
-    return { name, queries: queries.join(', '), scope, theme, videoFirst: videoFirst({ name, theme, videoFirst: tag.videoFirst }) }
+    const theme = clean(tag.theme, 40) || topicTheme(prompt)
+    return { name, prompt: prompt.trim(), theme, videoFirst: videoFirst({ name, theme, videoFirst: tag.videoFirst }) }
   })
 }
 
@@ -177,35 +181,19 @@ async function readNewsVideo(account, id, duration, options) {
 }
 
 export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, onApify, ai, search, describe,
-  previous, now, index = newsIndex, documents, progress, extractions, read, synthesize }) {
+  previous, now, index = newsIndex, documents, progress, extractions, read, synthesize, planner }) {
   const started = Date.now()
   const timings = {}
-  const prefs = { ...profile(settings), interests: [tag.name, tag.scope].join('. ') }
-  const queries = tag.queries.split(', ').filter(q => !blocked({ title: q }, prefs, rules))
-  const hits = new Map()
-  // The weekly search endpoint already bounds each query to 12 results.
-  // Read every distinct eligible result, including multiple videos by one author.
-  let done = 0
-  progress?.({ stage: 'search', done, total: queries.length })
-  const location = tag.theme === 'Locali' ? tag.name : ''
-  const lookup = index({ international: prefs.international, queries, location,
-    sport: !blocked({ category: 'Sport' }, prefs, rules) }).catch(() => async () => [])
-  const web = lookup.then(find => webHighlights(find, { ...prefs, location, rules }, queries, ai)).catch(() => [])
-  // Merge in query order, regardless of which search finishes first.
-  const results = await Promise.all(queries.map(async q => {
-    const videos = await search(q, false, true).catch(() => [])
-    progress?.({ stage: 'search', done: ++done, total: queries.length })
-    return videos
-  }))
-  for (const videos of results) {
-    for (const video of videos) {
-      if (newsVideoAllowed(video) && !blocked(video, prefs, rules) && !hits.has(video.id)) hits.set(video.id, video)
-    }
-  }
+  const prefs = { ...profile(settings), interests: tag.prompt || normalizeTags([tag])[0].prompt,
+    location: tag.theme === 'Locali' ? tag.name : '' }
+  const { hits, queries, find, description, review } = await discover({
+    planner, tag, prefs, rules, index, search, describe, progress, now
+  })
+  const web = webHighlights(find, { ...prefs, rules }, queries, ai).catch(() => [])
   // Keep diagnostics aggregate. No titles, queries, account data or caption text.
   const outcomes = {}
   let analyzed = 0
-  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.queries, tag.theme, prefs, rules])
+  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.name, tag.theme, prefs, rules])
   const key = v => scope + JSON.stringify([v.id, v.duration, v.title, v.author])
   const reuse = extractions && {
     get(video) {
@@ -233,13 +221,13 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   }
   const story = await buildHighlights({
     roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
-    prefs, rules, search, describe, ai, previous, now, documents, reuse, read, synthesize, web,
+    prefs, rules, search, describe: description, ai, previous, now, documents, reuse, read, synthesize, web, review,
     progress: progress && ((status, draft) => {
       if (draft) timings.previewMs ??= Date.now() - started
       if (status.stage === 'compare') timings.compareAtMs = Date.now() - started
       progress(status, draft)
     }),
-    lookup: async (...args) => (await lookup)(...args),
+    lookup: find,
     account: { transcript }
   })
   console.info('News: analisi', JSON.stringify({ videos: hits.size, analyzed, outcomes, ...timings,
@@ -478,8 +466,12 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     if (pending && Object.keys(profileDefaults).some(k => state.settings[k] !== (settings[k] ?? state.settings[k]))) retrySettings = true
     if (settings.tags && JSON.stringify(settings.tags) !== JSON.stringify(state.settings.tags)) {
       if (pending) throw new AppError(409, 'Attendi la fine dell’aggiornamento per modificare i tag.')
-      const current = new Set(settings.tags.map(t => t.name))
+      const current = new Map(settings.tags.map(t => [t.name, t]))
+      const old = new Map(state.settings.tags?.map(t => [t.name, t]))
       state.articles = state.articles.filter(a => !a.tag || current.has(a.tag))
+      for (const article of state.articles) {
+        if (article.tag && current.get(article.tag).prompt !== old.get(article.tag)?.prompt) article.topicChanged = true
+      }
     }
     state.settings = { ...state.settings, ...settings }
     revision = randomUUID()
@@ -496,16 +488,17 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     const read = limitConcurrency(6), synthesize = limitConcurrency(3)
     // Include final comparisons and reviews in the provider's concurrency budget.
     const limited = { id: ai.id, generate: (...args) => synthesize(() => ai.generate(...args)) }
+    const planner = { generate: (...args) => synthesize(() => engine('nvidia').generate(...args)) }
     const queue = tags.values()
     async function update(tag) {
       const job = { tag: tag.name }
       running.set(tag.name, job)
       revision = randomUUID()
       try {
-        const previous = state.articles.filter(a => a.tag === tag.name)
+        const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
         const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe, fallback, cache, onApify, previous, now: started,
-          index, extractions, read: tags.length > 1 ? read : undefined,
+          index, planner, extractions, read: tags.length > 1 ? read : undefined,
           progress(status, partial) {
             if (retrySettings || owner.version !== account()?.version || running.get(tag.name) !== job) return
             job.progress = status
@@ -597,17 +590,5 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
   function tick() {
     if (!pending && account() && due(state.settings, state.since, now())) return refresh()
   }
-  async function ask({ id, question } = {}) {
-    const article = state.articles.find(a => id && !a.clips?.length && storyId(a) === id)
-    if (!article || !clean(question, 1) || question.length > 1000) throw new AppError(400, 'Notizia o domanda non valida.')
-    const { title, summary, detail, check, sources, videos } = article
-    const result = await engine(state.settings.engine).generate(
-      'Rispondi alla domanda sulla notizia solo con i dati disponibili. Distingui resoconto e riscontri. Se manca un dato dillo. Niente link o markdown. Formato {"answer":"..."}.',
-      { title, summary, detail, check, sources: sources.map(({ title, quote }) => ({ title, quote })), videos: videos.map(({ id, title }) => ({ id, title })), question },
-      900, { schema: object({ answer: str }) })
-    const answer = clean(result?.answer, 2600)
-    if (!answer) throw new AppError(502, 'Risposta non disponibile.')
-    return { answer }
-  }
-  return { configure, feedback, view, refresh, tick, ask, organize }
+  return { configure, feedback, view, refresh, tick, organize }
 }
