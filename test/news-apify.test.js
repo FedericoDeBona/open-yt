@@ -61,7 +61,7 @@ test('Apify is last, capped, validates segments and never forwards credentials t
   const record = await get(id, 10)
   assert.equal(record.provider, 'Apify')
   assert.deepEqual(record.cues, [{ start: 5, end: 10, text: 'Una frase' }])
-  assert.equal(await get(id, 10), record)
+  assert.deepEqual(await get(id, 10), record)
   assert.equal(calls.length, 7)
   assert.equal(calls[5].url, account)
   for (const { url, opts } of calls) {

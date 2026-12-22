@@ -24,7 +24,7 @@ test('Only public video IDs reach anonymous News endpoints, sharing requests and
   const [a, b] = await Promise.all([get(id, 60), get(id, 60)])
   assert.deepEqual(a.cues, cues)
   assert.equal(b, a)
-  assert.equal(await get(id, 60), a)
+  assert.deepEqual(await get(id, 60), a)
   assert.equal(calls, 1)
   now += 6 * 3600000
   assert.deepEqual((await get(id, 60)).cues, cues)
@@ -226,7 +226,7 @@ test('News shares successful captions with the reader and stops its queue on the
   const pending = [queue('account:a', news, fetchLimit), queue('account:b', news, fetchLimit)]
   await Promise.all(pending.map(task => assert.rejects(task, { code: 'caption_limit' })))
   assert.equal(calls, 1)
-  assert.equal(await queue('account:video', news, assert.fail), await cached)
+  assert.deepEqual(await queue('account:video', news, assert.fail), await cached)
   assert.equal(stored.all, now + 300000)
   now += 299000
   await assert.rejects(queue('account:c', {}, fetchVideo), { code: 'caption_limit' })

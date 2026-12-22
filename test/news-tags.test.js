@@ -16,7 +16,7 @@ test('Configured tags show recaps without appending or falling back to old stand
   assert.deepEqual(tagFeed(edition, tag), [recap])
   assert.deepEqual(tagFeed(edition, other), [listing])
   const draft = { ...recap, provisional: true }
-  assert.deepEqual(tagFeed({ ...edition, draft }, tag), [draft])
+  assert.deepEqual(tagFeed({ ...edition, draft }, tag), [recap])
   assert.deepEqual(tagFeed({ ...edition, articles: [old] }, tag), [])
   assert.deepEqual(tagFeed({ settings: {}, articles: [old] }, tag), [old])
   assert.deepEqual(edition.articles, [old, recap, listing])
@@ -102,7 +102,7 @@ test('News counts Apify requests across tags in the current refresh and resets o
     }
   })
   const job = news.refresh()
-  assert.equal(news.view().apifyRequests, 1)
+  assert.equal(news.view().apifyRequests, 2)
   await job
   assert.equal(news.view().apifyRequests, 2)
   useApify = false
@@ -110,7 +110,7 @@ test('News counts Apify requests across tags in the current refresh and resets o
   assert.equal(news.view().apifyRequests, undefined)
 })
 
-test('A tag publishes reviewed passages while other batches are running, without saving a partial edition', async () => {
+test('A tag hides the old edition until extraction and review finish, with no draft reviews', async () => {
   const spoken = 'Aurora misura le nuove orbite con grande precisione'
   const video = { id: '01234567890', title: 'Aurora', views: 10000, duration: 1200 }
   const old = { id: 'previous', tag: 'Ricerca', title: 'Precedente', sources: [], videos: [] }
@@ -119,6 +119,7 @@ test('A tag publishes reviewed passages while other batches are running, without
   const resume = Promise.withResolvers()
   const stages = new Set()
   const persisted = []
+  let reviews = 0
   const news = createNews({
     account: () => ({ version: 1, transcript: async () => ({ cues: Array.from({ length: 950 }, (_, start) =>
       ({ start, text: start === 4 ? spoken : 'Il relatore prosegue con la presentazione.' })) }) }),
@@ -128,11 +129,16 @@ test('A tag publishes reviewed passages while other batches are running, without
       progress(status, draft) {
         stages.add(status.stage)
         args.progress(status, draft)
-        if (draft) ready.resolve()
+        assert.equal(draft, undefined)
+        if (status.stage === 'extract' && status.done === 1) ready.resolve()
       }
     }),
     engine: () => ({ generate: async (_, data) => {
-      if (data.items) return { decisions: data.items.map(item => ({ id: item.id, keep: item.title !== 'Aurora · Esclusa' })) }
+      if (data.items) {
+        reviews++
+        return { decisions: data.items.map(item => ({ id: item.id, keep: true })) }
+      }
+      if (data.selected) return { articles: [] }
       if (data.findings) return { stories: [{ best: 0 }] }
       if (data.videos[0].cues[0][0]) {
         await resume.promise
@@ -150,20 +156,23 @@ test('A tag publishes reviewed passages while other batches are running, without
   assert.equal(view.progress.done, 1)
   assert.ok(view.progress.total > 1)
   assert.deepEqual(view.articles, [old])
-  assert.equal(view.draft.tag, 'Ricerca')
-  assert.deepEqual(view.draft.clips.map(c => c.model), ['Aurora · Orbite'])
-  assert.equal(view.draft.videos[0].id, video.id)
-  assert.equal(view.draft.videos[0].cues, undefined)
+  assert.deepEqual(view.waiting, ['Ricerca'])
+  assert.deepEqual(newsPayload(view).articles, [])
+  assert.equal(view.draft, undefined)
+  assert.equal(reviews, 0)
   resume.resolve()
   await job
-  assert.deepEqual([...stages], ['plan', 'search', 'explore', 'captions', 'sources', 'extract', 'compare', 'audit', 'review'])
+  assert.equal(reviews, 1)
+  assert.ok(stages.has('compare') && stages.has('review'))
+  assert.deepEqual(news.view().waiting, [])
+  assert.ok(newsPayload(news.view()).articles.length)
   assert.equal(news.view().articles[0].clips[0].start, undefined)
   assert.equal(news.view().draft, undefined)
   assert.equal(news.view().progress, undefined)
   assert.ok(persisted.every(state => !state.draft && !state.progress && !state.articles.some(a => a.provisional)))
 })
 
-test('A failed tag update clears its preview and restores the last complete recap', async () => {
+test('A failed tag update restores the last complete edition', async () => {
   const story = { id: 'previous', tag: 'Ricerca', title: 'Precedente', sources: [], videos: [] }
   const news = createNews({
     account: () => ({ version: 1 }), engine: () => ({}), load: () => ({ settings, articles: [story] }), persist() {},
@@ -173,7 +182,7 @@ test('A failed tag update clears its preview and restores the last complete reca
     }
   })
   const job = news.refresh('Ricerca')
-  assert.equal(news.view().draft.title, 'Anteprima')
+  assert.deepEqual(news.view().waiting, ['Ricerca'])
   await job
   assert.equal(news.view().draft, undefined)
   assert.equal(news.view().progress, undefined)
@@ -201,14 +210,12 @@ test('News exposes individual cards and never opens a whole tag as an article', 
   assert.equal(newsPayload(progress), progress)
 })
 
-test('Only empty tags use checked previews and no raw draft reaches the reader', () => {
+test('Completed topics appear together while running and queued ones stay hidden', () => {
   const batch = (tag, model) => ({ id: model, tag, title: 'Batch', sources: [], videos: [], clips: [{ model, label: model }] })
-  const articles = [batch(tags[0].name, 'Published')]
-  const active = tags.map(tag => ({ tag: tag.name, progress: { stage: 'extract' },
-    draft: { ...batch(tag.name, 'Preview ' + tag.name), provisional: true } }))
-  const data = newsPayload({ settings, articles, active, draft: active[0].draft })
-  assert.deepEqual(data.articles.map(i => i.title), ['Published', 'Preview Città'])
-  assert.equal(data.articles[1].provisional, true)
-  assert.ok(!('draft' in data) && data.active.every(job => !('draft' in job)))
-  assert.deepEqual(data.active[0].progress, active[0].progress)
+  const articles = [batch(tags[0].name, 'Published'), batch(tags[1].name, 'Other')]
+  const view = { settings, articles, updating: true, active: [{ tag: tags[0].name, progress: { stage: 'extract' } }] }
+  assert.deepEqual(newsPayload({ ...view, waiting: tags.map(t => t.name) }).articles, [])
+  const data = newsPayload({ ...view, waiting: [tags[1].name] })
+  assert.deepEqual(data.articles.map(i => i.title), ['Published'])
+  assert.deepEqual(data.active[0].progress, view.active[0].progress)
 })

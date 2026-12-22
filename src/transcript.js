@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { AppError } from './state.js'
 
 function rank(track) {
@@ -68,8 +69,32 @@ export async function getCaptions(id, info, request = fetch, { news = false, onL
 
 // The native YouTube queue is memory-only. Public transcripts can be saved
 // separately after completeness and visibility checks.
+export function captionMemory(now, budget = 2 * 1024 * 1024) {
+  const entries = new Map()
+  let bytes = 0
+  function remove(key) {
+    bytes -= entries.get(key)?.packed.length || 0
+    entries.delete(key)
+  }
+  return {
+    get(key) {
+      const row = entries.get(key)
+      if (row?.until > now()) return JSON.parse(inflateRawSync(row.packed))
+      if (row) remove(key)
+    },
+    set(key, video, until) {
+      const packed = deflateRawSync(JSON.stringify(video), { level: 1 })
+      remove(key)
+      if (packed.length > budget) return
+      while (entries.size >= 64 || bytes + packed.length > budget) remove(entries.keys().next().value)
+      entries.set(key, { packed, until })
+      bytes += packed.length
+    }
+  }
+}
+
 export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = {}) {
-  const cache = new Map()
+  const cache = captionMemory(now)
   const pending = new Map()
   let queue = Promise.resolve()
   let nextNews = 0
@@ -81,7 +106,7 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
   }
   return (key, { news, automatic } = {}, fetchVideo) => {
     const entry = cache.get(key)
-    if (entry?.until > now()) return Promise.resolve(entry.video)
+    if (entry) return Promise.resolve(entry)
     if (pending.has(key)) return pending.get(key)
     const result = queue.then(async () => {
       if (now() < pause.all || ((news || automatic) && now() < pause.background)) {
@@ -90,9 +115,7 @@ export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = 
       if (news && now() < nextNews) await sleep(nextNews - now())
       if (news) nextNews = now() + 2500
       const video = await fetchVideo(onLimit)
-      cache.delete(key)
-      if (cache.size >= 64) cache.delete(cache.keys().next().value)
-      cache.set(key, { video, until: now() + (video.captionsUntil ? 600000 : 6 * 3600000) })
+      cache.set(key, video, now() + (video.captionsUntil ? 600000 : 6 * 3600000))
       return video
     }).finally(() => pending.delete(key))
     pending.set(key, result)
@@ -126,13 +149,13 @@ export async function publicTranscript(account, id, duration, { news = false, fa
   }
   if (original?.cues?.length && !original.captionsUntil) {
     report?.('YouTube', 'ok')
-    await cache?.put(id, duration, original)
+    await cache?.put?.(id, duration, original)
     return original
   }
   report?.('YouTube', failure?.code === 'caption_limit' ? 'rate_limited' : failure ? 'unavailable' : 'unusable')
   const alternate = cached || await fallback?.(id, duration, report, onApify, news)
   if (alternate) {
-    if (!cached) await cache?.put(id, duration, alternate)
+    if (!cached) await cache?.put?.(id, duration, alternate)
     if (alternate.captionsUntil) {
       if (news) return null
       if (original?.captionsUntil > alternate.captionsUntil) return original

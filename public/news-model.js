@@ -24,9 +24,9 @@ export function newsTags(edition) {
 }
 
 // Scheduled updates can return several “tag · message” warnings together.
-export function newsStatus({ updating, activeTag, settings, error, warning = '' }, category) {
+export function newsStatus({ updating, settings, error, warning = '' }, category) {
   if (category === 'Salvate') return ''
-  if (updating) return activeTag ? '' : 'Aggiorno la rassegna…'
+  if (updating) return ''
   if (error || !warning || !settings.tags) return error || warning
   const prefix = category + ' · '
   const start = (' ' + warning).indexOf(' ' + prefix)
@@ -47,7 +47,6 @@ export function taggedStories(articles, tag) {
 
 export function tagFeed(edition, tag) {
   if (!tag) return []
-  if (edition.draft?.tag === tag.name) return [edition.draft]
   const stories = taggedStories(edition.articles, tag)
   const recaps = stories.filter(story => story.clips?.length)
   // Only installations without configured tags still generate standalone articles.
@@ -59,7 +58,7 @@ export function clipTitle(story, clip) {
   // names on isolated releases, but avoid repeating the section above every row.
   const [subject, ...rest] = clip.model.split(' · ')
   const repeated = subject === clip.section && story.clips.some(other => other !== clip && other.section === clip.section)
-  const legacy = (story.weekly || story.provisional || repeated) && rest.join(' · ')
+  const legacy = (story.weekly || repeated) && rest.join(' · ')
   const title = clip.headline || legacy || clip.model
   return title.charAt(0).toUpperCase() + title.slice(1)
 }
@@ -106,7 +105,7 @@ function cover(story, sources, clip) {
   const index = story.sources?.findIndex(s => s.url === sources[0]?.url)
   const shared = !!clip?.videoId && story.clips?.some(c => c.videoId === clip.videoId && c !== clip)
   return {
-    ...(index >= 0 && storyId(story) && !story.provisional && { photo: '/api/news/photo/' + encodeURIComponent(storyId(story)) + '/' + index }),
+    ...(index >= 0 && storyId(story) && { photo: '/api/news/photo/' + encodeURIComponent(storyId(story)) + '/' + index }),
     ...(shared && { shared: true })
   }
 }
@@ -133,7 +132,7 @@ export function deskItems(story, tag) {
     const topic = grouped ? subject : clip.thread || (!clip.section && !repeated ? subject : clipTitle(story, clip))
     const id = tag.name + '/' + (normalize(topic) || clip.videoId || clip.source?.url)
     if (!groups.has(id)) groups.set(id, {
-      id, topic, tag: tag.name, theme, kind, videoFirst: videoFirst(tag), provisional: !!story.provisional, parts: []
+      id, topic, tag: tag.name, theme, kind, videoFirst: videoFirst(tag), parts: []
     })
     const { videos, sources } = clipReferences(story, clip)
     const published = clip.publishedAt || publicationTime(story, videos[0])
@@ -300,6 +299,10 @@ export function newsPage(ranked, labels, category, pages = 1) {
     const name = normalize(title || '')
     return items.length >= 2 && name && name !== normalize(category || '') && !/^(?:altr[ei]\b|altro$|in evidenza$)/.test(name)
   })
+  if (!category && (!meaningful || !labels)) {
+    const topics = Map.groupBy(ranked.slice(0, size * pages), item => item.tag)
+    return Array.from(topics, ([title, items]) => ({ title, items }))
+  }
   if (!meaningful) return [{ title: '', items: ranked.slice(0, size * pages) }]
   // Loading more must not reshuffle the first page or create a heading
   // for a lone story that happens to match a later one.

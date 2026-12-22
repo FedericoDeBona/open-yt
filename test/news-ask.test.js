@@ -86,9 +86,9 @@ test('A scheduled refresh shares a fixed News question across tags only for that
   assert.equal(calls.length, 2)
 })
 
-test('A slow video does not block the next reads or a reviewed preview, and final comparison waits for it', async () => {
+test('A slow video does not block the next reads or extraction, and final comparison waits for it', async () => {
   const slow = Promise.withResolvers()
-  const draft = Promise.withResolvers()
+  const ready = Promise.withResolvers()
   const videos = Array.from({ length: 10 }, (_, n) => ({ id: 'public_ID-' + n, title: 'Aurora ' + n, views: 10000, duration: 60 }))
   const read = [], extracted = []
   let active = 0, peak = 0, compared = false
@@ -113,15 +113,16 @@ test('A slow video does not block the next reads or a reviewed preview, and fina
         novelty: 'Fotografie lunari', start: 5, end: 27, evidence: text }] }
     } },
     progress(status, partial) {
-      if (partial) draft.resolve({ status, partial })
+      assert.equal(partial, undefined)
+      if (status.extracting && extracted.length) ready.resolve(status)
     }
   })
-  const { status, partial } = await draft.promise
+  const status = await ready.promise
   assert.equal(peak, 4)
   assert.equal(read.length, 10)
   assert.ok(status.extracting && status.done < status.total)
   assert.equal(compared, false)
-  assert.equal(partial.clips[0].videoId, videos[1].id)
+  assert.ok(extracted.includes(1))
   slow.resolve()
   const story = await job
   assert.equal(compared, true)

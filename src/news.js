@@ -193,10 +193,20 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   previous, now, index = newsIndex, documents, progress, extractions, read, synthesize, planner }) {
   const started = Date.now()
   const timings = {}
+  let stage, last = started
+  function reportStage(status) {
+    if (status.stage !== stage) {
+      const current = Date.now()
+      if (stage) timings[stage] = (timings[stage] || 0) + current - last
+      stage = status.stage
+      last = current
+    }
+    progress?.(status)
+  }
   const prefs = { ...profile(settings), interests: tag.prompt || normalizeTags([tag])[0].prompt,
     location: tag.theme === 'Locali' ? tag.name : '' }
   const { hits, queries, find, description, review } = await discover({
-    planner, tag, prefs, rules, index, search, describe, progress, now
+    planner, tag, prefs, rules, index, search, describe, progress: reportStage, now
   })
   const web = webHighlights(find, { ...prefs, rules }, queries, ai).catch(() => [])
   // Keep diagnostics aggregate. No titles, queries, account data or caption text.
@@ -214,9 +224,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
     },
     set(video, value) {
       const id = key(video)
-      extractions.delete(id)
-      extractions.set(id, { expires: now + 4 * hour, value })
-      if (extractions.size > 320) extractions.delete(extractions.keys().next().value)
+      extractions.set(id, { expires: now + 24 * hour, value })
     }
   }
   function report(provider, outcome) {
@@ -231,15 +239,12 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   const story = await buildHighlights({
     roundup: { topic: tag.name, category: tag.theme || tag.name, candidates: [...hits.values()] },
     prefs, rules, search, describe: description, ai, previous, now, documents, reuse, read, synthesize, web, review,
-    progress: progress && ((status, draft) => {
-      if (draft) timings.previewMs ??= Date.now() - started
-      if (status.stage === 'compare') timings.compareAtMs = Date.now() - started
-      progress(status, draft)
-    }),
+    progress: reportStage,
     lookup: find,
     account: { transcript }
   })
-  console.info('News: analisi', JSON.stringify({ videos: hits.size, analyzed, outcomes, ...timings,
+  reportStage({ stage: 'review' })
+  console.info('News: analisi', JSON.stringify({ videos: hits.size, analyzed, outcomes, stagesMs: timings,
     analysisMs: Date.now() - started, multiVideo: story?.clips.filter(c => c.videoIds.length > 1).length }))
   if (!story && !hits.size) throw new AppError(502, 'Nessun articolo pertinente o video recente con almeno 10.000 visualizzazioni per questo tag.')
   if (!story && !analyzed) throw new AppError(503, 'Ho trovato ' + hits.size + ' video, ma nessuna trascrizione completa. Riprova più tardi.')
@@ -248,14 +253,13 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   story.weekly = true
   story.tag = tag.name
   story.fetched = now
-  progress?.({ stage: 'review' })
   const [accepted] = await reviewEdition([story], prefs, rules, ai)
   if (!accepted) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
-  console.info('News: notizie per tag', JSON.stringify({ ...timings, readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
+  console.info('News: notizie per tag', JSON.stringify({ reviewMs: Date.now() - last, readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
   return accepted
 }
 
-export async function makeEdition({ feed, account, fallback, cache, onApify, ai, index, progress, search, describe, documents, settings = defaults,
+export async function makeEdition({ feed, account, fallback, cache, onApify, ai, index, search, describe, documents, settings = defaults,
   rules = [], previous = [], now = Date.now() }) {
   const prefs = profile(settings)
   if (!prefs.international) previous = previous.filter(a => a.sources.every(s => new URL(s.url).hostname.endsWith('.it')))
@@ -298,7 +302,6 @@ export async function makeEdition({ feed, account, fallback, cache, onApify, ai,
   }
   await Promise.all([enrich(), enrich()])
   const ready = groups.filter(group => group.videos.length || group.seeds?.length)
-  if (!prefs.exclude) progress?.(ready.filter(g => !g.searchOnly).map(group => newsArticle(group)).filter(Boolean))
   const roundup = await highlights
   const articles = roundup ? [roundup] : []
   const collections = lists.map(l => l.title)
@@ -400,30 +403,30 @@ export function screenNewsStory(story) {
     ...(changed && { title: story.tag || story.topic || clips[0].model, summary: clips[0].label }) }
 }
 
-// Per-tag batches are internal to extraction, section planning and photo
-// lookup. Send individual stories to the reader, including in previews.
+// Keep the last edition for recovery, but expose a refreshed topic only
+// once its selection, grouping and final checks are complete.
 export function newsPayload(view) {
   if (view.progressOnly) return view
-  const { active, draft, articles, ...state } = view
+  const { active, articles, ...state } = view
   const tags = newsTags(view)
+  const waiting = new Set(view.waiting || [])
   const entries = tags.flatMap(tag => {
-    const published = tagFeed({ ...view, draft: null }, tag)
-    const preview = active.find(job => job.tag === tag.name)?.draft
-    const stories = published.length || !preview ? published : [preview]
-    return stories.flatMap(story => deskItems(story, tag).map(item => ({ ...item, fetched: story.fetched || view.updated })))
+    if (waiting.has(tag.name) || (view.updating && !view.settings.tags)) return []
+    return tagFeed(view, tag).flatMap(story =>
+      deskItems(story, tag).map(item => ({ ...item, fetched: story.fetched || view.updated })))
   })
-  return { ...state, tags, articles: entries, active: active.map(({ tag, progress }) => ({ tag, progress })) }
+  return { ...state, tags, articles: entries, active }
 }
 
 export function createNews({ account, feed, search, describe, cache, fallback = newsTranscriptFallback(), load = read, persist = write, build = makeEdition, recap = makeTagRecap,
-  engine = name => createAI(undefined, name), now = Date.now } = {}) {
+  engine = name => createAI(undefined, name), now = Date.now, extractions } = {}) {
   const file = 'news.json'
   const state = load(file) || { settings: defaults, articles: [], since: now() }
   state.settings = newsSettings({ ...profileDefaults, ...state.settings })
   state.articles = reconcileLists(state.articles || []).map(forReading).map(screenNewsStory).filter(Boolean)
   state.rules ||= []
-  let pending, preview, retrySettings, organizing, revision = randomUUID()
-  const running = new Map(), extractions = new Map()
+  let pending, retrySettings, organizing, revision = randomUUID()
+  const running = new Map(), waiting = new Set()
   // Headline grouping is independent of the selected summary engine. It can
   // finish after the articles are readable, including on an existing edition.
   async function organize() {
@@ -453,13 +456,10 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     if (pending && known === revision) return { revision, updating: true, progressOnly: true,
       active: [...running.values()].map(({ tag, progress }) => ({ tag, progress })),
       apifyRequests: state.apifyRequests, apifyTag: state.apifyTag }
-    const active = [...running.values()].map(({ tag, progress, draft }) => ({
-      tag, progress, draft: draft && !blocked(draft, state.settings, state.rules) ? draft : undefined
-    }))
-    const first = active.find(job => job.draft) || active[0]
-    const articles = (preview || state.articles).filter(article => !blocked(article, state.settings, state.rules))
-    return { ...state, revision, organizing: !!organizing, articles,
-      active, activeTag: first?.tag, progress: first?.progress, updating: !!pending, draft: first?.draft }
+    const active = [...running.values()].map(({ tag, progress }) => ({ tag, progress }))
+    const articles = state.articles.filter(article => !blocked(article, state.settings, state.rules))
+    return { ...state, revision, organizing: !!organizing, articles, waiting: [...waiting],
+      active, activeTag: active[0]?.tag, progress: active[0]?.progress, updating: !!pending }
   }
   function feedback({ id, action, topic } = {}) {
     const article = state.articles.find(a => id && !a.clips?.length && storyId(a) === id)
@@ -496,10 +496,16 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     // Tags in this refresh share public feeds, never their keyword searches.
     const feedsByUrl = new Map()
     const { settings, rules } = state
-    const read = limitConcurrency(6), synthesize = limitConcurrency(3)
+    for (const tag of tags) waiting.add(tag.name)
+    const read = limitConcurrency(6), metadata = limitConcurrency(6)
+    const synthesize = limitConcurrency(ai.id?.startsWith('cli:') ? 2 : 4)
+    const describeVideo = describe && (id => metadata(() => describe(id)))
     // Include final comparisons and reviews in the provider's concurrency budget.
     const limited = { id: ai.id, generate: (...args) => synthesize(() => ai.generate(...args)) }
-    const planner = { generate: (...args) => synthesize(() => engine('nvidia').generate(...args)) }
+    // Start the planner deadline when a slot opens. Waiting behind a long
+    // extraction must not silently skip discovery or the omission check.
+    const planner = { generate: (task, data, budget, options) => synthesize(() =>
+      engine('nvidia').generate(task, data, budget, { ...options, signal: AbortSignal.timeout(25000) })) }
     const queue = tags.values()
     async function update(tag) {
       const job = { tag: tag.name }
@@ -513,16 +519,11 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         }
         const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
-        const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe, fallback, cache, onApify, previous, now: started,
+        const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe: describeVideo, fallback, cache, onApify, previous, now: started,
           index, planner, extractions, read: tags.length > 1 ? read : undefined,
-          progress(status, partial) {
-            if (retrySettings || owner.version !== account()?.version || running.get(tag.name) !== job) return
-            job.progress = status
-            // Keep the published edition until the refresh completes.
-            if (partial && (!job.draft || partial.clips?.length !== job.draft.clips?.length)) {
-              job.draft = { ...partial, tag: tag.name, fetched: started, provisional: true }
-              revision = randomUUID()
-            }
+          synthesize: limitConcurrency(tags.length > 1 ? 2 : 4),
+          progress(status) {
+            if (running.get(tag.name) === job) job.progress = status
           }
         })
         if (owner.version !== account()?.version || retrySettings) return
@@ -533,6 +534,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       } catch (error) {
         issues.push(tag.name + ' · ' + (error instanceof AppError ? error.message : 'Notizie non disponibili.'))
       } finally {
+        waiting.delete(tag.name)
         running.delete(tag.name)
         revision = randomUUID()
       }
@@ -543,7 +545,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         await update(tag)
       }
     }
-    await Promise.all([worker(), Promise.resolve().then(worker)])
+    await Promise.all(Array.from({ length: Math.min(3, tags.length) }, worker))
     state.warning = issues.join(' ') || undefined
   }
   function refresh(name) {
@@ -573,13 +575,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       return questions.get(id)
     } }
     const job = tags ? refreshTags(tags, reader, ai, onApify) : build({ feed, search, describe, fallback, cache, onApify, account: reader, ai, index: newsIndex,
-      settings: state.settings, rules: state.rules, previous: state.articles, now: now(),
-      progress: items => {
-        if (!state.articles.length) {
-          preview = items
-          revision = randomUUID()
-        }
-      }
+      settings: state.settings, rules: state.rules, previous: state.articles, now: now()
     }).then(({ articles, warning }) => {
       if (owner.version !== account()?.version) throw new Error('Account changed')
       if (retrySettings) return
@@ -592,7 +588,9 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
     pending = job.catch(error => {
       state.error = error instanceof AppError ? error.message : 'Aggiornamento delle News non riuscito. Riprova.'
     }).finally(() => {
-      pending = preview = null
+      pending = null
+      waiting.clear()
+      extractions?.flush?.()
       running.clear()
       persist(file, state)
       if (retrySettings) {

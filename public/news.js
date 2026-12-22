@@ -92,6 +92,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   const cards = node('div', 'news-grid')
   cards.setAttribute('role', 'region')
   const activity = node('div', 'news-activity')
+  const loading = node('strong', 'news-loading', 'Caricamento')
   const phase = node('span')
   const counter = node('span', 'news-counter')
   const track = node('div', 'news-track')
@@ -99,7 +100,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   track.append(fill)
   activity.setAttribute('role', 'status')
   activity.setAttribute('aria-atomic', 'true')
-  activity.append(phase, counter, track)
+  activity.append(loading, phase, counter, track)
   let edition, poll, request, category
   let deferred, sending = false
 
@@ -273,23 +274,28 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
       apify.textContent = notice ? 'Apify · ' + requests + (!category && edition.apifyTag ? ' · ' + edition.apifyTag : '') : ''
     }
     const jobs = edition.active || []
-    const job = jobs.find(j => j.tag === category) || jobs[0]
-    const active = edition.updating && (job?.tag || edition.activeTag)
-    for (const tab of filters.children) tab.classList.toggle('is-updating', jobs.some(j => j.tag === tab.textContent) || tab.textContent === active)
+    const job = category ? jobs.find(j => j.tag === category) : jobs[0]
+    const waiting = edition.waiting || jobs.map(j => j.tag)
+    const active = edition.updating && (!category || waiting.includes(category) || !edition.settings.tags)
+    for (const tab of filters.children) tab.classList.toggle('is-updating', waiting.includes(tab.textContent))
     activity.hidden = !active || category === 'Salvate'
     if (activity.hidden) return
-    const { stage, done, total, extracting } = job?.progress || edition.progress || {}
+    const { stage, done, total, extracting } = job?.progress || {}
     const labels = {
       plan: 'Preparo le ricerche', search: 'Cerco articoli e video', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
-      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', review: 'Controlli finali'
+      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Controlli finali'
     }
-    const label = active + (jobs.length > 1 ? ' (+1)' : '') + ' · ' + (labels[stage] || 'Aggiornamento in corso')
-    const count = total ? done + ' / ' + total : ''
+    const topics = category || jobs.map(j => j.tag).join(', ')
+    const label = category ? (job ? labels[stage] || 'Avvio ricerca' : 'In coda')
+      : topics || 'Aggiorno la rassegna'
+    const overview = !category && waiting.length > 1
+    const count = overview ? (edition.tags.length - waiting.length) + ' / ' + edition.tags.length + ' argomenti' : total ? done + ' / ' + total : ''
     if (phase.textContent !== label) phase.textContent = label
     if (counter.textContent !== count) counter.textContent = count
     const steps = Object.keys(labels)
     const step = Math.max(0, steps.indexOf(stage))
-    fill.style.width = 100 * (step + (total ? done / total : .5)) / steps.length + '%'
+    const fraction = (step + (total ? done / total : .5)) / steps.length
+    fill.style.width = 100 * (overview ? 1 - (waiting.length - fraction) / edition.tags.length : job ? fraction : 0) + '%'
   }
 
   function refreshNews() {
@@ -350,12 +356,21 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     showProgress()
     const counts = savedView && new Map(edition.articles.flatMap(item =>
       item.parts.flatMap(part => part.videos.map(v => [v.id, v.views]))))
+    const loadingOnly = !activity.hidden && (!entries.length || !!category)
+    activity.classList.toggle('loading-only', loadingOnly)
+    apify.hidden = loadingOnly
+    if (loadingOnly) {
+      desk.stop()
+      cards.replaceChildren()
+      stamp.textContent = ''
+      return
+    }
     cards.replaceChildren(desk.root)
-    desk.render(entries, category, counts, tags, category ? edition.sections?.panels : edition.sections?.labels)
+    desk.render(entries, category, counts, tags, category ? edition.sections?.panels : edition.updating ? undefined : edition.sections?.labels)
   }
 
   function accept(data) {
-    const changed = !edition || edition.revision !== data.revision || edition.updating !== data.updating ||
+    const changed = !edition || !cards.childElementCount || edition.revision !== data.revision || edition.updating !== data.updating ||
       edition.error !== data.error || edition.warning !== data.warning
     edition = data
     showProgress()
@@ -365,7 +380,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     }
   }
 
-  async function load(update = false) {
+  async function load(update = false, initial = false) {
     if (update && (edition?.updating || sending || category === 'Salvate')) return
     sending = update
     refresh.disabled = update || !!edition?.updating
@@ -373,10 +388,13 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     request?.abort()
     request = new AbortController()
     const { signal } = request
-    if (update) info.textContent = 'Avvio aggiornamento…'
+    if (update) {
+      cards.replaceChildren()
+      info.textContent = 'Caricamento…'
+    }
     try {
       const activeTag = edition?.settings.tags?.find(t => t.name === category)
-      const revision = edition?.updating && edition.revision ? '?revision=' + encodeURIComponent(edition.revision) : ''
+      const revision = !initial && edition?.updating && edition.revision ? '?revision=' + encodeURIComponent(edition.revision) : ''
       const data = await api(update ? '/news/refresh' : '/news' + revision, { method: update ? 'POST' : 'GET', signal,
         body: update && activeTag ? { tag: activeTag.name } : undefined })
       if (signal.aborted) return
@@ -395,6 +413,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
       if (signal.aborted) return
       sending = false
       refresh.disabled = !!edition?.updating
+      if (update && edition) renderCards()
       info.textContent = error.message
       poll = setTimeout(() => load(), edition?.updating ? 4000 : 60000)
     }
@@ -404,9 +423,10 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     activity.hidden = true
     list.replaceChildren(topics, activity, apify, info, cards)
     placeToolbar()
-    if (edition) renderCards()
-    else info.textContent = 'Carico…'
-    return load()
+    cards.replaceChildren()
+    info.textContent = 'Caricamento…'
+    apify.textContent = apify.title = ''
+    return load(false, true)
   }
   function leave() {
     sending = false

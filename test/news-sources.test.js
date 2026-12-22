@@ -20,30 +20,28 @@ const options = { tag, settings, rules: [], previous: [], now: 3000,
   } }
 }
 
-test('A tag can publish cited news and a draft with no YouTube results', async () => {
+test('A tag can publish cited news without a draft with no YouTube results', async () => {
   let draft
   const story = await makeTagRecap({ ...options, progress: (_, partial) => { if (partial) draft = partial } })
-  for (const result of [draft, story]) {
-    assert.equal(result.clips.length, 1)
-    assert.deepEqual(result.videos, [])
-    const [item] = deskItems(result, tag)
-    assert.equal(item.videoFirst, false)
-    assert.equal(item.published, page.time)
-    assert.equal(item.parts[0].clip.detail, article.detail)
-    assert.deepEqual(citations(item.parts[0]).map(s => s.url), [page.url])
-  }
+  assert.equal(draft, undefined)
+  assert.equal(story.clips.length, 1)
+  assert.deepEqual(story.videos, [])
+  const [item] = deskItems(story, tag)
+  assert.equal(item.videoFirst, false)
+  assert.equal(item.published, page.time)
+  assert.equal(item.parts[0].clip.detail, article.detail)
+  assert.deepEqual(citations(item.parts[0]).map(s => s.url), [page.url])
 })
 
-test('Web-only drafts and final editions also omit demo steps even when cited', async () => {
+test('Web-only editions also omit demo steps even when cited', async () => {
   let draft
   const story = await makeTagRecap({ ...options, progress: (_, partial) => { if (partial) draft = partial },
     ai: { generate: async () => ({ articles: [
       { ...article, focus: 'esempio', headline: 'Un esempio' }, { ...article, focus: 'lancio' }
     ] }) } })
-  for (const result of [draft, story]) {
-    assert.deepEqual(result.clips.map(c => c.headline), [headline])
-    assert.equal(result.clips[0].launch, true)
-  }
+  assert.equal(draft, undefined)
+  assert.deepEqual(story.clips.map(c => c.headline), [headline])
+  assert.equal(story.clips[0].launch, true)
 })
 
 test('Matching articles and videos share one headline, even with a web lead', async () => {

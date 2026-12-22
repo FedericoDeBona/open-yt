@@ -1,4 +1,4 @@
-import { parseCaptions, usablePartial } from './transcript.js'
+import { captionMemory, parseCaptions, usablePartial } from './transcript.js'
 
 const minute = 60_000
 const hour = 60 * minute
@@ -145,7 +145,7 @@ function apifyProvider(token, request) {
 export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyToken } = {}) {
   const available = apifyToken ? [...providers, apifyProvider(apifyToken, request)] : providers
   const services = available.map(provider => ({ ...provider, attempts: [], paused: 0 }))
-  const cache = new Map()
+  const cache = captionMemory(now)
   const misses = new Map()
   const disabledUntil = new Map()
   const pending = new Map()
@@ -227,10 +227,10 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
   return async (id, duration, report, onApify, news = false) => {
     if (!/^[\w-]{11}$/.test(id) || !Number.isFinite(duration) || duration <= 0) return null
     const key = id + ':' + duration
-    const cached = cache.get(key)
-    if (cached?.until > now()) {
-      report?.(cached.value.provider, 'cached')
-      return cached.value
+    const value = cache.get(key)
+    if (value) {
+      report?.(value.provider, 'cached')
+      return value
     }
     if (news && disabledUntil.get(id) > now()) {
       report?.('cache', 'disabled')
@@ -245,12 +245,10 @@ export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyT
       job = { listeners: new Set(), apify: false, news, manual: !news }
       pending.set(key, job)
       job.result = retrieve(id, duration, report, job).then(value => {
-        cache.delete(key)
         misses.delete(key)
         // A tag may contain 48 distinct videos. Misses must not evict usable captions.
         if (value) {
-          if (cache.size >= 64) cache.delete(cache.keys().next().value)
-          cache.set(key, { value, until: now() + 6 * hour })
+          cache.set(key, value, now() + 6 * hour)
         } else if (!(disabledUntil.get(id) > now())) {
           if (misses.size >= 128) misses.delete(misses.keys().next().value)
           misses.set(key, now() + minute)

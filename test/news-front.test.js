@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { citations, sourcesFor, deskItems, newsCardTitle, newsLead, newsUpdate } from '../public/news-model.js'
-import { createNews, makeTagRecap } from '../src/news.js'
+import { newsCache } from '../src/news-cache.js'
+import { createNews, makeTagRecap, newsPayload } from '../src/news.js'
 import { groupHighlights } from '../src/news-highlights.js'
 
 const tag = { name: 'Scienza', queries: 'stelle, universo' }
@@ -61,9 +62,10 @@ test('A link to a previous headline requires compatible evidence', async () => {
   assert.equal(other[0].previousTitle, undefined)
 })
 
-test('Two simultaneous tags have independent drafts and lightweight progress polls', async () => {
-  const names = [tag, { name: 'Cinema' }, { name: 'Giochi' }]
+test('Three concurrent tags share a queue with lightweight progress polls', async () => {
+  const names = [tag, { name: 'Cinema' }, { name: 'Giochi' }, { name: 'Arte' }]
   const unlock = Promise.withResolvers()
+  const first = Promise.withResolvers(), fourth = Promise.withResolvers()
   const started = []
   const news = createNews({
     account: () => ({ version: 1 }), engine: () => ({}), load: () => ({ settings: { ...settings, tags: names }, articles: [] }),
@@ -71,24 +73,31 @@ test('Two simultaneous tags have independent drafts and lightweight progress pol
     async recap({ tag, progress }) {
       started.push(tag.name)
       const story = { id: tag.name, tag: tag.name, title: tag.name, clips: [clip], videos: [video], sources: [] }
-      progress({ stage: 'extract' }, story)
-      await unlock.promise
+      progress({ stage: 'extract' })
+      if (tag.name === 'Arte') fourth.resolve()
+      await (tag.name === 'Cinema' ? first.promise : unlock.promise)
       return story
     }
   })
   const job = news.refresh()
   await Promise.resolve()
   const view = news.view()
-  assert.deepEqual(started, ['Scienza', 'Cinema'])
-  assert.deepEqual(view.active.map(j => j.draft.tag), started)
+  assert.deepEqual(started, ['Scienza', 'Cinema', 'Giochi'])
+  assert.deepEqual(view.waiting, [...started, 'Arte'])
+  assert.deepEqual(view.active.map(j => j.tag), started)
   const small = news.view(view.revision)
   assert.equal(small.progressOnly, true)
   assert.equal(small.articles, undefined)
   assert.equal(small.active[1].draft, undefined)
+  first.resolve()
+  await fourth.promise
+  const partial = newsPayload(news.view(view.revision))
+  assert.deepEqual(partial.articles.map(item => item.tag), ['Cinema'])
+  assert.deepEqual(partial.waiting, ['Scienza', 'Giochi', 'Arte'])
   unlock.resolve()
   await job
   const final = news.view(view.revision)
-  assert.equal(final.articles.length, 3)
+  assert.equal(final.articles.length, 4)
   assert.equal(final.active.length, 0)
   assert.equal(final.updating, false)
 })
@@ -96,7 +105,9 @@ test('Two simultaneous tags have independent drafts and lightweight progress pol
 test('Queries and descriptions overlap, and successful extractions expire and respect account, scope and view count', async () => {
   let searches = 0, reads = 0, descriptions = 0, generated = 0, views = video.views
   const text = 'Aurora misura le nuove orbite con grande precisione'
-  const extractions = new Map()
+  let disk
+  const reopen = () => newsCache({ now: () => 1, load: () => disk, persist: (_, data) => { disk = data } })
+  const extractions = reopen()
   const board = { url: 'https://i.ytimg.com/sb/example' }
   const firstSearch = Promise.withResolvers()
   const opts = { tag, settings, rules: [], previous: [], now: 1, extractions,
@@ -121,13 +132,15 @@ test('Queries and descriptions overlap, and successful extractions expire and re
     } }
   }
   await makeTagRecap(opts)
+  extractions.flush()
+  opts.extractions = reopen()
   const cached = await makeTagRecap(opts)
   assert.equal(cached.videos[0].board, undefined)
   assert.equal(cached.transcribed, 1)
   assert.equal(searches, 4)
   assert.deepEqual([reads, generated], [1, 1])
   await makeTagRecap({ ...opts, tag: { ...tag, scope: 'Altre misure' } })
-  await makeTagRecap({ ...opts, now: 1 + 4 * 3600000 })
+  await makeTagRecap({ ...opts, now: 1 + 24 * 3600000 })
   opts.account.version++
   await makeTagRecap(opts)
   assert.deepEqual([reads, generated], [4, 4])

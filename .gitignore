@@ -17,3 +17,6 @@ watched-*.json
 playback.json
 news.json
 .data/
+
+# Compressed News analysis cache
+news-cache.json

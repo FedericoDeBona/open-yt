@@ -6,6 +6,7 @@ import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
 import { trailerFinder } from './news-trailers.js'
 import { createNews, newsPayload } from './news.js'
+import { newsCache } from './news-cache.js'
 import { articlePhoto } from './sources.js'
 import { limitConcurrency } from './news-highlights.js'
 import { transcriptCache } from './transcript-cache.js'
@@ -140,7 +141,10 @@ app.post('/api/session/end', (req, res) => {
 app.get('/api/account', (req, res) => res.json(connectionState()))
 
 const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
-const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
+// Scheduled News reads existing captions, but only the small analysis cache
+// is written to disk. Manual summaries keep their usual caption storage.
+const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription,
+  extractions: newsCache(), fallback: transcripts.fallback, cache: { get: transcripts.cache.get } })
 app.get('/api/news', (req, res) => res.json(newsPayload(news.view(req.query.revision))))
 
 const photos = new Map()

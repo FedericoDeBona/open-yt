@@ -39,7 +39,7 @@ export async function discover({ planner, tag, prefs, rules, index, search, desc
   async function generate(task, data, schema, budget) {
     if (!planner) return {}
     try {
-      return await planner.generate(task, { ...context, ...data }, budget, { schema, signal: AbortSignal.timeout(25000) }) || {}
+      return await planner.generate(task, { ...context, ...data }, budget, { schema }) || {}
     } catch { return {} }
   }
   progress?.({ stage: 'plan' })

@@ -188,7 +188,7 @@ Per **In breve**, il server usa gli stessi servizi di riserva delle [News](#news
 
 Se i sottotitoli recuperati da un servizio di riserva iniziano entro i primi 45 secondi e coprono almeno il 90% della durata ma manca il finale, **In breve** indica fino a quale minuto arriva la sintesi. La valutazione del clickbait resta sospesa. Le News escludono le trascrizioni parziali.
 
-Le due funzioni condividono una cache compressa delle trascrizioni pubbliche per sette giorni. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
+**In breve** conserva le trascrizioni pubbliche in una cache compressa per sette giorni. News può leggere quelle già presenti. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
 
 ## News
 
@@ -214,9 +214,9 @@ Il segnalibro salva una notizia in **Salvate**. Letture e salvataggi restano nel
 
 Aprire un titolo segna la notizia come letta. Usa le frecce per passare alle altre. Sul telefono puoi scorrere verso sinistra per la successiva o verso destra per tornare alla lista. **Dall’ultima lettura** evidenzia le frasi cambiate e permette di rileggere la versione precedente. Una sintesi riscritta può risultare **Aggiornata**. Se cambia solo la copertura, compare **Nuova fonte**. Entrambe le segnalazioni sono separate dal conteggio dei nuovi sviluppi.
 
-Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o aggiornarli tutti. In un tag, **Aggiorna** cerca articoli delle ultime 72 ore e video dell’ultima settimana. News elabora due tag alla volta. I video e i trailer richiedono almeno **10.000 visualizzazioni** con conteggio preciso. Per ogni ricerca News considera fino a 12 video idonei, scarta i doppioni e applica le esclusioni. Gli articoli web possono generare notizie anche in assenza di video.
+Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o aggiornarli tutti. In un tag, **Aggiorna** cerca articoli delle ultime 72 ore e video dell’ultima settimana. News elabora fino a tre tag alla volta. I video e i trailer richiedono almeno **10.000 visualizzazioni** con conteggio preciso. Per ogni ricerca News considera fino a 12 video idonei, scarta i doppioni e applica le esclusioni. Gli articoli web possono generare notizie anche in assenza di video.
 
-Durante l’aggiornamento continui a vedere le notizie già disponibili. Per i tag ancora vuoti, le prime notizie controllate compaiono con la dicitura **Anteprima**. Il dettaglio aperto resta stabile finché non torni alla lista. L’ingranaggio apre **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
+Ogni tag in coda o in aggiornamento mostra **Caricamento** finché la selezione è completa. In **Per te** le notizie arrivano per argomento, al termine dei controlli di ciascun tag. Se una ricerca fallisce torna disponibile l’ultima edizione riuscita. Il dettaglio aperto resta stabile finché non torni alla lista. L’ingranaggio apre **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
 
 ### Come vengono preparate le News
 
@@ -224,7 +224,7 @@ A ogni aggiornamento NVIDIA riceve il testo del tag e le esclusioni e prepara le
 
 Se chiedi repository e abiliti le fonti internazionali, News può cercare anche progetti pubblici creati su GitHub nell’ultima settimana. Le stelle aiutano a trovare progetti popolari. Le prestazioni dichiarate dagli autori richiedono riscontri indipendenti.
 
-News legge fino a quattro video alla volta per un singolo tag o sei in totale quando aggiorna più tag. Le ricerche e il controllo delle visualizzazioni si ripetono a ogni aggiornamento. Per quattro ore il server può riutilizzare in memoria le estrazioni riuscite per lo stesso account, video, argomento, modello e filtri. I passaggi riutilizzati entrano nel confronto e nei controlli finali insieme a quelli nuovi. Appena ha materiale sufficiente, inizia a selezionare le notizie mentre continua a leggere gli altri video. In parallelo News consulta le testate e controlla che le citazioni corrispondano al testo delle fonti. Il confronto finale dà priorità ai fatti riportati da più fonti e tiene separati gli sviluppi diversi della stessa vicenda.
+News legge fino a quattro video alla volta per un singolo tag o sei in totale quando aggiorna più tag. Le ricerche e il controllo delle visualizzazioni si ripetono a ogni aggiornamento. Per 24 ore il server può riutilizzare le estrazioni riuscite per lo stesso account, video, argomento, modello e filtri. La cache compressa delle estrazioni occupa al massimo 256 KiB su disco e sopravvive al riavvio. News non salva su disco le trascrizioni complete. In memoria le due cache dei sottotitoli, diretti e alternativi, conservano ciascuna fino a 2 MiB di dati compressi. I passaggi riutilizzati entrano nel confronto e nei controlli finali insieme a quelli nuovi. News estrae i fatti mentre continua a leggere gli altri video. Scrive gli approfondimenti solo per le notizie selezionate e limita a quattro le richieste simultanee a NVIDIA durante la ricerca. In parallelo News consulta le testate e controlla che le citazioni corrispondano al testo delle fonti. Il confronto finale dà priorità ai fatti riportati da più fonti e tiene separati gli sviluppi diversi della stessa vicenda.
 
 Per ogni video pubblico da analizzare, anche durante gli aggiornamenti programmati, il server prova prima **Chiedi** con il tuo account YouTube. La domanda è fissa e non contiene le tue preferenze. Se lo stesso video compare in più tag, la richiesta viene riutilizzata nello stesso aggiornamento. Il modello scelto per le News confronta gli appunti e le trascrizioni disponibili, applica le tue preferenze e seleziona fino a 16 notizie per tag. Gli appunti non valgono come citazioni testuali o conferme esterne.
 

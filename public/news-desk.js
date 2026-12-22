@@ -51,8 +51,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (icons) line.append(icons)
     if (item.tag !== category && item.tag !== section) line.append(node('b', '', item.tag))
     if (part.published) line.append(node('span', '', age(part.published)))
-    if (item.provisional) line.append(node('span', 'changed', 'Anteprima'))
-    else if (newCount(item)) line.append(node('span', 'development-badge', newLabel(newCount(item))))
+    if (newCount(item)) line.append(node('span', 'development-badge', newLabel(newCount(item))))
     else if (updates.has(item)) line.append(node('span', 'changed', updates.get(item).source ? 'Nuova fonte' : 'Aggiornata'))
     if (part.clip.type && part.clip.type !== 'Resoconto') line.append(node('span', '', part.clip.type))
     return line
@@ -349,7 +348,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (category !== tab) pages = 1
     category = tab
     labels = sections
-    const current = new Map(entries.filter(item => !item.provisional).map(item => [item.id, item]))
+    const current = new Map(entries.map(item => [item.id, item]))
     items = category === 'Salvate' ? [...stars.values()].reverse().map(saved => current.get(saved.id) || saved).map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),
       parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))
