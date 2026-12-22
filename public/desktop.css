@@ -186,10 +186,10 @@ body:not(.expanded) .compact-nav .desktop-nav h2 { display: none; }
 #app:is([data-section=history],[data-section=library]) #list .result {
   padding: 9px 14px 9px 0; border-bottom: 1px solid var(--stroke); gap: 10px;
 }
-#app:is([data-section=history],[data-section=library]) .result .item-main { gap: 20px; }
-#app:is([data-section=history],[data-section=library])[data-tab=account] .result .poster { width: clamp(145px,13vw,230px); border-radius: 10px; }
-#app:is([data-section=history],[data-section=library]) .result .item-title { font-size: 17px; }
-#app:is([data-section=history],[data-section=library]) .result .item-stats { margin-top: 5px; }
+#app:is([data-section=history],[data-section=library]) #list .result .item-main { gap: 20px; }
+#app:is([data-section=history],[data-section=library])[data-tab=account] #list .result .poster { width: clamp(145px,13vw,230px); border-radius: 10px; }
+#app:is([data-section=history],[data-section=library]) #list .result .item-title { font-size: 17px; }
+#app:is([data-section=history],[data-section=library]) #list .result .item-stats { margin-top: 5px; }
 #app[data-section=channel] .channel-tabs { top: var(--header); }
 #app[data-section=channel] #library-view { --channel-art: clamp(178px, 17vw, 275px); }
 #app[data-section=channel] #list:not([data-channel-tab=community]) { row-gap: 19px; }
