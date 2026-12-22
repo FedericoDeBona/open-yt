@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { channelsFor, coverage, deskItems, rankNews, clipVideo, newsFilter, newsSections, newsStatus } from '../public/news.js'
+import { channelsFor, coverage, deskItems, newsPage, rankNews, clipVideo, newsFilter, newsSections, newsStatus } from '../public/news.js'
 
 test('News keeps update messages with the selected tag and out of saved stories', () => {
   const settings = { tags: [{ name: 'Arte' }, { name: 'Cultura' }, { name: 'Viaggi' }] }
@@ -69,4 +69,25 @@ test('News desk groups related passages, keeps evidence scoped and detects a cha
   const [updated] = deskItems(story, tag)
   assert.equal(updated.id, item.id)
   assert.notEqual(updated.version, item.version)
+})
+
+test('Popularity counts distinct publishers for one fact before recency, then limits the visible edition', () => {
+  const item = (id, published, hosts) => ({ id, published, tag: 'Scienza', parts: [
+    { clip: {}, sources: hosts.map((host, i) => ({ url: 'https://' + host + '/' + i })), videos: [] }
+  ] })
+  const popular = item('first', 1, ['a.it', 'b.it', 'c.it'])
+  const second = item('second', 2, ['a.it', 'b.it'])
+  const recent = item('third', 9999999999, ['a.it', 'www.a.it', 'a.it'])
+  recent.parts.push(item('other', 3, ['d.it']).parts[0])
+  const others = Array.from({ length: 10 }, (_, i) => item('story' + i, 100 + i, ['a.it']))
+  const ranked = rankNews([...others, recent, second, popular])
+  assert.deepEqual(ranked.slice(0, 4), [popular, second, recent, others[9]])
+  const labels = { first: 'Stesso tema', third: 'Stesso tema' }
+  const page = (category, pages) => newsPage(ranked, labels, category, pages).flatMap(group => group.items)
+  assert.equal(page().length, 8)
+  assert.deepEqual(page().slice(0, 3), [popular, second, recent])
+  assert.equal(page('Scienza').length, 6)
+  assert.equal(page('Scienza', 2).length, 12)
+  assert.deepEqual(page('Salvate'), ranked)
+  assert.equal(new Set(page('Scienza', 3)).size, ranked.length)
 })

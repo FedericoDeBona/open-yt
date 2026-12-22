@@ -65,6 +65,39 @@ async function request(url) {
   return legacy ? new TextDecoder('windows-1252').decode(bytes) : bytes.toString('utf8')
 }
 
+// Follow only the publisher's own image metadata. Never pass an arbitrary
+// image URL, a redirect or an active document through the authenticated site.
+const imageHosts = new Map([
+  ['openai.com', 'images.ctfassets.net'],
+  ['www.theguardian.com', 'i.guim.co.uk'],
+  ['www.bbc.com', 'ichef.bbci.co.uk'],
+  ['www.bbc.co.uk', 'ichef.bbci.co.uk']
+])
+
+export function articlePhotoUrl(article, html) {
+  const page = URL.parse(publisherUrl(article))
+  if (!page) return
+  for (const { attribs } of byTag(parseDocument(html), 'meta')) {
+    if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
+    const url = attribs.content && URL.parse(attribs.content, page)
+    if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
+        (url.hostname !== page.hostname && url.hostname !== imageHosts.get(page.hostname)) ||
+        /(?:logo|favicon|placeholder|default[-_]image|\.svg\b)/i.test(url.pathname)) continue
+    return url.href
+  }
+}
+
+export async function articlePhoto(article) {
+  const page = publisherUrl(article)
+  if (!page) return
+  const url = articlePhotoUrl(page, await request(page))
+  if (!url) return
+  const bytes = await download(url, 4 * 1024 * 1024)
+  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { bytes, type: 'image/jpeg' }
+  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return { bytes, type: 'image/png' }
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return { bytes, type: 'image/webp' }
+}
+
 async function json(url, params) {
   return JSON.parse(await request(href(url, params)))
 }

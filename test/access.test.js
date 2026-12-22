@@ -38,7 +38,7 @@ test('only sessions bound to the Google owner can use private routes', async t =
   const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookieFor('other') } })
   assert.deepEqual(await stranger.json(), { authenticated: false })
   for (const path of [
-    '/account', '/news', '/library/history', video, video + '/comments', video + '/like',
+    '/account', '/news', '/news/photo/abc/0', '/library/history', video, video + '/comments', video + '/like',
     '/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest'
   ]) {
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)

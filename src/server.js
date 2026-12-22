@@ -6,6 +6,8 @@ import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
 import { trailerFinder } from './news-trailers.js'
 import { createNews } from './news.js'
+import { articlePhoto } from './sources.js'
+import { limitConcurrency } from './news-highlights.js'
 import { transcriptCache } from './transcript-cache.js'
 import { newsTranscriptFallback } from './news-transcripts.js'
 import { codecProfile } from './formats.js'
@@ -140,6 +142,26 @@ app.get('/api/account', (req, res) => res.json(connectionState()))
 const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription, ...transcripts })
 app.get('/api/news', (req, res) => res.json(news.view(req.query.revision)))
+
+const photos = new Map()
+const loadPhoto = limitConcurrency(3)
+app.get('/api/news/photo/:story/:index', async (req, res) => {
+  const { story, index } = req.params
+  if (!/^\d{1,3}$/.test(index)) return res.sendStatus(404)
+  const article = news.view().articles.find(a => (a.id || a.videos?.[0]?.id) === story)
+  const url = article?.sources?.[index]?.url
+  if (!url) return res.sendStatus(404)
+  let entry = photos.get(url)
+  if (!entry || entry.until <= Date.now()) {
+    allow('news-photo', req.sessionId, 50, 60_000)
+    if (photos.size >= 24) photos.delete(photos.keys().next().value)
+    entry = { until: Date.now() + 300000, result: loadPhoto(() => articlePhoto(url)).catch(() => null) }
+    photos.set(url, entry)
+  }
+  const photo = await entry.result
+  if (!photo) return res.sendStatus(404)
+  res.type(photo.type).send(photo.bytes)
+})
 const trailer = trailerFinder(trailerSearch)
 app.post('/api/news/trailer', async (req, res) => {
   allow('news-trailer', req.sessionId, 50, 60_000)

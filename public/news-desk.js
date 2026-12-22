@@ -1,6 +1,7 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { glyph } from './icons.js'
-import { sectionGroups, newsLead, newsUpdate, rankNews, sourcesFor } from './news-model.js'
+import { showPicture } from './news-pictures.js'
+import { newsPage, newsLead, newsUpdate, rankNews, sourcesFor } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -24,7 +25,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const trailers = new Map()
   const updates = new Map()
   let items = [], legacy = [], category, selected, filter = 'all', undo, change
-  let labels, readingOrder = []
+  let labels, readingOrder = [], pages = 1
   const isRead = item => read.get(item.id) === item.version
   const multi = item => sourcesFor(item).publishers.length > 1
   const visible = () => filter === 'multi' ? items.filter(multi)
@@ -42,9 +43,9 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (on) read.set(item.id, item.version)
   }
 
-  function meta(item, part) {
+  function meta(item, part, section) {
     const line = node('div', 'edition-meta')
-    line.append(node('b', '', item.tag))
+    if (item.tag !== section) line.append(node('b', '', item.tag))
     if (part.published) line.append(node('span', '', age(part.published)))
     if (item.provisional) line.append(node('span', 'changed', 'Anteprima'))
     else if (updates.has(item)) line.append(node('span', 'changed', 'Aggiornata'))
@@ -69,7 +70,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     return b
   }
 
-  // Only video-first stories request a trailer, and only near the viewport.
+  // Fetch pictures and trailers only as their rows approach the viewport.
   const loaders = new WeakMap()
   const observer = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) if (isIntersecting) {
@@ -78,10 +79,13 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
   }, { rootMargin: '220px' })
 
-  function media(item, part) {
+  function media(item, part, cover = false) {
     const slot = node('div', 'edition-media')
     const original = part.videos.find(v => v.id === part.clip.videoId) || part.videos[0]
-    function show(video, caption) {
+    const picture = node('div', 'edition-picture pending')
+    picture.setAttribute('aria-hidden', 'true')
+    if (cover) slot.append(picture)
+    function show(video, caption, trailer = false) {
       if (!newsVideoAllowed(video) || !/^[\w-]{11}$/.test(video.id)) return
       const watch = button('full-video', caption + ' · ' + video.title, null, () => {
         mark(item, true)
@@ -90,6 +94,12 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
         else drawList()
         play(video)
       }, true)
+      if (cover) {
+        watch.append(glyph('play'), node('span', '', trailer ? 'Trailer' : 'Video'))
+        slot.querySelector('.full-video')?.remove()
+        slot.append(watch)
+        return
+      }
       const image = node('img')
       image.alt = ''
       image.loading = 'lazy'
@@ -100,56 +110,60 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       watch.append(image, label)
       slot.replaceChildren(watch)
     }
-    show(original, 'Video completo')
-    if (item.kind) {
-      const key = item.kind + '/' + item.topic
-      loaders.set(slot, async () => {
-        if (!trailers.has(key)) {
-          const request = api('/news/trailer', { method: 'POST', body: { title: item.topic, kind: item.kind } }).catch(() => null)
-          trailers.set(key, request)
-          if (trailers.size > 80) trailers.delete(trailers.keys().next().value)
+    if (item.videoFirst) show(original, 'Video completo')
+    if (cover || item.kind) {
+      async function load() {
+        if (item.kind && item.videoFirst) {
+          const key = item.kind + '/' + item.topic
+          if (!trailers.has(key)) {
+            const request = api('/news/trailer', { method: 'POST', body: { title: item.topic, kind: item.kind } }).catch(() => null)
+            trailers.set(key, request)
+          }
+          const { trailer } = await trailers.get(key) || {}
+          if (!slot.isConnected) return
+          if (trailer) {
+            show(trailer.video, ['Trailer', trailer.language].filter(Boolean).join(' · '), true)
+            if (!cover || await showPicture(picture, { clip: {}, videos: [trailer.video] })) return
+          }
         }
-        const { trailer } = await trailers.get(key) || {}
-        if (trailer && slot.isConnected) show(trailer.video, ['Trailer', trailer.language].filter(Boolean).join(' · '))
-      })
+        if (cover) await showPicture(picture, part)
+      }
+      loaders.set(slot, () => load().catch(() => {}).finally(() => picture.classList.remove('pending')))
       observer.observe(slot)
     }
     return slot
   }
 
-  function article(item, size) {
-    const card = node('article', 'edition-item ' + size + (isRead(item) ? ' was-read' : ''))
-    const { part, summary } = newsLead(item, updates.get(item))
+  function article(item, section) {
+    const card = node('article', 'edition-item' + (isRead(item) ? ' was-read' : ''))
+    const { part } = newsLead(item, updates.get(item))
     const copy = node('div', 'edition-copy')
-    const line = meta(item, part)
-    line.append(bookmark(item))
+    const line = meta(item, part, section)
     const title = button('edition-title', part.title, null, () => open(item))
     title.dataset.id = item.id
-    const heading = node(size === 'lead' ? 'h2' : 'h3')
+    const heading = node('h3')
     heading.append(title)
     copy.append(line, heading)
-    if (summary) copy.append(node('p', '', summary))
     const { publishers } = sourcesFor({ parts: [part] })
-    const by = publishers.slice(0, 2).join(' · ') + (publishers.length > 2 ? ' +' + (publishers.length - 2) : '')
-    const foot = button('edition-by', by || 'Leggi', null, () => open(item))
+    const by = publishers.length > 1 ? publishers.length + ' fonti' : publishers[0] || 'Leggi'
+    const foot = button('edition-by', by, null, () => open(item))
     if (item.parts.length > 1) foot.append(node('span', '', item.parts.length + ' sviluppi'))
     foot.append(glyph('right'))
     copy.append(foot)
-    if (item.videoFirst) card.append(media(item, part))
-    card.append(copy)
+    card.append(media(item, part, true), copy, bookmark(item))
     return card
   }
 
   function filters(list) {
     const summary = node('div', 'edition-heading')
-    const label = category || 'In primo piano'
-    summary.append(node('h2', '', label))
+    summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : 'Per popolarità'))
     const options = node('details', 'reading-filters')
     const toggle = node('summary', '', filter === 'all' ? 'Filtri' : filter === 'unread' ? 'Da leggere' : 'Più fonti')
     toggle.prepend(glyph('sliders'))
     const views = node('div', 'views')
     function choice(key, name, count) {
       const tab = button('view-choice', name + (count == null ? '' : ' · ' + count), null, () => {
+        pages = 1
         filter = key
         drawList()
       })
@@ -159,7 +173,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     choice('all', 'Tutte')
     choice('unread', 'Da leggere', items.filter(item => !isRead(item)).length)
     choice('multi', 'Più fonti', items.filter(multi).length)
-    const all = button('view-choice', 'Segna tutte come lette', 'checks', () => {
+    const all = button('view-choice', 'Segna le visibili come lette', 'checks', () => {
       undo = new Map(read)
       for (const item of list) mark(item, true)
       persist(read)
@@ -175,8 +189,10 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   function drawList() {
     observer.disconnect()
     const list = visible()
+    const groups = newsPage(list, labels, category, pages)
+    readingOrder = groups.flatMap(group => group.items)
     root.replaceChildren()
-    if (items.length) root.append(filters(list))
+    if (items.length) root.append(filters(readingOrder))
     if (undo) {
       const message = node('div', 'notice', 'Notizie segnate come lette')
       message.append(button('', 'Annulla', null, () => {
@@ -189,63 +205,27 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       }))
       root.append(message)
     }
-    const groups = sectionGroups(list, labels, !category)
-    readingOrder = groups.length ? groups.flatMap(group => group.items) : list
-    const index = node('nav', 'edition-index')
-    index.setAttribute('aria-label', 'Sezioni della rassegna')
-    if (groups.length > 1) root.append(index)
-    const group = (name, stories, featured = false) => {
+    for (const { title, items: stories } of groups) {
       const section = node('section', 'edition-group')
-      if (name) {
-        const heading = node('h3', 'grouphead', name)
-        if (groups.length) {
-          const count = stories.length
-          heading.append(node('span', '', count === 1 ? '1 notizia' : count + ' notizie'))
-          heading.tabIndex = -1
-          const jump = button('edition-jump', name, null, () => {
-            heading.focus({ preventScroll: true })
-            heading.scrollIntoView({ block: 'start' })
-          })
-          jump.append(node('span', '', String(count)))
-          index.append(jump)
-        }
+      if (title && title !== category) {
+        const heading = node('h2', 'grouphead', title)
+        heading.append(node('span', '', stories.length === 1 ? '1 notizia' : stories.length + ' notizie'))
         section.append(heading)
       }
-      if (featured) {
-        section.append(opening(stories))
-        stories = stories.slice(3)
-      }
-      const columns = node('div', 'edition-columns')
-      columns.append(...stories.map(item => article(item, 'brief')))
-      if (stories.length) section.append(columns)
+      section.append(...stories.map(item => article(item, title)))
       root.append(section)
     }
-    function opening(stories) {
-      const top = node('div', 'edition-opening')
-      top.append(article(stories[0], 'lead'))
-      if (stories.length > 1) {
-        const side = node('div', 'edition-side')
-        side.append(...stories.slice(1, 3).map(item => article(item, 'secondary')))
-        top.append(side)
-      }
-      return top
-    }
-    if (groups.length) {
-      groups.forEach(({ title, items }, i) => group(title, items, !category && i === 0 && items.length >= 3))
-    } else if (!category && list.length) {
-      root.append(opening(list))
-      const rest = Map.groupBy(list.slice(3), item => item.tag)
-      readingOrder = [...list.slice(0, 3), ...[...rest.values()].flat()]
-      for (const [name, stories] of rest) group(name, stories)
-    } else if (category === 'Salvate') group('', list)
-    else if (category) {
-      const today = new Date().toDateString()
-      const day = item => {
-        if (!item.published) return 'Altre notizie'
-        const date = new Date(item.published)
-        return date.toDateString() === today ? 'Oggi' : date.toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' })
-      }
-      for (const [date, stories] of Object.entries(Object.groupBy(list, day))) group(date, stories)
+    if (readingOrder.length < list.length) {
+      const more = button('edition-more', 'Mostra altre notizie', 'down', () => {
+        const shown = new Set(readingOrder)
+        pages++
+        drawList()
+        const first = readingOrder.find(i => !shown.has(i))
+        const next = [...root.querySelectorAll('.edition-title')].find(el => el.dataset.id === first?.id)
+        next?.focus({ preventScroll: true })
+        next?.scrollIntoView({ block: 'nearest' })
+      })
+      root.append(more)
     }
     if (!list.length && (!legacy.length || filter !== 'all')) {
       const empty = node('div', 'empty', filter === 'multi' ? 'Nessuna notizia riportata da più fonti.' : items.length ? 'Hai letto tutte le notizie.' : category === 'Salvate'
@@ -360,6 +340,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (category !== tab) {
       undo = null
       filter = 'all'
+      pages = 1
     }
     category = tab
     labels = sections
@@ -367,7 +348,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     items = category === 'Salvate' ? [...stars.values()].reverse().map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),
       parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))
-    })) : rankNews(entries, !category)
+    })) : rankNews(entries)
     collectUpdates()
     drawList()
   }

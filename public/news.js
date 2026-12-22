@@ -256,42 +256,6 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     return rows
   }
 
-  function cardFor(story, style) {
-    const card = node('article', 'news-card ' + style)
-    card.onclick = event => {
-      if (event.target.closest('button, a, .news-actions') || !window.getSelection()?.isCollapsed) return
-      openStory(story)
-    }
-    return card
-  }
-
-  function article(story, feature = false) {
-    const card = cardFor(story, feature ? 'news-feature' : 'news-brief')
-    const body = node('div', 'news-copy')
-    const title = node('h2')
-    title.append(button('news-title', story.title, null, () => openStory(story)))
-    const meta = metadata(story)
-    if (story.change) meta.append(node('span', 'news-updated', 'Aggiornata'))
-    const actions = actionsFor(story)
-    if (feature) {
-      meta.append(actions)
-      body.append(meta)
-    } else card.append(meta, actions)
-    body.append(title)
-    if (story.summary) body.append(node('p', '', story.summary))
-    card.append(body)
-    return card
-  }
-
-  function headlines(items) {
-    const section = node('section', 'news-opening')
-    const rows = node('div', 'news-briefs')
-    section.append(article(items[0], true))
-    for (const story of items.slice(1)) rows.append(article(story))
-    if (rows.childElementCount) section.append(rows)
-    return section
-  }
-
   function reader(story) {
     const layout = node('div', 'news-reader')
     const article = node('article', 'news-story')
@@ -481,7 +445,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
     const add = button('news-add-tag', 'Aggiungi tag', 'plus', () => editTag(null, tags), true)
     filters.replaceChildren(...tabs, add)
     checkTopics()
-    const entries = [], regular = []
+    const entries = []
     const drafts = edition.active?.map(j => j.draft).filter(Boolean) || (edition.draft ? [edition.draft] : [])
     const draft = drafts.find(d => !category || d.tag === category)
     if (!draft) showDraft = true
@@ -490,8 +454,7 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       const stories = tag ? current : tagFeed({ ...edition, draft: null }, topic)
       const pending = drafts.find(d => d.tag === topic.name)
       for (const story of pending && (showDraft || !stories.length) ? [pending] : stories) {
-        if (story.clips?.length || edition.sections?.labels?.[storyId(story)]) entries.push(...deskItems(story, topic))
-        else regular.push(story)
+        entries.push(...deskItems(story, topic))
       }
     }
     const updated = tag ? current[0]?.fetched : edition.updated
@@ -521,12 +484,8 @@ export function createNewsView({ api, node, notify, list, play, openStory, showF
       row.append(button('news-title', story.title, null, () => openStory(archived)), actionsFor(archived))
       return row
     }) : []
-    cards.replaceChildren()
-    if (savedView || entries.length || !regular.length) {
-      cards.append(desk.root)
-      desk.render(entries, category, old, counts, tags, edition.sections?.labels)
-    } else desk.stop()
-    if (regular.length) cards.append(headlines(regular))
+    cards.replaceChildren(desk.root)
+    desk.render(entries, category, old, counts, tags, edition.sections?.labels)
   }
 
   function accept(data) {

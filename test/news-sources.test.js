@@ -51,6 +51,7 @@ test('Matching articles and videos share one headline, even with a web lead', as
     account: { transcript: async () => ({ cues: [{ start: 5, text: quote }] }) } })
   assert.equal(story.clips.length, 1)
   assert.equal(story.clips[0].detail, article.detail)
+  assert.equal(story.clips[0].imageTime, 5)
   assert.equal(story.clips[0].videoId, video.id)
   assert.equal(story.clips[0].start, undefined)
   const [item] = deskItems(story, tag)

@@ -315,6 +315,7 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
     const feature = ambiguous.has(key(best)) && clean(group.feature)
     const model = feature && feature.length < 60 && !promo.test(feature) ? best.model + ' · ' + feature : best.model
     const passages = new Map(), sources = new Map()
+    const primary = best.videoId ? best : related.find(c => c.videoId)
     for (const c of [best, ...related]) {
       used.add(c)
       for (const source of c.sources || (c.source ? [c.source] : [])) {
@@ -326,7 +327,7 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
           ...(c.model && { label: c.label, type: c.type }) })
       }
     }
-    clips.push({ ...best, model, videoId: passages.keys().next().value, videoIds: [...passages.keys()], passages: [...passages.values()],
+    clips.push({ ...best, model, start: primary?.start, videoId: primary?.videoId, videoIds: [...passages.keys()], passages: [...passages.values()],
       source: sources.values().next().value, sources: [...sources.values()] })
   }
   const coverage = clip => new Set([...clip.videoIds.map(id => channels.get(id)), ...clip.sources.map(s => URL.parse(s.url)?.hostname)]).size
@@ -529,8 +530,10 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
   if (clips.length) return article(await groupHighlights(ai, clips, roundup.topic, prefs, rules, prior))
 
   function article(items) {
-    // Cue positions are used only to check evidence during extraction.
-    const clips = items.map(({ start, ...item }) => item)
+    // Keep an image cue scoped to the video that supplied the evidence.
+    // It is never a playback offset or a timestamp in a citation.
+    const clips = items.map(({ start, ...item }) =>
+      Number.isInteger(start) && start >= 0 ? { ...item, imageTime: start } : item)
     const ids = new Set(clips.flatMap(c => c.videoIds))
     const videos = [...ids].map(id => chosen.find(v => v.id === id)).filter(Boolean)
     const references = new Map(clips.flatMap(c => c.sources || c.source || []).map(s => [s.url, s]))

@@ -133,13 +133,22 @@ export function publicationTime(story, video) {
 
 const normalize = text => text.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim()
 
+function cover(story, sources, clip) {
+  const index = story.sources?.findIndex(s => s.url === sources[0]?.url)
+  const shared = !!clip?.videoId && story.clips?.some(c => c.videoId === clip.videoId && c !== clip)
+  return {
+    ...(index >= 0 && storyId(story) && !story.provisional && { photo: '/api/news/photo/' + encodeURIComponent(storyId(story)) + '/' + index }),
+    ...(shared && { shared: true })
+  }
+}
+
 // Keep each passage's evidence separate. Sharing a topic doesn't imply
 // that all the channels in the group reported every individual claim.
 export function deskItems(story, tag) {
   if (!story.clips?.length) {
     const { title, summary, videos = [], sources = [], detail, check } = story
     const published = publicationTime(story, videos[0])
-    const part = { title, published, videos, sources, check, clip: { label: summary, detail } }
+    const part = { title, published, videos, sources, check, ...cover(story, sources), clip: { label: summary, detail } }
     return [{ id: storyId(story), title, tag: tag.name, published, parts: [part], standalone: story,
       version: JSON.stringify([[title, summary, ...videos.map(v => v.id), ...sources.map(s => s.url)]]) }]
   }
@@ -161,7 +170,7 @@ export function deskItems(story, tag) {
     const published = clip.publishedAt || publicationTime(story, videos[0])
     const previous = grouped ? clip.previousSubject : clip.previousTitle
     const previousId = previous && tag.name + '/' + normalize(previous)
-    groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published, previousId })
+    groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published, previousId, ...cover(story, sources, clip) })
   }
   for (const item of groups.values()) {
     item.parts.sort((a, b) => b.published - a.published)
@@ -246,20 +255,36 @@ export function newsLead(item, update) {
     summary: summary && normalize(summary) !== normalize(part.title) ? summary : '' }
 }
 
-export function rankNews(items, mixed) {
-  const scores = new Map(items.map(item => [item, item.published +
-    6 * 3600000 * Math.min(3, Math.max(0, Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length) - 1))]))
-  const score = item => scores.get(item)
-  if (!mixed) return items.slice().sort((a, b) => b.published - a.published || score(b) - score(a))
-  const ranked = items.slice().sort((a, b) => score(b) - score(a))
-  // Alternate topics at similar freshness, without promoting stale editions.
-  const sorted = []
-  while (ranked.length) {
-    const recent = new Set(sorted.slice(-2).map(item => item.tag))
-    const index = ranked.findIndex(item => !recent.has(item.tag) && score(ranked[0]) - score(item) < 86400000)
-    sorted.push(...ranked.splice(Math.max(0, index), 1))
+// Count distinct publishers of the same fact, never raw views or separate
+// developments in a product roundup. Date breaks ties in every tab.
+export function popularity(item) {
+  return Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length)
+}
+
+export function rankNews(items) {
+  const count = new Map(items.map(item => [item, popularity(item)]))
+  return items.slice().sort((a, b) => count.get(b) - count.get(a) || b.published - a.published)
+}
+
+// Select the most reported stories before grouping. Keep related stories
+// together within a tie, without promoting a less covered story above them.
+export function newsPage(ranked, labels, category, pages = 1) {
+  if (category === 'Salvate') return ranked.length ? [{ title: '', items: ranked }] : []
+  const names = new Map()
+  for (const group of sectionGroups(ranked, labels, !category)) {
+    for (const item of group.items) names.set(item, group.title)
   }
-  return sorted
+  const visible = ranked.slice(0, pages * (category ? 6 : 8))
+  const result = []
+  for (const tier of Map.groupBy(visible, popularity).values()) {
+    const titleOf = item => names.get(item) || (!category ? item.tag : '')
+    for (const [title, items] of Map.groupBy(tier, titleOf)) {
+      if (result.at(-1)?.title === title) result.at(-1).items.push(...items)
+      else result.push({ title, items })
+    }
+  }
+  if (result[0]?.title === 'Altre notizie') result[0].title = 'In evidenza'
+  return result
 }
 
 // Keep a section together even when its stories span dates or tags. The
