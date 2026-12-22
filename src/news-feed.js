@@ -43,7 +43,7 @@ export function blocked(story, settings, rules) {
   const title = fields(story)
   const excluded = terms(settings.exclude)
   const text = norm([title, story.summary, story.detail, story.change, ...(story.clips || []).flatMap(c =>
-    [c.model, c.label, c.detail, ...(c.passages || []).map(p => p.label)]), ...(story.videos || []).map(v => v.title)].join(' '))
+    [c.model, c.label, c.detail, ...(c.insights || []).flatMap(s => [s.title, s.text]), ...(c.passages || []).map(p => p.label)]), ...(story.videos || []).map(v => v.title)].join(' '))
   if (excluded.some(term => matches(term, 'sport')) && sports.test(text)) return true
   if (excluded.some(term => matches(term, 'gossip')) && gossip.test(text)) return true
   return excluded.some(term => matches(title, term)) ||
@@ -400,7 +400,7 @@ export async function reviewEdition(articles, prefs, rules, ai) {
     'I vincoli sui film o sui giochi non riguardano articoli di altri argomenti. In reason indica solo la specifica esclusione violata, oppure stringa vuota se ammesso. In keep indica true per ogni notizia che non viola una esclusione. Non saltare nessun id. Formato {"decisions":[{"id":0,"reason":"","keep":true}]}'
   ].join(' ')
   const items = candidates.map(({ title, category, summary, videos, clips }, id) => ({
-    id, title, category, summary, clips: clips?.map(c => [c.model, c.label, c.detail,
+    id, title, category, summary, clips: clips?.map(c => [c.model, c.label, c.detail, ...(c.insights || []).flatMap(s => [s.title, s.text]),
       ...new Set((c.passages || []).map(p => p.label).filter(label => label && label !== c.label))]), videos: videos.map(v => v.title)
   }))
   const verified = new Map()

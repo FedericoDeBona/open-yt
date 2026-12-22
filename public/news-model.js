@@ -141,16 +141,24 @@ export function deskItems(story, tag) {
     // consolidates the channels that report the same fact into one clip.
     const grouped = kind || theme === 'IA'
     const repeated = story.clips.some(other => other !== clip && other.model.split(' · ')[0].trim() === subject)
-    const topic = grouped || (!clip.section && !repeated) ? subject : clipTitle(story, clip)
+    const topic = grouped ? subject : clip.thread || (!clip.section && !repeated ? subject : clipTitle(story, clip))
     const id = tag.name + '/' + (normalize(topic) || clip.videoId || clip.source?.url)
     if (!groups.has(id)) groups.set(id, {
       id, topic, tag: tag.name, theme, kind, videoFirst: videoFirst(tag), provisional: !!story.provisional, parts: []
     })
     const { videos, sources } = clipReferences(story, clip)
     const published = clip.publishedAt || publicationTime(story, videos[0])
-    const previous = grouped ? clip.previousSubject : clip.previousTitle
+    const previous = grouped ? clip.previousSubject : clip.previousThread || clip.previousTitle
     const previousId = previous && tag.name + '/' + normalize(previous)
-    groups.get(id).parts.push({ title: clipTitle(story, clip), clip, videos, sources, published, previousId, ...cover(story, sources, clip) })
+    const parts = groups.get(id).parts
+    const title = clipTitle(story, clip)
+    const same = parts.find(p => normalize(p.title) === normalize(title) && normalize(p.clip.label || '') === normalize(clip.label || ''))
+    if (same) {
+      for (const v of videos) if (!same.videos.some(other => other.id === v.id)) same.videos.push(v)
+      for (const s of sources) if (!same.sources.some(other => other.url === s.url)) same.sources.push(s)
+      continue
+    }
+    parts.push({ title, clip, videos, sources, published, previousId, ...cover(story, sources, clip) })
   }
   for (const item of groups.values()) {
     item.parts.sort((a, b) => b.published - a.published)
@@ -334,24 +342,59 @@ export function sectionGroups(items, labels = {}, mixed = false) {
   return groups
 }
 
-// Compare with this browser's last reading, not the last scheduled refresh.
-// An additional channel alone must not be presented as a new fact.
+// Match facts before counting additions. An earlier row can explain only one
+// current development, even when two updates share a title or a video.
 export function newsUpdate(item, version) {
   if (!version || version === item.version || item.provisional) return
   let before
   try { before = JSON.parse(version) } catch { return }
-  if (!Array.isArray(before) || !before.every(Array.isArray)) return
-  const index = item.parts.findIndex(p => !before.some(([, label]) => label === p.clip.label))
-  if (index >= 0) {
-    const part = item.parts[index]
-    const earlier = before.find(([title]) => title === part.title || title === part.clip.previousTitle)?.[1]
-    const sentences = (part.clip.label || '').split(/(?<=[.!?])\s+/)
-    const delta = sentences.filter(s => !earlier?.includes(s)).join(' ')
-    if (delta) return { index, text: delta, earlier }
+  if (!Array.isArray(before) || !before.length || !before.every(row => Array.isArray(row) &&
+    typeof row[0] === 'string' && typeof row[1] === 'string')) return
+  const remaining = new Set(before)
+  const unmatched = new Set(item.parts.keys())
+  const revised = []
+  function match(test, compare = false) {
+    for (const index of unmatched) {
+      const part = item.parts[index]
+      const row = [...remaining].find(old => test(part, old))
+      if (!row) continue
+      remaining.delete(row)
+      unmatched.delete(index)
+      if (!compare) continue
+      const earlier = row[1]
+      const sentences = (part.clip.label || '').split(/(?<=[.!?])\s+/)
+      const text = sentences.filter(s => !normalize(earlier).includes(normalize(s))).join(' ')
+      if (text) revised.push({ index, text, earlier })
+    }
   }
+  match((p, [, label]) => normalize(p.clip.label || '') === normalize(label))
+  match((p, [title]) => normalize(p.title) === normalize(title) || p.clip.previousTitle === title, true)
+  // A single rewritten article hasn't necessarily gained a second event.
+  if (item.parts.length === 1 && before.length === 1) match(() => true, true)
+  const added = [...unmatched]
+  if (added.length && (remaining.size < before.length || item.parts.length > before.length)) {
+    return { added, revised }
+  }
+  if (revised.length) return revised.length === 1 ? revised[0] : { ...revised[0], revised }
+  if (added.length) return { index: added[0], text: item.parts[added[0]].clip.label }
   const known = new Set(before.flatMap(row => row.slice(2)))
-  const extra = item.parts.flatMap(p => p.videos).find(v => !known.has(v.id))
-  if (extra) return { index: item.parts.findIndex(p => p.videos.includes(extra)), text: 'Nuova fonte · ' + (extra.author || extra.title) }
-  const source = item.parts.flatMap(p => p.sources).find(s => !known.has(s.url))
-  if (source) return { index: item.parts.findIndex(p => p.sources.includes(source)), text: 'Nuova fonte · ' + source.title }
+  for (const [index, part] of item.parts.entries()) {
+    const source = citations(part).find(s => !known.has(s.youtube ? new URL(s.url).searchParams.get('v') : s.url))
+    if (source) return { index, source: true, text: 'Nuova fonte · ' + (source.youtube ? source.publisher : source.title) }
+  }
+}
+
+// Editions saved before the introduction of titled details still have a
+// context paragraph. Keep the text intact and give it a useful disclosure.
+export function insightsFor(clip) {
+  if (clip.insights?.length) return clip.insights
+  const text = clip.detail?.trim()
+  if (!text || normalize(text) === normalize(clip.label || '')) return []
+  const title = [
+    [/\b(prezz[io]|costa|costi|tariff[ae])\b/i, 'Costi e condizioni'],
+    [/\b(disponibil\w*|accesso|accedere|possono usare|abbonati)\b/i, 'Disponibilità e accesso'],
+    [/\b(test|benchmark|prove|risultati)\b/i, 'Le prove e i risultati'],
+    [/\b(uscita|debutto|esce|in sala)\b/i, 'Quando esce']
+  ].find(([pattern]) => pattern.test(text))?.[1] || 'Il contesto'
+  return [{ title, text }]
 }

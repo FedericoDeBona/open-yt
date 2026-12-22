@@ -127,8 +127,10 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
   function references(container, part) {
     const links = citations(part)
     if (!links.length) return
-    const section = node('section', 'news-citations')
-    section.append(node('h3', '', 'Fonti'))
+    const section = node('details', 'news-citations')
+    const toggle = node('summary', '', 'Fonti')
+    toggle.append(node('span', '', String(links.length)), glyph('down'))
+    section.append(toggle)
     if (part.check) section.append(node('p', 'news-check', part.check))
     for (const [i, source] of links.entries()) {
       const link = node('a', 'news-source')

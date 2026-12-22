@@ -1,7 +1,7 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { glyph } from './icons.js'
 import { showPicture } from './news-pictures.js'
-import { newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews, sourcesFor } from './news-model.js'
+import { insightsFor, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews, sourcesFor } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -26,9 +26,13 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const updates = new Map()
   let items = [], category, selected, filter = 'all', undo, change
   let labels, readingOrder = [], pages = 1
-  const isRead = item => read.get(item.id) === item.version
+  const lastRead = item => read.get(item.id) || read.get(item.parts.find(p => p.previousId && read.has(p.previousId))?.previousId)
+  const isRead = item => !!lastRead(item) && !updates.has(item)
+  const newCount = item => updates.get(item)?.added?.length || 0
+  const newLabel = count => count === 1 ? '1 nuovo sviluppo' : count + ' nuovi sviluppi'
   const multi = item => sourcesFor(item).publishers.length > 1
   const visible = () => filter === 'multi' ? items.filter(multi)
+    : filter === 'developments' ? items.filter(newCount)
     : filter === 'unread' ? items.filter(item => !isRead(item) || item === selected) : items
 
   function persist(map) {
@@ -41,6 +45,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     read.delete(item.id)
     updates.delete(item)
     if (on) read.set(item.id, item.version)
+    else for (const part of item.parts) if (part.previousId) read.delete(part.previousId)
   }
 
   function meta(item, part, section) {
@@ -48,7 +53,8 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     if (item.tag !== section) line.append(node('b', '', item.tag))
     if (part.published) line.append(node('span', '', age(part.published)))
     if (item.provisional) line.append(node('span', 'changed', 'Anteprima'))
-    else if (updates.has(item)) line.append(node('span', 'changed', 'Aggiornata'))
+    else if (newCount(item)) line.append(node('span', 'development-badge', newLabel(newCount(item))))
+    else if (updates.has(item)) line.append(node('span', 'changed', updates.get(item).source ? 'Nuova fonte' : 'Aggiornata'))
     if (part.clip.type && part.clip.type !== 'Resoconto') line.append(node('span', '', part.clip.type))
     return line
   }
@@ -136,7 +142,8 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function article(item, section) {
     const card = node('article', 'edition-item' + (isRead(item) ? ' was-read' : ''))
-    const { part } = newsLead(item, updates.get(item))
+    const update = updates.get(item)
+    const { part } = newsLead(item, update?.source ? undefined : update)
     const copy = node('div', 'edition-copy')
     const line = meta(item, part, section)
     const title = button('edition-title', newsCardTitle(item, part), null, () => open(item))
@@ -147,7 +154,8 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const { publishers } = sourcesFor({ parts: [part] })
     const by = publishers.length > 1 ? publishers.length + ' fonti' : publishers[0] || 'Leggi'
     const foot = button('edition-by', by, null, () => open(item))
-    if (item.parts.length > 1) foot.append(node('span', '', item.parts.length + ' sviluppi'))
+    const developments = item.parts.length - 1
+    if (developments && !newCount(item)) foot.append(node('span', '', developments === 1 ? '1 sviluppo' : developments + ' sviluppi'))
     foot.append(glyph('right'))
     copy.append(foot)
     card.append(media(item, part, true), copy, bookmark(item))
@@ -159,7 +167,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const order = grouped ? 'Popolarità e rilevanza per sezione' : 'Popolarità e rilevanza'
     summary.append(node('span', 'edition-order', category === 'Salvate' ? 'Salvate' : order))
     const options = node('details', 'reading-filters')
-    const toggle = node('summary', '', filter === 'all' ? 'Filtri' : filter === 'unread' ? 'Da leggere' : 'Più fonti')
+    const toggle = node('summary', '', { all: 'Filtri', unread: 'Da leggere', developments: 'Nuovi sviluppi', multi: 'Più fonti' }[filter])
     toggle.prepend(glyph('sliders'))
     const views = node('div', 'views')
     function choice(key, name, count) {
@@ -173,6 +181,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
     choice('all', 'Tutte')
     choice('unread', 'Da leggere', items.filter(item => !isRead(item)).length)
+    choice('developments', 'Nuovi sviluppi', items.filter(newCount).length)
     choice('multi', 'Più fonti', items.filter(multi).length)
     const all = button('view-choice', 'Segna le visibili come lette', 'checks', () => {
       undo = new Map(read)
@@ -229,7 +238,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       root.append(more)
     }
     if (!list.length) {
-      const empty = node('div', 'empty', filter === 'multi' ? 'Nessuna notizia riportata da più fonti.' : items.length ? 'Hai letto tutte le notizie.' : category === 'Salvate'
+      const empty = node('div', 'empty', filter === 'developments' ? 'Nessun nuovo sviluppo da leggere.' : filter === 'multi' ? 'Nessuna notizia riportata da più fonti.' : items.length ? 'Hai letto tutte le notizie.' : category === 'Salvate'
         ? 'Usa il segnalibro nella notizia per ritrovarla qui.' : 'Premi Aggiorna per cercare notizie sul web e su YouTube.')
       if (items.length) empty.append(button('', 'Mostra tutte', null, () => { filter = 'all'; drawList() }))
       root.append(empty)
@@ -267,6 +276,66 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     origin?.focus({ preventScroll: true })
   }
 
+  function disclosure(title, text) {
+    const details = node('details', 'edition-insight')
+    const toggle = node('summary', '', title)
+    toggle.append(glyph('down'))
+    details.append(toggle, node('p', '', text))
+    return details
+  }
+
+  function contents(section, part, index) {
+    const { clip } = part
+    const revision = change?.revised?.find(row => row.index === index) || (change?.index === index && change)
+    if (revision?.earlier) {
+      section.append(node('h4', 'changed', 'Dall’ultima lettura'))
+    }
+    if (clip.label) {
+      const paragraph = node('p')
+      for (const sentence of clip.label.split(/(?<=[.!?])(?=\s)/)) {
+        const changed = revision?.earlier && revision.text.includes(sentence.trim())
+        paragraph.append(changed ? node('mark', '', sentence) : sentence)
+      }
+      section.append(paragraph)
+    }
+    if (clip.insights?.length && clip.detail && clip.detail !== clip.label) section.append(node('p', '', clip.detail))
+    if (revision?.earlier) section.append(disclosure('Versione precedente', revision.earlier))
+    for (const { title, text } of insightsFor(clip)) section.append(disclosure(title, text))
+    references(section, part)
+    if (revision?.source) {
+      const toggle = section.querySelector('.news-citations summary')
+      toggle?.classList.add('changed')
+      toggle?.querySelector('.glyph')?.before(node('span', '', '· Nuova fonte'))
+    }
+  }
+
+  function developments(item, first) {
+    const list = node('section', 'edition-developments')
+    const heading = node('h3', '', 'Sviluppi')
+    heading.append(node('span', '', String(item.parts.length - 1)))
+    list.append(heading)
+    for (const [index, part] of item.parts.entries()) {
+      if (index === first) continue
+      const section = node('details', 'edition-part')
+      const toggle = node('summary')
+      const line = meta(item, part, item.tag)
+      if (change?.added?.includes(index)) {
+        line.prepend(node('span', 'development-badge', 'Nuovo'))
+        section.classList.add('is-new')
+        section.open = true
+      } else if (change?.index === index || change?.revised?.some(row => row.index === index)) {
+        line.prepend(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornato'))
+        section.open = true
+      }
+      toggle.append(line, node('span', 'development-title', part.title), glyph('down'))
+      section.append(toggle)
+      if (item.videoFirst) section.append(media(item, part))
+      contents(section, part, index)
+      list.append(section)
+    }
+    return list
+  }
+
   function drawReader() {
     const item = selected
     const list = readingOrder
@@ -275,27 +344,26 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     const next = button('tool', 'Notizia successiva', 'right', () => move(1), true)
     prev.disabled = list.indexOf(item) <= 0
     next.disabled = list.at(-1) === item
-    top.append(button('return', 'News', 'close', closeReader), bookmark(item), prev, next)
+    top.append(button('return', 'Torna alle News', 'back', closeReader, true), bookmark(item), prev, next)
     const body = node('article', 'edition-reader')
-    const first = newsLead(item, change).index
-    for (const index of new Set([first, ...item.parts.keys()])) {
-      const part = item.parts[index]
-      const section = node('section', 'edition-part')
-      section.append(meta(item, part), node(index === first ? 'h2' : 'h3', '', part.title))
-      if (item.videoFirst) section.append(media(item, part))
-      if (change?.index === index) {
-        section.append(node('h4', '', 'Dall’ultima lettura'), node('p', '', change.text))
-        if (change.earlier) {
-          const before = node('details', 'earlier')
-          before.append(node('summary', '', 'Versione precedente'), node('p', '', change.earlier))
-          section.append(before)
-        }
-      }
-      if (change?.index !== index || !change.earlier && change.text !== part.clip.label) section.append(node('p', '', part.clip.label))
-      if (part.clip.detail) section.append(node('h4', '', 'Il contesto'), node('p', '', part.clip.detail))
-      references(section, part)
-      body.append(section)
+    const { part, index } = newsLead(item, change?.source ? undefined : change)
+    const section = node('section', 'edition-part')
+    const line = meta(item, part)
+    if (change?.added?.includes(index)) line.append(node('span', 'development-badge', 'Nuovo sviluppo'))
+    const heading = node('h2')
+    heading.append(node('span', '', part.title))
+    if (item.videoFirst) section.append(media(item, part))
+    else {
+      const hero = node('div', 'edition-hero')
+      hero.setAttribute('aria-hidden', 'true')
+      section.append(hero)
+      // Let the reader mount before asking the existing photo/frame cache.
+      queueMicrotask(() => showPicture(hero, part).catch(() => {}))
     }
+    section.append(line, heading)
+    contents(section, part, index)
+    body.append(section)
+    if (item.parts.length > 1) body.append(developments(item, index))
     const actions = node('div', 'edition-links')
     const readButton = button('', isRead(item) ? 'Segna da leggere' : 'Segna come letta', 'watched', () => {
       mark(item, !isRead(item))
@@ -326,8 +394,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   function collectUpdates() {
     updates.clear()
     for (const item of items) {
-      const previous = item.parts.find(p => p.previousId && read.has(p.previousId))
-      const update = newsUpdate(item, read.get(item.id) || read.get(previous?.previousId))
+      const update = newsUpdate(item, lastRead(item))
       if (update) updates.set(item, update)
     }
   }
@@ -340,7 +407,8 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     }
     category = tab
     labels = sections
-    items = category === 'Salvate' ? [...stars.values()].reverse().map(item => ({
+    const current = new Map(entries.filter(item => !item.provisional).map(item => [item.id, item]))
+    items = category === 'Salvate' ? [...stars.values()].reverse().map(saved => current.get(saved.id) || saved).map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),
       parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))
     })) : rankNews(entries)
