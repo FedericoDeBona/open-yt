@@ -200,7 +200,7 @@ Con **+** scrivi quello che vuoi seguire, da «AI news» a «AI news, nuovi mode
 
 **Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
 
-Apri il titolo per leggere la notizia. Sotto il testo, tocca i pulsanti con la freccia per espandere gli approfondimenti disponibili. **Fonti** indica quanti link puoi aprire e mostra gli articoli e i video originali quando lo tocchi.
+Apri il titolo per leggere la notizia. Sotto il testo, tocca i pulsanti con la freccia per espandere gli approfondimenti disponibili. Tocca **Fonti** per vedere gli articoli e i video originali.
 
 La sezione **Sviluppi** raccoglie gli altri fatti della stessa vicenda, dai più recenti. Ognuno ha data, dettagli e fonti propri. Se hai già letto l’articolo, la scheda segnala quanti sviluppi sono comparsi dall’ultima lettura. Quando lo apri li trovi già espansi e il contatore si azzera. In **Salvate** vedi la versione corrente se la notizia è ancora presente nella rassegna, altrimenti resta disponibile la copia salvata.
 

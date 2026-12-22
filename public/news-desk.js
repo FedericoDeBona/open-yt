@@ -2,7 +2,7 @@ import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { brandIcons } from './news-brands.js'
 import { glyph } from './icons.js'
 import { showPicture } from './news-pictures.js'
-import { insightsFor, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews, sourcesFor } from './news-model.js'
+import { insightsFor, newsCardTitle, newsPage, newsLead, newsUpdate, primaryVideo, rankNews } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -150,14 +150,13 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     title.dataset.id = item.id
     const heading = node('h3')
     heading.append(title)
-    copy.append(line, heading)
-    const { publishers } = sourcesFor({ parts: [part] })
-    const by = publishers.length > 1 ? publishers.length + ' fonti' : publishers[0] || 'Leggi'
-    const foot = button('edition-by', by, null, () => open(item))
     const developments = item.parts.length - 1
-    if (developments && !newCount(item)) foot.append(node('span', '', developments === 1 ? '1 sviluppo' : developments + ' sviluppi'))
-    foot.append(glyph('right'))
-    copy.append(foot)
+    if (developments && !newCount(item)) {
+      const count = node('span', 'development-count', developments === 1 ? '1 sviluppo' : developments + ' sviluppi')
+      count.append(glyph('right'))
+      line.append(count)
+    }
+    copy.append(heading, line)
     card.append(media(item, part, true), copy, bookmark(item))
     return card
   }
