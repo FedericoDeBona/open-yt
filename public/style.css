@@ -276,7 +276,6 @@ html:has(#app[data-section=channel]) { scroll-padding-top: calc(114px + var(--to
 }
 .station[data-discovery] .station-type { display: flex; align-items: center; gap: 5px; color: #ffccac; }
 .station[data-discovery=youtube] .station-type { color: #ffb1b8; }
-.station[data-discovery=explore] .station-type { color: #97f1df; }
 .station[data-discovery] .station-type::before {
   content: ''; width: 11px; height: 11px; background: currentColor;
   clip-path: polygon(50% 0, 64% 36%, 100% 50%, 64% 64%, 50% 100%, 36% 64%, 0 50%, 36% 36%);
@@ -376,6 +375,10 @@ input::placeholder { color: var(--muted); }
 .music-row .section-heading { gap: 6px; }
 .music-row .release-date, .music-row .playlist-artists {
   display: block; margin-top: 6px; color: var(--accent-text); font-size: 12px; font-weight: 600; line-height: 1.35;
+}
+.music-row .music-reason {
+  display: block; margin-top: 5px; font-size: 12px; color: var(--accent-text);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .music-row .release-reason { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .music-row .collection-type[aria-busy] .glyph { animation: orbit .85s linear infinite; }

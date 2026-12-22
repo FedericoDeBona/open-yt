@@ -1,101 +1,72 @@
 import { musicArtists, musicIdentity } from '../public/music.js'
-import { musicRadio, replays, song } from './discovery.js'
+import { listened, replays, song, musicRadio } from './discovery.js'
 
 const watched = item => item.watchedPercent > 0 || item.resumeSeconds > 0
-const names = pool => new Set(pool.flatMap(musicArtists))
-const matches = (set, track) => musicArtists(track).some(name => set.has(name))
 
-// A Music queue must actually start with the requested recording. An
-// unrelated default queue, genre shelf or seasonal chart is never a seed.
-async function radio(seed, load) {
-  const tracks = await load(seed.id).catch(() => [])
-  return tracks[0]?.id === seed.id ? tracks.filter(song) : []
+export async function songRadio(seed, load) {
+  const items = await load(seed.id).catch(() => [])
+  return items[0]?.id === seed.id && song(items[0]) ? items.filter(song) : []
 }
 
-export async function discoveryRadios({ shelves, history, liked, sources, stations, previous, round }, load, viewCounts) {
-  if (!sources.length) return []
-  // The account stations lean heavily on repeats. Use them as exclusions
-  // and ask Music for independent song radios around the same listens.
-  const direct = (await Promise.all(sources.slice(0, 3).map(seed => radio(seed, load)))).filter(pool => pool.length)
-  if (!direct.length) return []
-  const familiar = [...history, ...liked, ...sources, ...stations.flat(), ...direct.map(pool => pool[0])]
-  for (const row of shelves) {
-    for (const item of row.items) {
-      if (item.kind === 'video' && (replays(row) || watched(item))) familiar.push(item)
-      if (item.id.startsWith('RDE')) familiar.push({ author: item.title })
-    }
-  }
-
-  // A second hop is allowed only through an artist on a direct radio.
-  // Prefer a neighbour also suggested by the signed-in station.
-  const anchors = names([...sources, ...direct.map(pool => pool[0])])
-  const personal = names(stations.flat())
-  const neighbours = []
-  const candidates = direct.flat().filter(item => !matches(anchors, item))
-  candidates.sort((a, b) => Number(matches(personal, b)) - Number(matches(personal, a)))
-  for (const item of candidates) {
-    if (matches(names(neighbours), item)) continue
-    neighbours.push(item)
-    if (neighbours.length === 2) break
-  }
-  const adjacent = await Promise.all(neighbours.map(seed => radio(seed, load)))
-  const linked = names(direct.flat())
-  const related = adjacent.filter(pool => [...names(pool.slice(1))].filter(name => linked.has(name)).length >= 3)
-  const pools = [...direct, ...related]
-  familiar.push(...pools.flat().filter(watched))
-  const known = names(familiar)
-  const ids = new Set(familiar.map(item => item.id))
-  const songs = new Set(familiar.map(item => musicIdentity(item).key))
-  const support = pools.map(names)
-  const primary = support.slice(0, direct.length)
+// A station is evidence of affinity, never proof that every song in it
+// has been played. Count distinct starting artists, not versions of a radio.
+export function musicCandidates({ shelves, history, liked, replay, sources, stations, radios }) {
+  const repeats = shelves.filter(replays).flatMap(row => row.items).filter(song)
+  const known = new Set([...liked, ...replay, ...sources, ...radios.map(pool => pool[0]).filter(Boolean),
+    ...history.filter(item => item.isMusic && listened(item)),
+    ...repeats.filter(item => !watched(item) || listened(item))].flatMap(musicArtists))
+  const seen = [...history, ...liked, ...replay, ...sources, ...repeats,
+    ...shelves.flatMap(row => row.items).filter(watched), ...stations.flat().filter(watched), ...radios.flat().filter(watched)]
+  const ids = new Set(seen.map(item => item.id))
+  const recordings = new Set(seen.filter(song).map(item => musicIdentity(item).key))
+  const byArtist = new Map()
   const choices = new Map()
-  pools.forEach((pool, index) => pool.forEach((track, rank) => {
-    const { key } = musicIdentity(track)
-    if (ids.has(track.id) || songs.has(key) || matches(known, track) || choices.has(key)) return
-    const primaryVotes = primary.filter(set => matches(set, track)).length
-    // With several seeds, don't promote isolated results from a radio's tail
-    // just because they have fewer views.
-    if (direct.length > 1 && index < direct.length && primaryVotes === 1 && rank >= 12) return
-    const votes = support.filter(set => matches(set, track)).length
-    // Require a direct link or agreement between both neighbouring radios.
-    if (index >= direct.length && votes < 2) return
-    choices.set(key, {
-      track, votes, primaryVotes, popularity: 1, direct: index < direct.length,
-      recent: matches(previous, track),
-      rank: Math.floor(rank / 6) * 6 + (rank + round) % 6
-    })
-  }))
+  for (const [index, seed] of sources.entries()) {
+    const origin = musicArtists(seed)[0]
+    if (!origin) continue
+    const label = musicRadio(seed).title
+    for (const pool of [stations[index], radios[index]]) {
+      for (const [rank, track] of pool.slice(0, 20).entries()) {
+        if (!song(track) || ids.has(track.id)) continue
+        const { key } = musicIdentity(track)
+        const credits = musicArtists(track)
+        const artist = credits[0]
+        if (!artist || recordings.has(key)) continue
+        if (!byArtist.has(artist)) byArtist.set(artist, new Map())
+        const support = byArtist.get(artist)
+        if (!support.has(origin) || rank < support.get(origin).rank) {
+          support.set(origin, { rank, label })
+        }
+        let row = choices.get(key)
+        if (!row) {
+          row = { track, support, origins: new Set(), familiar: credits.some(name => known.has(name)), rank }
+          choices.set(key, row)
+        }
+        row.origins.add(origin)
+        row.rank = Math.min(row.rank, rank)
+      }
+    }
+  }
 
-  // Allocate both lists together so that even a small pool is shared.
-  const options = [...choices.values()]
-  if (viewCounts && options.length) {
-    // Limit to one Data API batch. Prefer lesser-known tracks within the
-    // relevant pool, using popularity only as a proxy for familiarity.
-    const sample = options.toSorted((a, b) => a.recent - b.recent || a.rank - b.rank).slice(0, 50)
-    const views = await viewCounts(sample.map(row => row.track.id)).catch(() => new Map())
-    for (const row of options) {
-      const count = views.get(row.track.id)
-      row.popularity = count < 100_000 ? 0 : count >= 1_000_000 ? 2 : 1
-    }
+  const picks = []
+  for (const { track, support, origins, familiar, rank } of choices.values()) {
+    const links = [...support.values()].sort((a, b) => a.rank - b.rank)
+    // Corroboration in the first results matters more than a weak tail match.
+    const strong = links.filter(link => link.rank < 12)
+    if (!familiar && (strong.length === 0 || (strong.length === 1 && rank >= 8))) continue
+    if (rank >= 12 && origins.size === 1) continue
+    const labels = (strong.length ? strong : links).slice(0, 2).map(link => link.label)
+    const reason = 'Radio di ' + labels.join(' e ')
+    const score = 20 - rank + 6 * Math.max(0, Math.min(3, strong.length - 1)) + 4 * (origins.size - 1)
+    picks.push({ ...track, score, familiar, reason, supported: strong.length > 1 })
   }
-  const close = options.filter(row => row.direct)
-    .sort((a, b) => a.recent - b.recent || b.primaryVotes - a.primaryVotes ||
-      a.popularity - b.popularity || b.votes - a.votes || a.rank - b.rank)
-  const explore = options
-    .sort((a, b) => a.recent - b.recent || a.direct - b.direct || a.votes - b.votes || a.popularity - b.popularity || a.rank - b.rank)
-  const selections = [[], []]
-  const split = close.length >= 6 || explore.length >= 6
-  const lists = split ? [close, explore] : [close]
-  const used = new Set()
-  for (let i = 0; i < 10; i++) {
-    for (const [slot, rows] of lists.entries()) {
-      const pick = rows.find(row => !matches(used, row.track))
-      if (!pick) continue
-      selections[slot].push(pick.track)
-      for (const name of musicArtists(pick.track)) used.add(name)
-    }
-  }
-  return selections.flatMap((selection, index) => selection.length < 3 ? [] : [{
-    ...musicRadio(selection[0]), discovery: index ? 'explore' : 'similar', selection
-  }])
+  return picks.sort((a, b) => b.score - a.score)
+}
+
+// The catalog already vets playlists for overlap and removes near duplicates.
+// Use them as confirmation, never as an unfiltered supply of songs.
+export function playlistEvidence(candidates, playlists) {
+  const artists = new Set(playlists.flatMap(list => list.tracks.slice(0, 50).map(track => musicArtists(track)[0])))
+  return candidates.map(track => artists.has(musicArtists(track)[0])
+    ? { ...track, score: track.score + 3, supported: true } : track)
 }

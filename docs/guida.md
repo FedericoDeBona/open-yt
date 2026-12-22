@@ -129,21 +129,27 @@ In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. To
 
 ## Music
 
-**Da ascoltare ora** mette in primo piano il **Mix da scoprire** originale di YouTube Music quando è disponibile per il tuo account. La fila con lo stesso nome mostra i primi brani nell’ordine scelto da YouTube. Se manca l’anteprima, puoi trovare i video musicali consigliati da YouTube.
+In cima a **Music** trovi tre selezioni di brani. Sotto ogni proposta vedi da quali radio arriva il suggerimento. Tocca un brano per ascoltarlo, oppure usa i pulsanti accanto al titolo della fila per riprodurla in ordine o mescolarla.
 
-**Playlist di YouTube** raccoglie le playlist consigliate al tuo account. In **I tuoi mix di YouTube** trovi gli altri mix personali. Tocca la copertina per avviare la raccolta o il titolo per sfogliarla.
+- **Per te** alterna brani di artisti che conosci e scoperte vicine ai tuoi ascolti.
+- **Nuovi per te** propone artisti che risultano nuovi nella cronologia disponibile. Hanno la precedenza quelli segnalati da radio di artisti diversi o presenti anche in playlist della community affini.
+- **Esplora** propone altri artisti tra i primi risultati delle radio legate ai tuoi gusti. Se mancano riscontri sufficienti per distinguere le due file di scoperte, trovi solo **Nuovi per te**.
+
+Ogni artista compare al massimo una volta nelle tre file, per quanto consentono i crediti disponibili. La semplice presenza in una radio non vale come ascolto. Aggiornando Music cambiano gli artisti di partenza, con spazio per i preferiti e gli ascolti recenti. Le visualizzazioni dei brani non influiscono sulla selezione.
+
+**Per orientare i suggerimenti**, tieni premuta la copertina di un brano in Music o fai clic destro sul computer. Scegli **Più da questo artista** o **Meno da questo artista**. Con “Meno” scompare il brano indicato e gli altri dello stesso artista perdono priorità. Per annullare, apri lo stesso menu su un brano dell’artista e scegli **Annulla preferenza musicale**. Queste scelte valgono per le tre selezioni su questo dispositivo e lasciano invariati i Mi piace e le raccolte di YouTube.
+
+In **Mix e radio** trovi il **Mix da scoprire** originale di YouTube Music se disponibile. Tocca la copertina per avviarlo o il titolo per sfogliarlo. Se ci sono poche proposte personali, trovi anche un’anteprima del mix o i video musicali consigliati da YouTube. **Playlist di YouTube** e **I tuoi mix di YouTube** raccolgono gli altri consigli dell’account.
 
 **Novità** mostra singoli e album usciti da non più di 20 giorni. L’app cerca gli artisti del tuo mix dei brani più ascoltati, dei tuoi Mi piace musicali e quelli di cui hai ascoltato più brani diversi. Ogni uscita riporta il motivo della scelta e la data indicata dal distributore. Tocca un singolo o un album per riprodurlo dal primo brano. Se mancano uscite con una data verificabile, la sezione resta nascosta.
 
 **Playlist della community** confronta i brani delle playlist pubbliche con i tuoi ascolti. Sotto il nome del curatore vedi alcuni artisti in comune. Almeno uno deve provenire dai tuoi ascolti o Mi piace. Possono contribuire anche artisti suggeriti da più radio.
 
-**Nuovi per te** ed **Esplora** sono selezioni di NanniTube. La prima dà precedenza agli artisti proposti da più radio legate ai tuoi ascolti, poi ai brani con meno visualizzazioni. La seconda cerca artisti meno ricorrenti nelle stesse radio o in due radio affini che li consigliano entrambe. Ogni artista compare una sola volta tra le due selezioni. L’app esclude gli artisti riconosciuti nella cronologia disponibile, nei 50 video più recenti a cui hai dato Mi piace, nei riascolti e nelle radio abituali.
+**Ascolti e cronologia.** Il dispositivo considera significativo l’ascolto di almeno metà brano o 90 secondi. Se premi Avanti nei primi 15 secondi, il brano viene escluso localmente per 7 giorni. Quando aggiorni Music, le proposte apparse sullo schermo nei 3 giorni precedenti lasciano spazio ad altre, se disponibili. Per ogni account il browser usa fino a 500 ascolti significativi e 100 voci per ciascun altro tipo di segnale. Gli ascolti e le preferenze esplicite valgono per 90 giorni.
 
-Le radio danno precedenza ai tuoi artisti preferiti. Dalla cronologia l’app sceglie brani riconosciuti come musica e ascoltati per almeno metà o per 90 secondi. Se gli ascolti non bastano, l’app cerca altri brani di partenza tra i riascolti di YouTube Music. L’autoplay segue la stessa radio, salta i doppioni riconoscibili e al termine cerca una nuova radio dall’ultimo brano. Se YouTube non offre altre proposte musicali, la riproduzione si ferma.
+Per recuperare gli ascolti senza posizione di ripresa, il browser invia al server di NanniTube fino a 12 identificativi di brani ascoltati quando richiede Music. Il server li usa per le radio solo se li ritrova nella cronologia dell’account e li riconosce come musica. Consulta fino a 20 pagine e conserva fino a 500 voci in memoria per 15 minuti. Rilegge la pagina più recente all’aggiornamento. Gli ascolti molto vecchi o mancanti e le versioni con crediti diversi possono sfuggire ai filtri.
 
-Per escludere i video già visti, NanniTube consulta fino a 20 pagine della cronologia di YouTube. Conserva fino a 500 voci in memoria per 15 minuti per l’account collegato e rilegge la pagina più recente quando aggiorni il feed. Oltre agli identificativi confronta artista e titolo per riconoscere lo stesso brano in versione audio e video. Gli ascolti più vecchi o assenti dalla cronologia possono sfuggire al filtro. Il dispositivo ricorda per account gli ultimi 1.000 brani riprodotti in Music, fino a 500 nomi di artisti e le ultime 39 proposte per dare precedenza a contenuti diversi quando aggiorni o riapri l’app. Apri una raccolta per vederne il contenuto e riprodurla.
-
-I suggerimenti dipendono da ciò che YouTube restituisce per il profilo e possono variare tra app e dispositivi. L'app usa le sezioni della versione TV di YouTube per i consigli e la cronologia. Il browser conserva la coda, le opzioni casuale e ripetizione e le posizioni di riproduzione.
+L’autoplay segue la radio, salta i doppioni riconoscibili e al termine cerca una nuova radio dall’ultimo brano. Se YouTube non offre altre proposte musicali, la riproduzione si ferma.
 
 ## Punti chiave e verifica
 

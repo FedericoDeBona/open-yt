@@ -1,12 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { musicPicks } from '../public/music.js'
-import { createMusicHistory, discoveryTracks, musicSources, seedCandidates } from '../src/discovery.js'
+import { createMusicHistory, musicSources, seedCandidates } from '../src/discovery.js'
 
 const song = (id, author, overrides = {}) => ({ kind: 'video', id, title: id, author, duration: 225, ...overrides })
 
 const listened = (id, author) => song(id, author, { isMusic: true, watchedPercent: 80 })
-const positions = { local: new Map(), remote: new Map() }
 
 test('radios use actual listens, favor repeated artists and ignore generic mixes and early skips', () => {
   const history = [listened('a', 'One'), listened('b', 'Two'), listened('c', 'Two - Topic'),
@@ -49,7 +47,7 @@ test('history follows continuations, refreshes the head and isolates accounts', 
   const refreshed = await history('one', 'client', async () => ({ items: [next, first], more: load }))
   assert.deepEqual(refreshed, [next, first, old])
   assert.equal(reads, 1)
-  assert.deepEqual(discoveryTracks([], refreshed, [], [[old, song('fresh', 'D')]]).map(t => t.id), ['fresh'])
+  assert(refreshed.includes(old))
   const offline = async () => { throw Error('offline') }
   assert.deepEqual(await history('one', 'client', offline), refreshed)
   assert.deepEqual(await history('two', 'client', offline), [])
@@ -67,33 +65,19 @@ test('history is bounded even when YouTube keeps sending continuations', async (
   assert.ok(items.length > 0 && reads <= 20)
 })
 
-test('discoveries exclude exact replays, watched songs, seeds, albums and unrelated radio tails', () => {
-  const shelves = [{ title: 'Preferiti che non ascolti da un po’', items: [song('favorite', 'Distant Dream')] }]
-  const history = [song('watched', 'Band')]
-  const stations = [[
-    song('favorite', 'Distant Dream - Topic'), song('watched', 'Artist'), song('seed', 'Seed'),
-    song('played', 'Played', { watchedPercent: 40 }), song('start', 'Seen', { resumeSeconds: 100 }),
-    song('long', 'Long', { duration: 3800 }), song('Clip', 'News Podcast'), song('Full Album', 'Collection'),
-    song('A', 'One'), song('A2', 'One - Topic')
-  ], [song('B', 'Two'), song('C', 'Three'), song('played', 'Played')]]
-  const picks = discoveryTracks(shelves, history, [song('seed', 'Seed')], stations)
-  assert.deepEqual(picks.map(item => item.id), ['B', 'C'])
-  assert.deepEqual(discoveryTracks(shelves, history, [], [[]]), [])
+test('each refresh rotates artists, retains a recent listen and respects the profile order', () => {
+  const favourites = Array.from({ length: 10 }, (_, i) => song('s' + i, 'artist' + i))
+  const history = [listened('recent', 'New')]
+  const rounds = favourites.map((_, i) => musicSources([], history, i, favourites).map(track => track.id))
+  assert.deepEqual(rounds[0].slice(0, 2), ['s0', 'recent'])
+  assert(rounds.every(ids => ids.length === 5 && new Set(ids).size === 5 && ids.includes('recent')))
+  assert.equal(new Set(rounds.flat()).size, 11)
+  assert.equal(new Set(rounds.map(ids => ids.slice(0, 3).join())).size, 10)
 })
 
-test('a different song by a familiar artist can lead, but the same recording cannot re-enter via a label', () => {
-  const history = [song('old', 'Band - Topic', { title: 'First Song', isMusic: true, watchedPercent: 100 })]
-  const station = [song('other', 'Other'), song('video', 'Label', { title: 'Band – First Song (Official Music Video)' }),
-    song('new', 'BandVEVO', { title: 'Second Song' }), song('more', 'Label', { title: 'Band - Third Song' })]
-  const picks = discoveryTracks([], history, [], [station])
-  assert.deepEqual(musicPicks(picks, new Set(), [], positions).map(item => item.id), ['new', 'other'])
-  assert.deepEqual(musicPicks(picks, new Set(['new']), [], positions).map(item => item.id), ['more', 'other'])
-  assert.deepEqual(musicPicks(picks, new Set(), ['new'], positions).map(item => item.id), ['more', 'other'])
-})
-
-test('refresh puts unseen picks first in server order and fills from the least recently shown', () => {
-  const items = ['latest', 'played', 'new1', 'local', 'older', 'remote', 'new2'].map(id => ({ id }))
-  const positions = { local: new Set(['local']), remote: new Set(['remote']) }
-  const picks = musicPicks(items, new Set(['played']), ['latest', 'older'], positions)
-  assert.deepEqual(picks.map(item => item.id), ['new1', 'new2', 'older', 'latest'])
+test('device progress can restore a missing bookmark, never bypass category verification', () => {
+  const track = song('music', 'Artist', { musicListen: true })
+  assert.deepEqual(seedCandidates([track]), [track])
+  assert.deepEqual(musicSources([], [track]), [])
+  assert.equal(musicSources([], [{ ...track, isMusic: true }])[0].id, 'music')
 })

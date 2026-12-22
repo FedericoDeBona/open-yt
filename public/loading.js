@@ -40,7 +40,7 @@ function musicGroups(more) {
     const stations = Array.from({ length: 6 }, () => span('station', span('station-open', art(), lines())))
     groups.push(span('music-stations placeholder-card', span('placeholder-heading'), span('station-grid', ...stations)))
   }
-  groups.push(span('music-row placeholder-card', span('placeholder-heading'), span('rail', ...Array.from({ length: 8 }, tile))))
+  groups.unshift(span('music-row placeholder-card', span('placeholder-heading'), span('rail', ...Array.from({ length: 8 }, tile))))
   return groups
 }
 

@@ -31,38 +31,117 @@ export function musicArtists(track) {
     .map(part => part.normalize('NFKD').replace(/[^\p{L}\p{N}]/gu, '')).filter(Boolean)
 }
 
-export function freshStation(item, played, artists, positions) {
-  if (!item.selection) return item
-  const selection = item.selection.filter(track => !played.has(track.id) &&
-    !positions.local.has(track.id) && !positions.remote.has(track.id) &&
-    !musicArtists(track).some(name => artists.has(name)))
-  if (!selection.length) return null
-  const first = selection[0]
-  if (first.id === item.seed) return { ...item, selection }
-  return { ...item, selection, id: 'RD' + first.id, seed: first.id, title: first.author,
-    author: first.title, thumbnail: first.thumbnail }
+const day = 86_400_000
+
+// Store only the information needed for ranking, bounded per browser/account.
+// Starting playback, pausing and seeking are not listening signals.
+export function musicSignal(seconds, duration, skipped = false) {
+  if (seconds >= 90 || (duration >= 60 && seconds >= duration / 2)) return 'played'
+  if (skipped && seconds > 0 && seconds < 15) return 'skip'
 }
 
-// The server already ranks these tracks. Preserve that order for new picks,
-// then reuse older suggestions only when there are too few fresh artists.
-export function musicPicks(items, played, shown, positions) {
-  const recent = new Map(shown.map((id, index) => [id, index]))
-  const eligible = items.filter(({ id }) =>
-    !played.has(id) && !positions.local.has(id) && !positions.remote.has(id))
-  const fresh = eligible.filter(item => !recent.has(item.id))
-  const previous = eligible.filter(item => recent.has(item.id))
-    .sort((a, b) => recent.get(b.id) - recent.get(a.id))
-  // A station can supply alternate tracks by the same artist. Choose after
-  // applying device history so an already played track doesn't hide a new one.
-  const artists = new Set()
-  const picks = []
-  for (const track of [...fresh, ...previous]) {
-    if (recent.has(track.id) && picks.length >= 5) break
-    const name = musicIdentity(track).name
-    if (name && artists.has(name)) continue
-    artists.add(name)
-    picks.push(track)
-    if (picks.length === 13) break
+export function musicMemory(account) {
+  const key = 'openyt-music-taste-' + account
+  let records = []
+  try {
+    const saved = JSON.parse(localStorage.getItem(key))
+    if (Array.isArray(saved)) records = saved.filter(row => row?.id && Array.isArray(row.artists))
+  } catch { /* Storage is optional. */ }
+
+  function active() {
+    const now = Date.now()
+    return records.filter(row => now - row.at < day * (row.action === 'skip' ? 7 : row.action === 'shown' ? 3 : 90))
   }
-  return picks
+
+  return {
+    active,
+    listens: () => active().filter(row => row.action === 'played').slice(0, 12).map(row => row.id),
+    record(track, action) {
+      const artists = musicArtists(track)
+      const preference = ['more', 'less', 'reset'].includes(action)
+      const match = row => preference ? ['more', 'less'].includes(row.action) && row.artists[0] === artists[0]
+        : row.action === action && row.id === track.id
+      records = active().filter(row => !match(row))
+      if (action !== 'reset') records.unshift({ id: track.id, key: musicIdentity(track).key, artists, action, at: Date.now() })
+      const counts = new Map()
+      records = records.filter(row => {
+        const count = (counts.get(row.action) || 0) + 1
+        counts.set(row.action, count)
+        return count <= (row.action === 'played' ? 500 : 100)
+      })
+      try { localStorage.setItem(key, JSON.stringify(records)) } catch {}
+    }
+  }
+}
+
+export function musicPreference(records, track) {
+  const artist = musicArtists(track)[0]
+  return records.find(row => ['more', 'less'].includes(row.action) && row.artists[0] === artist)?.action
+}
+
+// Allocate all rows together. An artist or a collaboration can occupy just
+// one slot. Freshness adjusts relevance without overriding every other signal.
+export function personalRows(candidates, records, positions) {
+  const omitted = new Set()
+  const heard = new Set()
+  const recent = new Set()
+  const shown = new Set()
+  const preferences = new Map()
+  for (const row of records) {
+    if (row.action === 'shown') {
+      shown.add(row.key)
+      for (const name of row.artists) recent.add(name)
+    } else if (row.action === 'played' || row.action === 'skip') {
+      omitted.add(row.id)
+      omitted.add(row.key)
+      if (row.action === 'played') for (const name of row.artists) heard.add(name)
+    } else if (row.action === 'more' || row.action === 'less') {
+      preferences.set(row.artists[0], row.action)
+      if (row.action === 'less') omitted.add(row.key)
+    }
+  }
+
+  const options = []
+  for (const track of candidates) {
+    const { key } = musicIdentity(track)
+    if (omitted.has(track.id) || omitted.has(key) || positions.local.has(track.id) || positions.remote.has(track.id)) continue
+    const names = musicArtists(track)
+    if (!names.length) continue
+    const preference = preferences.get(names[0])
+    const familiar = track.familiar || preference === 'more' || names.some(name => heard.has(name))
+    const novelty = names.some(name => recent.has(name)) ? -8 : 0
+    const boost = preference === 'more' ? 12 : preference === 'less' ? -20 : 0
+    options.push({ track, names, key, familiar, repeat: shown.has(key), score: track.score + novelty + boost })
+  }
+  options.sort((a, b) => a.repeat - b.repeat || b.score - a.score)
+  const unseen = options.filter(row => !row.repeat)
+  // Use previously visible recordings only if we cannot fill even a short
+  // row. Do not trade weaker songs from the radio tail for more variety.
+  const pool = new Set(unseen.map(row => row.names[0])).size >= 6 ? unseen : options
+  const known = pool.filter(row => row.familiar)
+  const fresh = pool.filter(row => !row.familiar)
+  const close = fresh.filter(row => row.track.supported)
+  const explore = fresh.filter(row => !row.track.supported)
+  const used = new Set()
+  const ids = new Set()
+  const rows = ['Per te', 'Nuovi per te', 'Esplora'].map(title => ({ title, items: [] }))
+  function take(index, pool) {
+    const pick = pool.find(row => !ids.has(row.track.id) && !ids.has(row.key) && !row.names.some(name => used.has(name)))
+    if (!pick) return false
+    ids.add(pick.track.id)
+    ids.add(pick.key)
+    for (const name of pick.names) used.add(name)
+    const { score, familiar, supported, ...track } = pick.track
+    rows[index].items.push(track)
+    return true
+  }
+  for (let i = 0; i < 12; i++) {
+    // Give the strongest discoveries a place even with a small catalog.
+    if (!take(0, i % 2 === 0 ? known : close)) take(0, pool)
+    if (close.length) {
+      take(1, close)
+      take(2, explore)
+    } else take(1, fresh)
+  }
+  return rows.filter(row => row.items.length)
 }

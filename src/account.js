@@ -8,9 +8,8 @@ import { commentRatings, offerCommentLike, submitCommentLike } from './comment-l
 import { streamSelection } from './formats.js'
 import { listeningProfile, musicCatalog } from './music-shelves.js'
 import { createMusicCatalog } from './music-catalog.js'
-import { musicArtists } from '../public/music.js'
-import { discoveryRadios } from './music-discovery.js'
-import { createMusicHistory, musicSources, musicHighlights, song, discoveryTracks, seedCandidates } from './discovery.js'
+import { musicCandidates, playlistEvidence, songRadio } from './music-discovery.js'
+import { createMusicHistory, musicSources, musicHighlights, song, seedCandidates } from './discovery.js'
 import { isShort, shortsLabel } from './shorts.js'
 import { Innertube, ClientType, Log, Misc, Platform, UniversalCache } from 'youtubei.js'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -545,8 +544,11 @@ async function discovery(client, seed) {
   return queue.contents.map(musicItem).filter(item => item?.kind === 'video')
 }
 
-async function musicListens(client, account) {
-  const history = await musicHistory(account.version, client, tvHistory)
+async function musicListens(client, account, listens) {
+  // Music playback has no resume bookmark. Only accept device listens that
+  // also appear in this account's history and pass the music category check.
+  const entries = await musicHistory(account.version, client, tvHistory)
+  const history = entries.map(track => listens.has(track.id) ? { ...track, musicListen: true } : track)
   const candidates = seedCandidates(history)
   if (!candidates.length) return history
   // TV history doesn't reliably include the Music flag. Do not use the
@@ -582,9 +584,9 @@ async function topTracks(client, mix) {
   return tracks
 }
 
-async function firstMusicPage(client, account, remember) {
+async function firstMusicPage(client, account, remember, listens) {
   const likes = likedMusic(account)
-  const recent = musicListens(client, account)
+  const recent = musicListens(client, account, listens)
   const page = await tvFeedPage(client, 'music', remember)
   const native = await musicCatalog(page, client, async continuation => {
     const { data } = await client.actions.execute('/browse', { continuation })
@@ -600,38 +602,21 @@ async function firstMusicPage(client, account, remember) {
   }
   const [history, liked, replay] = await Promise.all([recent, likes, topTracks(client, native.replay)])
   const profile = listeningProfile({ history, liked, replay, shelves: native.shelves })
-  if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0, artists: [] }
-  const rotation = musicRound
-  const round = rotation.index++
+  if (musicRound?.version !== account.version) musicRound = { version: account.version, index: 0 }
+  const round = musicRound.index++
   const sources = musicSources(native.shelves, history, round, [...profile.values()].map(artist => artist.track))
   const publicMusic = await publicClient().catch(() => null)
-  const [stations, queues] = await Promise.all([
+  const [stations, radios] = await Promise.all([
     Promise.all(sources.map(seed => discovery(client, seed).catch(() => []))),
-    Promise.all(sources.slice(0, 3).map(async seed => {
-      if (!publicMusic) return []
-      const queue = await publicMusic.music.getUpNext(seed.id).catch(() => null)
-      const songs = queue?.contents || []
-      return songs.length && musicItem(songs[0])?.id === seed.id ? songs : []
-    }))
+    Promise.all(sources.map(seed => songRadio(seed, id => discovery(publicMusic, { id }))))
   ])
-  const rows = musicRows({ account, profile, stations, native, client: publicMusic,
-    tracks: discoveryTracks(native.shelves, history, sources, stations) })
-  const direct = new Map(queues.map((queue, index) => [sources[index].id, queue.map(musicItem).filter(Boolean)]))
-  const radios = await discoveryRadios({
-    shelves: native.shelves, history: [...history, ...replay], liked, sources, stations, round,
-    previous: new Set(rotation.artists)
-  }, async id => direct.get(id) || discovery(publicMusic, { id }), async ids => {
-    const data = await youtubeData(account, 'videos', {
-      part: 'statistics', id: ids.join(','), fields: 'items(id,statistics(viewCount))'
-    })
-    return new Map(data.items.map(row => [row.id, Number(row.statistics?.viewCount)]))
-  })
-  rotation.artists = [...radios.flatMap(item => item.selection.flatMap(musicArtists)), ...rotation.artists].slice(0, 80)
-  // Keep the account's own Discover Mix distinct from our computed radios.
+  const tracks = musicCandidates({ shelves: native.shelves, history, liked, replay, sources, stations, radios })
+  const rows = await musicRows({ account, profile, stations, native, client: publicMusic, tracks })
+  const candidates = playlistEvidence(tracks, rows.flatMap(row => row.items.filter(item => item.matches)))
   const featured = native.shelves.map(row => ({ ...row, items: row.items.filter(item => /^RDE/.test(item.id)) }))
   const personal = [native.discovery, ...native.mixes].filter(Boolean)
   featured.unshift({ title: '', items: personal })
-  const highlights = musicHighlights(featured, sources, stations, radios)
+  const highlights = musicHighlights(featured, sources, stations)
   const featuredIds = new Set(highlights.map(item => item.id))
   const discoverTracks = (await preview)?.items
   const shelves = [
@@ -639,18 +624,18 @@ async function firstMusicPage(client, account, remember) {
     discoverTracks?.length
       ? { title: native.discovery.title, native: true, items: discoverTracks }
       : { title: 'Consigliati da YouTube', native: true, items: native.videos },
-    ...await rows,
+    ...rows,
     { title: 'I tuoi mix di YouTube', items: native.mixes.filter(item => !featuredIds.has(item.id)) }
   ].filter(row => row.items.length)
-  return { highlights, shelves }
+  return { candidates, highlights, shelves }
 }
 
-export function personalFeed(source, sessionId, cursor, refresh = false) {
+export function personalFeed(source, sessionId, cursor, refresh = false, listens = new Set()) {
   if (!Object.hasOwn(feedIds, source)) throw new AppError(400, 'Sezione non valida.')
   return libraryPage('feed:' + source, sessionId, cursor, (client, account) =>
     feeds.get(source, account.version, refresh, () => {
       const remember = feedback.remember.bind(null, account.version)
-      return source === 'music' ? firstMusicPage(client, account, remember) : tvFeedPage(client, source, remember)
+      return source === 'music' ? firstMusicPage(client, account, remember, listens) : tvFeedPage(client, source, remember)
     }))
 }
 

@@ -280,7 +280,8 @@ app.post('/api/videos/:id/comments/like', async (req, res) => {
 
 app.get('/api/feeds/:source', async (req, res) => {
   allow('feeds', req.sessionId, 45, 60_000)
-  res.json(await personalFeed(req.params.source, req.sessionId, req.query.cursor, req.query.refresh === '1'))
+  const listens = new Set((req.get('X-Music-Listens') || '').split(',', 12).filter(id => /^[\w-]{11}$/.test(id)))
+  res.json(await personalFeed(req.params.source, req.sessionId, req.query.cursor, req.query.refresh === '1', listens))
 })
 app.get(['/api/home/collections/:id', '/api/music/collections/:id', '/api/search/collections/:id'], async (req, res) => {
   allow('collections', req.sessionId, 45, 60_000)

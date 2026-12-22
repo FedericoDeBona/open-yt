@@ -12,7 +12,7 @@ export function replays(row) {
 }
 
 const watched = item => Boolean(item.watchedPercent || item.resumeSeconds)
-export const listened = item => item.watchedPercent >= 50 || item.resumeSeconds >= 90
+export const listened = item => item.musicListen || item.watchedPercent >= 50 || item.resumeSeconds >= 90
 
 // Keep the full history for exclusion. Only classify plausible, substantial
 // listens as potential seeds, in one batch within the Data API limit.
@@ -50,86 +50,50 @@ export function createMusicHistory() {
   }
 }
 
-// A history entry is evidence that a video was seen, not that the viewer
-// likes its channel. Only verified music and Music replays can start a radio.
+// Keep an anchor, a recent listen and rotating artists. Preserve the profile's
+// order (likes, repeat listens and breadth) instead of sorting it by song count again.
 export function musicSources(shelves, history, round = 0, favourites = []) {
   const artists = new Map()
+  function add(track) {
+    if (!song(track)) return
+    const { name, key } = identity(track)
+    if (!name) return
+    if (!artists.has(name)) artists.set(name, new Map())
+    if (!artists.get(name).has(key)) artists.get(name).set(key, track)
+    return name
+  }
+  for (const track of favourites) add(track)
+  const preferred = [...artists.keys()]
+  const recent = new Map()
   for (const track of history) {
-    if (!track.isMusic || !song(track) || !listened(track)) continue
-    const { name, key } = identity(track)
-    if (!artists.has(name)) artists.set(name, new Map())
-    if (!artists.get(name).has(key)) artists.get(name).set(key, track)
+    if (!track.isMusic || !listened(track)) continue
+    const name = add(track)
+    if (name && !recent.has(name)) recent.set(name, track)
   }
-  // Keep the most listened-to artists and vary the songs that start their
-  // radios on subsequent requests, even when history hasn't changed.
-  const preferred = new Set()
-  for (const track of favourites) {
-    const { name, key } = identity(track)
-    preferred.add(name)
-    if (!artists.has(name)) artists.set(name, new Map())
-    if (!artists.get(name).has(key)) artists.get(name).set(key, track)
-  }
-  const ranked = [...artists].sort(([a, first], [b, second]) =>
-    preferred.has(b) - preferred.has(a) || second.size - first.size).map(([, songs]) => songs)
-  const sources = ranked.map(songs => [...songs.values()][round % songs.size])
-  const used = new Set(artists.keys())
+  const ranked = [...recent.keys()].sort((a, b) => artists.get(b).size - artists.get(a).size)
   const ids = new Set(history.map(item => item.id))
   for (const row of shelves) {
     if (!replays(row)) continue
     for (const track of row.items) {
-      if (!song(track) || ids.has(track.id) || (watched(track) && !listened(track))) continue
-      const { name } = identity(track)
-      if (used.has(name)) continue
-      used.add(name)
-      sources.push(track)
-    }
-  }
-  return sources.slice(0, 5).map(track => ({ ...track, radio: 'RD' + track.id }))
-}
-
-export function discoveryTracks(shelves, history, sources, stations) {
-  const seen = [...history, ...sources, ...shelves.flatMap(row =>
-    row.items.filter(item => replays(row) || watched(item))), ...stations.flat().filter(watched)]
-  const ids = new Set(seen.map(item => item.id))
-  const songs = new Set(seen.filter(item => item.kind === 'video').map(item => identity(item).key))
-  const known = new Set([...sources, ...history.filter(item => item.isMusic && listened(item))].map(item => identity(item).name))
-
-  // Count artists shared by distinct listening-based stations, even if they
-  // recommend different songs. Generic shelves never supply discovery slots.
-  const support = new Map()
-  const candidates = []
-  for (const [station, pool] of stations.entries()) {
-    const artists = new Set()
-    for (const [rank, track] of pool.entries()) {
-      if (!song(track) || ids.has(track.id)) continue
-      const { name, key } = identity(track)
-      if (songs.has(key)) continue
-      if (!artists.has(name)) support.set(name, (support.get(name) || 0) + 1)
-      artists.add(name)
-      candidates.push({ track, name, key, station, rank })
+      if (!ids.has(track.id) && (!watched(track) || listened(track))) add(track)
     }
   }
 
-  // For an unfamiliar artist supported by only one station, stay close to
-  // the seed. Never fill unused slots with the tail of an unrelated mix.
-  const score = item => item.rank - (known.has(item.name) ? 12 : 0) - 5 * (support.get(item.name) - 1)
-  candidates.sort((a, b) => score(a) - score(b))
-  const picks = []
-  const perArtist = new Map()
-  const counts = stations.map(() => 0)
-  for (const { track, name, key, station, rank } of candidates) {
-    if (ids.has(track.id) || songs.has(key) || perArtist.get(name) >= 4) continue
-    if (!known.has(name) && support.get(name) === 1) {
-      if (rank >= 8 || counts[station] >= 3 || perArtist.has(name)) continue
-      counts[station]++
-    }
-    picks.push(track)
-    ids.add(track.id)
-    songs.add(key)
-    perArtist.set(name, (perArtist.get(name) || 0) + 1)
-    if (picks.length === 40) break
-  }
-  return picks
+  const order = new Set()
+  const anchor = preferred.length ? preferred[round % Math.min(3, preferred.length)] : ranked[0]
+  if (anchor) order.add(anchor)
+  const latest = [...recent.keys()].filter(name => name !== anchor).slice(0, 4)
+  const current = latest.length ? latest[round % latest.length] : null
+  if (current) order.add(current)
+  const rest = [...artists.keys()].filter(name => !order.has(name))
+  // Move two places per refresh, with an extra step on each anchor cycle.
+  const offset = round * 2 + Math.floor(round / 3)
+  for (let i = 0; i < rest.length && order.size < 5; i++) order.add(rest[(offset + i) % rest.length])
+  return [...order].map(name => {
+    const songs = artists.get(name)
+    const track = name === current ? recent.get(name) : [...songs.values()][round % songs.size]
+    return { ...track, radio: 'RD' + track.id }
+  })
 }
 
 export function musicRadio(seed) {
@@ -143,7 +107,7 @@ export function musicRadio(seed) {
 
 // Feature real collections, not a row of variations on the same station.
 // The radios reuse the verified stations already fetched for discovery.
-export function musicHighlights(shelves, sources, stations, discoveries = []) {
+export function musicHighlights(shelves, sources, stations) {
   const radios = []
   for (const [index, seed] of sources.entries()) {
     const tracks = stations[index].filter(song)
@@ -162,15 +126,15 @@ export function musicHighlights(shelves, sources, stations, discoveries = []) {
     }
   }
   const highlights = []
-  const slots = 6 - discoveries.length
-  const seen = new Set(discoveries.map(item => item.id))
-  const names = new Set(discoveries.map(item => item.title.toLowerCase()))
+  const slots = 6
+  const seen = new Set()
+  const names = new Set()
   const groups = [personal, radios, artists, playlists, genres]
   function take(group) {
     while (group.length && highlights.length < slots) {
       const item = group.shift()
       const name = item.title.trim().toLowerCase()
-      if (seen.has(item.id) || names.has(name) || discoveries.some(radio => radio.seed === item.seed)) continue
+      if (seen.has(item.id) || names.has(name)) continue
       highlights.push(item)
       seen.add(item.id)
       names.add(name)
@@ -178,6 +142,5 @@ export function musicHighlights(shelves, sources, stations, discoveries = []) {
     }
   }
   while (highlights.length < slots && groups.some(group => group.length)) groups.forEach(take)
-  for (const radio of discoveries) highlights.splice(radio.discovery === 'similar' ? 2 : 5, 0, radio)
   return highlights
 }

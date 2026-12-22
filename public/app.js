@@ -15,7 +15,7 @@ import {
   catchUpRate, preferNativeHls, sourcePath, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
-import { freshStation, musicArtists, musicPicks, recentRelease } from './music.js'
+import { musicMemory, musicPreference, musicSignal, personalRows, recentRelease } from './music.js'
 import { createNewsView } from './news.js'
 import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
@@ -331,7 +331,8 @@ function preview(path, refresh = false) {
     return saved.data ? Promise.resolve(saved.data) : saved.request
   }
   const entry = { loading: true, data: saved?.data, loadedAt: saved?.loadedAt }
-  entry.request = api(path + (refresh && feed ? '?refresh=1' : '')).then(data => {
+  const headers = path === '/feeds/music' ? { 'X-Music-Listens': taste.listens().join(',') } : {}
+  entry.request = api(path + (refresh && feed ? '?refresh=1' : ''), { headers }).then(data => {
     entry.data = data
     entry.loading = false
     entry.loadedAt = Date.now()
@@ -359,7 +360,7 @@ function invalidatePreview(path) {
 
 function warmCovers(data, path) {
   const items = data.shelves?.flatMap(row => row.items) || data.items || []
-  const visible = path === '/feeds/music' && data.highlights?.length ? data.highlights : items.slice(0, 4)
+  const visible = data.candidates?.length ? data.candidates.slice(0, 6) : data.highlights || items.slice(0, 4)
   for (const item of visible) {
     const image = new Image()
     image.fetchPriority = 'low'
@@ -584,7 +585,10 @@ function itemContent(item, duration = true, size) {
   const copy = node('span', 'item-copy')
   const subtitle = node('span', 'item-subtitle', item.author)
   copy.append(node('span', 'item-title', item.title || 'Video YouTube'), subtitle)
-  if (state.section === 'music') addReleaseDate(copy, item)
+  if (state.section === 'music') {
+    addReleaseDate(copy, item)
+    if (item.reason && !item.released) copy.append(node('span', 'music-reason', item.reason))
+  }
   if (duration && (state.tab !== 'music' || state.section === 'search' || state.section === 'channel')) {
     const views = viewCount(item.views)
     const published = publication(item.published)
@@ -1260,12 +1264,14 @@ async function showQueueNext(automatic = false) {
       if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
       return
     }
+    if (!automatic) recordMusic(now, true)
     rememberCurrent()
     const station = item.fromMusic ? now.suggestions.filter(track => track.id !== item.id) : null
     start(item, { autoplaySeed: now.autoplaySeed || now.item, station })
     return
   }
   if (next === current) return restartTrack()
+  if (!automatic) recordMusic(now, true)
   start(next, { queued: next })
 }
 
@@ -2450,10 +2456,6 @@ function resumePictureAfterAudio(now) {
     if (media !== activeMedia() || !state.now || media.paused) return
     state.now.recovery?.cancel()
     if (state.now.mediaAttempts && !state.now.mediaStarted) reportPlayback(state.now, media, 'recovered')
-    if (!state.now.mediaStarted && state.now.item.fromMusic && state.now.progressKey === positions.key) {
-      rememberMusic('played', [state.now.item.id], 1000)
-      rememberMusic('artists', musicArtists(state.now.item), 500)
-    }
     const firstPlay = !state.now.mediaStarted
     state.now.blocked = false
     state.now.mediaStarted = performance.now()
@@ -2524,6 +2526,7 @@ function resumePictureAfterAudio(now) {
     const elapsed = media.currentTime - now.previousTime
     if (elapsed > 0 && elapsed <= 2 && !media.seeking) state.playableSeconds += elapsed
     now.previousTime = media.currentTime
+    if (now.item.fromMusic && !now.musicRecorded) recordMusic(now)
     if (Math.floor(media.currentTime / 5) !== now.savedAt) {
       now.savedAt = Math.floor(media.currentTime / 5)
       savePosition(false)
@@ -3467,41 +3470,39 @@ function feedTile(item) {
   return item.kind === 'playlist' ? collectionTile(item) : resultRow(item, { tile: state.section !== 'channel' })
 }
 
-function recentMusic(key) {
-  try {
-    const ids = JSON.parse(localStorage.getItem('openyt-music-' + key + '-' + state.progressKey))
-    if (Array.isArray(ids)) return ids
-  } catch { /* Local storage is optional. */ }
-  return []
+let taste
+function recordMusic(now, skipped = false) {
+  if (now !== state.now || now.musicRecorded || !now.item.fromMusic || now.progressKey !== positions.key || activeMedia().error) return
+  const signal = musicSignal(state.playableSeconds, currentDuration(), skipped)
+  if (!signal) return
+  taste.record(now.item, signal)
+  now.musicRecorded = true
 }
 
-function rememberMusic(key, ids, limit) {
-  const recent = [...new Set([...ids, ...recentMusic(key)])].slice(0, limit)
-  try { localStorage.setItem('openyt-music-' + key + '-' + state.progressKey, JSON.stringify(recent)) } catch {}
-}
+// Only count suggestions that actually entered the viewport. Background tab
+// preloading and the unseen end of a horizontal row must not exhaust the pool.
+const musicExposure = new IntersectionObserver(entries => {
+  for (const { target, intersectionRatio } of entries) {
+    if (intersectionRatio < 0.5 || !target.isConnected) continue
+    musicExposure.unobserve(target)
+    taste.record(target.track, 'shown')
+  }
+}, { threshold: 0.5 })
 
 function musicStations(items) {
   if (!items.length) return
   const group = node('section', 'music-stations')
-  group.append(node('h2', '', 'Da ascoltare ora'))
+  group.append(node('h2', '', 'Mix e radio'))
   const grid = node('div', 'station-grid')
-  const played = new Set(recentMusic('played'))
-  const artists = new Set(recentMusic('artists'))
-  for (const original of items) {
-    const item = freshStation(original, played, artists, positions)
-    if (!item) continue
+  for (const item of items) {
     const collection = { ...item, source: 'music' }
     const card = node('article', 'station')
     const open = node('button', 'station-open')
-    const label = { youtube: 'YouTube Music', similar: 'Nuovi per te', explore: 'Esplora' }[item.discovery]
+    const label = item.discovery === 'youtube' ? 'YouTube Music' : ''
     const type = label || (item.station ? 'Radio' : item.id.startsWith('RD') ? 'Mix' : 'Playlist')
     if (label) {
       card.dataset.discovery = item.discovery
-      open.title = {
-        youtube: 'Il mix originale di YouTube Music',
-        similar: 'Scoperte vicine ai tuoi ascolti',
-        explore: 'Artisti affini, meno frequenti nelle tue radio'
-      }[item.discovery]
+      open.title = 'Il mix originale di YouTube Music'
     }
     open.setAttribute('aria-label', 'Apri ' + type + ' · ' + item.title)
     const cover = collectionPoster(collection)
@@ -3518,22 +3519,11 @@ function musicStations(items) {
     open.append(cover, copy)
     enableItemActions(open, () => collection)
     tapFeedback(open)
-    function current() {
-      if (!item.selection) return collection
-      const fresh = freshStation(collection, new Set(recentMusic('played')), new Set(recentMusic('artists')), positions)
-      if (!fresh) notify('Hai già ascoltato questa selezione. Aggiorna Music per altre scoperte.')
-      return fresh
-    }
     open.addEventListener('click', event => {
       if (cover.contains(event.target)) return play.click()
-      const fresh = current()
-      if (fresh) setSection('library', fresh.id, fresh)
+      setSection('library', item.id, collection)
     })
-    const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => {
-      if (!collection.selection?.length) return playQuickPlaylist(collection, false, play)
-      const fresh = current()
-      if (fresh) playSelection(false, fresh.selection.map(forCurrentView), { id: fresh.id, title: fresh.title })
-    })
+    const play = icon('play', 'Riproduci ' + type + ' · ' + item.title, () => playQuickPlaylist(collection, false, play))
     card.append(open, play)
     grid.append(card)
   }
@@ -3541,7 +3531,7 @@ function musicStations(items) {
   ui.list.append(group)
 }
 
-function musicRow(title, entries) {
+function musicRow(title, entries, personal = false) {
   const group = node('section', 'music-row')
   const header = node('div', 'section-heading')
   const caption = node('div', 'item-copy')
@@ -3554,6 +3544,7 @@ function musicRow(title, entries) {
   }
   const rail = node('div', 'rail')
   rail.append(...entries.map(feedTile))
+  if (personal) for (const tile of rail.children) musicExposure.observe(tile)
   addRailControls(header, rail)
   group.append(header, rail)
   ui.list.append(group)
@@ -3593,15 +3584,21 @@ function showFeed(data) {
   }
   // Copy the playback origin onto queue entries, leaving cached feeds untouched.
   const entriesForTab = items => items.filter(fresh).map(forCurrentView)
-  if (music && data.highlights) musicStations(entriesForTab(data.highlights))
-  const shelves = (data.shelves || [data]).map(row => {
-    // Keep YouTube's Discover Mix in its original order, including repeat artists.
-    if (music && !row.native && row.items.some(item => item.kind === 'video') && !row.picks) {
-      row.picks = musicPicks(row.items, new Set(recentMusic('played')), recentMusic('shown'), positions)
-      rememberMusic('shown', row.picks.map(item => item.id), 39)
+  if (music && data.candidates?.length) {
+    const records = taste.active()
+    // Preserve the order on Back. New listens and explicit feedback still apply.
+    data.exposures ??= records.filter(row => row.action === 'shown')
+    const signals = [...data.exposures, ...records.filter(row => row.action !== 'shown')]
+    for (const row of personalRows(data.candidates, signals, positions)) {
+      const picks = entriesForTab(row.items)
+      if (!picks.length) continue
+      state.items.push(...picks)
+      musicRow(row.title, picks, true)
     }
-    return { title: row.title, items: entriesForTab(row.picks || row.items) }
-  })
+  }
+  if (music && data.highlights) musicStations(entriesForTab(data.highlights))
+  const shelves = (data.shelves || [data]).filter(row => !(music && row.native && state.items.length >= 6))
+    .map(row => ({ title: row.title, items: entriesForTab(row.items) }))
   const entries = shelves.flatMap(row => row.items)
   const videos = entries.filter(item => item.kind !== 'playlist')
   if (!fromMusic) rememberProgress(videos, quickRow)
@@ -3690,7 +3687,7 @@ function collectionTools(response) {
     const list = { ...response, id }
     tool('Modifica playlist', () => editor.edit(list))
     tool('Elimina playlist', () => editor.destroy(list)).classList.add('danger')
-  } else if (id && !['WL', 'LL'].includes(id) && !id.startsWith('RD') && !page.collection?.selection) {
+  } else if (id && !['WL', 'LL'].includes(id) && !id.startsWith('RD')) {
     let saved = response.saved ?? (!page.collection || page.collection.source === 'library')
     const label = () => saved ? 'Rimuovi dalla raccolta' : 'Salva nella raccolta'
     const toggle = tool(label(), async () => {
@@ -3920,6 +3917,7 @@ async function renderView(cursor, restore) {
   pagination(null)
   const searchResults = section === 'search' && !!query
   if (!cursor) {
+    musicExposure.disconnect()
     news.leave()
     reorder.cancel()
     drawQuickLinks()
@@ -3987,11 +3985,6 @@ async function renderView(cursor, restore) {
     return
   }
   const display = feed || searchResults ? showFeed : section === 'channel' ? displayChannel : displayPage
-  if (page.collection?.selection?.length) {
-    displayPage({ items: page.collection.selection }, false)
-    pagination()
-    return
-  }
   if (restore && page.responses) {
     page.responses.forEach((response, i) => display(response, i > 0))
     pagination(page.responses.at(-1)?.next)
@@ -4215,6 +4208,14 @@ function enableItemActions(element, getItem, reorderable = false) {
     $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
+    const music = !playlist && item.fromMusic && item.author && state.connected
+    const preference = music && musicPreference(taste.active(), item)
+    for (const button of $$('[data-music-preference]')) {
+      const action = button.dataset.musicPreference
+      button.hidden = !music
+      button.querySelector('span').textContent = preference === action
+        ? 'Annulla preferenza musicale' : action === 'more' ? 'Più da questo artista' : 'Meno da questo artista'
+    }
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
     awaitingRelease = true
     showActionMenu(actions, element, point)
@@ -4278,6 +4279,14 @@ actions.querySelector('.action-list').addEventListener('click', event => {
   if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
   if (item.kind === 'playlist') return
   if (!state.connected) return openAccount()
+  if (button.dataset.musicPreference) {
+    const action = button.dataset.musicPreference
+    const change = musicPreference(taste.active(), item) === action ? 'reset' : action
+    taste.record(item, change)
+    if (state.section === 'music') drawView(null, true)
+    notify(change === 'reset' ? 'Preferenza annullata' : 'Suggerimenti di Music aggiornati su questo dispositivo')
+    return
+  }
   if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'remove-history') return removeView(item)
   if (button.id === 'unlike-video') return removeLiked(item)
@@ -4299,9 +4308,9 @@ async function dismissSuggestion({ id }) {
   const keep = item => item.id !== id
   for (const page of [homePage, stacks.music[0]]) {
     for (const response of page.responses || []) {
+      if (response.candidates) response.candidates = response.candidates.filter(keep)
       for (const shelf of response.shelves || [response]) {
         shelf.items = shelf.items.filter(keep)
-        if (shelf.picks) shelf.picks = shelf.picks.filter(keep)
       }
     }
     previews.delete(pagePath(page))
@@ -4366,6 +4375,7 @@ async function refreshConnection(reset = false, connection = null) {
   if (state.now?.restored && state.progressKey !== key) closePlayer()
   if (reset || state.connected !== connection.connected || state.name !== connection.name || state.progressKey !== key) {
     state.progressKey = key
+    taste = musicMemory(key)
     quick.connect('openyt-quick-' + key)
     positions.open(key)
     markingWatched.clear()
