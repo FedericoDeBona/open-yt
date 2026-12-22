@@ -1,8 +1,9 @@
 import { promptLimit, siteLimit, topicName, topicSites, topicTheme } from '../public/news-topic.js'
 import { siteAddress } from './news-sites.js'
-import { deskItems, newsTags, tagFeed } from '../public/news-model.js'
+import { clipReferences, deskItems, newsTags, tagFeed } from '../public/news-model.js'
 import { newsViews, newsVideoAllowed, videoFirst } from '../public/news-quality.js'
 import { createHash, randomUUID } from 'node:crypto'
+import { compressedMemory } from './compressed-memory.js'
 import { createAI } from './ai.js'
 import { discover } from './news-search.js'
 import { newsIndex } from './sources.js'
@@ -189,8 +190,25 @@ async function readNewsVideo(account, id, duration, options) {
   return publicTranscript(account, id, duration, { ...options, news: true })
 }
 
+// A tag is one storage record but contains independent news items. A single
+// excluded story must not veto an entire topic or keep its references alive.
+async function reviewTag(story, prefs, rules, ai, progress) {
+  const items = story.clips.map(clip => ({
+    title: clip.model, topic: story.topic, category: story.category, clips: [clip],
+    ...clipReferences(story, clip)
+  }))
+  const accepted = await reviewEdition(items, prefs, rules, ai, progress)
+  if (!accepted.length) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
+  if (accepted.length === items.length) return story
+  const clips = accepted.flatMap(item => item.clips)
+  const videos = new Set(accepted.flatMap(item => item.videos))
+  const sources = new Set(accepted.flatMap(item => item.sources.map(s => s.url)))
+  return { ...story, clips, title: story.tag, summary: clips[0].label,
+    videos: story.videos.filter(v => videos.has(v)), sources: story.sources.filter(s => sources.has(s.url)) }
+}
+
 export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, onApify, ai, search, describe,
-  previous, now, index = newsIndex, documents, progress, extractions, read, synthesize, planner }) {
+  previous, now, index = newsIndex, documents, progress, extractions, reviews, read, synthesize, planner }) {
   const started = Date.now()
   const timings = {}
   let stage, last = started
@@ -205,14 +223,22 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   }
   const prefs = { ...profile(settings), interests: tag.prompt || normalizeTags([tag])[0].prompt,
     location: tag.theme === 'Locali' ? tag.name : '' }
+  // Keep diagnostics aggregate. No titles, queries, account data or caption text.
+  const outcomes = {}
+  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.name, tag.theme, tag.sites, prefs, rules])
+  // Failed reviews stay private and compressed. A retry in the same scope
+  // can skip all discovery, including paid transcription fallbacks.
+  const reviewKey = createHash('sha256').update(scope).update(JSON.stringify(previous.map(a => [a.id, a.fetched]))).digest('hex')
+  const saved = reviews?.get(reviewKey)
+  if (saved) {
+    reportStage({ stage: 'review' })
+    return finish(saved)
+  }
   const { hits, queries, find, description, review } = await discover({
     planner, tag, prefs, rules, index, search, describe, progress: reportStage, now
   })
   const web = webHighlights(find, { ...prefs, rules }, queries, ai).catch(() => [])
-  // Keep diagnostics aggregate. No titles, queries, account data or caption text.
-  const outcomes = {}
   let analyzed = 0
-  const scope = JSON.stringify([account.version, ai.id, settings.engine, tag.name, tag.theme, tag.sites, prefs, rules])
   const key = v => scope + JSON.stringify([v.id, v.duration, v.title, v.author])
   const reuse = extractions && {
     get(video) {
@@ -253,10 +279,25 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
   story.weekly = true
   story.tag = tag.name
   story.fetched = now
-  const [accepted] = await reviewEdition([story], prefs, rules, ai)
-  if (!accepted) throw new AppError(502, 'Nessuna novità compatibile con le esclusioni.')
-  console.info('News: notizie per tag', JSON.stringify({ reviewMs: Date.now() - last, readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
-  return accepted
+  return finish(story)
+
+  async function finish(story) {
+    const checking = Date.now()
+    try {
+      const accepted = await reviewTag(story, prefs, rules, ai, reportStage)
+      reviews?.delete(reviewKey)
+      console.info('News: notizie per tag', JSON.stringify({ reviewMs: Date.now() - checking, resumed: !!saved, retried: stage === 'reviewRetry',
+        readyMs: Date.now() - started, reused: outcomes['News.cached'] || 0 }))
+      return accepted
+    } catch (error) {
+      console.warn('News: controllo finale', JSON.stringify({ reviewMs: Date.now() - checking, resumed: !!saved, retried: stage === 'reviewRetry',
+        status: error instanceof AppError ? error.status : 500 }))
+      if (error?.code === 'review_failed' && !saved && reviews?.set(reviewKey, story)) {
+        throw new AppError(502, 'Verifica delle esclusioni interrotta. Aggiorna di nuovo il tag per riprendere la verifica.', 'review_failed')
+      }
+      throw error
+    }
+  }
 }
 
 export async function makeEdition({ feed, account, fallback, cache, onApify, ai, index, search, describe, documents, settings = defaults,
@@ -427,6 +468,8 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
   state.rules ||= []
   let pending, retrySettings, organizing, revision = randomUUID()
   const running = new Map(), waiting = new Set()
+  const pendingReviews = compressedMemory(now, 64 * 1024)
+  const reviews = { ...pendingReviews, set: (key, story) => pendingReviews.set(key, story, now() + 10 * 60000) }
   // Headline grouping is independent of the selected summary engine. It can
   // finish after the articles are readable, including on an existing edition.
   async function organize() {
@@ -520,7 +563,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
         const story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe: describeVideo, fallback, cache, onApify, previous, now: started,
-          index, planner, extractions, read: tags.length > 1 ? read : undefined,
+          index, planner, extractions, reviews, read: tags.length > 1 ? read : undefined,
           synthesize: limitConcurrency(tags.length > 1 ? 2 : 4),
           progress(status) {
             if (running.get(tag.name) === job) job.progress = status

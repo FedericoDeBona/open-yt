@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import { deflateRawSync, inflateRawSync } from 'node:zlib'
+import { compressedMemory } from './compressed-memory.js'
 import { AppError } from './state.js'
 
 function rank(track) {
@@ -69,32 +69,8 @@ export async function getCaptions(id, info, request = fetch, { news = false, onL
 
 // The native YouTube queue is memory-only. Public transcripts can be saved
 // separately after completeness and visibility checks.
-export function captionMemory(now, budget = 2 * 1024 * 1024) {
-  const entries = new Map()
-  let bytes = 0
-  function remove(key) {
-    bytes -= entries.get(key)?.packed.length || 0
-    entries.delete(key)
-  }
-  return {
-    get(key) {
-      const row = entries.get(key)
-      if (row?.until > now()) return JSON.parse(inflateRawSync(row.packed))
-      if (row) remove(key)
-    },
-    set(key, video, until) {
-      const packed = deflateRawSync(JSON.stringify(video), { level: 1 })
-      remove(key)
-      if (packed.length > budget) return
-      while (entries.size >= 64 || bytes + packed.length > budget) remove(entries.keys().next().value)
-      entries.set(key, { packed, until })
-      bytes += packed.length
-    }
-  }
-}
-
 export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = {}) {
-  const cache = captionMemory(now)
+  const cache = compressedMemory(now)
   const pending = new Map()
   let queue = Promise.resolve()
   let nextNews = 0

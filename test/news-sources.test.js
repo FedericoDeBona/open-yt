@@ -72,3 +72,56 @@ test('Video mode defaults, overrides and old story migration survive saving and 
   assert.deepEqual(story.videos, [video])
   assert.deepEqual(story.clips[0], { model: 'Aurora', label: quote, videoId: video.id, passages: [{ videoId: video.id }] })
 })
+
+test('A rejected news item cannot discard its whole tag or leave its own citations in the result', async () => {
+  const eclipse = { ...page, title: 'Eclissi', url: 'https://www.ansa.it/eclissi', text: 'Una nuova eclissi sarà visibile venerdì dalle Alpi' }
+  const find = Object.assign(async () => [], { headlines: [page, eclipse] })
+  const ai = { generate: async (_, data) => {
+    if (data.web) return { articles: data.web.map(({ id, title, text }) =>
+      ({ model: title, headline: title, summary: text, refs: [{ id, quote: text }] })) }
+    if (data.items) {
+      assert.equal(data.items.length, 2)
+      return { decisions: data.items.map(({ id, title }) => ({ id, keep: !title.includes('Aurora') })) }
+    }
+    return { assignments: [] }
+  } }
+  const story = await makeTagRecap({ ...options, ai, index: async () => find, settings: { ...settings, exclude: 'Gossip' } })
+  assert.deepEqual(story.clips.map(c => c.headline), [eclipse.title])
+  assert.deepEqual(story.sources.map(s => s.url), [eclipse.url])
+  assert.equal(story.summary, eclipse.text)
+})
+
+test('An interrupted review retains the old edition and resumes privately, with account and expiry checks', async () => {
+  let requests = 0, reviews = 0, fail = true, time = 3000, version = 1
+  const old = { id: 'old', tag: tag.name, title: 'Precedente', sources: [], videos: [] }
+  const news = createNews({
+    account: () => ({ version }), now: () => time, search: async () => [],
+    load: () => ({ settings: { ...settings, exclude: 'Gossip' }, articles: [old] }),
+    persist: (_, state) => { if (fail) assert.deepEqual(state.articles, [old]) },
+    recap: args => makeTagRecap({ ...args, planner: undefined, index: async () => { requests++; return lookup } }),
+    engine: () => ({ generate: async (task, data) => {
+      if (!data.items) return options.ai.generate(task, data)
+      reviews++
+      if (fail) throw Object.assign(Error(), { code: 'model_error' })
+      return { decisions: [{ id: 0, keep: true }] }
+    } })
+  })
+  await news.refresh(tag.name)
+  assert.equal(reviews, 2)
+  assert.match(news.view().warning, /Verifica delle esclusioni/)
+  assert.deepEqual(news.view().articles, [old])
+  version++
+  await news.refresh(tag.name)
+  assert.equal(requests, 2)
+  time += 600001
+  await news.refresh(tag.name)
+  assert.equal(requests, 3)
+  fail = false
+  await news.refresh(tag.name)
+  assert.equal(requests, 3)
+  assert.equal(reviews, 7)
+  assert.equal(news.view().warning, undefined)
+  assert.equal(news.view().articles[0].clips[0].headline, headline)
+  await news.refresh(tag.name)
+  assert.equal(requests, 4)
+})

@@ -1,4 +1,5 @@
-import { captionMemory, parseCaptions, usablePartial } from './transcript.js'
+import { compressedMemory } from './compressed-memory.js'
+import { parseCaptions, usablePartial } from './transcript.js'
 
 const minute = 60_000
 const hour = 60 * minute
@@ -145,7 +146,7 @@ function apifyProvider(token, request) {
 export function newsTranscriptFallback({ request = fetch, now = Date.now, apifyToken } = {}) {
   const available = apifyToken ? [...providers, apifyProvider(apifyToken, request)] : providers
   const services = available.map(provider => ({ ...provider, attempts: [], paused: 0 }))
-  const cache = captionMemory(now)
+  const cache = compressedMemory(now)
   const misses = new Map()
   const disabledUntil = new Map()
   const pending = new Map()

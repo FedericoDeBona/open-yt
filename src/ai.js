@@ -60,7 +60,9 @@ export function createAI(env = settings(), engine = 'default') {
         daVerificare: data.daVerificare
       }) })
     }
-    return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal: options.signal })
+    // generate runs after the provider queue grants a slot.
+    const signal = options.signal ?? (!cli && options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined)
+    return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal })
   }
 
   const summarySource = !cli ? 'NVIDIA' : model === 'gpt-6-luna' ? 'Luna' : 'Codex'

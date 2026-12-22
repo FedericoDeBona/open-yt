@@ -218,6 +218,8 @@ Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o ag
 
 Ogni tag in coda o in aggiornamento mostra **Caricamento** finché la selezione è completa. In **Per te** le notizie arrivano per argomento, al termine dei controlli di ciascun tag. Se una ricerca fallisce torna disponibile l’ultima edizione riuscita. Il dettaglio aperto resta stabile finché non torni alla lista. L’ingranaggio apre **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
 
+Se hai impostato esclusioni, **Verifico le esclusioni** controlla ogni notizia separatamente. Se la risposta si interrompe, News riprova le verifiche mancanti. Se compare l’avviso di ripresa, aggiorna di nuovo lo stesso tag entro dieci minuti. Finché i risultati sono disponibili in memoria, News riparte dal controllo finale. Il server conserva questi risultati solo in RAM, compressi, fino a 64 KiB in totale.
+
 ### Come vengono preparate le News
 
 A ogni aggiornamento NVIDIA riceve il testo del tag e le esclusioni e prepara le ricerche in italiano e, se abilitato, in inglese. Legge titoli, capitoli e brevi estratti per cercare fino a tre eventi specifici emersi dalle fonti. Dopo il confronto valuta l’importanza delle notizie e può segnalare fino a due omissioni per una nuova verifica. Un suggerimento da solo non basta per pubblicare un fatto. Se cambiano tutti i risultati di un tag IA rimasto invariato, News può conservare un annuncio ufficiale importante della settimana con la sua data originale. Se NVIDIA è indisponibile, News può cercare direttamente le parole del tag e usare il modello di confronto configurato, se disponibile.

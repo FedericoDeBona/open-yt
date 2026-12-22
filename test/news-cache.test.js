@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { newsCache } from '../src/news-cache.js'
-import { captionMemory } from '../src/transcript.js'
+import { compressedMemory } from '../src/compressed-memory.js'
 import { buildHighlights } from '../src/news-highlights.js'
 
 test('News reopens compressed extractions, bounds their total disk footprint and expires stale entries', () => {
@@ -39,7 +39,7 @@ test('Oversized results, damaged cache files and failed writes cannot interrupt 
 
 test('Caption memory evicts by compressed bytes and releases expired records', () => {
   let time = 10
-  const cache = captionMemory(() => time, 60)
+  const cache = compressedMemory(() => time, 60)
   const video = { cues: ['test'.repeat(400)] }
   cache.set('a', video, 20)
   assert.deepEqual(cache.get('a'), video)

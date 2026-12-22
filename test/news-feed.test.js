@@ -222,3 +222,26 @@ test('A provider failure can retry selection without discarding ordinary news fo
   assert.equal(fallback.limited, true)
   assert.equal(fallback.groups.length, 1)
 })
+
+test('A broken final completion retries in smaller groups and respects negative decisions', async () => {
+  const calls = [], progress = []
+  const articles = Array.from({ length: 7 }, (_, i) => story(i))
+  const prefs = { ...settings, exclude: 'Gossip' }
+  const ai = { generate: async (_, { items }, budget, options) => {
+    assert.equal(options.timeoutMs, 20000)
+    calls.push(items.map(i => i.id))
+    if (calls.length === 1) throw Object.assign(Error(), { code: 'model_error' })
+    return { decisions: items.map(({ id }) => ({ id, keep: id !== 5 })) }
+  } }
+  const result = await reviewEdition(articles, prefs, [], ai, p => progress.push(p))
+  assert.deepEqual(calls, [[0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3], [4, 5, 6]])
+  assert.deepEqual(progress, [{ stage: 'reviewRetry', done: 0, total: 7 }])
+  assert.deepEqual(result, articles.filter((_, id) => id !== 5))
+})
+
+test('Final checks respect a provider rate limit without starting another request', async () => {
+  let calls = 0
+  const ai = { generate: async () => { calls++; throw Object.assign(Error(), { status: 429 }) } }
+  await assert.rejects(reviewEdition([story(1)], { ...settings, exclude: 'Gossip' }, [], ai), { status: 429 })
+  assert.equal(calls, 1)
+})

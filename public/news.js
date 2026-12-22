@@ -283,7 +283,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     const { stage, done, total, extracting } = job?.progress || {}
     const labels = {
       plan: 'Preparo le ricerche', search: 'Cerco articoli e video', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
-      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Controlli finali'
+      extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Verifico le esclusioni', reviewRetry: 'Riprovo le verifiche mancanti'
     }
     const topics = category || jobs.map(j => j.tag).join(', ')
     const label = category ? (job ? labels[stage] || 'Avvio ricerca' : 'In coda')

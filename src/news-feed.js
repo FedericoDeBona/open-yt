@@ -333,7 +333,7 @@ export async function collectNews({ ai, feed, search, index, parseFeed, settings
 
 // A final pass sees the actual Italian summaries, including carried-over
 // stories. Never publish an unchecked batch when exclusions were requested.
-export async function reviewEdition(articles, prefs, rules, ai) {
+export async function reviewEdition(articles, prefs, rules, ai, progress) {
   const candidates = articles.filter(a => !blocked(a, prefs, rules))
   if (!prefs.exclude || !candidates.length) return candidates
   const task = [
@@ -343,24 +343,42 @@ export async function reviewEdition(articles, prefs, rules, ai) {
     'Se è escluso lo sport, scarta qualunque disciplina, anche minore, locale, paralimpica, motoristica o elettronica, incluse squadre, atleti, gare e mercato.',
     'Se è escluso il gossip, scarta indiscrezioni sulla vita privata e cronaca rosa anche di attori e personaggi pubblici.',
     'Una richiesta di sole novità su film, serie TV, cortometraggi o videogiochi ammette annunci, trailer e date di uscita dei nuovi titoli per tutti i formati richiesti. Escludi guide, tutorial, recensioni, analisi, curiosità e classifiche.',
-    'I vincoli sui film o sui giochi non riguardano articoli di altri argomenti. In reason indica solo la specifica esclusione violata, oppure stringa vuota se ammesso. In keep indica true per ogni notizia che non viola una esclusione. Non saltare nessun id. Formato {"decisions":[{"id":0,"reason":"","keep":true}]}'
+    'I vincoli sui film o sui giochi non riguardano articoli di altri argomenti. Restituisci solo {"decisions":[{"id":0,"keep":true}]}, con una decisione per ogni id.'
   ].join(' ')
   const items = candidates.map(({ title, category, summary, videos, clips }, id) => ({
-    id, title, category, summary, clips: clips?.map(c => [c.model, c.label, c.detail, ...(c.insights || []).flatMap(s => [s.title, s.text]),
-      ...new Set((c.passages || []).map(p => p.label).filter(label => label && label !== c.label))]), videos: videos.map(v => v.title)
+    id, title, category, summary, clips: clips?.map(c => [c.model !== title && c.model, c.label, c.detail, ...(c.insights || []).flatMap(s => [s.title, s.text]),
+      ...new Set((c.passages || []).map(p => p.label).filter(label => label && label !== c.label))].filter(Boolean)), videos: videos.map(v => v.title)
   }))
   const verified = new Map()
-  const schema = object({ decisions: array(object({ id: int, reason: str, keep: bool })) })
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const pending = items.filter(item => !verified.has(item.id))
-    if (!pending.length) break
-    const result = await ai.generate(task, { interests: prefs.interests, exclude: prefs.exclude, items: pending }, 1900, { schema })
-    if (!Array.isArray(result?.decisions)) throw new AppError(502, 'Controllo delle esclusioni non riuscito.')
-    for (const decision of result.decisions) {
-      if (!pending.some(item => item.id === decision?.id) || typeof decision.keep !== 'boolean') continue
+  const schema = object({ decisions: array(object({ id: int, keep: bool })) })
+  async function check(batch, retry) {
+    let result
+    try {
+      result = await ai.generate(task, { interests: prefs.interests, exclude: prefs.exclude, items: batch },
+        128 + batch.length * 40, { schema, timeoutMs: 20000 })
+    } catch (error) {
+      // Only a failed completion can be retried. Respect rate limits,
+      // provider backpressure and authentication failures.
+      if (error?.code !== 'model_error') throw error
+      if (retry) throw new AppError(502, 'Verifica delle esclusioni non riuscita. Riprova tra poco.', 'review_failed')
+    }
+    for (const decision of Array.isArray(result?.decisions) ? result.decisions : []) {
+      if (!batch.some(item => item.id === decision?.id) || typeof decision.keep !== 'boolean') continue
       verified.set(decision.id, decision.keep && verified.get(decision.id) !== false)
     }
   }
-  if (verified.size !== items.length) throw new AppError(502, 'Controllo delle esclusioni incompleto. Riprova.')
+  await check(items, false)
+  const pending = items.filter(item => !verified.has(item.id))
+  if (pending.length) {
+    progress?.({ stage: 'reviewRetry', done: verified.size, total: items.length })
+    // Retry just the missing decisions, in at most two smaller requests.
+    // Wait for both before releasing the tag, even on a second failure.
+    const mid = pending.length > 4 ? Math.ceil(pending.length / 2) : pending.length
+    const batches = [pending.slice(0, mid), pending.slice(mid)].filter(batch => batch.length)
+    const results = await Promise.allSettled(batches.map(batch => check(batch, true)))
+    const failed = results.find(r => r.status === 'rejected')
+    if (failed) throw failed.reason
+  }
+  if (verified.size !== items.length) throw new AppError(502, 'Controllo delle esclusioni incompleto. Riprova.', 'review_failed')
   return candidates.filter((_, i) => verified.get(i))
 }
