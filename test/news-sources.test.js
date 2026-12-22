@@ -34,6 +34,18 @@ test('A tag can publish cited news and a draft with no YouTube results', async (
   }
 })
 
+test('Web-only drafts and final editions also omit demo steps even when cited', async () => {
+  let draft
+  const story = await makeTagRecap({ ...options, progress: (_, partial) => { if (partial) draft = partial },
+    ai: { generate: async () => ({ articles: [
+      { ...article, focus: 'esempio', headline: 'Un esempio' }, { ...article, focus: 'lancio' }
+    ] }) } })
+  for (const result of [draft, story]) {
+    assert.deepEqual(result.clips.map(c => c.headline), [headline])
+    assert.equal(result.clips[0].launch, true)
+  }
+})
+
 test('Matching articles and videos share one headline, even with a web lead', async () => {
   const story = await makeTagRecap({ ...options, search: async () => [video],
     account: { transcript: async () => ({ cues: [{ start: 5, text: quote }] }) } })

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { citations, sourcesFor, deskItems, newsUpdate } from '../public/news-model.js'
+import { citations, sourcesFor, deskItems, newsLead, newsUpdate } from '../public/news-model.js'
 import { createNews, makeTagRecap } from '../src/news.js'
 import { groupHighlights } from '../src/news-highlights.js'
 
@@ -17,6 +17,27 @@ test('Legacy timestamps never enter source links. Coverage counts publishers per
   assert.deepEqual(citations(part).map(c => c.url), ['https://www.ansa.it/one', 'https://www.ansa.it/two',
     'https://www.youtube.com/watch?v=' + video.id])
   assert.deepEqual(sourcesFor(lead).publishers, ['ansa.it', 'Orbita'])
+})
+
+test('A product launch leads over a better covered demo, keeping each claim with its own sources', () => {
+  const demo = 'Aurora sposta una riunione a domani'
+  const clips = [
+    { model: 'Aurora', headline: demo, label: demo + '.', videoIds: [video.id, 'public_ID-1'] },
+    { model: 'Aurora', headline: 'Aurora controlla il PC con la voce', label: 'Può gestire più finestre.', videoId: 'public_ID-2' }
+  ]
+  const videos = [video, { ...video, id: 'public_ID-1', author: 'Due' }, { ...video, id: 'public_ID-2', author: 'Tre' }]
+  const [item] = deskItems({ videos, sources: [], clips }, { name: 'IA e modelli', theme: 'IA' })
+  assert.equal(sourcesFor(item).index, 0)
+  assert.equal(newsLead(item).index, 1) // edition from before the launch flag
+  assert.equal(newsLead({ ...item, parts: [item.parts[0]] }).summary, '')
+  clips[0].label = 'La funzione aggiorna anche gli inviti.'
+  assert.equal(newsLead(item).index, 0)
+  clips[1].launch = true
+  const lead = newsLead(item, { index: 0, text: 'Nuova fonte' })
+  assert.equal(lead.part.title, clips[1].headline)
+  assert.equal(lead.summary, clips[1].label)
+  assert.deepEqual(lead.part.videos, [videos[2]])
+  assert.equal(item.parts.length, 2)
 })
 
 test('An update reports changed sentences or new video coverage without conflating them', () => {

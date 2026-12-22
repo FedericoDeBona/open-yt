@@ -228,6 +228,24 @@ export function sourcesFor(item) {
   return { index, publishers }
 }
 
+// Choose the headline separately from coverage. Older editions have no
+// launch flag and sometimes repeat a whole demo description as the title.
+export function newsLead(item, update) {
+  const tech = ['IA', 'Tech', 'AI e tech'].includes(item.theme)
+  const priority = part => {
+    if (part.clip.launch) return 2
+    if (tech && (part.title.length > 100 || normalize(part.title) === normalize(part.clip.label || ''))) return 0
+    return 1
+  }
+  const best = Math.max(...item.parts.map(priority))
+  const candidates = item.parts.filter(part => priority(part) === best)
+  const changed = item.parts[update?.index]
+  const part = candidates.includes(changed) ? changed : candidates[sourcesFor({ parts: candidates }).index]
+  const summary = part === changed ? update.text : part.clip.label
+  return { part, index: item.parts.indexOf(part),
+    summary: summary && normalize(summary) !== normalize(part.title) ? summary : '' }
+}
+
 export function rankNews(items, mixed) {
   const scores = new Map(items.map(item => [item, item.published +
     6 * 3600000 * Math.min(3, Math.max(0, Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length) - 1))]))

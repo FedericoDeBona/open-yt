@@ -33,6 +33,10 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     assert.equal(body.continuation, composer.continuation)
     const input = body.formData.inputComposerFormData
     assert.ok(input.userInputText.length <= 500)
+    if (input.userInputText.includes('NEWS|mm:ss|')) {
+      assert.match(input.userInputText, /prodotto e la nuova capacità/)
+      return { data: {} }
+    }
     assert.match(input.userInputText, /CLICKBAIT/)
     assert.match(input.userInputText, /fonti pubbliche indipendenti/)
     assert.match(input.userInputText, /vita privata/)
@@ -50,6 +54,7 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     return { data: { onResponseReceivedCommand: { listMutationCommand: { operations: { operations } } } } }
   } } }
   assert.equal(await askYouTube(client, id), 'Prima parte\nSeconda parte')
+  await askYouTube(client, id, 'news')
   const unavailable = []
   const ask = () => askYouTube(client, id, 'summary', reason => unavailable.push(reason))
   composer.inputFormField.textFieldViewModel.contentProperties.maxCharacterCount = 100
@@ -59,7 +64,7 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
   panel.panelIdentifier = 'other'
   assert.equal(await ask(), undefined)
   assert.deepEqual(unavailable, ['prompt_too_long', 'composer_missing', 'panel_missing'])
-  assert.deepEqual(calls, ['/next', '/get_panel', '/next', '/next', '/next'])
+  assert.deepEqual(calls, ['/next', '/get_panel', '/next', '/get_panel', '/next', '/next', '/next'])
 })
 
 test('Ask parses flattened rows and long times, rejects missing fields, invalid jumps and opening fragments', () => {

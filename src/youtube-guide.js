@@ -10,9 +10,9 @@ TEMA|titolo|tesi ed esempio in 2 frasi|mm:ss etichetta|mm:ss etichetta
 1-4 tempi reali. Sotto ogni tema 0-3 tesi del parlato su eventi o dati centrali verificabili con fonti pubbliche indipendenti. No vita privata, opinioni, menzioni. Se zero FATTO|-
 FATTO|mm:ss|chi ha fatto cosa, quando e quanto in 12 parole`
 
-const newsQuestion = `In italiano, estrai le novità concrete del video dall'inizio alla fine. Fino a 12 righe in ordine cronologico, una per fatto distinto. Formato esatto per ogni riga:
+const newsQuestion = `In italiano, estrai le novità di tutto il video. Fino a 12 fatti distinti in ordine cronologico, una riga per fatto:
 NEWS|mm:ss|descrizione
-Indica l'inizio reale del passaggio. In 25-45 parole specifica soggetto, azione, luogo, cifre, versione o data se presenti. Attribuisci le dichiarazioni, conserva dubbi e rettifiche. Solo contenuto del video, niente link, premesse, opinioni, sponsor o pubblicità.`
+Indica l'inizio reale. In 25-45 parole specifica soggetto, azione, luogo, cifre, versione o data se presenti. Per le demo descrivi il prodotto e la nuova capacità, evita i singoli gesti ed esempi. Attribuisci le dichiarazioni, conserva dubbi e rettifiche. Solo contenuto del video, niente link, premesse, opinioni, sponsor o pubblicità.`
 
 export async function askYouTube(client, videoId, purpose, onUnavailable) {
   const question = purpose === 'news' ? newsQuestion : guideQuestion

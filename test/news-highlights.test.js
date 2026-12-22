@@ -41,6 +41,18 @@ test('Rejects guessed times, wrong models, ungrounded chapters, promotions and e
   assert.deepEqual(selectClips([row], data, prefs, [{ action: 'hide', topic: 'Aurora' }]), [])
 })
 
+test('Grounded demo actions alone are not news, while launches and distinct capabilities survive', () => {
+  const result = selectClips([
+    { ...row, focus: 'esempio', feature: 'Aurora registra un brano a Roma' },
+    { ...chapter, focus: 'lancio', feature: 'Arriva Aurora 3 per creare musica da un testo' },
+    { ...other, focus: 'funzione', feature: 'Nebula crea avatar a partire da un disegno' }
+  ], { ...data, tagged: true }, prefs, [])
+  assert.equal(result.length, 2)
+  assert.equal(result[0].launch, true)
+  assert.equal(result[1].launch, undefined)
+  assert.equal(result[1].headline, 'Nebula crea avatar a partire da un disegno')
+})
+
 const roundup = { topic: 'Novità', category: 'AI e tech', english: ['Recent releases'], italian: ['Rassegne'] }
 const second = { id: 'm0delDEMO13', title: 'Two new releases', duration: 720, author: 'B' }
 const third = { id: 'm0delDEMO14', title: 'Other video', duration: 800, author: 'C' }

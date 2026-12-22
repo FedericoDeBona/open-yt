@@ -1,6 +1,6 @@
 import { archivedVideos, newsVideoAllowed, videoFirst } from './news-quality.js'
 import { glyph } from './icons.js'
-import { sectionGroups, newsUpdate, rankNews, sourcesFor } from './news-model.js'
+import { sectionGroups, newsLead, newsUpdate, rankNews, sourcesFor } from './news-model.js'
 
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
@@ -119,9 +119,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
 
   function article(item, size) {
     const card = node('article', 'edition-item ' + size + (isRead(item) ? ' was-read' : ''))
-    const update = updates.get(item)
-    const best = sourcesFor(item)
-    const part = item.parts[update?.index ?? best.index]
+    const { part, summary } = newsLead(item, updates.get(item))
     const copy = node('div', 'edition-copy')
     const line = meta(item, part)
     line.append(bookmark(item))
@@ -129,7 +127,8 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     title.dataset.id = item.id
     const heading = node(size === 'lead' ? 'h2' : 'h3')
     heading.append(title)
-    copy.append(line, heading, node('p', '', update?.text || part.clip.label))
+    copy.append(line, heading)
+    if (summary) copy.append(node('p', '', summary))
     const { publishers } = sourcesFor({ parts: [part] })
     const by = publishers.slice(0, 2).join(' · ') + (publishers.length > 2 ? ' +' + (publishers.length - 2) : '')
     const foot = button('edition-by', by || 'Leggi', null, () => open(item))
@@ -298,7 +297,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
     next.disabled = list.at(-1) === item
     top.append(button('return', 'News', 'close', closeReader), bookmark(item), prev, next)
     const body = node('article', 'edition-reader')
-    const first = change?.index ?? sourcesFor(item).index
+    const first = newsLead(item, change).index
     for (const index of new Set([first, ...item.parts.keys()])) {
       const part = item.parts[index]
       const section = node('section', 'edition-part')
