@@ -6,7 +6,7 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
-import { analyzeVideo, groupStories, joinEvents, notesFor } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, joinEvents, notesFor, reconcileHeadlines } from './briefing-analysis.js'
 import { describeOrigins } from './briefing-origins.js'
 import { due, scanChannel } from './briefing-scan.js'
 import { lifetime, newsMemory } from './briefing-memory.js'
@@ -114,7 +114,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // Earlier snapshots may contain unreviewed merges. Rebuild only the
   // editorial layer once, keeping the video analyses and completed checks.
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
-  if (needsReview()) state.regroup = true
+  const needsReconciliation = () => memory && state.groups.some(article => !article.reconciled)
+  if (needsReconciliation()) state.regroup = true
   const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
   function pendingIndexes() {
     const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
@@ -333,7 +334,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (!state.channels.length) return
       const user = account()
       if (!user) return
-      if (needsReview() && state.regroup && !state.groupingError) await groupEdition()
+      if (needsReconciliation() && state.regroup && !state.groupingError) await groupEdition()
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
       const batch = []
@@ -398,7 +399,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     progress = 'Preparo titoli e sezioni'
     const previous = state.groups
     try {
-      const groups = await group(state.videos.filter(v => v.parts?.length), needsReview() ? [] : previous)
+      const videos = state.videos.filter(v => v.parts?.length)
+      let groups = await group(videos, needsReview() ? [] : previous)
+      if (state.groups !== previous) return
+      if (group === groupStories) groups = await reconcileHeadlines(videos, groups)
       if (state.groups !== previous) return
       state.edited = true
       state.reviewedEvents = true

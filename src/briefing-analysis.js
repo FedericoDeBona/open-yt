@@ -271,7 +271,7 @@ const matching = [
 ].join(' ')
 
 const confirmMatch = [
-  'Verifica ciascuna coppia di resoconti. Descrivi brevemente il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
+  'Verifica ciascuna coppia di resoconti. Descrivi in massimo sei parole il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
   'Rispondi con {"checks":[{"id":0,"primo":"...","secondo":"...","stesso":false}]}.'
 ].join(' ')
 
@@ -313,7 +313,6 @@ function combine(entries, edges) {
 
 async function reconcile(open, next, generate) {
   if (!open.length) return next
-  const edges = []
   const size = row => row.text.length + 64
   const fresh = next.map((entry, i) => describe(entry, 'N' + i))
   const existing = open.map((entry, i) => describe(entry, 'A' + i))
@@ -337,7 +336,12 @@ async function reconcile(open, next, generate) {
   const pairs = [...candidates.values()].map(({ first, second }, id) => ({
     id, prima: first.text, seconda: second.text, edge: [existing.indexOf(first), open.length + fresh.indexOf(second)]
   }))
-  for (const batch of chunks(pairs, p => p.prima.length + p.seconda.length + 512)) {
+  return combine(open.concat(next), await reviewPairs(pairs, generate))
+}
+
+async function reviewPairs(pairs, generate) {
+  const edges = []
+  for (const batch of chunks(pairs, p => p.prima.length + p.seconda.length + 1000)) {
     const { checks } = await generate(confirmMatch, { confronti: batch.map(({ edge, ...pair }) => pair) }, 6500)
     if (!Array.isArray(checks)) throw new Error('Invalid event review')
     for (const pair of batch) {
@@ -345,7 +349,7 @@ async function reconcile(open, next, generate) {
       if (matches.length === 1 && matches[0].stesso === true) edges.push(pair.edge)
     }
   }
-  return combine(open.concat(next), edges)
+  return edges
 }
 
 async function writeEvents(entries, generate) {
@@ -436,4 +440,34 @@ export async function joinEvents(videos, groups, links, generate) {
     .filter(([a, b]) => a != null && b != null && a !== b)
   if (!edges.length) return groups
   return writeEvents(combine(entries, edges), generate ?? generator())
+}
+
+// A second look across the finished edition catches duplicates within one
+// batch and across batches. Shared words nominate pairs, never decide a merge.
+export async function reconcileHeadlines(videos, articles, generate) {
+  const tokens = articles.map(({ title }) => {
+    const words = title.match(/[\p{L}\p{N}]+/gu) || []
+    return new Set(words.filter(w => w.length >= 5 || /^[A-Z]{2,}$/.test(w)).map(w => w.toLowerCase()))
+  })
+  const pairs = []
+  for (const [j, b] of articles.entries()) {
+    for (let i = 0; i < j; i++) {
+      const a = articles[i]
+      if (a.reconciled && b.reconciled) continue
+      if (a.title !== b.title && ![...tokens[i]].some(w => tokens[j].has(w))) continue
+      const report = row => row.title + '. ' + row.summary
+      pairs.push({ id: pairs.length, prima: report(a), seconda: report(b), edge: [i, j] })
+    }
+  }
+  let result = articles
+  if (pairs.length) {
+    generate ??= generator()
+    const edges = await reviewPairs(pairs, generate)
+    if (edges.length) {
+      const entries = previousEvents(articles, new Map(notesFor(videos).map(n => [n.key, n])))
+      if (entries.length !== articles.length) throw new Error('Missing event references')
+      result = await writeEvents(combine(entries, edges), generate)
+    }
+  }
+  return result.map(article => ({ ...article, reconciled: true }))
 }

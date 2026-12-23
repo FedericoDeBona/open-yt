@@ -250,3 +250,24 @@ test('reviewing a mixed cluster preserves every member while splitting unrelated
   })
   assert.deepEqual(groups.map(g => g.keys), [['one.0.0', 'one.1.0'], ['one.2.0', 'one.3.0']])
 })
+
+test('finished titles identify duplicate events while a shared person alone cannot merge unrelated stories', async () => {
+  const { reconcileHeadlines } = await import('../src/briefing-analysis.js')
+  const videos = ['Primo resoconto.', 'Seconda notizia.', 'Altro tema.'].map((summary, i) => ({
+    ...video(i), parts: [{ ...part, summary }]
+  }))
+  const groups = ['Rossi apre un porto', 'Inaugurazione del porto di Rossi', 'Rossi si candida alle elezioni'].map((title, i) => ({
+    title, summary: videos[i].parts[0].summary, keys: [i + '.0.0'], eventId: 'event' + i,
+    section: 'Cronaca', tags: [], published: start + i
+  }))
+  const result = await reconcileHeadlines(videos, groups, async (_, data) => {
+    if (data.confronti) return { checks: data.confronti.map(({ id, prima, seconda }) =>
+      ({ id, stesso: prima.includes('porto') && seconda.includes('porto') })) }
+    assert.equal(data.articles.length, 1)
+    return { articles: [{ id: 0, title: 'Rossi inaugura il porto', summary: 'Apertura del porto.' }] }
+  })
+  assert.equal(result.length, 2)
+  assert.equal(result.find(a => a.eventId === 'event0').keys.length, 2)
+  assert.equal(result.find(a => a.eventId === 'event2').title, groups[2].title)
+  assert.deepEqual(await reconcileHeadlines(videos, result, assert.fail), result)
+})
