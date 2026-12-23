@@ -188,7 +188,8 @@ export async function newsDescription(id) {
     if (!url) return []
     return url.origin === 'https://www.youtube.com' ? url.searchParams.get('q') || [] : url.href
   })
-  return { text: labelOf(description).slice(0, 6000), links }
+  const published = info.basic_info?.publish_date
+  return { text: labelOf(description).slice(0, 6000), links, published }
 }
 
 export async function newsFeed(international = false) {

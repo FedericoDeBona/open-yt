@@ -145,6 +145,13 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
       section.append(link)
     }
     container.append(section)
+    const subject = part.clip.model?.split(' · ')[0] || part.title
+    const reddit = node('a', 'news-discussion', 'Cerca discussioni su Reddit')
+    reddit.href = 'https://www.reddit.com/search/?' + new URLSearchParams({ q: subject, sort: 'new', t: 'week' })
+    reddit.target = '_blank'
+    reddit.rel = 'noopener noreferrer'
+    reddit.append(glyph('link'))
+    container.append(reddit)
   }
 
   function editTag(tag, tags) {
@@ -282,7 +289,7 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
     if (activity.hidden) return
     const { stage, done, total, extracting } = job?.progress || {}
     const labels = {
-      plan: 'Preparo le ricerche', search: 'Cerco articoli e video', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
+      plan: 'Preparo le ricerche', search: 'Cerco articoli e video', reddit: 'Cerco discussioni su Reddit', explore: 'Approfondisco gli eventi', captions: extracting ? 'Confronto articoli e video' : 'Analizzo le fonti', sources: 'Cerco le fonti',
       extract: 'Seleziono le notizie', compare: 'Confronto le notizie', audit: 'Verifico le notizie mancanti', recover: 'Recupero le fonti mancanti', sections: 'Raggruppo le notizie', details: 'Scrivo gli approfondimenti', review: 'Verifico le esclusioni', reviewRetry: 'Riprovo le verifiche mancanti', categorize: 'Organizzo le sezioni'
     }
     const topics = category || jobs.map(j => j.tag).join(', ')
@@ -366,7 +373,9 @@ export function createNewsView({ api, node, notify, list, play, openAccount }) {
       return
     }
     cards.replaceChildren(desk.root)
-    desk.render(entries, category, counts, tags, category ? edition.sections?.panels : edition.updating ? undefined : edition.sections?.labels)
+    const sections = edition.sections
+    desk.render(entries, category, counts, tags, category || edition.updating ? sections?.panels :
+      { ...sections?.panels, ...sections?.labels })
   }
 
   function accept(data) {

@@ -1,4 +1,4 @@
-import { officialSource, publicationTime, rankNews } from '../public/news-model.js'
+import { officialSource, publicationTime } from '../public/news-model.js'
 import { blocked, rankHeadlines } from './news-feed.js'
 import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
@@ -50,7 +50,7 @@ const extraction = [
   'Formato {"clips":[{"video":0,"model":"...","focus":"altro","feature":"","novelty":"...","type":"Resoconto","start":120,"evidence":"...","source":0,"quote":"..."}]}'
 ]
 const task = [
-  'Analizza tutti i video sul tema e confrontali. Per ogni video estrai le novità concrete su uscite, modelli, tecnologie e funzioni appena rilasciate. Per ogni novità usa l’indice video che contiene quel passaggio. Privilegia quelle presenti in più video e le prove pratiche più interessanti. Esamina il parlato fino alla fine. Al massimo 12 passaggi per richiesta. Se un video contiene molte novità, estrai ciascuna separatamente, anche per lo stesso prodotto.',
+  'Analizza tutti i video sul tema e confrontali. Per ogni video estrai le novità concrete su uscite, modelli, tecnologie e funzioni appena rilasciate. Per ogni novità usa l’indice video che contiene quel passaggio. Esamina il parlato fino alla fine. Al massimo 12 passaggi per richiesta. Se un video contiene molte novità, estrai ciascuna separatamente, anche per lo stesso prodotto.',
   'model è il nome preciso del prodotto con versione. Compila feature con un titolo brevissimo della singola funzione, distinto da model. Non usare la stessa feature per funzioni diverse. novelty è una frase italiana entro 125 caratteri su cosa ora si può fare. Niente slogan, link o markdown.',
   ...extraction
 ].join(' ')
@@ -307,10 +307,10 @@ function batches(records) {
 
 const comparison = object({ stories: { type: 'array', maxItems: 16, items: object({ best: int, feature: str, related: { type: 'array', items: int } }) } })
 const compare = [
-  'Confronta le novità estratte da articoli web e video. Ordina fino a 16 novità distinte dando priorità a quelle documentate da più fonti, fatti concreti e sviluppi assenti da previous. Mantieni anche singole scoperte interessanti.',
+  'Confronta le novità estratte da articoli web e video. Seleziona fino a 16 novità distinte, dalle più recenti per data di pubblicazione (publishedAt in millisecondi). La quantità di fonti non dà priorità.',
   'Per i prodotti tecnologici conserva il lancio (launch) e le funzioni davvero distinte. Scarta i singoli passaggi delle demo. Un esempio documenta solo la capacità mostrata.',
   'Fatti distinti della stessa vicenda hanno ciascuno un best separato. Per ogni novità scegli in best l’indice del resoconto più completo. In related inserisci solo gli indici delle ripetizioni dello stesso identico fatto, anche in altre lingue. Non inserirvi altri sviluppi, dichiarazioni o decisioni. Non accorpare versioni o prodotti diversi della stessa azienda, né funzionalità diverse dello stesso prodotto. Non ripetere una notizia. Scarta sponsorizzazioni, opinioni e indiscrezioni.',
-  'Scegli best solo tra i findings. In related elenca TUTTI gli altri id pertinenti di findings e mentions, anche con titoli, lingue e parole diverse. Le mentions sono appunti aggiuntivi dei video. Confronta chi ha fatto cosa, dove e quando. Il solo tema o protagonista comune non basta. Non contare tra le fonti un video che parla di un altro prodotto o di una funzione diversa. Non unire smentite, cifre incompatibili o dichiarazioni diverse. Privilegia fatti riportati da fonti distinte.',
+  'Scegli best solo tra i findings. In related elenca TUTTI gli altri id pertinenti di findings e mentions, anche con titoli, lingue e parole diverse. Le mentions sono appunti aggiuntivi dei video. Confronta chi ha fatto cosa, dove e quando. Il solo tema o protagonista comune non basta. Non contare tra le fonti un video che parla di un altro prodotto o di una funzione diversa. Non unire smentite, cifre incompatibili o dichiarazioni diverse.',
   'In feature scrivi un titolo italiano di 2-5 parole per distinguere capacità diverse dello stesso modello se model non lo fa già. Altrimenti stringa vuota.',
   'Formato {"stories":[{"best":0,"feature":"","related":[2]}]}'
 ].join(' ')
@@ -337,8 +337,8 @@ function compatible(lead, candidate) {
 async function consolidate(ai, rows, previous, records, prefs, rules) {
   if (!rows.length) return []
   const channels = new Map(records.map(({ video }) => [video.id, norm(video.author) || video.id]))
-  const findings = rows.map(({ model, label, launch, videoId, source }, id) => ({
-    id, model, label, launch, publisher: source?.title, video: videoId, channel: channels.get(videoId)
+  const findings = rows.map(({ model, label, launch, publishedAt, videoId, source }, id) => ({
+    id, model, label, launch, publishedAt, publisher: source?.title, video: videoId, channel: channels.get(videoId)
   }))
   const mentions = []
   const candidates = [...rows]
@@ -395,11 +395,11 @@ async function consolidate(ai, rows, previous, records, prefs, rules) {
           ...(c.model && { label: c.label, type: c.type }) })
       }
     }
-    clips.push({ ...best, model, start: primary?.start, videoId: primary?.videoId, videoIds: [...passages.keys()], passages: [...passages.values()],
+    clips.push({ ...best, model, publishedAt: Math.max(...related.map(c => c.publishedAt || 0)),
+      start: primary?.start, videoId: primary?.videoId, videoIds: [...passages.keys()], passages: [...passages.values()],
       source: sources.values().next().value, sources: [...sources.values()] })
   }
-  const coverage = clip => new Set([...clip.videoIds.map(id => channels.get(id)), ...clip.sources.map(s => URL.parse(s.url)?.hostname)]).size
-  return clips.sort((a, b) => coverage(b) - coverage(a) || Number(!!b.launch) - Number(!!a.launch))
+  return clips
 }
 
 const product = clip => norm(clip.model.split(' · ')[0])
@@ -559,7 +559,7 @@ export function limitConcurrency(slots) {
   }
 }
 
-async function collectHighlights({ chosen, prefs, web, progress, reuse, known = [], roundup, rules, ai, previous,
+async function collectHighlights({ now, chosen, prefs, web, progress, reuse, known = [], roundup, rules, ai, previous,
   documents, lookup, read, synthesize, account, describe, review }) {
   const instructions = roundup.candidates ? tagTask : task
   const research = limitConcurrency(4)
@@ -696,6 +696,7 @@ async function collectHighlights({ chosen, prefs, web, progress, reuse, known = 
   // Keep the model's shortlist order independent of request completion order.
   rows.sort((a, b) => chosen.findIndex(v => v.id === a.videoId) - chosen.findIndex(v => v.id === b.videoId) ||
     (a.start ?? Infinity) - (b.start ?? Infinity))
+  for (const clip of rows) clip.publishedAt = publicationTime({ fetched: now }, chosen.find(v => v.id === clip.videoId))
   rows.push(...articles)
   progress?.({ stage: 'compare' })
   // Web-only results were already grouped in one request.
@@ -707,7 +708,7 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
   documents = roundupSources, lookup, progress, reuse, web, review, read = limitConcurrency(4), synthesize = limitConcurrency(3) }) {
   if (!roundup || !search) return
   const chosen = roundup.candidates ? [...roundup.candidates] : await chooseVideos({ roundup, prefs, rules, search, ai })
-  const shared = { roundup, rules, ai, previous, documents, lookup, read, synthesize, account, describe, review }
+  const shared = { now, roundup, rules, ai, previous, documents, lookup, read, synthesize, account, describe, review }
   const first = await collectHighlights({ ...shared, chosen, prefs, web, progress, reuse })
   const { records, incomplete } = first
   let ranked = first.ranked
@@ -733,13 +734,8 @@ export async function buildHighlights({ roundup, prefs, rules, search, describe,
       }
     }
     for (const record of records) delete record.packed
-    const items = ranked.map(clip => {
-      const videos = clip.videoIds.map(id => chosen.find(v => v.id === id)).filter(Boolean)
-      const published = clip.publishedAt || publicationTime({ fetched: now }, videos[0])
-      return { published, parts: [{ clip, videos, sources: clip.sources }] }
-    })
-    ranked = rankNews(items, now).map(item => item.parts[0].clip)
   }
+  ranked.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0))
   const earlier = previous.filter(a => a.topic === roundup.topic && !blocked(a, prefs, rules))
   const clips = roundup.category === 'IA' ? withReleases(ranked, earlier, chosen, now, prefs, rules) : ranked.slice(0, 16)
   if (!clips.length) return

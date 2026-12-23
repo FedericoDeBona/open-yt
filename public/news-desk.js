@@ -28,6 +28,7 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   const stars = stored('openyt-news-bookmarks')
   const trailers = new Map()
   const updates = new Map()
+  const expanded = new Set()
   let items = [], category, selected, selectedSection, change, disconnectCover
   let labels, readingOrder = [], pages = 1
   const lastRead = item => read.get(item.id) || read.get(item.parts.find(p => p.previousId && read.has(p.previousId))?.previousId)
@@ -210,10 +211,19 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
       const section = node('section', 'edition-group')
       if (title && title !== category) {
         const heading = node('h2', 'grouphead', title)
-        heading.append(node('span', '', stories.length === 1 ? '1 notizia' : stories.length + ' notizie'))
-        section.append(heading)
-      }
-      section.append(...stories.map(item => article(item, title)))
+        const [latest, ...earlier] = stories
+        const details = node('details', 'edition-earlier')
+        const summary = node('summary', '', earlier.length === 1 ? 'Un’altra notizia' : 'Altre ' + earlier.length + ' notizie')
+        summary.append(glyph('down'))
+        details.open = expanded.has(latest.id)
+        details.ontoggle = () => {
+          if (!details.isConnected) return
+          if (details.open) expanded.add(latest.id)
+          else expanded.delete(latest.id)
+        }
+        details.append(summary, ...earlier.map(item => article(item, title)))
+        section.append(heading, article(latest, title), details)
+      } else section.append(...stories.map(item => article(item, title)))
       root.append(section)
     }
     if (readingOrder.length < items.length) {
@@ -221,8 +231,9 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
         const shown = new Set(readingOrder)
         pages++
         drawList()
-        const first = readingOrder.find(i => !shown.has(i))
-        const next = [...root.querySelectorAll('.edition-title')].find(el => el.dataset.id === first?.id)
+        const added = readingOrder.filter(i => !shown.has(i)).map(originFor)
+        const next = added.find(el => !el.closest('details:not([open])')) ||
+          added[0]?.closest('details').querySelector('summary')
         next?.focus({ preventScroll: true })
         next?.scrollIntoView({ block: 'nearest' })
       })
@@ -384,14 +395,17 @@ export function newsDesk({ api, node, button, notify, play, references, resumeFe
   }
 
   function render(entries, tab, counts, tags, sections) {
-    if (category !== tab) pages = 1
+    if (category !== tab) {
+      pages = 1
+      expanded.clear()
+    }
     category = tab
     labels = sections
     const current = new Map(entries.map(item => [item.id, item]))
-    items = category === 'Salvate' ? [...stars.values()].reverse().map(saved => current.get(saved.id) || saved).map(item => ({
+    items = rankNews(category === 'Salvate' ? [...stars.values()].map(saved => current.get(saved.id) || saved).map(item => ({
       ...item, videoFirst: videoFirst(tags.find(tag => tag.name === item.tag) || item),
       parts: item.parts.map(part => ({ ...part, videos: archivedVideos(part.videos, counts) }))
-    })) : rankNews(entries)
+    })) : entries)
     collectUpdates()
     drawList()
   }

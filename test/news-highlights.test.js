@@ -183,7 +183,7 @@ test('One event retains different headlines, per-video citations, secondary ment
     } }
   })
   assert.equal(result.clips.length, 2)
-  const [images, reentry] = result.clips
+  const [reentry, images] = result.clips
   assert.deepEqual(images.videoIds, [video.id, second.id, third.id])
   assert.deepEqual(reentry.videoIds, [fourth.id])
   const refs = clipReferences(result, images)
@@ -241,8 +241,7 @@ test('A launch survives comparison even when omitted or wrongly merged into a fo
     const items = deskItems(story, aiTag)
     assert.equal(items.length, 1)
     assert.equal(items[0].parts.length, 2)
-    const { part } = newsLead(items[0])
-    assert.equal(part.clip.launch, true)
+    const part = items[0].parts.find(p => p.clip.launch)
     assert.deepEqual(part.videos, [second])
     assert.deepEqual(items[0].parts.find(p => p !== part).videos, [video])
   }
@@ -280,7 +279,8 @@ test('A more widely covered follow-up cannot push its release past the shortlist
   })
   const items = deskItems(story, aiTag)
   assert.equal(items.length, 16)
-  assert.equal(newsLead(items[0]).part.title, 'Esce Aurora 3')
+  assert.equal(newsLead(items[0]).part.title, 'Risultati 0')
+  assert.equal(items[0].parts[1].title, 'Esce Aurora 3')
   assert.equal(items[0].parts.length, 2)
 })
 

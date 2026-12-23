@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { compressedMemory } from './compressed-memory.js'
 import { createAI } from './ai.js'
 import { discover } from './news-search.js'
-import { newsIndex } from './sources.js'
+import { newsIndex, redditTopics } from './sources.js'
 import { AppError, read, write } from './state.js'
 import { durationSeconds, tvText } from './youtube-library.js'
 import { youtubeThumb } from './media.js'
@@ -208,7 +208,7 @@ async function reviewTag(story, prefs, rules, ai, progress) {
 }
 
 export async function makeTagRecap({ tag, settings, rules, account, fallback, cache, onApify, ai, search, describe,
-  previous, now, index = newsIndex, documents, progress, extractions, reviews, read, synthesize, planner }) {
+  previous, now, index = newsIndex, documents, progress, extractions, reviews, read, synthesize, planner, reddit }) {
   const started = Date.now()
   const timings = {}
   let stage, last = started
@@ -235,7 +235,7 @@ export async function makeTagRecap({ tag, settings, rules, account, fallback, ca
     return finish(saved)
   }
   const { hits, queries, find, description, review } = await discover({
-    planner, tag, prefs, rules, index, search, describe, progress: reportStage, now
+    planner, reddit, tag, prefs, rules, index, search, describe, progress: reportStage, now
   })
   const web = webHighlights(find, { ...prefs, rules }, queries, ai).catch(() => [])
   let analyzed = 0
@@ -564,8 +564,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
       const replaced = before.headlines.filter(row => row.page !== undefined).map(row => before.keys[row.id])
       if (original.sections && before.version === input.version) return
       let result
-      // At least two groups of two are needed to display section headings.
-      if (input.headlines.filter(h => h.front).length >= 4 || input.headlines.filter(h => h.page !== undefined).length >= 4) {
+      if (input.headlines.filter(h => h.front).length >= 2 || input.headlines.filter(h => h.page !== undefined).length >= 2) {
         job.progress = { stage: 'categorize' }
         try {
           result = await synthesize(() => categorize(engine('nvidia'), input, settings, rules))
@@ -591,7 +590,7 @@ export function createNews({ account, feed, search, describe, cache, fallback = 
         const previous = state.articles.filter(a => a.tag === tag.name && !a.topicChanged)
         const started = now()
         story = await recap({ tag, settings, rules, account: owner, ai: limited, search, describe: describeVideo, fallback, cache, onApify, previous, now: started,
-          index, planner, extractions, reviews, read: tags.length > 1 ? read : undefined,
+          index, planner, reddit: redditTopics, extractions, reviews, read: tags.length > 1 ? read : undefined,
           synthesize: limitConcurrency(tags.length > 1 ? 2 : 4),
           progress(status) {
             if (running.get(tag.name) === job) job.progress = status

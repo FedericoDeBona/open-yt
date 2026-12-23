@@ -2,8 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { discover } from '../src/news-search.js'
 import { makeTagRecap, normalizeTags } from '../src/news.js'
-import { recentRepositories } from '../src/sources.js'
-import { rankNews } from '../public/news-model.js'
+import { recentRepositories, redditTopics } from '../src/sources.js'
+import { deskItems, rankNews } from '../public/news-model.js'
 
 const now = Date.UTC(2026, 11, 22)
 const prompt = 'AI news, nuovi modelli rilasciati, nuove repo SOTA'
@@ -112,7 +112,7 @@ test('GitHub results are limited to new public non-forks and use canonical links
   assert.deepEqual(projects.map(p => p.url), ['https://github.com/example/model'])
 })
 
-test('A recent confirmed major release keeps a visible place even among heavily covered stories', () => {
+test('Official launches, coverage and importance cannot reorder equal publication dates', () => {
   const article = (id, count, launch, domain = 'example.com') => ({ id, published: now,
     parts: [{ videos: [], clip: { model: 'Claude Opus 5.6', importance: 9, launch },
       sources: Array.from({ length: count }, (_, i) => ({ url: 'https://' + (i ? i + '.example.com' : domain), quote: 'Nome e data nel testo della fonte' })) }] })
@@ -120,6 +120,84 @@ test('A recent confirmed major release keeps a visible place even among heavily 
   const launch = article('release', 1, true, 'www.anthropic.com')
   const other = article('other', 1, true, 'anthropic.com.fake.com')
   const results = rankNews([...stories, other, launch], now)
-  assert.equal(results[5], launch)
-  assert.equal(results.at(-1), other)
+  assert.deepEqual(results, [...stories, other, launch])
+})
+
+test('Reddit titles only trigger fresh searches and cannot supply a citation or enter the audit', async () => {
+  const calls = [], expansions = [], received = []
+  const find = async () => []
+  find.expand = async batch => expansions.push(batch)
+  const result = await discover({ tag, prefs: { ...prefs, international: false, exclude: 'Sport' }, rules: [], now,
+    index: async () => find,
+    reddit: async (queries, international) => {
+      received.push({ queries, international })
+      return ['Confronto fra Aurora 4 e i rivali', 'Finale di calcio']
+    },
+    planner: { generate: async (_, data) => {
+      if (!data.sources) return { italian: ['modelli IA', 'www.example.org'], english: ['AI news'],
+        reddit: ['Aurora', 'www.example.org', 'calcio', 'una lunga frase', 'Aurora'] }
+      if (data.selected) {
+        received.push(data.sources)
+        return {}
+      }
+      received.push(data.discussions)
+      return { events: [{ source: 0, term: 'Aurora 5' }, { source: 1, term: 'calcio' }, { source: 0, term: 'Aurora 4' }] }
+    } },
+    search: async q => { calls.push(q); return q === 'Aurora 4' ? [video] : [] }
+  })
+  await result.review([], [])
+  assert.deepEqual(calls, ['modelli IA', 'Aurora 4'])
+  assert.deepEqual(expansions, [['Aurora 4']])
+  assert.deepEqual(received, [
+    { queries: ['Aurora'], international: false },
+    [{ id: 0, text: 'Confronto fra Aurora 4 e i rivali' }],
+    [{ id: 0, text: video.title }]
+  ])
+  assert.deepEqual(await result.find(), [])
+})
+
+test('Discovery tolerates a failed Reddit search and skips excluded or unplanned searches', async () => {
+  let calls = 0
+  for (const [exclude, plan] of [['', {}], ['Reddit', { italian: ['Aurora'] }], ['', { italian: ['Aurora'] }]]) {
+    const result = await discover({ tag, prefs: { ...prefs, exclude }, rules: [], now,
+      index: async () => async () => [], search: async () => [video],
+      planner: { generate: async () => plan },
+      reddit: async () => { calls++; throw Error('unavailable') }
+    })
+    assert.deepEqual([...result.hits.values()], [video])
+  }
+  assert.equal(calls, 1)
+})
+
+test('Only recent shares of Reddit post previews survive, without links, profiles or duplicates', async () => {
+  const url = 'https://www.reddit.com/r/science/comments/abc123/news/'
+  const post = (uri, title, createdAt = '2026-12-20', lang = 'it') => ({
+    record: { createdAt, langs: [lang], text: 'Commento privato' }, embed: { external: { uri, title } }
+  })
+  const requests = []
+  const result = await redditTopics(['Luna', 'Spazio', 'Sole'], false, now, async (endpoint, params) => {
+    requests.push({ endpoint, params })
+    if (params.q === 'Spazio') throw Error('unavailable')
+    return { posts: [null, post(url, 'Prima', '2026-12-10'), post(url, 'Domani', '2026-12-24'),
+      post(url, 'English', '2026-12-21', 'en'), post(url, 'Visita https://example.com'),
+      post(url.replace('reddit.com', 'reddit.com.other.test'), 'Altro sito'),
+      post('https://reddit.com/user/example', 'Profilo'), post('http://reddit.com/r/abc/s/link', 'HTTP'),
+      post(url, 'From the science community on Reddit: Un nuovo telescopio'),
+      post(url + '?tracking=1', 'Stesso post'), post('https://reddit.com/r/space/s/Abc', 'La Luna', '2026-12-21')] }
+  })
+  assert.deepEqual(result, ['La Luna', 'Un nuovo telescopio'])
+  assert.deepEqual(requests.map(r => r.params.q), ['Luna', 'Spazio'])
+  assert.equal(requests[0].endpoint, 'https://api.bsky.app/xrpc/app.bsky.feed.searchPosts')
+  assert.deepEqual(requests[0].params, { q: 'Luna', domain: 'reddit.com', sort: 'latest',
+    since: '2026-12-15T00:00:00.000Z', limit: '20', lang: 'it' })
+})
+
+test('Precise video timestamps distinguish two stories published in the same hour', async () => {
+  const other = { ...video, id: 'public_ID-2' }
+  const result = await discover({ tag, prefs, rules: [], now, planner: { generate: async () => ({}) },
+    index: async () => async () => [], search: async () => [video, other].map(v => ({ ...v, published: '1 ora fa' })),
+    describe: async id => ({ published: new Date(now - (id === video.id ? 7200000 : 5500000)).toISOString() })
+  })
+  const items = [...result.hits.values()].flatMap(v => deskItems({ title: v.title, videos: [v], fetched: now }, tag))
+  assert.deepEqual(rankNews(items).map(i => i.id), [other.id, video.id])
 })

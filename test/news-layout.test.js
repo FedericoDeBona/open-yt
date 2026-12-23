@@ -53,7 +53,7 @@ test('News desk groups related passages, keeps evidence scoped and detects a cha
   assert.notEqual(updated.version, item.version)
 })
 
-test('Popularity counts distinct publishers for one fact before recency, then limits the visible edition', () => {
+test('Only publication time orders the edition across page boundaries', () => {
   const item = (id, published, hosts) => ({ id, published, tag: 'Scienza', parts: [
     { clip: {}, sources: hosts.map((host, i) => ({ url: 'https://' + host + '/' + i })), videos: [] }
   ] })
@@ -63,36 +63,53 @@ test('Popularity counts distinct publishers for one fact before recency, then li
   recent.parts.push(item('other', 3, ['d.it']).parts[0])
   const others = Array.from({ length: 10 }, (_, i) => item('story' + i, 100 + i, ['a.it']))
   const ranked = rankNews([...others, recent, second, popular])
-  assert.deepEqual(ranked.slice(0, 4), [popular, second, recent, others[9]])
+  assert.deepEqual(ranked.slice(0, 4), [recent, others[9], others[8], others[7]])
   const labels = { first: 'Stesso tema', third: 'Stesso tema' }
   const page = (category, pages) => newsPage(ranked, labels, category, pages).flatMap(group => group.items)
   assert.equal(page().length, 8)
-  assert.deepEqual(page().slice(0, 3), [popular, second, recent])
-  assert.equal(page('Scienza').length, 6)
-  assert.equal(page('Scienza', 2).length, 12)
+  assert.deepEqual(page().slice(0, 3), [recent, others[9], others[8]])
+  assert.equal(page('Scienza').length, 7)
+  assert.equal(page('Scienza', 2).length, 13)
   assert.deepEqual(page('Salvate'), ranked)
   assert.equal(new Set(page('Scienza', 3)).size, ranked.length)
 })
 
-test('Visible themes stay together across popularity tiers and never borrow a hidden story', () => {
+test('Sections keep older matches available across page boundaries and retain lone stories', () => {
   const ranked = [7, 6, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1].map((count, i) => ({
     id: 's' + i, tag: 'Tecnologia', parts: [{ clip: {}, sources: [],
       videos: Array.from({ length: count }, (_, n) => ({ author: 'Canale ' + n })) }]
   }))
   const hidden = { s5: 'Modelli', s11: 'Modelli' }
-  assert.deepEqual(newsPage(ranked, hidden, 'Tecnologia'), [{ title: '', items: ranked.slice(0, 6) }])
+  assert.deepEqual(newsPage(ranked, hidden, 'Tecnologia'), [
+    { title: '', items: ranked.slice(0, 5) }, { title: 'Modelli', items: [ranked[5], ranked[11]] }
+  ])
   const labels = { s0: 'Sicurezza', s1: 'Strumenti', s2: 'Sicurezza', s3: 'Strumenti', s4: 'Strumenti', s5: 'Sicurezza' }
   const page = newsPage(ranked, labels, 'Tecnologia')
   assert.deepEqual(page, [
     { title: 'Sicurezza', items: [ranked[0], ranked[2], ranked[5]] },
-    { title: 'Strumenti', items: [ranked[1], ranked[3], ranked[4]] }
+    { title: 'Strumenti', items: [ranked[1], ranked[3], ranked[4]] },
+    { title: '', items: ranked.slice(6, 10) }
   ])
   const generic = { ...labels, s0: 'Altre tecnologie', s2: 'Altre tecnologie', s5: 'Altre tecnologie' }
-  assert.deepEqual(newsPage(ranked, generic, 'Tecnologia'), [{ title: '', items: ranked.slice(0, 6) }])
+  assert.deepEqual(newsPage(ranked, generic, 'Tecnologia'), [
+    { title: '', items: [ranked[0]] }, page[1], { title: '', items: [ranked[2], ranked[5], ranked[6], ranked[7]] }
+  ])
+  const extended = newsPage(ranked, hidden, 'Tecnologia', 2)
+  assert.deepEqual(extended[1], { title: 'Modelli', items: [ranked[5], ranked[11]] })
   const more = newsPage(ranked, labels, 'Tecnologia', 2)
-  assert.deepEqual(more.slice(0, 2), page)
+  assert.deepEqual(more.slice(0, 2), page.slice(0, 2))
   assert.deepEqual(more[2].items, ranked.slice(6))
   const filtered = ranked.slice(1, 5)
-  assert.deepEqual(newsPage(filtered, labels, 'Tecnologia'), [{ title: '', items: filtered }])
+  assert.deepEqual(newsPage(filtered, labels, 'Tecnologia'), [page[1], { title: '', items: [ranked[2]] }])
   assert.deepEqual(newsPage([], labels, 'Tecnologia'), [])
+})
+
+test('Unrelated stories keep their place between groups and undated items come last', () => {
+  const stories = [6, 5, 4, 3, 2, 1, 0].map((published, i) => ({
+    id: 's' + i, published, tag: i % 2 ? 'Tech' : 'Scienza', parts: [{ clip: {} }]
+  }))
+  const labels = { s0: 'Luna', s5: 'Luna', s2: 'Razzi', s4: 'Razzi' }
+  const groups = newsPage(rankNews([...stories].reverse()), labels, 'Scienza', 2)
+  assert.deepEqual(groups.map(g => g.items.map(i => i.published)), [[6, 1], [5], [4, 2], [3, 0]])
+  assert.equal(new Set(groups.flatMap(g => g.items)).size, stories.length)
 })

@@ -370,6 +370,38 @@ export function localFeeds(location, region) {
   return urls
 }
 
+// Search the public link index for recently shared Reddit discussions.
+// The date belongs to the share. Keep only the Reddit preview title, never
+// the account, commentary or URL. No result enters the publisher index.
+export async function redditTopics(queries, international, now, get = json) {
+  const since = new Date(now - 7 * 86400000)
+  const jobs = queries.slice(0, 2).map(q => get('https://api.bsky.app/xrpc/app.bsky.feed.searchPosts', {
+    q, domain: 'reddit.com', sort: 'latest', since: since.toISOString(), limit: '20',
+    ...(!international && { lang: 'it' })
+  }))
+  const rows = []
+  for (const result of await Promise.allSettled(jobs)) {
+    if (result.status !== 'fulfilled' || !Array.isArray(result.value?.posts)) continue
+    for (const post of result.value.posts) {
+      const time = Date.parse(post?.record?.createdAt)
+      if (!time || time < since.getTime() || time > now || post.labels?.length ||
+          (!international && !post.record.langs?.includes('it'))) continue
+      const external = post.embed?.external
+      const url = typeof external?.uri === 'string' && URL.parse(external.uri)
+      if (!url || !['https://reddit.com', 'https://www.reddit.com'].includes(url.origin) || url.username || url.password) continue
+      const id = url.pathname.match(/^\/r\/\w+\/(comments\/[a-z0-9]+|s\/[a-z0-9]+)(?:\/|$)/i)?.[1]
+      const title = clean(external.title).replace(/^From the \w+ community on Reddit(?::\s*|$)/i, '')
+      if (!id || !title || title.length > 300 || /https?:|www\.|@|\b[ur]\/|\bNSFW\b|\d{6}/i.test(title)) continue
+      rows.push({ id, title, time })
+    }
+  }
+  const titles = new Map()
+  for (const { id, title } of rows.sort((a, b) => b.time - a.time)) {
+    if (!titles.has(id)) titles.set(id, title)
+  }
+  return [...new Set(titles.values())].slice(0, 10)
+}
+
 // Use repository metadata only. Never fetch user-provided links or execute project code.
 export async function recentRepositories(term, now, get = json) {
   const since = now - 7 * 86400000

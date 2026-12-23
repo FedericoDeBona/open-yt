@@ -93,8 +93,12 @@ export function collectionInfo(story) {
 }
 
 export function publicationTime(story, video) {
+  if (/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(video?.published)) {
+    const time = Date.parse(video.published)
+    if (Number.isFinite(time)) return time
+  }
   const relative = video?.published?.match(/(\d+) (minut[oi]|ora|ore|giorn[oi]|minutes?|hours?|days?) (?:fa|ago)/i)
-  if (!relative || !story.fetched) return story.publishedAt || story.fetched || 0
+  if (!relative || !story.fetched) return story.publishedAt || 0
   const minutes = /^min/i.test(relative[2]) ? 1 : /^(or|hour)/i.test(relative[2]) ? 60 : 1440
   return story.fetched - relative[1] * minutes * 60000
 }
@@ -142,6 +146,7 @@ export function deskItems(story, tag) {
     const title = clipTitle(story, clip)
     const same = parts.find(p => normalize(p.title) === normalize(title) && normalize(p.clip.label || '') === normalize(clip.label || ''))
     if (same) {
+      same.published = Math.max(same.published, published)
       for (const v of videos) if (!same.videos.some(other => other.id === v.id)) same.videos.push(v)
       for (const s of sources) if (!same.sources.some(other => other.url === s.url)) same.sources.push(s)
       continue
@@ -213,21 +218,11 @@ export function sourcesFor(item) {
   return { index, publishers }
 }
 
-// Choose the headline separately from coverage. Older editions have no
-// launch flag and sometimes repeat a whole demo description as the title.
+// The card and reader open on the same development that dates the story.
 export function newsLead(item, update) {
-  const tech = ['IA', 'Tech', 'AI e tech'].includes(item.theme)
-  const priority = part => {
-    if (part.clip.launch) return 2
-    if (tech && (part.title.length > 100 || normalize(part.title) === normalize(part.clip.label || ''))) return 0
-    return 1
-  }
-  const best = Math.max(...item.parts.map(priority))
-  const candidates = item.parts.filter(part => priority(part) === best)
-  const changed = item.parts[update?.index]
-  const part = candidates.includes(changed) ? changed : candidates[sourcesFor({ parts: candidates }).index]
-  const summary = part === changed ? update.text : part.clip.label
-  return { part, index: item.parts.indexOf(part),
+  const part = item.parts[0]
+  const summary = update?.index === 0 ? update.text : part.clip.label
+  return { part, index: 0,
     summary: summary && normalize(summary) !== normalize(part.title) ? summary : '' }
 }
 
@@ -261,12 +256,6 @@ export function newsCardTitle(item, part) {
   return primaryVideo(part)?.title || readerTitle(part)
 }
 
-// Count distinct publishers of the same fact, never raw views or separate
-// developments in a product roundup.
-export function popularity(item) {
-  return Math.max(sourcesFor(item).publishers.length, coverage(item).channels.length)
-}
-
 const official = new Map([
   ['anthropic.com', /\b(anthropic|claude|opus|sonnet|haiku)\b/i],
   ['claude.com', /\b(anthropic|claude|opus|sonnet|haiku)\b/i],
@@ -282,73 +271,69 @@ export function officialSource(clip, sources) {
   return citations({ sources }).some(s => s.quote && official.get(s.publisher)?.test(clip.model || clip.headline))
 }
 
-function scorePart(part, now) {
-  const primary = officialSource(part.clip, part.sources)
-  const importance = part.clip.importance ?? (part.clip.launch ? 9 : 5)
-  const days = Math.max(0, now - (part.published || 0)) / 86400000
-  const count = popularity({ parts: [part] })
-  // Diminishing returns keep syndicated stories from overwhelming new releases.
-  const score = 45 * count / (count + 2) + 3 * importance + 15 * Math.max(0, 1 - days / 7) + (primary ? 10 : 0)
-  return { score, priority: !!part.clip.launch && primary && importance >= 8 && days < 7 }
-}
-
-export function rankNews(items, now = Date.now()) {
-  const ranked = items.map(item => {
-    const parts = item.parts.map(p => scorePart({ ...p, published: p.published || item.published }, now))
-    return { item, score: Math.max(...parts.map(p => p.score)), priority: parts.some(p => p.priority) }
-  }).sort((a, b) => b.score - a.score || b.item.published - a.item.published)
-  const firstRelease = ranked.findIndex(row => row.priority)
-  const size = newsPageSize(true)
-  if (firstRelease >= size) ranked.splice(size - 1, 0, ...ranked.splice(firstRelease, 1))
-  return ranked.map(row => row.item)
+export function rankNews(items) {
+  return items.toSorted((a, b) => (b.published || 0) - (a.published || 0))
 }
 
 export const newsPageSize = category => category ? 6 : 8
 
-// The highest ranked story in each section sets its position.
 export function newsPage(ranked, labels, category, pages = 1) {
   if (!ranked.length) return []
   if (category === 'Salvate') return [{ title: '', items: ranked }]
-  const size = newsPageSize(category)
-  const first = ranked.slice(0, size)
-  const mixed = !category && new Set(first.map(item => item.tag)).size > 1
-  const groups = sectionGroups(first, labels, mixed)
-  const meaningful = groups.length >= 2 && groups.every(({ title, items }) => {
-    const name = normalize(title || '')
-    return items.length >= 2 && name && name !== normalize(category || '') && !/^(?:altr[ei]\b|altro$|in evidenza$)/.test(name)
-  })
-  if (!category && (!meaningful || !labels)) {
-    const topics = Map.groupBy(ranked.slice(0, size * pages), item => item.tag)
-    return Array.from(topics, ([title, items]) => ({ title, items }))
+  let remaining = newsPageSize(category) * pages
+  if (!category) {
+    const visible = ranked.slice(0, remaining)
+    return sectionGroups(visible, labels, new Set(visible.map(item => item.tag)).size > 1)
   }
-  if (!meaningful) return [{ title: '', items: ranked.slice(0, size * pages) }]
-  // Loading more must not reshuffle the first page or create a heading
-  // for a lone story that happens to match a later one.
-  const more = ranked.slice(size, size * pages)
-  if (more.length) groups.push({ title: '', items: more })
-  return groups.sort((a, b) => ranked.indexOf(a.items[0]) - ranked.indexOf(b.items[0]))
+  // In a tag each group takes one visible slot. Its earlier articles are
+  // immediately available even if they would fall on a later page.
+  const page = []
+  for (const group of sectionGroups(ranked, labels, false, category)) {
+    if (remaining <= 0) break
+    if (group.title) {
+      page.push(group)
+      remaining--
+    } else {
+      page.push({ title: '', items: group.items.slice(0, remaining) })
+      remaining -= group.items.length
+    }
+  }
+  return page
 }
 
-// Keep a section together even when its stories span dates or tags. The
-// caller supplies the editorial ranking, which also orders the sections.
-export function sectionGroups(items, labels = {}, mixed = false) {
-  const grouped = new Map(), other = []
-  for (const item of items) {
-    const title = labels[item.id] || item.parts[0].clip.section
-    const key = title && normalize(title)
-    if (!key) continue
-    if (!grouped.has(key)) grouped.set(key, { title, items: [] })
-    grouped.get(key).items.push(item)
-  }
-  const groups = [...grouped.values()].filter(g => g.items.length > 1)
-  if (!groups.length && !mixed) return []
-  const assigned = new Set(groups.flatMap(g => g.items))
-  for (const item of items) if (!assigned.has(item)) other.push(item)
-  if (mixed) {
-    for (const [tag, entries] of Map.groupBy(other, item => item.tag)) {
-      groups.push({ title: tag, items: entries })
+// Reserve a group only for a real match. A lone story stays in its own
+// chronological position even when a later story has no section either.
+export function sectionGroups(items, labels = {}, mixed = false, category) {
+  const available = new Set(items)
+  const membership = new Map()
+  function assign(titleFor) {
+    const candidates = new Map()
+    for (const item of available) {
+      const title = titleFor(item)
+      const key = normalize(title || '')
+      if (!key || key === normalize(category || '') || /^(?:altr[ei]\b|altro$|in evidenza$)/.test(key)) continue
+      if (!candidates.has(key)) candidates.set(key, { title, items: [] })
+      candidates.get(key).items.push(item)
     }
-  } else if (other.length) groups.push({ title: 'Altre notizie', items: other })
+    for (const group of candidates.values()) {
+      if (group.items.length < 2) continue
+      for (const item of group.items) {
+        membership.set(item, group)
+        available.delete(item)
+      }
+    }
+  }
+  assign(item => labels[item.id])
+  assign(item => item.parts.find(part => part.clip.section)?.clip.section)
+  if (mixed) assign(item => item.tag)
+  const groups = []
+  for (const item of items) {
+    const group = membership.get(item)
+    if (group) {
+      if (group.items[0] === item) groups.push(group)
+    } else if (groups.at(-1)?.title === '') groups.at(-1).items.push(item)
+    else groups.push({ title: '', items: [item] })
+  }
   return groups
 }
 

@@ -43,10 +43,10 @@ test('NVIDIA groups cards across tags in the background without changing headlin
   assert.deepEqual(saved.articles, articles)
   const { labels } = saved.sections
   const groups = sectionGroups(entries, labels, true)
-  assert.deepEqual(groups.map(g => g.title), ['Negoziati commerciali', 'Politica interna', 'Economia'])
+  assert.deepEqual(groups.map(g => g.title), ['Negoziati commerciali', 'Politica interna', ''])
   assert.deepEqual(groups.flatMap(g => g.items), [0, 2, 3, 1, 4, 5].map(i => entries[i]))
-  assert.deepEqual(sectionGroups(entries.slice(0, 3), labels).map(g => g.title), ['Negoziati commerciali', 'Altre notizie'])
-  assert.deepEqual(sectionGroups(entries.slice(0, 2), labels), [])
+  assert.deepEqual(sectionGroups(entries.slice(0, 3), labels).map(g => g.title), ['Negoziati commerciali', ''])
+  assert.deepEqual(sectionGroups(entries.slice(0, 2), labels), [{ title: '', items: entries.slice(0, 2) }])
   assert.equal(sectionInput({ ...state, articles: [...articles].reverse() }).version, saved.sections.version)
 })
 
@@ -163,16 +163,16 @@ test('A classifier outage releases the topic with its own section hints and no l
   assert.deepEqual(newsPage(items, complete.sections.panels, 'Esteri').map(g => g.items.length), [3, 3])
 })
 
-test('Classify only the popular cards, isolating each tab from the front page and other tabs', async () => {
+test('Classify the full tag independently of the eight newest front-page stories', async () => {
   const rows = tags.map(tag => story(tag.name, Array.from({ length: 12 }, (_, i) => 'Titolo ' + i)))
   const input = sectionInput({ settings, articles: rows })
   const { headlines, keys } = input
-  assert.equal(headlines.length, 12)
+  assert.equal(headlines.length, 24)
   assert.equal(headlines.filter(row => row.front).length, 8)
   const indices = page => headlines.filter(row => row.page === page).map(row => row.id)
   const a = indices(0), b = indices(1)
-  assert.equal(a.length, 6)
-  assert.ok(headlines.every(row => Number(row.title.split(' ')[1]) >= 6))
+  assert.equal(a.length, 12)
+  assert.ok(headlines.filter(row => row.front).every(row => Number(row.title.split(' ')[1]) >= 8))
   const front = headlines.filter(row => row.front).map(row => row.id)
   const result = await categorize({ generate: async () => ({
     groups: [{ title: 'Apertura', ids: front }, { title: 'Fuori pagina', ids: [...a, ...b] }],
@@ -184,6 +184,21 @@ test('Classify only the popular cards, isolating each tab from the front page an
   }) }, input, {}, [])
   assert.equal(Object.keys(result.labels).length, 8)
   assert.ok(front.every(id => result.labels[keys[id]] === 'Apertura'))
-  assert.deepEqual(a.map(id => result.panels[keys[id]]), Array(3).fill('Prima sezione').concat(Array(3).fill('Seconda sezione')))
+  assert.deepEqual(a.map(id => result.panels[keys[id]]), Array(3).fill('Prima sezione').concat(Array(9).fill('Seconda sezione')))
   assert.ok(b.every(id => !result.panels[keys[id]]))
+})
+
+test('Two related stories form a group even when a third is unrelated', async () => {
+  const next = story('Esteri', ['Prima', 'Seconda', 'Terza'])
+  const news = createNews({ load: () => ({ settings: { ...settings, tags: [tags[0]] }, articles: [] }),
+    account: () => ({ version: 1 }), persist() {}, recap: async () => next,
+    engine: () => ({ generate: async (_, { headlines }) => {
+      const ids = headlines.filter(h => h.title !== 'Seconda').map(h => h.id)
+      return { groups: [], panels: [{ page: 0, sections: [{ title: 'Vertice europeo', ids }] }] }
+    } }) })
+  await news.refresh('Esteri')
+  const complete = newsPayload(news.view())
+  const groups = newsPage(rankNews(complete.articles), complete.sections.panels, 'Esteri')
+  assert.deepEqual(groups.map(g => g.title), ['Vertice europeo', ''])
+  assert.deepEqual(groups.map(g => g.items.map(i => i.title)), [['Terza', 'Prima'], ['Seconda']])
 })
