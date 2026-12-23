@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync } from 'node:zlib'
 import { transcriptCache } from '../src/transcript-cache.js'
-import { newsTranscriptFallback } from '../src/news-transcripts.js'
+import { transcriptFallback } from '../src/transcript-providers.js'
 import { publicTranscript } from '../src/transcript.js'
 import { createReader } from '../src/reading.js'
 
@@ -66,7 +66,7 @@ test('invalid IDs, short fragments, edited videos and damaged files are never se
   assert.deepEqual(await readdir(dir), [])
 })
 
-test('News and manual summaries reuse each other’s public captions before YouTube or any fallback', async t => {
+test('Manual summaries reuse cached public captions before YouTube or any fallback', async t => {
   const dir = await directory(t)
   const cache = transcriptCache({ dir })
   let native = 0, external = 0
@@ -80,7 +80,7 @@ test('News and manual summaries reuse each other’s public captions before YouT
     }
   }
   const fallback = async () => { external++; return record }
-  await publicTranscript(account, id, 600, { news: true, cache, fallback })
+  await publicTranscript(account, id, 600, { cache, fallback })
   const read = createReader(assert.fail, assert.fail, async data => {
     assert.equal(data.lines.length, 600)
     assert.equal(data.title, 'Il laboratorio')
@@ -89,17 +89,17 @@ test('News and manual summaries reuse each other’s public captions before YouT
   }, assert.fail, { cache, fallback })
   await read(account, id, { action: 'summary' })
   await read(account, 'public_ID-2', { action: 'summary' })
-  const second = await publicTranscript(account, 'public_ID-2', 600, { news: true, cache, fallback })
+  const second = await publicTranscript(account, 'public_ID-2', 600, { cache, fallback })
   assert.deepEqual(second.cues, cues)
   assert.equal(native, 2)
   assert.equal(external, 1)
 })
 
-test('A missing outro preserves the cutoff across restarts without a second paid request or incomplete News', async t => {
+test('A missing outro preserves the cutoff across restarts without a second paid request', async t => {
   const dir = await directory(t)
   const account = { transcript: async () => { throw Object.assign(Error(), { code: 'caption_limit' }) } }
   const segments = [{ start: 0, duration: 5, text: 'Intro' }, { start: 976.56, duration: 6.939, text: 'Finale' }]
-  const fallback = newsTranscriptFallback({ apifyToken: 'test', request: async url => {
+  const fallback = transcriptFallback({ apifyToken: 'test', request: async url => {
     if (url.endsWith('users/me')) return Response.json({ data: { plan: { id: 'FREE', monthlyBasePriceUsd: 0 } } })
     if (!url.includes('/acts/')) return new Response(null, { status: 404 })
     return Response.json([{ status: 'ok', videoId: id, segments, segmentCount: segments.length }])
@@ -112,10 +112,9 @@ test('A missing outro preserves the cutoff across restarts without a second paid
   assert.equal(result.captionsUntil, 984)
   const options = { cache: transcriptCache({ dir }), fallback: assert.fail }
   assert.deepEqual(await publicTranscript(account, id, 1061, options), result)
-  assert.equal(await publicTranscript(account, id, 1061, { ...options, news: true }), null)
   const full = { duration: 1061, cues: [...result.cues, { start: 1059, end: 1061, text: 'Fine' }] }
   await publicTranscript({ transcript: async () => full }, id, 1061, options)
-  const updated = await publicTranscript({ transcript: assert.fail }, id, 1061, { ...options, news: true })
+  const updated = await publicTranscript({ transcript: assert.fail }, id, 1061, options)
   assert.equal(updated.captionsUntil, undefined)
   assert.deepEqual(updated.cues, full.cues)
 })
@@ -124,7 +123,7 @@ test('Manual summaries prefer complete free captions and avoid paying for a shor
   const account = { transcript: async () => null }
   for (const complete of [true, false]) {
     let apify = 0
-    const fallback = newsTranscriptFallback({ apifyToken: 'test', request: async url => {
+    const fallback = transcriptFallback({ apifyToken: 'test', request: async url => {
       if (url.includes('apify.com')) apify++
       if (url.includes('freetranscriptapi.com') || (complete && url.includes('transcribeyoutube.com'))) {
         const end = url.includes('freetranscriptapi.com') ? 930 : 1000

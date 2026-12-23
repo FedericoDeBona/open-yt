@@ -531,13 +531,12 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 .tabs.dragging button { cursor: grabbing; opacity: 1; scale: 1; }
 .tabs::before {
   content: ''; pointer-events: none; position: absolute; z-index: -1;
-  inset: 5px auto 5px 0; width: 25%; border-radius: 32px;
+  inset: 5px auto 5px 0; width: calc(100% / 3); border-radius: 32px;
   background: var(--selected); box-shadow: var(--rim);
   transform: translateX(var(--drag-position, var(--selected-position, 0%)));
 }
 [data-tab=music] .tabs { --selected-position: 100%; }
-[data-tab=news] .tabs { --selected-position: 200%; }
-[data-tab=account] .tabs { --selected-position: 300%; }
+[data-tab=account] .tabs { --selected-position: 200%; }
 #player {
   isolation: isolate; backface-visibility: hidden; position: fixed; inset: 0;
   background: var(--bg); z-index: 6; overflow: auto; overscroll-behavior-y: contain;
@@ -1499,6 +1498,6 @@ body[data-upright=right] { --turn: 90deg; transform: translateX(100dvw) rotate(v
   position: fixed; inset: 50% auto auto 50%; margin: 0; translate: -50% -50%; rotate: var(--turn);
   width: 100dvh; height: 100dvw; max-height: 100dvw; border-radius: 0;
 }
-[data-upright] dialog:modal:not(.watch-sheet,#news-mobile) {
+[data-upright] dialog:modal:not(.watch-sheet) {
   width: min(460px,100dvh - 28px); height: auto; max-height: 90dvw; border-radius: 22px;
 }

@@ -325,7 +325,7 @@ async function preferredGuide(account, id, generate, diagnostics) {
     diagnostics.youtube ??= !metadata?.duration ? 'metadata_unavailable' : 'ask_unavailable'
     return { metadata }
   }
-  const text = await optionalYouTube(() => account.askGuide(id, 'summary', reason => {
+  const text = await optionalYouTube(() => account.askGuide(id, reason => {
     diagnostics.youtube = reason
   }), error => failure('ask', error))
   if (diagnostics.youtube) return { metadata }

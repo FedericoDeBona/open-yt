@@ -12,10 +12,8 @@ const guideFormat = 'Formato JSON: {"clickbait":{"level":"assente","reason":"...
 const messages = (system, content) => [{ role: 'system', content: system }, { role: 'user', content }]
 
 // Bind one provider for every step, including search planning and final review.
-export function createAI(env = settings(), engine = 'default') {
-  const configured = env.OPEN_YT_AI ?? defaultEngine
-  const selector = engine === 'luna' ? 'cli:gpt-6-luna'
-    : engine === 'nvidia' && !configured.startsWith('nvidia:') ? defaultEngine : configured
+export function createAI(env = settings()) {
+  const selector = env.OPEN_YT_AI ?? defaultEngine
   const match = /^(cli|nvidia):([a-z0-9][a-z0-9._/-]{0,159})$/i.exec(selector)
   const invalid = () => new AppError(503, 'Configurazione IA non valida sul server.', 'invalid_model')
   if (!match) throw invalid()
@@ -60,9 +58,7 @@ export function createAI(env = settings(), engine = 'default') {
         daVerificare: data.daVerificare
       }) })
     }
-    // generate runs after the provider queue grants a slot.
-    const signal = options.signal ?? (!cli && options.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined)
-    return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal })
+    return complete(request, maxTokens, { schema: options.schema, onText: options.onText, signal: options.signal })
   }
 
   const summarySource = !cli ? 'NVIDIA' : model === 'gpt-6-luna' ? 'Luna' : 'Codex'

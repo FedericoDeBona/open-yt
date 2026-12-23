@@ -16,7 +16,6 @@ import {
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicMemory, musicPreference, musicSignal, personalTracks, songLabel } from './music.js'
-import { createNewsView } from './news.js'
 import { floatingPlayer, shouldFoldVideo } from './floating.js'
 import { PlayQueue, limit, queueEntry } from './queue.js'
 import { radioTracks, selectSuggestions } from './related.js'
@@ -78,7 +77,11 @@ const ui = {
 $$('[data-icon]').forEach(button => button.prepend(glyph(button.dataset.icon)))
 $$('[data-toggle]').forEach(button => button.append(glyph('loading')))
 const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle') === 'true', localStorage.getItem('openyt-repeat'))
-const sections = ['home', 'music', 'news', 'account']
+
+// Discard retired browser data without clearing player or account preferences.
+for (const key of ['openyt-news-read', 'openyt-news-bookmarks', 'openyt-news-saved']) localStorage.removeItem(key)
+
+const sections = ['home', 'music', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePage = stacks.home[0]
 const subscriptionsPage = { section: 'home', source: 'subscriptions' }
@@ -1199,7 +1202,7 @@ function renderNext() {
 
 function prepareNext() {
   const now = state.now
-  if (!now?.mediaStarted || now.startup || now.item.fromNews || queue.repeat === 'one') return
+  if (!now?.mediaStarted || now.startup || queue.repeat === 'one') return
   let item = queue.items.find(item => item !== now.queued)
   if (!item && canContinue(now)) {
     if (!now.relatedRequest) suggestNext(now)
@@ -1951,7 +1954,7 @@ function randomTicket() {
 function updateNow(item, ticket) {
   if (state.now?.ticket !== ticket) return
   const previous = state.now.item
-  state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic, fromNews: previous.fromNews,
+  state.now.item = { ...item, order: previous.order, fromMusic: previous.fromMusic,
     isMusic: previous.isMusic || item.isMusic }
   // A direct link can return suggestions before the player's title and channel.
   if (state.now.candidates?.length && (item.title !== previous.title || item.author !== previous.author)) {
@@ -2419,7 +2422,7 @@ function finishTrack(now) {
   savePosition()
   renderPlayback()
   handoff.changed()
-  if (!now.item.fromNews) showQueueNext(true)
+  showQueueNext(true)
 }
 
 function resumePictureAfterAudio(now) {
@@ -2699,8 +2702,7 @@ function saveBackPreview() {
     backPreview.id = 'back-preview'
     backPreview.inert = true
     backPreview.hidden = true
-    backPreview.attachShadow({ mode: 'open' }).append(
-      $('link[href="/style.css"]').cloneNode(), $('link[href="/news.css"]').cloneNode())
+    backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode())
     ui.app.before(backPreview)
   }
   const { scroll, rails, tabScroll } = state.page
@@ -2788,7 +2790,7 @@ setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktop
 const desktopHeading = $('#desktop-heading')
 const desktopRefresh = $('#desktop-refresh')
 const pageTitles = {
-  subscriptions: 'Iscrizioni', music: 'Music', news: 'News', account: 'Account',
+  subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
   history: 'Cronologia', library: 'Playlist', search: 'Cerca'
 }
 const mobileTitles = { home: 'NanniTube', channel: 'Canale', ...pageTitles }
@@ -2870,9 +2872,8 @@ async function showPage(direction = 0, restoring = false) {
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = mobileTitles[page.source || section] || ''
-  ui.refresh.hidden = !['history', 'library', 'news'].includes(section)
+  ui.refresh.hidden = !['history', 'library'].includes(section)
   ui.accountSettings.hidden = section !== 'account'
-  if (ui.accountSettings.hidden) news.closeSettings()
   $('#search-open').hidden = section === 'search'
   desktopHeader()
   browseScroll().scrollTo({ top: 0 })
@@ -2979,8 +2980,7 @@ async function refreshView() {
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
-    if (state.section === 'news') await news.refresh()
-    else await drawView()
+    await drawView()
   } finally {
     ui.pullRefresh.hidden = true
     delete ui.pullRefresh.dataset.state
@@ -3955,7 +3955,7 @@ function firstPage(page, url, refresh = false) {
 }
 
 function prepareHistoryPage(page) {
-  if (page === state.page || page.section === 'news' || !state.connected) return
+  if (page === state.page || !state.connected) return
   if (page.section === 'account') {
     for (const path of ['/library/history', '/library/playlists']) preview(path).catch(() => {})
   } else if (page.section === 'home' || page.section === 'music') {
@@ -4009,14 +4009,6 @@ function pagination(next, retry = false) {
   stopPaging = watchEnd(moreStatus, () => drawView(next), { delay })
 }
 
-const news = createNewsView({
-  api, node, notify, list: ui.list, openAccount,
-  play(item) {
-    if (state.now?.item.id !== item.id) rememberCurrent()
-    start({ ...item, fromNews: true }, { mode: 'video', expand: true, keepPosition: 0 })
-  }
-})
-
 function drawView(cursor = null, restore = false) {
   if (cursor) return renderView(cursor, restore)
   return showNavigation(() => renderView(cursor, restore))
@@ -4033,7 +4025,6 @@ async function renderView(cursor, restore) {
   const searchResults = section === 'search' && !!query
   if (!cursor) {
     musicExposure.disconnect()
-    news.leave()
     reorder.cancel()
     drawQuickLinks()
     page.emptyPages = 0
@@ -4087,7 +4078,6 @@ async function renderView(cursor, restore) {
     ui.title.textContent = ''
   }
   status(ui.status)
-  if (section === 'news') return news.enter()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {

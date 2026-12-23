@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { getCaptions, transcriptQueue } from '../src/transcript.js'
-import { newsTranscriptFallback } from '../src/news-transcripts.js'
-import { makeEdition, makeTagRecap } from '../src/news.js'
+import { transcriptFallback } from '../src/transcript-providers.js'
 
 const id = 'public_ID-1'
 const cues = [{ start: 0, end: 4, text: 'Prima frase' }, { start: 58, end: 60, text: 'Fine' }]
@@ -11,9 +10,9 @@ const backup = (videoId = id) => Response.json({
   ok: true, videoId, transcript: transcript.map(({ text, start, duration }) => ({ text, start, dur: duration }))
 })
 
-test('Only public video IDs reach anonymous News endpoints, sharing requests and caching successes', async () => {
+test('Only public video IDs reach anonymous transcript endpoints, sharing requests and caching successes', async () => {
   let calls = 0, now = 0
-  const get = newsTranscriptFallback({ now: () => now, request: async (url, options) => {
+  const get = transcriptFallback({ now: () => now, request: async (url, options) => {
     calls++
     assert.equal(url, 'https://api.freetranscriptapi.com/v1/transcript?video_url=' + id)
     assert.equal(options.headers, undefined)
@@ -33,7 +32,7 @@ test('Only public video IDs reach anonymous News endpoints, sharing requests and
 
 test('Retry-After suspends only the limited service, then restores its priority', async () => {
   let now = 0, primary = 0, secondary = 0
-  const get = newsTranscriptFallback({ now: () => now, request: async (url, options) => {
+  const get = transcriptFallback({ now: () => now, request: async (url, options) => {
     if (url.startsWith('https://api.freetranscriptapi.com/')) {
       if (++primary === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '300' } })
       return Response.json({ transcript })
@@ -60,18 +59,18 @@ test('Partial, malformed, oversized, mismatched and unavailable responses fail c
     () => new Response(' '.repeat(1500001)), () => Response.json({ transcript: transcript.toReversed() }),
     () => backup('public_ID-2'), () => { throw Error('timeout') }]) {
     let calls = 0
-    const get = newsTranscriptFallback({ request: async () => ++calls === 1 ? bad() : backup() })
+    const get = transcriptFallback({ request: async () => ++calls === 1 ? bad() : backup() })
     assert.equal((await get(id, 60)).provider, 'TranscribeYouTube')
     assert.equal(calls, 2)
   }
-  const empty = newsTranscriptFallback({ request: async () => Response.json({ transcript: [] }) })
+  const empty = transcriptFallback({ request: async () => Response.json({ transcript: [] }) })
   assert.equal(await empty(id, 60), null)
 })
 
 test('Free request budgets are enforced across videos and recover as the window rolls', async () => {
   let now = 0
   const calls = new Map()
-  const get = newsTranscriptFallback({ now: () => now, request: async url => {
+  const get = transcriptFallback({ now: () => now, request: async url => {
     const host = new URL(url).hostname
     calls.set(host, (calls.get(host) || 0) + 1)
     return new Response(null, { status: 404 })
@@ -103,7 +102,7 @@ test('Anonymous providers accept only timed responses for the requested ID and s
     ['ScriptHaul', 'scripthaul.com', haul],
     ['Subtext', 'subtextapi.com', () => Response.json({ video_id: id, segments: transcript })]
   ]) {
-    const get = newsTranscriptFallback({ request: async (url, options) => {
+    const get = transcriptFallback({ request: async (url, options) => {
       if (new URL(url).hostname !== host) return new Response(null, { status: 404 })
       assert.equal(options.redirect, 'error')
       if (provider === 'Subtext') {
@@ -126,9 +125,9 @@ test('Anonymous providers accept only timed responses for the requested ID and s
   }
 })
 
-test('A mismatched transcript, partial delivery or paid response cannot supply a recap', async () => {
+test('A mismatched transcript, partial delivery or paid response cannot supply captions', async () => {
   let payments = 0
-  const get = newsTranscriptFallback({ request: async url => {
+  const get = transcriptFallback({ request: async url => {
     switch (new URL(url).hostname) {
       case 'api.openkrill.app': return krill('public_ID-9')
       case 'scripthaul.com': return haul('public_ID-9')
@@ -141,101 +140,29 @@ test('A mismatched transcript, partial delivery or paid response cannot supply a
   assert.equal(await get(id, 60), null)
   assert.equal(await get('public_ID-2', 60), null)
   assert.equal(payments, 1)
-  const short = newsTranscriptFallback({ request: async () => Response.json({ video_id: id, segments: transcript }) })
+  const short = transcriptFallback({ request: async () => Response.json({ video_id: id, segments: transcript }) })
   assert.equal(await short(id, 600), null)
 })
 
-test('A tag distinguishes missing captions from no useful findings and falls back on a tool-level limit', async () => {
-  let limited = 0
-  const fallback = newsTranscriptFallback({ request: async url => {
-    if (url.includes('openkrill.app')) {
-      limited++
-      return rpc({ isError: true, content: [{ type: 'text', text: 'rate_limited' }] })
-    }
-    if (url.includes('scripthaul.com')) return haul()
-    return new Response(null, { status: 404 })
-  } })
-  const args = { tag: { name: 'Tema', queries: 'tema' }, settings: {}, rules: [], previous: [], now: 1,
-    account: { transcript: async () => { throw Object.assign(Error(), { code: 'caption_limit' }) } },
-    index: async () => async () => [], documents: async () => [], search: async () => [{ id, views: 10000, duration: 60, title: 'Video' }],
-    ai: { generate: async () => ({ clips: [] }) } }
-  await assert.rejects(makeTagRecap(args), /nessuna trascrizione completa/)
-  await assert.rejects(makeTagRecap({ ...args, fallback }), /Trascrizioni disponibili/)
-  await fallback('public_ID-2', 60)
-  assert.equal(limited, 1)
-})
-
-test('News prefers YouTube and never sends untranscribed public video descriptions to synthesis', async () => {
-  const renderer = { videoId: id, title: { simpleText: 'Un annuncio' }, ownerText: 'Editore', viewCountText: '10.000 visualizzazioni', lengthText: '1:00' }
-  const contents = [{ richItemRenderer: { content: { videoRenderer: renderer } } }]
-  const shelf = { richSectionRenderer: { content: { richShelfRenderer: { title: 'Notizie su Scienza', contents } } } }
-  const feed = async () => ({ twoColumnBrowseResultsRenderer: { tabs: [{ tabRenderer: {
-    selected: true, content: { richGridRenderer: { contents: [shelf] } }
-  } }] } })
-  let calls = 0, syntheses = 0
-  const args = { feed, index: async () => async () => [], account: { transcript: async () => ({ cues }) },
-    fallback: async (key, duration) => {
-      calls++
-      assert.equal(key, id)
-      assert.equal(duration, 60)
-      return { cues }
-    },
-    ai: { generate: async (_, data) => {
-      if (data.headlines) return { events: [{ items: [0], topic: 'Scienza' }] }
-      syntheses++
-      assert.deepEqual(data.groups[0].videos[0].cues, [[0, 'Prima frase'], [58, 'Fine']])
-      return { articles: [{ group: 0, title: 'Titolo', summary: 'Testo' }] }
-    } }
-  }
-  await makeEdition(args)
-  assert.equal(calls, 0)
-  args.account.transcript = async () => { throw Object.assign(Error(), { code: 'caption_limit' }) }
-  await makeEdition(args)
-  assert.equal(calls, 1)
-  args.fallback = async () => null
-  await assert.rejects(makeEdition(args))
-  assert.equal(syntheses, 2)
-
-  const note = 'Aurora pubblica nuove immagini della superficie della Luna'
-  args.account.askGuide = async () => 'NEWS|00:12|' + note
-  let received
-  args.ai.generate = async (_, data) => {
-    if (data.headlines) return { events: [{ items: [0], topic: 'Scienza' }] }
-    received = data.groups[0].videos[0]
-    return { articles: [{ group: 0, title: 'Aurora', summary: 'Nuove immagini lunari', video: id }] }
-  }
-  const { articles } = await makeEdition(args)
-  assert.deepEqual(received.notes, [[12, note]])
-  assert.equal(received.cues, undefined)
-  assert.equal(articles[0].videos[0].notes, undefined)
-})
-
-test('News shares successful captions with the reader and stops its queue on the first 429', async () => {
+test('YouTube caption requests share results and honor Retry-After across restarts', async () => {
   let now = 1000000, stored, calls = 0
-  const queue = transcriptQueue({ save: value => { stored = value }, now: () => now, sleep: async ms => { now += ms } })
-  const id = 'video'
+  const queue = transcriptQueue({ save: value => { stored = value }, now: () => now })
   const track = { base_url: 'https://www.youtube.com/api/timedtext?v=video', language_code: 'en' }
-  const fetchLimit = onLimit => getCaptions(id, { captions: { caption_tracks: [track] } }, async () => {
+  const fetchLimit = onLimit => getCaptions('video', { captions: { caption_tracks: [track] } }, async () => {
     calls++
     return new Response(null, { status: 429, headers: { 'Retry-After': '300' } })
-  }, { news: true, onLimit })
-  const news = { news: true }
+  }, { onLimit })
   const fetchVideo = async () => ({ cues: [1] })
-  const cached = queue('account:video', news, fetchVideo)
-  assert.equal(await queue('account:video', {}, assert.fail), await cached)
-  const pending = [queue('account:a', news, fetchLimit), queue('account:b', news, fetchLimit)]
+  const cached = queue('account:video', fetchVideo)
+  assert.deepEqual(await queue('account:video', assert.fail), await cached)
+  const pending = [queue('account:a', fetchLimit), queue('account:b', fetchLimit)]
   await Promise.all(pending.map(task => assert.rejects(task, { code: 'caption_limit' })))
   assert.equal(calls, 1)
-  assert.deepEqual(await queue('account:video', news, assert.fail), await cached)
+  assert.deepEqual(await queue('account:video', assert.fail), await cached)
   assert.equal(stored.all, now + 300000)
-  now += 299000
-  await assert.rejects(queue('account:c', {}, fetchVideo), { code: 'caption_limit' })
-  now += 2000
-  assert.ok(await queue('account:c', {}, fetchVideo))
-  await assert.rejects(queue('account:d', { automatic: true }, fetchLimit), { code: 'caption_limit' })
   const restarted = transcriptQueue({ load: () => stored, now: () => now })
-  await assert.rejects(restarted('account:d', news, fetchLimit), { code: 'caption_limit' })
-  assert.equal(calls, 1)
-  now += 3600000
-  assert.ok(await restarted('account:d', news, fetchVideo))
+  now += 299000
+  await assert.rejects(restarted('account:c', fetchVideo), { code: 'caption_limit' })
+  now += 2000
+  assert.ok(await restarted('account:c', fetchVideo))
 })

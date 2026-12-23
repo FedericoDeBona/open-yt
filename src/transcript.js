@@ -1,4 +1,3 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { compressedMemory } from './compressed-memory.js'
 import { AppError } from './state.js'
 
@@ -27,13 +26,13 @@ export function parseCaptions(events) {
   return cues
 }
 
-export async function getCaptions(id, info, request = fetch, { news = false, onLimit } = {}) {
+export async function getCaptions(id, info, request = fetch, { onLimit } = {}) {
   const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
   const duration = Number(info.basic_info?.duration) || 0
   let best
   let limited = false
-  for (const track of tracks.slice(0, news ? 1 : 3)) {
+  for (const track of tracks.slice(0, 3)) {
     const url = URL.parse(track.base_url)
     if (url?.origin !== 'https://www.youtube.com' || url.username || url.password ||
         url.pathname !== '/api/timedtext' || url.searchParams.get('v') !== id) continue
@@ -69,27 +68,24 @@ export async function getCaptions(id, info, request = fetch, { news = false, onL
 
 // The native YouTube queue is memory-only. Public transcripts can be saved
 // separately after completeness and visibility checks.
-export function transcriptQueue({ load, save, now = Date.now, sleep = delay } = {}) {
+export function transcriptQueue({ load, save, now = Date.now } = {}) {
   const cache = compressedMemory(now)
   const pending = new Map()
   let queue = Promise.resolve()
-  let nextNews = 0
   let pause = load?.() || {}
   function onLimit(retry) {
     const time = now()
-    pause = { all: time + (retry || 60000), background: time + Math.max(retry, 3600000) }
+    pause = { all: time + (retry || 60000) }
     save?.(pause)
   }
-  return (key, { news, automatic } = {}, fetchVideo) => {
+  return (key, fetchVideo) => {
     const entry = cache.get(key)
     if (entry) return Promise.resolve(entry)
     if (pending.has(key)) return pending.get(key)
     const result = queue.then(async () => {
-      if (now() < pause.all || ((news || automatic) && now() < pause.background)) {
+      if (now() < pause.all) {
         throw new AppError(503, 'Il recupero diretto dei sottotitoli è temporaneamente in pausa.', 'caption_limit')
       }
-      if (news && now() < nextNews) await sleep(nextNews - now())
-      if (news) nextNews = now() + 2500
       const video = await fetchVideo(onLimit)
       cache.set(key, video, now() + (video.captionsUntil ? 600000 : 6 * 3600000))
       return video
@@ -106,8 +102,7 @@ export function usablePartial(cues, duration) {
   return end < duration && cues[0].start <= 45 && end - cues[0].start >= duration * .9
 }
 
-// News requires full captions. Manual summaries can display a labelled cutoff.
-export async function publicTranscript(account, id, duration, { news = false, fallback, cache, report, published, onApify } = {}) {
+export async function publicTranscript(account, id, duration, { fallback, cache, report, published, onApify } = {}) {
   const cached = await cache?.get(id, duration)
   if (cached && !cached.captionsUntil) {
     report?.(cached.provider, 'cached')
@@ -115,12 +110,9 @@ export async function publicTranscript(account, id, duration, { news = false, fa
   }
   let original, failure
   try {
-    original = await account.transcript(id, { news, published })
+    original = await account.transcript(id, { published })
   } catch (error) {
-    if (error?.code === 'youtube_login' || error?.status === 401) {
-      if (news) return null
-      throw error
-    }
+    if (error?.code === 'youtube_login' || error?.status === 401) throw error
     failure = error
   }
   if (original?.cues?.length && !original.captionsUntil) {
@@ -129,16 +121,12 @@ export async function publicTranscript(account, id, duration, { news = false, fa
     return original
   }
   report?.('YouTube', failure?.code === 'caption_limit' ? 'rate_limited' : failure ? 'unavailable' : 'unusable')
-  const alternate = cached || await fallback?.(id, duration, report, onApify, news)
+  const alternate = cached || await fallback?.(id, duration, report, onApify)
   if (alternate) {
     if (!cached) await cache?.put?.(id, duration, alternate)
-    if (alternate.captionsUntil) {
-      if (news) return null
-      if (original?.captionsUntil > alternate.captionsUntil) return original
-    }
+    if (alternate.captionsUntil && original?.captionsUntil > alternate.captionsUntil) return original
     return alternate
   }
-  if (news) return null
   if (original?.cues?.length) return original
   if (fallback) throw new AppError(503, 'Nessuna trascrizione utilizzabile per questo video. Riprova più tardi.', 'transcript_unavailable')
   throw failure || new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')

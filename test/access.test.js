@@ -38,24 +38,21 @@ test('only sessions bound to the Google owner can use private routes', async t =
   const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookieFor('other') } })
   assert.deepEqual(await stranger.json(), { authenticated: false })
   for (const path of [
-    '/account', '/news', '/news/photo/abc/0', '/library/history', video, video + '/comments', video + '/like',
+    '/account', '/library/history', video, video + '/comments', video + '/like',
     '/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest'
   ]) {
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
   const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
-  for (const path of ['/news/refresh', '/news/trailer', '/news/settings', '/news/feedback', video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
+  for (const path of [video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
     assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
     assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
   }
-  const news = await get('/news')
-  assert.equal(news.headers.get('cache-control'), 'no-store')
-  assert.deepEqual((await news.json()).articles, [])
   const malformedReading = await post(video + '/reading')
   assert.equal(malformedReading.status, 400)
   assert.equal(malformedReading.headers.get('cache-control'), 'no-store')
   assert.equal((await fetch(origin + '/.env')).status, 404)
-  for (const path of ['/news/ask', '/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
+  for (const path of ['/pair', '/account/cookies', '/account/device/configure', '/account/device/start', '/account/device/poll']) {
     assert.equal((await post(path)).status, 404, path)
   }
   const account = await get('/account')
@@ -704,6 +701,37 @@ test('Rapidi renew signed playlist covers without replacing metadata or undoing 
   assert.equal((await post({ ...update, item: { ...item, thumbnail: '/api/session' } })).status, 400)
   const removed = await (await post({ action: 'remove', item })).json()
   assert.deepEqual(await (await post(update)).json(), removed)
+})
+
+test('the subtitle endpoint reads and caches the selected YouTube track', async t => {
+  const request = globalThis.fetch
+  const headers = { Cookie: sessionCookieFor() }
+  signIn(t, 'subtitles')
+  const id = 'subtitles01'
+  const path = origin + '/api/videos/' + id + '/subtitles'
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    getBasicInfo: async () => ({
+      basic_info: { duration: 10 },
+      captions: { caption_tracks: ['it', 'en'].map(language_code => ({
+        language_code, base_url: 'https://www.youtube.com/api/timedtext?v=' + id + '&lang=' + language_code
+      })) }
+    })
+  }))
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    const lang = url.searchParams.get('lang')
+    calls.push(lang)
+    return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: lang }] }] })
+  })
+  for (const language of ['', 'en_1', 'en_1']) {
+    const response = await request(path + '?language=' + language, { headers })
+    assert.equal(response.status, 200)
+    const result = await response.json()
+    assert.equal(result.selected, language || 'it_0')
+    assert.equal(result.cues[0].text, result.selected.slice(0, 2))
+  }
+  assert.deepEqual(calls, ['it', 'en'])
 })
 
 test('reading over POST streams public fields, checks the session and still supports ordinary JSON', async t => {

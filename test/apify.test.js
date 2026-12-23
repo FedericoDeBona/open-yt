@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { newsTranscriptFallback } from '../src/news-transcripts.js'
+import { transcriptFallback } from '../src/transcript-providers.js'
 
 const apifyToken = 'dummy-test-only-token'
 const id = 'public_ID-1'
@@ -16,9 +16,9 @@ test('No Apify calls without a key or when an anonymous provider already deliver
     calls.push(url)
     return missing()
   }
-  await newsTranscriptFallback({ request })(id, 10)
+  await transcriptFallback({ request })(id, 10)
   assert.equal(calls.length, 5)
-  await newsTranscriptFallback({ apifyToken, request: async url => {
+  await transcriptFallback({ apifyToken, request: async url => {
     calls.push(url)
     return Response.json({ transcript: [{ text: 'Una frase', start: 5, duration: 5 }] })
   } })(id, 10)
@@ -34,7 +34,7 @@ test('Unconfirmed or paid plans prevent any Actor runs and logs do not include c
   ]) {
     const reports = []
     const calls = []
-    const get = newsTranscriptFallback({ apifyToken, request: async url => {
+    const get = transcriptFallback({ apifyToken, request: async url => {
       if (!url.startsWith('https://api.apify.com/')) return missing()
       calls.push(url)
       return response
@@ -57,7 +57,7 @@ test('Apify is last, capped, validates segments and never forwards credentials t
     if (url.startsWith('https://api.apify.com/')) return answer(new URL(JSON.parse(opts.body).videos[0]).searchParams.get('v'))
     return missing()
   }
-  const get = newsTranscriptFallback({ apifyToken, request })
+  const get = transcriptFallback({ apifyToken, request })
   const record = await get(id, 10)
   assert.equal(record.provider, 'Apify')
   assert.deepEqual(record.cues, [{ start: 5, end: 10, text: 'Una frase' }])
@@ -89,60 +89,32 @@ test('Only dispatched Actor runs notify each live consumer once, including failu
   const started = Promise.withResolvers()
   const finish = Promise.withResolvers()
   let runs = 0
-  const get = newsTranscriptFallback({ apifyToken, request: async url => {
+  const get = transcriptFallback({ apifyToken, request: async url => {
     if (url === account) return free()
     if (!url.startsWith('https://api.apify.com/')) return missing()
     runs++
     return runs === 1 ? finish.promise : missing()
   } })
-  let news = 0, summaries = 0
-  const onNews = () => { news++; started.resolve() }
+  let firstReader = 0, summaries = 0
+  const onFirst = () => { firstReader++; started.resolve() }
   const onSummary = () => { summaries++ }
-  const first = get(id, 10, undefined, onNews)
+  const first = get(id, 10, undefined, onFirst)
   await started.promise
   assert.equal(runs, 1)
   const shared = get(id, 10, undefined, onSummary)
-  const same = get(id, 10, undefined, onNews)
-  assert.deepEqual([news, summaries], [1, 1])
+  const same = get(id, 10, undefined, onFirst)
+  assert.deepEqual([firstReader, summaries], [1, 1])
   finish.resolve(rows(id))
   await Promise.all([first, shared, same])
   assert.equal((await get(id, 10, undefined, onSummary)).provider, 'Apify')
-  assert.deepEqual([runs, news, summaries], [1, 1, 1])
-  assert.equal(await get('public_ID-2', 10, undefined, onNews), null)
-  assert.deepEqual([runs, news, summaries], [2, 2, 1])
-})
-
-test('News stops only on explicit disabled captions for this video and rechecks after six hours', async () => {
-  for (const host of ['transcribeyoutube.com', 'api.openkrill.app']) {
-    let now = 0, calls = [], notices = 0
-    const get = newsTranscriptFallback({ apifyToken, now: () => now, request: async url => {
-      const current = new URL(url).hostname
-      calls.push(current)
-      if (current !== host) return missing()
-      if (current === 'transcribeyoutube.com') {
-        return Response.json({ videoId: id, error: 'NO_CAPTIONS', ok: false, transcript: [], languages: [] })
-      }
-      return Response.json({ jsonrpc: '2.0', id: 1, result: { structuredContent: { results: [
-        { videoId: id, status: 'error', error: { code: 'TranscriptsDisabled', retryable: false } }
-      ] } } })
-    } })
-    const news = () => get(id, 10, undefined, () => notices++, true)
-    assert.equal(await news(), null)
-    assert.equal(calls.at(-1), host)
-    calls = []
-    now = 90_000
-    await news()
-    assert.deepEqual(calls, [])
-    now = 6 * 3600000
-    await news()
-    assert.equal(calls.at(-1), host)
-    assert.equal(notices, 0)
-  }
+  assert.deepEqual([runs, firstReader, summaries], [1, 1, 1])
+  assert.equal(await get('public_ID-2', 10, undefined, onFirst), null)
+  assert.deepEqual([runs, firstReader, summaries], [2, 2, 1])
 })
 
 test('Ambiguous, mismatched and retryable caption errors still allow the last fallback', async () => {
   for (const error of [{ videoId: id, retryable: true }, { videoId: 'public_ID-9', retryable: false }]) {
-    const get = newsTranscriptFallback({ apifyToken, request: async url => {
+    const get = transcriptFallback({ apifyToken, request: async url => {
       if (url === account) return free()
       if (url.startsWith('https://api.apify.com/')) return rows(id)
       if (url.includes('transcribeyoutube.com')) {
@@ -154,7 +126,7 @@ test('Ambiguous, mismatched and retryable caption errors still allow the last fa
       ] } } })
     } })
     let notices = 0
-    assert.equal((await get(id, 10, undefined, () => notices++, true)).provider, 'Apify')
+    assert.equal((await get(id, 10, undefined, () => notices++)).provider, 'Apify')
     assert.equal(notices, 1)
   }
 })

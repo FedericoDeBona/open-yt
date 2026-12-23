@@ -1,7 +1,6 @@
 import { parseDocument, DomUtils } from 'htmlparser2'
 import { AppError } from './state.js'
 import { readTable } from './istat.js'
-import { siteDownload, siteFeed, siteUrl } from './news-sites.js'
 
 const clean = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : ''
 const terms = value => clean(value).replace(/[^\p{L}\p{N} .’'-]/gu, ' ').split(/\s+/).slice(0, 10).join(' ').slice(0, 110)
@@ -60,64 +59,10 @@ async function download(url, max = 1500000) {
   return Buffer.concat(chunks)
 }
 
-async function request(url, site) {
-  const bytes = site ? (await siteDownload(site, url)).bytes : await download(url)
+async function request(url) {
+  const bytes = await download(url)
   const legacy = /charset=["']?(?:windows-1252|iso-8859-1)/i.test(bytes.toString('ascii', 0, 2048))
   return legacy ? new TextDecoder('windows-1252').decode(bytes) : bytes.toString('utf8')
-}
-
-// Follow only the publisher's own image metadata. Never pass an arbitrary
-// image URL, a redirect or an active document through the authenticated site.
-const imageHosts = new Map([
-  ['openai.com', 'images.ctfassets.net'],
-  ['www.anthropic.com', 'assets.claude.com'],
-  ['www.theguardian.com', 'i.guim.co.uk'],
-  ['www.bbc.com', 'ichef.bbci.co.uk'],
-  ['www.bbc.co.uk', 'ichef.bbci.co.uk']
-])
-
-export function articlePhotoUrl(article, html, site) {
-  const page = URL.parse(site ? siteUrl(site, article) : publisherUrl(article))
-  if (!page) return
-  return imageFromDocument(page, parseDocument(html))
-}
-
-function imageFromDocument(page, doc) {
-  for (const { attribs } of byTag(doc, 'meta')) {
-    if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
-    const url = attribs.content && URL.parse(attribs.content, page)
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
-        (url.hostname !== page.hostname && url.hostname !== imageHosts.get(page.hostname)) ||
-        /(?:logo|favicon|placeholder|default[-_]image|\.svg\b)/i.test(url.pathname)) continue
-    return url.href
-  }
-}
-
-// News already parsed some of these pages for evidence. Remember only the
-// validated image URL, never the HTML or image bytes in this index.
-const pageImages = new Map()
-function rememberImage(article, doc, site) {
-  const page = URL.parse(site ? siteUrl(site, article) : publisherUrl(article))
-  if (!page || page.href.length > 1500) return
-  const url = imageFromDocument(page, doc)
-  if (!url || url.length > 1500) return
-  if (pageImages.size >= 96) pageImages.delete(pageImages.keys().next().value)
-  pageImages.set(page.href, { url, expires: Date.now() + 30 * 60_000 })
-}
-
-export async function articlePhoto(article, sites = []) {
-  const known = publisherUrl(article)
-  const site = known ? undefined : sites.map(address => URL.parse(address)?.hostname).find(host => siteUrl(host, article))
-  const page = known || siteUrl(site, article)
-  if (!page) return
-  const cached = pageImages.get(page)
-  const url = cached?.expires > Date.now() ? cached.url : articlePhotoUrl(page, await request(page, site), site)
-  if (!url) return
-  const max = 4 * 1024 * 1024
-  const bytes = site ? (await siteDownload(site, url, max)).bytes : await download(url, max)
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { bytes, type: 'image/jpeg' }
-  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return { bytes, type: 'image/png' }
-  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') return { bytes, type: 'image/webp' }
 }
 
 async function json(url, params) {
@@ -262,245 +207,6 @@ function keywords(query) {
     !['del', 'della', 'con', 'che', 'per', 'the', 'for', 'and', 'delle', 'dei'].includes(w))
 }
 
-const newsWords = value => keywords(value).filter(word => word.length >= 4 &&
-  !/^(?:sono|anche|dopo|solo|contro|oggi|alla|alle|dalla|nella|nello|nelle|degli|dello|sulla|sulle|anni|come|prima|dell|nell|video|notizie|diretta|news|quanto|dove|senza|dalle|sotto|tutto|ancora|questo|202\d)$/.test(word))
-
-export function newsMatch(titles, source) {
-  const words = newsWords(titles)
-  const headline = new Set(newsWords(source.title.split(' · ').slice(-1)[0]))
-  const body = new Set(newsWords(source.text))
-  return words.some(w => headline.has(w)) && words.filter(w => body.has(w)).length >= 2
-}
-
-const newsFeeds = [
-  'https://www.rainews.it/rss/tutti', 'https://www.ansa.it/sito/ansait_rss.xml',
-  ...['cronaca', 'mondo', 'politica', 'economia', 'tecnologia', 'scienza', 'cultura'].map(section =>
-    'https://www.ansa.it/sito/notizie/' + section + '/' + section + '_rss.xml'),
-  'https://www.ansa.it/sito/notizie/cultura/cinema/cinema_rss.xml', 'https://multiplayer.it/feed/atom/news/',
-  'https://www.tgcom24.mediaset.it/rss/cronaca.xml', 'https://www.wired.it/feed/rss'
-]
-const internationalFeeds = [
-  'https://blog.playstation.com/feed/', 'https://news.xbox.com/en-us/feed/', 'https://www.theguardian.com/uk/film/rss',
-  'https://feeds.bbci.co.uk/news/world/rss.xml', 'https://feeds.bbci.co.uk/news/technology/rss.xml',
-  'https://www.theguardian.com/world/rss', 'https://openai.com/news/rss.xml', 'https://blogs.nvidia.com/feed/',
-  'https://blog.google/rss/', 'https://www.apple.com/newsroom/rss-feed.rss', 'https://www.nasa.gov/feed/'
-]
-const regions = [
-  'abruzzo', 'basilicata', 'calabria', 'campania', 'emiliaromagna', 'friuliveneziagiulia', 'lazio', 'liguria',
-  'lombardia', 'marche', 'molise', 'piemonte', 'puglia', 'sardegna', 'sicilia', 'toscana', 'trentinoaltoadige',
-  'umbria', 'valledaosta', 'veneto'
-]
-const regionFeed = region => 'https://www.ansa.it/' + region + '/notizie/' + region + '_rss.xml'
-const recent = (date, now) => date <= now + 15 * 60000 && date >= now - 72 * 3600000
-
-// Built-in feeds use the publisher list. A custom feed can link only to
-// articles on its own site, even when it mentions a trusted publisher.
-export function newsEntries(xml, now = Date.now(), base) {
-  const doc = parseDocument(xml, { xmlMode: true })
-  const site = base && new URL(base).hostname
-  return [...byTag(doc, 'item'), ...byTag(doc, 'entry')].slice(0, 250).flatMap(row => {
-    const field = tag => text(byTag(row, tag)[0])
-    const time = Date.parse(field('pubDate') || field('published') || field('updated') || field('dc:date'))
-    if (!recent(time, now)) return []
-    const link = byTag(row, 'link').find(el => !el.attribs.rel || el.attribs.rel === 'alternate')
-    const value = text(link) || link?.attribs.href || field('guid')
-    const url = site ? siteUrl(site, value, base) : publisherUrl(value)
-    const title = plain(field('title')).slice(0, 200)
-    if (!url || !title) return []
-    if (site) {
-      const categories = byTag(row, 'category').slice(0, 10).map(c => text(c) || c.attribs.term).filter(Boolean).join(', ').slice(0, 180)
-      const content = field('content:encoded') || field('content') || field('description') || field('summary')
-      return [{ url, title, time, site, categories, text: plain(content).slice(0, 1400) }]
-    }
-    return [{ url, title, time, text: plain(field('description') || field('content')).slice(0, 950) }]
-  }).slice(0, 70)
-}
-
-// Some sites only expose dated previews on their home page.
-export function siteEntries({ xml, cards, base }, now) {
-  if (xml) return newsEntries(xml, now, base)
-  const site = new URL(base).hostname
-  const entries = cards.slice(0, 70).flatMap(card => {
-    const time = Date.parse(byTag(card, 'time')[0]?.attribs.datetime)
-    const heading = byTag(card, 'h2')[0] || byTag(card, 'h3')[0] || byTag(card, 'h1')[0]
-    if (!heading || !time) return []
-    const link = byTag(heading, 'a')[0] || byTag(card, 'a')[0]
-    const url = siteUrl(site, link?.attribs.href, base)
-    const title = text(heading).slice(0, 200)
-    if (!url || !title) return []
-    return [{ site, time, url, title, text: byTag(card, 'p').map(text).join(' ').slice(0, 1400) }]
-  })
-  if (!entries.length) throw new Error('No dated articles')
-  return entries.filter(item => recent(item.time, now))
-}
-
-async function recentPages(query, international, now) {
-  const html = await request(href('https://html.duckduckgo.com/html/', { q: terms(query), df: 'd' }))
-  const links = parseResults(html).map(r => publisherUrl(r.url))
-    .filter(url => url && (international || new URL(url).hostname.endsWith('.it'))).slice(0, 3)
-  const pages = await Promise.all(links.map(url => readPage(url, keywords(query)).catch(() => [])))
-  return pages.flat().filter(page => recent(page.time, now))
-}
-
-// Only read articles on known publishers. Discard tracking
-// parameters and never open YouTube redirects or arbitrary description links.
-export async function roundupSources(links, international, pages = new Map()) {
-  const docs = new Set()
-  for (const link of links) {
-    const url = URL.parse(publisherUrl(link))
-    if (!url || url.pathname === '/' || (!international && !url.hostname.endsWith('.it'))) continue
-    const key = url.origin + url.pathname
-    if (!pages.has(key) && pages.size < 12) {
-      pages.set(key, readPage(key, newsWords(url.pathname), undefined, true).catch(() => []))
-    }
-    if (pages.has(key)) docs.add(pages.get(key))
-  }
-  return (await Promise.all(docs)).flat()
-}
-
-export function localFeeds(location, region) {
-  if (!location) return []
-  const area = (location + ' ' + region).toLowerCase().replace(/[^a-z]/g, '')
-  const selected = new Set(regions.filter(r => area.includes(r)))
-  if (/udine|trieste|pordenone|gorizia|fvg/.test(area)) selected.add('friuliveneziagiulia')
-  if (/belluno|padova|treviso|venezia|rovigo|verona|vicenza/.test(area.replaceAll('friuliveneziagiulia', ''))) selected.add('veneto')
-  const urls = [...selected].slice(0, 5).map(regionFeed)
-  if (selected.has('friuliveneziagiulia')) urls.push('https://www.friulioggi.it/feed/')
-  if (/belluno/.test(area)) urls.push('https://www.bellunopress.it/feed/', 'https://www.amicodelpopolo.it/feed/')
-  return urls
-}
-
-// Search the public link index for recently shared Reddit discussions.
-// The date belongs to the share. Keep only the Reddit preview title, never
-// the account, commentary or URL. No result enters the publisher index.
-export async function redditTopics(queries, international, now, get = json) {
-  const since = new Date(now - 7 * 86400000)
-  const jobs = queries.slice(0, 2).map(q => get('https://api.bsky.app/xrpc/app.bsky.feed.searchPosts', {
-    q, domain: 'reddit.com', sort: 'latest', since: since.toISOString(), limit: '20',
-    ...(!international && { lang: 'it' })
-  }))
-  const rows = []
-  for (const result of await Promise.allSettled(jobs)) {
-    if (result.status !== 'fulfilled' || !Array.isArray(result.value?.posts)) continue
-    for (const post of result.value.posts) {
-      const time = Date.parse(post?.record?.createdAt)
-      if (!time || time < since.getTime() || time > now || post.labels?.length ||
-          (!international && !post.record.langs?.includes('it'))) continue
-      const external = post.embed?.external
-      const url = typeof external?.uri === 'string' && URL.parse(external.uri)
-      if (!url || !['https://reddit.com', 'https://www.reddit.com'].includes(url.origin) || url.username || url.password) continue
-      const id = url.pathname.match(/^\/r\/\w+\/(comments\/[a-z0-9]+|s\/[a-z0-9]+)(?:\/|$)/i)?.[1]
-      const title = clean(external.title).replace(/^From the \w+ community on Reddit(?::\s*|$)/i, '')
-      if (!id || !title || title.length > 300 || /https?:|www\.|@|\b[ur]\/|\bNSFW\b|\d{6}/i.test(title)) continue
-      rows.push({ id, title, time })
-    }
-  }
-  const titles = new Map()
-  for (const { id, title } of rows.sort((a, b) => b.time - a.time)) {
-    if (!titles.has(id)) titles.set(id, title)
-  }
-  return [...new Set(titles.values())].slice(0, 10)
-}
-
-// Use repository metadata only. Never fetch user-provided links or execute project code.
-export async function recentRepositories(term, now, get = json) {
-  const since = now - 7 * 86400000
-  const result = await get('https://api.github.com/search/repositories', {
-    q: terms(term) + ' created:>=' + new Date(since).toISOString().slice(0, 10) + ' fork:false',
-    sort: 'stars', order: 'desc', per_page: '8'
-  })
-  return result.items.flatMap(repo => {
-    const time = Date.parse(repo.created_at)
-    const name = repo.full_name
-    const description = clean(repo.description).slice(0, 600)
-    if (!/^[a-z0-9-]+\/[a-z0-9_-][a-z0-9._-]*$/i.test(name) || !description || repo.fork || repo.private ||
-        !Number.isFinite(time) || time < since || time > now) return []
-    return [{ title: name + ' · GitHub', url: 'https://github.com/' + name, time, repository: true,
-      text: 'Repository ' + name + ' creato su GitHub il ' + new Date(time).toISOString().slice(0, 10) + '. Descrizione degli autori: ' + description }]
-  })
-}
-
-export async function newsIndex({ international = true, location = '', region = '', queries = [], repositories = [], sites = [], sport = true,
-  feedsByUrl = new Map() } = {}) {
-  const feeds = international ? newsFeeds.concat(internationalFeeds) : [...newsFeeds]
-  if (sport) feeds.push('https://www.ansa.it/sito/notizie/sport/sport_rss.xml')
-  const locals = localFeeds(location, region)
-  feeds.push(...locals)
-  const now = Date.now()
-  const indexed = new Map()
-  const unavailable = []
-  const jobs = feeds.map(async feed => {
-    if (!feedsByUrl.has(feed)) {
-      feedsByUrl.set(feed, request(feed).then(xml => newsEntries(xml, now)).catch(error => {
-        feedsByUrl.delete(feed)
-        throw error
-      }))
-    }
-    const entries = await feedsByUrl.get(feed)
-    return entries.map(item => ({ ...item, regional: locals.includes(feed) }))
-  })
-  for (const address of sites) {
-    const key = 'site:' + address
-    if (!feedsByUrl.has(key)) {
-      feedsByUrl.set(key, siteFeed(address).then(result => siteEntries(result, now)))
-    }
-    jobs.push(feedsByUrl.get(key).catch(() => {
-      unavailable.push(new URL(address).hostname)
-      return []
-    }))
-  }
-  if (international) for (const term of repositories.slice(0, 2)) jobs.push(recentRepositories(term, now))
-  const searched = new Set()
-  async function expand(batch, pending = []) {
-    for (const q of batch.slice(0, 7)) {
-      if (searched.has(q.toLowerCase())) continue
-      searched.add(q.toLowerCase())
-      pending.push(recentPages(q, international, now))
-    }
-    for (const result of await Promise.allSettled(pending)) {
-      if (result.status !== 'fulfilled') continue
-      for (const entry of result.value) {
-        if (!indexed.has(entry.url) || entry.site) {
-          indexed.set(entry.url, { ...entry, tags: new Set(keywords([entry.title, entry.text, entry.categories].join(' '))) })
-        }
-      }
-    }
-    lookup.headlines = [...indexed.values()]
-  }
-
-  async function lookup(topic, titles, seeds = []) {
-    const focus = newsWords(topic)
-    const words = newsWords(titles)
-    const hits = [...indexed.values()].map(item => ({
-      ...item, score: [...new Set([...focus, ...words])].filter(word => item.tags.has(word)).length
-    })).filter(m => m.score >= 2).sort((a, b) => b.score - a.score)
-    const hosts = new Set()
-    const direct = new Set(seeds)
-    const links = [...new Set([...seeds.map(url => indexed.get(url)).filter(Boolean), ...hits])].filter(({ url }) => {
-      const host = new URL(url).hostname
-      if (hosts.has(host) && !direct.has(url)) return false
-      hosts.add(host)
-      return true
-    }).slice(0, 3)
-    const pages = await Promise.all(links.map(async item => {
-      if (item.repository) return [item]
-      const [page] = await readPage(item.url, newsWords(item.title), undefined, false, item.site).catch(() => [])
-      const source = page || { ...item, title: new URL(item.url).hostname + ' · ' + item.title }
-      if (!source.text || (!direct.has(item.url) && !newsMatch(titles, source))) return []
-      return [{ url: item.url, title: source.title, text: source.text, time: item.time,
-        ...(item.categories && { categories: item.categories }) }]
-    }))
-    const relevant = pages.flat()
-    if (relevant.length || !words.length) return relevant
-    const query = [...new Set([...focus, ...words])].slice(0, 7).join(' ')
-    return recentPages(query, international, now).then(items => items.filter(s => newsMatch(titles, s))).catch(() => [])
-  }
-  lookup.expand = expand
-  lookup.unavailable = unavailable
-  await expand(queries, jobs)
-  return lookup
-}
-
 function relevance(str, words) {
   const lower = str.toLowerCase()
   return words.reduce((score, word) => score + Number(lower.includes(word)), 0)
@@ -568,9 +274,8 @@ async function government(query) {
   }).slice(0, 4)
 }
 
-async function readPage(url, words, record, includeLead = false, site) {
-  const doc = parseDocument(await request(url, site))
-  rememberImage(url, doc, site)
+async function readPage(url, words, record) {
+  const doc = parseDocument(await request(url))
   const title = text(byTag(doc, 'title')[0])
   const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
   const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
@@ -581,9 +286,6 @@ async function readPage(url, words, record, includeLead = false, site) {
   })).sort((a, b) => b.score - a.score).slice(0, 4)
   if (!best[0]?.score) return []
   const indices = best.filter(p => p.score).map(p => p.index)
-  // A launch announcement often names the product just once in the lead.
-  // Later comparisons repeat its name and can crowd out the actual news.
-  if (includeLead && relevance(paragraphs[0], words)) indices.unshift(0)
   const passages = [...new Set([...indices, ...indices.map(index => index + 1)])].flatMap(index => {
     const p = paragraphs[index]
     if (!p) return []
@@ -596,10 +298,8 @@ async function readPage(url, words, record, includeLead = false, site) {
     const cut = end > position + (anchor?.length || 0) ? end + 1 : p.lastIndexOf(' ', limit)
     return [p.slice(offset, p.length > limit && cut > position ? cut : limit)]
   })
-  const timestamp = byTag(doc, 'meta').find(m => ['article:published_time', 'datePublished', 'pubdate'].includes(m.attribs.property || m.attribs.name))
-  const time = Date.parse(timestamp?.attribs.content || byTag(main, 'time')[0]?.attribs.datetime)
   const label = record?.[0] || title
-  return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url, ...(time && { time }),
+  return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url,
     text: passages.join(' […] ').slice(0, 2400), kind: 'pagina' }]
 }
 

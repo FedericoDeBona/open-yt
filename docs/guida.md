@@ -2,7 +2,7 @@
 
 Per installare e configurare il server, consulta il [README in inglese](../README.md).
 
-[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e verifica](#punti-chiave-e-verifica) · [News](#news)
+[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e verifica](#punti-chiave-e-verifica)
 
 ## Accesso a YouTube
 
@@ -188,64 +188,16 @@ Per la pressione fiscale e l’occupazione in Italia il server cerca anche le ta
 
 Il modello seleziona i passaggi tramite codici distinti dagli orari del video. NanniTube mostra il testo della fonte o i dati elaborati dalle tavole. Se la spiegazione ripete una cifra contestata o confonde un dato con la sua causa, il server può chiedere una precisazione sulle stesse prove. Il server scarta gli orari esterni al passaggio e le cifre assenti dal parlato selezionato. Il modello associa i verdetti alle affermazioni originali tramite il loro numero. Se negli estratti scelti manca la data completa, il server cerca un altro passaggio sullo stesso fatto che riporti giorno, mese e anno. Il modello ricontrolla la conclusione e la spiegazione sulle prove raccolte, compreso l’eventuale passaggio aggiuntivo. Se le prove sono insufficienti, può comunque mostrare un passaggio sullo stesso tema per il controllo manuale. I risultati dipendono dalle fonti accessibili e possono contenere errori. Apri i link per controllare i documenti originali.
 
+### Trascrizioni
+
 Il server privilegia i sottotitoli in italiano. Le trascrizioni automatiche possono contenere errori e non descrivono necessariamente quello che appare a schermo.
 
-Per **In breve**, il server usa gli stessi servizi di riserva delle [News](#news) solo quando YouTube conferma che il video è pubblico e la trascrizione manca o è incompleta. Per i video privati, non in elenco o di visibilità incerta usa solo i sottotitoli diretti di YouTube.
+Per **In breve**, il server usa i servizi di trascrizione esterni solo quando YouTube conferma che il video è pubblico e la trascrizione manca o è incompleta. Per i video privati, non in elenco o di visibilità incerta usa solo i sottotitoli diretti di YouTube.
 
-Se i sottotitoli recuperati da un servizio di riserva iniziano entro i primi 45 secondi e coprono almeno il 90% della durata ma manca il finale, **In breve** indica fino a quale minuto arriva la sintesi. La valutazione del clickbait resta sospesa. Le News escludono le trascrizioni parziali.
+Il server prova nell’ordine FreeTranscriptAPI, TranscribeYouTube, OpenKrill, ScriptHaul e Subtext. Questi servizi ricevono il link o l’ID pubblico del video e vedono l’indirizzo IP del server.
 
-**In breve** conserva le trascrizioni pubbliche in una cache compressa per sette giorni. News può leggere quelle già presenti. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.
+Se il server è configurato per Apify Free e nessun servizio restituisce una traccia utilizzabile, NanniTube invia il link pubblico a OpenKrill tramite Apify. Ogni tentativo può usare fino a 0,003 $ del credito incluso. Se il server non riesce a confermare il piano Free, salta il tentativo. Un avviso color ambra segnala l’invio della richiesta durante la sintesi o la verifica di un fatto.
 
-## News
+Se i sottotitoli recuperati da un servizio di riserva iniziano entro i primi 45 secondi e coprono almeno il 90% della durata ma manca il finale, **In breve** indica fino a quale minuto arriva la sintesi. La valutazione del clickbait resta sospesa.
 
-**Per te** parte dalle otto notizie più recenti. Seleziona un tag per vedere le prime sei schede. Ogni gruppo occupa un solo posto e puoi espanderlo subito per leggere tutte le notizie collegate. Le notizie sono ordinate dalla più recente per data di pubblicazione, anche in **Salvate**. A parità di data rimane l’ordine dell’edizione. Quelle senza data vanno in fondo. Premi **Mostra altre notizie** per continuare. Nel menu **Altro** trovi i tag che non entrano sullo schermo.
-
-Bastano due notizie collegate per creare un gruppo. La più recente determina la posizione del gruppo e compare subito. Tocca **Un’altra notizia** o **Altre … notizie** per vedere le precedenti, sempre dalla più recente. Le notizie isolate restano al loro posto. Ogni scheda apre lo sviluppo più recente della vicenda.
-
-Le sezioni nascono dai contenuti dell’edizione. NVIDIA riceve titoli, sintesi brevi e gli eventuali suggerimenti di sezione, anche quando scegli un altro modello per il confronto. News prepara le sezioni prima di mostrare le notizie di ciascun tag e le riutilizza finché i contenuti restano gli stessi. Se il modello è indisponibile, puoi comunque leggere le notizie. Gli articoli mantengono le proprie fonti e il proprio segnalibro.
-
-Con **+** scrivi quello che vuoi seguire, da «AI news» a «AI news, nuovi modelli rilasciati, nuove repo SOTA. Dai priorità ai modelli aperti ed escludi i tutorial». Hai fino a 2.000 caratteri. Usa solo informazioni pubbliche. Il nome della scheda viene dalla prima parte della richiesta e puoi personalizzarlo. I vecchi tag mantengono il proprio nome e riuniscono ricerche e criteri in un unico testo.
-
-In **Siti da controllare** premi **Aggiungi sito** per inserire fino a cinque domini pubblici o indirizzi di feed RSS o Atom per tag. Per esempio, puoi scrivere «Carnia» e aggiungere `www.studionord.news`. Anche scrivendo «Carnia, cerca anche qui www.studionord.news» il sito viene separato dall’argomento al salvataggio. Per toglierlo, apri **Modifica tag**, premi la × accanto all’indirizzo e salva.
-
-A ogni aggiornamento News cerca il feed sul sito e confronta gli articoli pertinenti delle ultime 72 ore con le altre fonti. Se manca il feed, prova a leggere le anteprime datate nella pagina indicata. Usa indirizzi pubblici senza credenziali o parametri. News apre solo pagine HTTPS dello stesso sito e segnala le fonti che non riesce a leggere.
-
-**Video in primo piano** è attivo inizialmente per cinema, serie TV e videogiochi. Puoi scegliere la modalità per qualsiasi tag. Per cambiarla, apri il tag e premi la matita **Modifica tag**. Su schermi piccoli il comando può trovarsi in **Altro**. Se cambi solo questa opzione, la pagina si aggiorna subito usando le notizie già disponibili.
-
-Apri il titolo per leggere la notizia. Sotto il testo, tocca il titolo di ciascun approfondimento per espanderlo come in **In breve**. Tocca **Fonti** per vedere gli articoli e i video originali.
-
-La sezione **Sviluppi** raccoglie gli altri fatti della stessa vicenda, dai più recenti. Ognuno ha data, dettagli e fonti propri. Se hai già letto l’articolo, la scheda segnala quanti sviluppi sono comparsi dall’ultima lettura. Quando lo apri li trovi già espansi e il contatore si azzera. In **Salvate** vedi la versione corrente se la notizia è ancora presente nella rassegna, altrimenti resta disponibile la copia salvata.
-
-Con **Video in primo piano** trovi anche la copertina per aprire il video intero nel lettore di NanniTube. Per film, serie TV e videogiochi la scheda mostra il titolo originale dell’opera. News cerca un trailer dando priorità alle versioni italiane recenti. Se manca un trailer idoneo, puoi aprire il video della rassegna quando disponibile. Nessun video parte automaticamente.
-
-Il segnalibro salva una notizia in **Salvate**. Letture e salvataggi restano nel browser del dispositivo.
-
-Aprire un titolo segna la notizia come letta. Dal menu **⋯** puoi salvarla o scegliere **Segna come da leggere**. Per tornare alla lista premi la **×** in alto a destra o fai clic fuori dall’articolo. **Dall’ultima lettura** evidenzia le frasi cambiate e permette di rileggere la versione precedente. Una sintesi riscritta può risultare **Aggiornata**. Se cambia solo la copertura, compare **Nuova fonte**. Entrambe le segnalazioni sono separate dal conteggio dei nuovi sviluppi.
-
-Da **Per te**, premi la freccia di aggiornamento per scegliere un argomento o aggiornarli tutti. In un tag, **Aggiorna** cerca articoli delle ultime 72 ore e video dell’ultima settimana. News elabora fino a tre tag alla volta. I video e i trailer richiedono almeno **10.000 visualizzazioni** con conteggio preciso. Per ogni ricerca News considera fino a 12 video idonei, scarta i doppioni e applica le esclusioni. Gli articoli web possono generare notizie anche in assenza di video.
-
-Ogni tag in coda o in aggiornamento mostra **Caricamento** fino al termine della fase **Organizzo le sezioni**. In **Per te** le notizie arrivano per argomento, al termine dei controlli di ciascun tag. Se una ricerca fallisce torna disponibile l’ultima edizione riuscita. Il dettaglio aperto resta stabile finché non torni alla lista. L’ingranaggio apre **Impostazioni News**. Per rimuovere un tag, apri **Modifica tag**.
-
-Se hai impostato esclusioni, **Verifico le esclusioni** controlla ogni notizia separatamente. Se la risposta si interrompe, News riprova le verifiche mancanti. Se compare l’avviso di ripresa, aggiorna di nuovo lo stesso tag entro dieci minuti. Finché i risultati sono disponibili in memoria, News riparte dal controllo finale. Il server conserva questi risultati solo in RAM, compressi, fino a 64 KiB in totale.
-
-### Come vengono preparate le News
-
-A ogni aggiornamento NVIDIA riceve il testo del tag e le esclusioni e prepara le ricerche in italiano e, se abilitato, in inglese. Legge titoli, capitoli e brevi estratti per cercare fino a tre eventi specifici emersi dalle fonti. Dopo il confronto può segnalare fino a due omissioni per una nuova verifica. Un suggerimento da solo non basta per pubblicare un fatto. Se cambiano tutti i risultati di un tag IA rimasto invariato, News può conservare un annuncio ufficiale importante della settimana con la sua data originale. Se NVIDIA è indisponibile, News può cercare direttamente le parole del tag e usare il modello di confronto configurato, se disponibile.
-
-News cerca anche discussioni Reddit condivise pubblicamente su Bluesky negli ultimi sette giorni. L’indice di Bluesky riceve fino a due parole chiave per tag e copre solo i link condivisi. La data della condivisione non stabilisce l’età della notizia. NVIDIA può usare fino a dieci titoli delle anteprime per scegliere un tema aggiuntivo da cercare sul web e su YouTube. Per pubblicare la notizia servono riscontri nelle fonti ordinarie. Se l’indice non è disponibile, News prosegue con le altre ricerche. Puoi scrivere «escludi Reddit» nel tag per saltare questa ricerca.
-
-Nel lettore, **Cerca discussioni su Reddit** apre una ricerca per argomento in una nuova scheda, ordinata dai post più recenti. Il collegamento è separato dalle **Fonti**.
-
-Se chiedi repository e abiliti le fonti internazionali, News può cercare anche progetti pubblici creati su GitHub nell’ultima settimana. Le stelle aiutano a trovare progetti popolari. Le prestazioni dichiarate dagli autori richiedono riscontri indipendenti.
-
-News legge fino a quattro video alla volta per un singolo tag o sei in totale quando aggiorna più tag. Le ricerche e il controllo delle visualizzazioni si ripetono a ogni aggiornamento. Per 24 ore il server può riutilizzare le estrazioni riuscite per lo stesso account, video, argomento, modello e filtri. La cache compressa delle estrazioni occupa al massimo 256 KiB su disco e sopravvive al riavvio. News non salva su disco le trascrizioni complete. In memoria le due cache dei sottotitoli, diretti e alternativi, conservano ciascuna fino a 2 MiB di dati compressi. I passaggi riutilizzati entrano nel confronto e nei controlli finali insieme a quelli nuovi. News estrae i fatti mentre continua a leggere gli altri video. Scrive gli approfondimenti solo per le notizie selezionate e limita a quattro le richieste simultanee a NVIDIA durante la ricerca. In parallelo News consulta le testate e controlla che le citazioni corrispondano al testo delle fonti. Il confronto finale riunisce i resoconti dello stesso fatto e tiene separati gli sviluppi diversi della stessa vicenda.
-
-Per ogni video pubblico da analizzare, anche durante gli aggiornamenti programmati, il server prova prima **Chiedi** con il tuo account YouTube. La domanda è fissa e non contiene le tue preferenze. Se lo stesso video compare in più tag, la richiesta viene riutilizzata nello stesso aggiornamento. Il modello scelto per le News confronta gli appunti e le trascrizioni disponibili, applica le tue preferenze e seleziona fino a 16 notizie per tag. Gli appunti non valgono come citazioni testuali o conferme esterne.
-
-Se la risposta manca o non supera i controlli, il server cerca la trascrizione nella cache e prova i sottotitoli YouTube quando disponibili. Come alternative prova in ordine FreeTranscriptAPI, TranscribeYouTube, OpenKrill, ScriptHaul e Subtext. Si ferma alla prima trascrizione utilizzabile. Se un servizio segnala esplicitamente che quel video ha i sottotitoli disabilitati e non sono arrivate tracce parziali, News interrompe i tentativi e ricorda la risposta per sei ore. Un errore generico o un limite di richieste lascia attive le alternative. Questi servizi ricevono l’ID o il link pubblico del video e vedono l’indirizzo IP del server. Le ricerche pubbliche possono includere le località che hai inserito. La selezione è indipendente dalle iscrizioni.
-
-Se il server è configurato per Apify Free, come ultimo tentativo invia il link pubblico a OpenKrill tramite Apify. Ogni tentativo può usare fino a 0,003 $ del credito incluso. Se il server non riesce a confermare il piano Free, salta il tentativo.
-
-Quando parte una richiesta di trascrizione ad Apify, compare un avviso color ambra in **In breve**, durante la verifica di un fatto o nelle **News**. Nelle News il contatore include tutti i tag elaborati nello stesso aggiornamento e si azzera al successivo. Conta le richieste inviate, anche se la trascrizione fallisce. Il controllo del piano e il riutilizzo di trascrizioni salvate non fanno scattare l’avviso.
-
-In **Fonti, orari e motore AI** scegli tra aggiornamento manuale, intervallo da 1 a 24 ore e orari italiani (inizialmente 08:00 e 19:00). In modalità manuale premi Aggiorna per avviare le nuove ricerche. Gli aggiornamenti programmati funzionano a browser chiuso. Di norma News eredita `OPEN_YT_AI`. La scelta di Luna o NVIDIA nelle preferenze si applica solo alle News e richiede il relativo fornitore configurato.
+**In breve** conserva le trascrizioni pubbliche in una cache compressa per sette giorni. Al limite di 32 MiB vengono eliminate prima quelle più vecchie. I riassunti dei video restano in memoria per un’ora.

@@ -33,10 +33,6 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     assert.equal(body.continuation, composer.continuation)
     const input = body.formData.inputComposerFormData
     assert.ok(input.userInputText.length <= 500)
-    if (input.userInputText.includes('NEWS|mm:ss|')) {
-      assert.match(input.userInputText, /prodotto e la nuova capacità/)
-      return { data: {} }
-    }
     assert.match(input.userInputText, /CLICKBAIT/)
     assert.match(input.userInputText, /fonti pubbliche indipendenti/)
     assert.match(input.userInputText, /vita privata/)
@@ -54,9 +50,8 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
     return { data: { onResponseReceivedCommand: { listMutationCommand: { operations: { operations } } } } }
   } } }
   assert.equal(await askYouTube(client, id), 'Prima parte\nSeconda parte')
-  await askYouTube(client, id, 'news')
   const unavailable = []
-  const ask = () => askYouTube(client, id, 'summary', reason => unavailable.push(reason))
+  const ask = () => askYouTube(client, id, reason => unavailable.push(reason))
   composer.inputFormField.textFieldViewModel.contentProperties.maxCharacterCount = 100
   assert.equal(await ask(), undefined)
   delete composer.continuation
@@ -64,7 +59,7 @@ test('Ask uses the video-specific TV composer and reads only answer text and vid
   panel.panelIdentifier = 'other'
   assert.equal(await ask(), undefined)
   assert.deepEqual(unavailable, ['prompt_too_long', 'composer_missing', 'panel_missing'])
-  assert.deepEqual(calls, ['/next', '/get_panel', '/next', '/get_panel', '/next', '/next', '/next'])
+  assert.deepEqual(calls, ['/next', '/get_panel', '/next', '/next', '/next'])
 })
 
 test('Ask parses flattened rows and long times, rejects missing fields, invalid jumps and opening fragments', () => {
@@ -324,7 +319,7 @@ test('fallback logs keep the first YouTube failure on replay and omit private te
     [{ summaryMetadata: async () => { throw new AppError(503, 'private') } }, { youtube: 'metadata_error', httpStatus: 503 }],
     [{ askGuide: async () => { throw new DOMException('private', 'TimeoutError') } }, { youtube: 'ask_timeout' }],
     [{ askGuide: async () => { throw new Error('private') } }, { youtube: 'ask_error' }],
-    [{ askGuide: async (target, purpose, unavailable) => unavailable('panel_missing') }, { youtube: 'panel_missing' }],
+    [{ askGuide: async (target, unavailable) => unavailable('panel_missing') }, { youtube: 'panel_missing' }],
     [{ askGuide: async () => '' }, { youtube: 'empty_response' }],
     [{ askGuide: async () => text.replace('5:00', '1:10') }, { youtube: 'rejected', reason: 'duplicate_timestamp' }],
     [{ askGuide: async () => text.replace('5:00', '1:45') }, { youtube: 'rejected', reason: 'partial_coverage' }],

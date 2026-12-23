@@ -22,7 +22,7 @@ html.history-pan, .history-pan body { overscroll-behavior-x: none; }
 /* WebKit can suppress wheel scrolling on an axis locked at the root.
    The trackpad handler already guards both ends of the history. */
 html.webkit-trackpad { overscroll-behavior: auto; }
-/* WebKit bug 336120 also affects nested snap containers, including News galleries. */
+/* WebKit bug 336120 also affects nested snap containers. */
 html.webkit-trackpad .rail { scroll-snap-type: none; }
 /* Set the horizontal size on the scrollbar itself. :horizontal alone can
    leave a native track, and overflow-x: hidden would disable the gesture. */
@@ -43,7 +43,7 @@ html.history-pan::-webkit-scrollbar-thumb, .history-pan body::-webkit-scrollbar-
   transform-origin: 0 44px;
   transform: translateX(calc(10px + 6px * var(--pull))) scale(calc(.8 + .2 * var(--pull)));
 }
-#page-title, #refresh, .top .news-menu, #search-open, footer .tabs { display: none; }
+#page-title, #refresh, #search-open, footer .tabs { display: none; }
 #app button:active { scale: 1; }
 #app .toolbar {
   display: flex; align-items: center; position: fixed; inset: 0 0 auto; height: var(--header);

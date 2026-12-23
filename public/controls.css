@@ -56,12 +56,6 @@
   background: #101011; box-shadow: 0 0 0 1px #8888;
 }
 #theme-choice label:last-child::before { background: #eff1f5; }
-#news-preferences::after {
-  content: ''; width: 7px; height: 7px; margin: 0 6px 3px auto;
-  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; rotate: 45deg;
-}
-#news-preferences[aria-expanded=true]::after { rotate: 225deg; }
-#news-preferences[aria-busy=true] { opacity: .6; }
 
 /* Short actions share an anchored menu on pointer and touch devices. */
 dialog.contextual {
@@ -72,14 +66,13 @@ dialog.contextual {
   transition: none; transform: none;
 }
 .contextual .action-list { background: none; box-shadow: none; border-radius: 0; }
-.contextual .action-list button, #news-sheet.contextual button.news-source {
+.contextual .action-list button {
   gap: 12px; min-height: 44px; padding: 7px 12px; border: none; border-radius: 10px; font-size: 14px;
 }
 .contextual .action-list .glyph { width: 19px; height: 19px; }
 .contextual button:is(:hover,:focus-visible) { background: var(--hover); }
 .contextual .dialog-heading { margin: 0 4px 3px 11px; }
 .contextual .dialog-heading h2 { font-size: 14px; }
-.contextual #news-content :is(h3,p) { font-size: 13px; margin: 6px 12px; overflow-wrap: anywhere; }
 .action-group + .action-group:has(button:not([hidden]))::before {
   content: ''; display: block; height: 1px; margin: 5px 10px; background: var(--line);
 }

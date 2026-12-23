@@ -10,19 +10,14 @@ TEMA|titolo|tesi ed esempio in 2 frasi|mm:ss etichetta|mm:ss etichetta
 1-4 tempi reali. Sotto ogni tema 0-3 tesi del parlato su eventi o dati centrali verificabili con fonti pubbliche indipendenti. No vita privata, opinioni, menzioni. Se zero FATTO|-
 FATTO|mm:ss|chi ha fatto cosa, quando e quanto in 12 parole`
 
-const newsQuestion = `In italiano, estrai le novità di tutto il video. Fino a 12 fatti distinti in ordine cronologico, una riga per fatto:
-NEWS|mm:ss|descrizione
-Indica l'inizio reale. In 25-45 parole specifica soggetto, azione, luogo, cifre, versione o data se presenti. Per le demo descrivi il prodotto e la nuova capacità, evita i singoli gesti ed esempi. Attribuisci le dichiarazioni, conserva dubbi e rettifiche. Solo contenuto del video, niente link, premesse, opinioni, sponsor o pubblicità.`
-
-export async function askYouTube(client, videoId, purpose, onUnavailable) {
-  const question = purpose === 'news' ? newsQuestion : guideQuestion
+export async function askYouTube(client, videoId, onUnavailable) {
   const { data } = await client.actions.execute('/next', { videoId })
   const panel = data.engagementPanels?.find(item =>
     item.engagementPanelSectionListRenderer?.panelIdentifier === 'PAyouchat'
   )?.engagementPanelSectionListRenderer
   const composer = panel?.footer?.chatInputViewModel?.inputComposerViewModel?.inputComposerViewModel
   const continuation = composer?.continuation
-  if (!continuation || composer.inputFormField?.textFieldViewModel?.contentProperties?.maxCharacterCount < question.length) {
+  if (!continuation || composer.inputFormField?.textFieldViewModel?.contentProperties?.maxCharacterCount < guideQuestion.length) {
     onUnavailable?.(!panel ? 'panel_missing' : !continuation ? 'composer_missing' : 'prompt_too_long')
     return
   }
@@ -30,7 +25,7 @@ export async function askYouTube(client, videoId, purpose, onUnavailable) {
   const response = await client.actions.execute('/get_panel', {
     continuation,
     formData: { inputComposerFormData: {
-      playerOffsetMs: '0', userInputText: question, clientMessageId: 'youchat-' + Date.now()
+      playerOffsetMs: '0', userInputText: guideQuestion, clientMessageId: 'youchat-' + Date.now()
     } }
   })
   // Only read the assistant's answer, never follow commands or include
@@ -55,24 +50,6 @@ function parseMoment(value, limit = 100) {
   if (!m || m[4].length > limit || (m[1] && +m[2] >= 60)) return
   const start = Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3])
   return { start, label: m[4] }
-}
-
-// These are generated notes, never verbatim captions or independent sources.
-export function parseNewsNotes(text, duration) {
-  if (typeof text !== 'string' || text.length > 12000 || !Number.isSafeInteger(duration) || duration < 8) return
-  const lines = text.replace(/\s+/g, ' ').trim().split(/ (?=NEWS\s*\|)/i)
-  if (lines.length > 12) return
-  const notes = []
-  for (const line of lines) {
-    const row = line.match(/^NEWS\s*\|\s*((?:\d+:)?\d{1,3}:[0-5]\d)\s*\|\s*([^|]{30,600})$/i)
-    if (!row || /https?:|www\./i.test(row[2])) return
-    const parts = row[1].split(':').map(Number)
-    if (parts.length === 3 && parts[1] > 59 || row[2].trim().split(/\s+/).length < 6) return
-    const start = parts.reduce((n, part) => n * 60 + part, 0)
-    if (start >= duration || start <= (notes.at(-1)?.[0] ?? -1)) return
-    if (start + 8 <= duration) notes.push([start, row[2]])
-  }
-  if (notes.length) return notes
 }
 
 export function parseYouTubeGuide(text, duration, onReject) {

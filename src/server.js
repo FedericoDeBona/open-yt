@@ -4,13 +4,8 @@ import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
 import { createReader } from './reading.js'
-import { trailerFinder } from './news-trailers.js'
-import { createNews, newsPayload } from './news.js'
-import { newsCache } from './news-cache.js'
-import { articlePhoto } from './sources.js'
-import { limitConcurrency } from './news-highlights.js'
 import { transcriptCache } from './transcript-cache.js'
-import { newsTranscriptFallback } from './news-transcripts.js'
+import { transcriptFallback } from './transcript-providers.js'
 import { codecProfile } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
@@ -19,7 +14,7 @@ import { beginLogin, completeLogin, currentAccount, loginLifetime } from './goog
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
   withAccount, invalidateFeeds, subtitles, activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
-  feedCollection, history, musicReleases, newsDescription, newsFeed, newsSearch, trailerSearch, personalFeed, playlist, playlistCover, playlists,
+  feedCollection, history, musicReleases, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
 
@@ -140,53 +135,6 @@ app.post('/api/session/end', (req, res) => {
 })
 app.get('/api/account', (req, res) => res.json(connectionState()))
 
-const transcripts = { cache: transcriptCache(), fallback: newsTranscriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
-// Scheduled News reads existing captions, but only the small analysis cache
-// is written to disk. Manual summaries keep their usual caption storage.
-const news = createNews({ account: activeMediaAccount, feed: newsFeed, search: newsSearch, describe: newsDescription,
-  extractions: newsCache(), fallback: transcripts.fallback, cache: { get: transcripts.cache.get } })
-app.get('/api/news', (req, res) => res.json(newsPayload(news.view(req.query.revision))))
-
-const photos = new Map()
-const loadPhoto = limitConcurrency(3)
-app.get('/api/news/photo/:story/:index', async (req, res) => {
-  const { story, index } = req.params
-  if (!/^\d{1,3}$/.test(index)) return res.sendStatus(404)
-  const { articles, settings } = news.view()
-  const article = articles.find(a => (a.id || a.videos?.[0]?.id) === story)
-  const url = article?.sources?.[index]?.url
-  if (!url) return res.sendStatus(404)
-  let entry = photos.get(url)
-  if (!entry || entry.until <= Date.now()) {
-    allow('news-photo', req.sessionId, 50, 60_000)
-    if (photos.size >= 24) photos.delete(photos.keys().next().value)
-    const sites = settings.tags?.find(tag => tag.name === article.tag)?.sites
-    entry = { until: Date.now() + 300000, result: loadPhoto(() => articlePhoto(url, sites)).catch(() => null) }
-    photos.set(url, entry)
-  }
-  const photo = await entry.result
-  if (!photo) return res.sendStatus(404)
-  res.type(photo.type).send(photo.bytes)
-})
-const trailer = trailerFinder(trailerSearch)
-app.post('/api/news/trailer', async (req, res) => {
-  allow('news-trailer', req.sessionId, 50, 60_000)
-  res.json({ trailer: await trailer(req.body || {}) })
-})
-app.post('/api/news/refresh', (req, res) => {
-  allow('news-refresh', req.sessionId, 4, 10 * 60_000)
-  news.refresh(req.body?.tag).catch(() => console.error('News: salvataggio non riuscito'))
-  res.status(202).json(newsPayload(news.view()))
-})
-app.post('/api/news/settings', (req, res) => {
-  allow('news-settings', req.sessionId, 15, 60_000)
-  res.json(newsPayload(news.configure(req.body)))
-})
-app.post('/api/news/feedback', (req, res) => {
-  allow('news-feedback', req.sessionId, 60, 60_000)
-  res.json(newsPayload(news.feedback(req.body || {})))
-})
-
 app.get('/api/search/suggestions', async (req, res) => {
   const query = typeof req.query.q === 'string' ? req.query.q.trim() : ''
   if (!query || query.length > 200 || /https?:\/\//i.test(query)) return res.json({ suggestions: [] })
@@ -219,6 +167,7 @@ app.use('/api/videos/:id', (req, res, next) => {
   next()
 })
 app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
+const transcripts = { cache: transcriptCache(), fallback: transcriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts,
   report => console.info('In breve', JSON.stringify(report)))
 app.post('/api/videos/:id/reading', async (req, res) => {
@@ -435,10 +384,6 @@ app.use((error, req, res, next) => {
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  void news.organize()
   setInterval(transcripts.cache.prune, 3600000).unref()
-  setInterval(async () => {
-    try { await news.tick() } catch { console.error('News: aggiornamento programmato non riuscito') }
-  }, 30_000).unref()
   app.listen(port, '127.0.0.1', () => console.log('NanniTube è in ascolto sulla porta ' + port))
 }

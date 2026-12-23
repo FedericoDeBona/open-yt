@@ -15,7 +15,6 @@
   <link rel="stylesheet" href="/desktop.css" media="(min-width: 1000px), (min-width: 800px) and (pointer: fine)">
   <link rel="stylesheet" href="/floating.css">
   <link rel="stylesheet" href="/reading.css">
-  <link rel="stylesheet" href="/news.css">
   <link rel="modulepreload" href="/buffer.js">
   <link rel="modulepreload" href="/desktop.js">
   <link rel="modulepreload" href="/queue.js">
@@ -74,7 +73,6 @@
           <button data-route="home" data-icon="home">Home</button>
           <button data-route="subscriptions" data-icon="subscriptions">Iscrizioni</button>
           <button data-route="music" data-icon="music">Music</button>
-          <button data-route="news" data-icon="news">News</button>
           <div class="nav-divider"></div>
           <h2>La tua raccolta</h2>
           <button data-route="history" data-icon="history">Cronologia</button>
@@ -169,49 +167,6 @@
                 <label><input type="radio" name="theme" value="latte">Latte</label>
               </div>
             </div>
-            <button class="account-row" id="news-preferences" data-icon="news" aria-expanded="false" aria-controls="news-settings">Impostazioni News</button>
-            <section hidden id="news-settings" aria-label="Impostazioni News">
-              <form>
-                <label for="news-interests">I tuoi interessi</label>
-                <textarea id="news-interests" maxlength="800" rows="5" placeholder="Quali notizie vuoi leggere?"></textarea>
-                <label for="news-exclude">Da escludere</label>
-                <input id="news-exclude" maxlength="400" placeholder="Argomenti separati da virgole">
-                <label for="news-location">Notizie locali</label>
-                <input id="news-location" maxlength="90" placeholder="Città o regioni, separate da virgole">
-                <details id="news-rules" hidden>
-                  <summary>Argomenti e preferenze</summary>
-                  <div></div>
-                </details>
-                <details class="news-schedule">
-                  <summary>Fonti, orari e motore AI</summary>
-                  <label class="news-world"><input type="checkbox" id="news-world"> Includi fonti internazionali</label>
-                  <span id="news-mode-label">Quando aggiornare</span>
-                  <div class="choices" id="news-mode" role="group" aria-labelledby="news-mode-label">
-                    <label><input type="radio" name="news-mode" value="manual" checked>Solo a richiesta</label>
-                    <label><input type="radio" name="news-mode" value="interval">A intervalli</label>
-                    <label><input type="radio" name="news-mode" value="daily">A orari fissi</label>
-                  </div>
-                  <label id="news-interval" hidden>Ogni <input type="number" id="news-hours" min="1" max="24" step="1" inputmode="numeric" value="1"> ore</label>
-                  <div id="news-daily" hidden>
-                    <div id="news-times"></div>
-                    <button type="button" class="text-button" id="news-add" data-icon="add">Aggiungi orario</button>
-                    <p class="muted">Ogni giorno, ora italiana</p>
-                  </div>
-                  <span id="news-engine-label">Modello per il confronto</span>
-                  <div class="choices" id="news-engine" role="group" aria-labelledby="news-engine-label">
-                    <label><input type="radio" name="news-engine" value="default" checked>Predefinito</label>
-                    <label><input type="radio" name="news-engine" value="luna">Luna</label>
-                    <label><input type="radio" name="news-engine" value="nvidia">NVIDIA</label>
-                  </div>
-                </details>
-                <p class="muted news-privacy">News consulta articoli sul web e usa «Chiedi» con il tuo account YouTube anche per gli aggiornamenti programmati. Il modello di confronto riceve le preferenze. NVIDIA riceve il testo del tag, le esclusioni, i titoli, i capitoli e brevi estratti per pianificare le ricerche, controllare le omissioni e creare le sezioni anche se scegli un altro modello. Le ricerche pubbliche usano parole chiave e località, anche su GitHub quando chiedi repository. Se serve una trascrizione, i servizi esterni possono ricevere il link pubblico del video. Apify è l’ultima opzione.</p>
-                <p class="status" role="status"></p>
-                <div class="news-form-actions">
-                  <button type="submit" class="button accent">Salva</button>
-                  <button type="button" class="button subtle" id="news-cancel">Annulla</button>
-                </div>
-              </form>
-            </section>
             <a class="account-row" href="/auth/google?renew=1" data-icon="refresh">Rinnova accesso a YouTube</a>
             <button class="account-row exit" type="button" id="browser-logout" data-icon="user">Esci da questo browser</button>
             <p id="account-status" class="status" role="status"></p>
@@ -376,7 +331,6 @@
           <nav class="tabs" aria-label="Sezioni">
             <button data-tab="home" data-icon="home" aria-current="page">Home</button>
             <button data-tab="music" data-icon="music">Music</button>
-            <button data-tab="news" data-icon="news">News</button>
             <button data-tab="account" data-icon="user">Account</button>
           </nav>
         </div>
@@ -461,13 +415,6 @@
       <h2 id="queue-title" data-icon="queue">Coda</h2>
       <button class="icon-button" data-close="queue-dialog" data-icon="close" aria-label="Chiudi"></button>
     </div>
-  </dialog>
-  <dialog id="news-sheet" aria-labelledby="news-sheet-title">
-    <div class="dialog-heading">
-      <h2 id="news-sheet-title"></h2>
-      <button class="icon-button" data-close="news-sheet" data-icon="close" aria-label="Chiudi"></button>
-    </div>
-    <div id="news-content"></div>
   </dialog>
   <dialog id="save-dialog" aria-labelledby="save-title">
     <div class="dialog-heading">

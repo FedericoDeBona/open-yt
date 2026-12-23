@@ -12,7 +12,7 @@ const maxRaw = 4 * 1024 * 1024
 const valid = /^[\w-]{11}$/
 
 // One writer in this process. File mtimes determine expiry even after a restart.
-// Cache errors must never prevent playback, a manual summary or a News refresh.
+// Cache errors must never prevent playback or a summary.
 export function transcriptCache({ dir = join(dataDir, 'captions'), limit = 32 * 1024 * 1024,
   reserve = 256 * 1024 * 1024, now = Date.now } = {}) {
   const entries = new Map()

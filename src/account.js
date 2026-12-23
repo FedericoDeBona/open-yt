@@ -1,5 +1,4 @@
 import { historyControls, rememberRemoval } from './watch-history.js'
-import { newsViews, newsVideoAllowed } from '../public/news-quality.js'
 import { bookmark, playlistInfo as googlePlaylistDetails } from './library-actions.js'
 import { storyboard } from './storyboards.js'
 import { timelineDetails } from './replay.js'
@@ -143,60 +142,6 @@ function publicClient() {
 }
 
 const searchPages = new Map()
-
-// Public clients only. Keep the two regions separate from the owner's history.
-async function newsClient(international) {
-  if (!international) return publicClient()
-  return extractors.worldNews ??= Innertube.create(options({ retrieve_player: false, location: 'US', lang: 'en' }))
-    .catch(error => { delete extractors.worldNews; throw error })
-}
-
-// News uses the exact count before limiting results. Keep the compact labels
-// used elsewhere in the app independent of this selection.
-export function newsVideos(nodes) {
-  return nodes.flatMap(node => {
-    const views = newsViews(labelOf(node.view_count))
-    if (!newsVideoAllowed({ views })) return []
-    const video = normalizeVideo(node)
-    return video ? [{ ...video, views }] : []
-  })
-}
-
-export async function trailerSearch(query) {
-  const client = await publicClient()
-  const results = await client.search(query, { type: 'video' })
-  return newsVideos(results.videos)
-}
-
-export async function newsSearch(query, international = false, weekly = false) {
-  const client = await newsClient(international)
-  const results = await client.search(query, { type: 'video', upload_date: weekly ? 'week' : 'today' })
-  const snippets = new Map(weekly ? results.videos.map(v => [v.id, labelOf(v.description).slice(0, 360)]) : [])
-  return newsVideos(results.videos).filter(v => v.author && v.duration >= 12 && v.duration <= 3600 && !v.isMusic)
-    .slice(0, weekly ? 12 : 5).map(({ id, title, author, thumbnail, duration, published, views, channel }) =>
-      ({ id, title, author, thumbnail, duration, published, views, avatar: channel?.avatar, ...(weekly && { snippet: snippets.get(id) }) }))
-}
-
-// Keep line breaks for chapter times and resolve the author's links locally.
-// The sources module decides which destinations can actually be read.
-export async function newsDescription(id) {
-  const client = await publicClient()
-  const info = await client.getInfo(id)
-  const description = info.secondary_info?.description
-  const links = (description?.runs || []).flatMap(run => {
-    const url = URL.parse(run.endpoint?.payload?.url)
-    if (!url) return []
-    return url.origin === 'https://www.youtube.com' ? url.searchParams.get('q') || [] : url.href
-  })
-  const published = info.basic_info?.publish_date
-  return { text: labelOf(description).slice(0, 6000), links, published }
-}
-
-export async function newsFeed(international = false) {
-  const client = await newsClient(international)
-  const { data } = await client.actions.execute('/browse', { browseId: 'UCYfdidRxbB8Qhf0Nx7ioOYw' })
-  return data.contents
-}
 
 export async function searchSuggestions(query) {
   const client = await publicClient()
@@ -911,7 +856,7 @@ export async function subtitles(id, language) {
   const index = options.findIndex(option => option.id === language)
   if (language && index < 0) throw new AppError(400, 'Lingua non disponibile.')
   const key = account.version + ':' + id + (language ? ':' + language : '')
-  const result = await captions(key, {}, onLimit => getCaptions(id, index < 0 ? info : {
+  const result = await captions(key, onLimit => getCaptions(id, index < 0 ? info : {
     captions: { caption_tracks: [tracks[index]] }, basic_info: info.basic_info
   }, fetch, { onLimit }))
   if (currentAccount()?.version !== account.version) throw authError()
@@ -924,10 +869,10 @@ export function activeMediaAccount() {
   if (!account) return undefined
   return {
     version: account.version,
-    async askGuide(id, purpose, onUnavailable) {
+    async askGuide(id, onUnavailable) {
       const client = await clientFor(await refresh(account))
       if (currentAccount()?.version !== account.version) throw authError()
-      const answer = await askYouTube(client, id, purpose, onUnavailable)
+      const answer = await askYouTube(client, id, onUnavailable)
       if (currentAccount()?.version !== account.version) throw authError()
       return answer
     },
@@ -944,11 +889,11 @@ export function activeMediaAccount() {
       if (duration) return { duration, title: row.snippet.title, author: row.snippet.channelTitle, published: row.snippet.publishedAt }
     },
     async transcript(id, options = {}) {
-      const result = await captions(account.version + ':' + id, options, async onLimit => {
+      const result = await captions(account.version + ':' + id, async onLimit => {
         const { info } = await streamInfo(account, id)
-        const result = await getCaptions(id, info, fetch, { news: options.news, onLimit })
+        const result = await getCaptions(id, info, fetch, { onLimit })
         result.published ||= options.published
-        if (!result.published && !options.news) {
+        if (!result.published) {
           const metadata = await refresh(account).then(latest => youtubeData(latest, 'videos', {
             id, part: 'snippet', fields: 'items(snippet(publishedAt))'
           })).catch(() => null)
