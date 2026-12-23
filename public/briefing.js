@@ -1,6 +1,10 @@
 import { glyph } from './icons.js'
 
 const date = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+const clock = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' })
+const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' })
+const shortDate = value => (new Date(value).toDateString() === new Date().toDateString() ? clock : day).format(value)
+const normalized = text => ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
 const verdicts = { confirmed: 'Confermata', partial: 'Conferma parziale', false: 'Smentita', unknown: 'Prove insufficienti' }
 
 export function briefingView({ api, list, node, avatar, playItem, openChannel, durationText, notify }) {
@@ -33,11 +37,13 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     filters.classList.toggle('more-left', filters.scrollLeft > 1)
   }
   filters.onscroll = filterEdges
-  const observer = new ResizeObserver(filterEdges)
+  const observer = new ResizeObserver(() => {
+    filterEdges()
+    arrange()
+  })
   const recordings = node('details', 'brief-recordings')
   const manage = button('Canali', togglePanel, 'plus', 'brief-manage')
   manage.setAttribute('aria-controls', panel.id)
-  toolbar.append(filters, manage)
   const info = node('div', 'brief-info')
   const exclusions = node('section', 'brief-panel brief-exclusions')
   exclusions.id = 'brief-exclusions'
@@ -50,8 +56,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   exclude.setAttribute('aria-controls', exclusions.id)
   exclude.setAttribute('aria-expanded', 'false')
   exclude.disabled = true
-  info.append(status, exclude)
-  box.append(toolbar, info, notice, exclusions, panel, content)
+  info.append(status, manage, exclude)
+  toolbar.append(filters, info)
+  box.append(toolbar, notice, exclusions, panel, content)
 
   const blocked = node('div', 'brief-chips')
   const suggestions = node('div', 'brief-chips')
@@ -76,7 +83,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function showExclusions(open) {
     exclusions.hidden = !open
     exclude.setAttribute('aria-expanded', String(open))
-    exclude.replaceChildren(glyph(open ? 'close' : 'sliders'), 'Temi esclusi' + (data.exclusions.length ? ' · ' + data.exclusions.length : ''))
+    exclude.replaceChildren(glyph(open ? 'close' : 'sliders'), 'Temi esclusi')
   }
 
   async function setExcluded(topic, excluded) {
@@ -99,7 +106,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     showExclusions(!exclusions.hidden)
     const count = data.hiddenCount
     explanation.textContent = (count === 1 ? '1 notizia nascosta. ' : count ? count + ' notizie nascoste. ' : '') +
-      'Vale per le notizie attuali e future di tutti i canali. Tocca × per riattivare un tema.'
+      'Tocca × per riattivare un tema su tutti i canali.'
     blocked.replaceChildren()
     for (const name of data.exclusions) {
       const chip = button(name, () => setExcluded(name, false), 'close', 'brief-reset')
@@ -127,7 +134,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (open && !exclusions.hidden) showExclusions(false)
     panel.hidden = !open
     manage.setAttribute('aria-expanded', String(open))
-    manage.replaceChildren(glyph(open ? 'close' : 'plus'), 'Canali' + (data?.channels.length ? ' · ' + data.channels.length : ''))
+    manage.replaceChildren(glyph(open ? 'close' : 'plus'), 'Canali')
   }
   showPanel(false)
 
@@ -219,7 +226,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const caption = 'Video monitorati · ' + data.videos.length + (failures ? ' · ' + failures + ' in attesa di un nuovo tentativo' : '')
     recordings.replaceChildren(node('summary', '', caption), ...data.videos.map(videoRow))
     sources.replaceChildren()
-    if (data.channels.length) sources.append(node('h3', '', 'I tuoi canali'), ...data.channels.map(c => channelRow(c, true)))
+    if (data.channels.length) sources.append(node('h3', '', 'I tuoi canali · ' + data.channels.length), ...data.channels.map(c => channelRow(c, true)))
   }
 
   function player(video, start) {
@@ -293,7 +300,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       const detail = node('details', 'reading-topic')
       detail.dataset.key = JSON.stringify(['insight', story.title, title])
       const toggle = node('summary')
-      toggle.append(glyph('menu'), node('span', '', title), glyph('down'))
+      toggle.append(node('span', '', title), glyph('down'))
       detail.append(toggle, node('p', 'topic-summary', text))
       topics.append(detail)
     }
@@ -304,21 +311,29 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const card = node('article', 'brief-story')
     const heading = node('h3')
     const body = node('div', 'brief-body')
-    const title = button(story.title, () => {
-      body.hidden = !body.hidden
-      title.setAttribute('aria-expanded', String(!body.hidden))
-    }, null, 'brief-title')
-    title.append(glyph('down'))
-    body.hidden = !expanded.has(story.title)
-    title.setAttribute('aria-expanded', String(!body.hidden))
+    const time = node('time')
+    time.dateTime = new Date(story.published).toISOString()
+    time.title = date.format(story.published)
+    const title = button(story.title, () => showStory(body.hidden), null, 'brief-title')
+    function showStory(open) {
+      body.hidden = !open
+      time.textContent = open ? time.title : shortDate(story.published)
+      title.setAttribute('aria-expanded', String(open))
+    }
+    title.append(glyph('right'))
+    showStory(expanded.has(story.title))
     heading.append(title)
     const meta = node('div', 'brief-meta')
-    for (const tag of story.tags) {
-      const chip = button(tag, () => select('', tag), null, 'brief-tag')
-      chip.setAttribute('aria-label', 'Notizie su ' + tag)
+    meta.append(time)
+    for (const label of story.tags) {
+      const chip = button(label, () => select('', label), null, 'brief-tag')
+      chip.setAttribute('aria-label', 'Notizie su ' + label)
+      // Keep all cross-section links accessible when reading the article.
+      const key = normalized(label)
+      if ([story.section, story.topic, tag].some(t => t && normalized(t) === key) ||
+          story.tags.some(t => t.length > label.length && normalized(t).includes(key))) chip.classList.add('brief-repeat')
       meta.append(chip)
     }
-    meta.append(node('time', '', date.format(story.published)))
     body.append(node('p', '', story.summary))
     if (story.insights?.length) body.append(insights(story))
     body.append(references(story, opened))
@@ -347,14 +362,23 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     filters.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
-  function subtopic(section, name, items, open, expanded, opened) {
+  const previewLimit = () => category || tag ? 12 : 3
+
+  function subtopic(section, name, items, open, expanded, opened, single) {
     const group = node('details', 'brief-subtopic')
     group.dataset.key = JSON.stringify([section, name])
     group.open = open
     const heading = node('summary')
-    heading.append(node('strong', '', name), node('span', '', items.length), glyph('down'))
+    if (category || single) {
+      const title = node('h2', '', category ? '' : section)
+      if (category || !normalized(section).includes(normalized(name))) title.append(node('strong', '', name))
+      heading.append(title)
+    } else {
+      heading.append(node('strong', '', name))
+    }
+    heading.append(node('span', '', items.length), glyph('down'))
     group.append(heading)
-    const limit = category || tag ? 12 : 2
+    const limit = previewLimit()
     for (const story of items.slice(0, limit)) group.append(storyCard(story, expanded, opened))
     if (items.length > limit) {
       const more = node('details', 'brief-more')
@@ -366,6 +390,25 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       group.append(more)
     }
     return group
+  }
+
+  // Keep each section in its column while the reader opens stories.
+  // Rebalance only on a new edition, filter change or width breakpoint.
+  let sectionsInView = []
+  function arrange() {
+    if (!sectionsInView.length || !box.isConnected) return
+    const count = Math.min(sectionsInView.length, Number(getComputedStyle(content).getPropertyValue('--columns')) || 1)
+    const current = content.querySelectorAll('.brief-column')
+    if (current.length === count) return
+    const columns = Array.from({ length: count }, () => node('div', 'brief-column'))
+    current.forEach(column => column.remove())
+    content.append(...columns)
+    const heights = columns.map(() => 0)
+    for (const { group, weight } of sectionsInView) {
+      const i = heights.indexOf(Math.min(...heights))
+      columns[i].append(group)
+      heights[i] += weight
+    }
   }
 
   function renderFeed(resetTopics = false) {
@@ -385,6 +428,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     }
     filters.scrollLeft = offset
     filterEdges()
+    sectionsInView = []
     content.replaceChildren()
     if (tag) {
       const reset = button(tag, () => select(''), 'close', 'brief-reset')
@@ -410,24 +454,36 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       const items = data.stories.filter(s => s.section === section && (!tag || s.tags.includes(tag)))
       if (!items.length) continue
       const group = node('section', 'brief-group')
-      const head = node('h2', '', section)
-      head.append(node('span', '', items.length))
-      group.append(head)
       const topics = new Map()
       for (const story of items) {
         const name = story.topic || 'Altri temi'
         if (!topics.has(name)) topics.set(name, [])
         topics.get(name).push(story)
       }
+      const single = topics.size === 1
+      if (!single && !category) group.append(node('h2', '', section))
+      let weight = single ? 0 : 1
       let position = 0
       for (const [name, stories] of topics) {
         const key = JSON.stringify([section, name])
-        const open = !resetTopics && previous.has(key) ? previous.get(key) : !!(category || tag || position < 2)
-        group.append(subtopic(section, name, stories, open, expanded, opened))
+        const defaultOpen = !!(category || tag || position < 2)
+        const open = !resetTopics && previous.has(key) ? previous.get(key) : defaultOpen
+        const detail = subtopic(section, name, stories, open, expanded, opened, single)
+        // Estimate collapsed height in heading rows, ignoring temporary user toggles.
+        const size = 1 + (defaultOpen ? 2 * Math.min(stories.length, previewLimit()) : 0)
+        if (category) {
+          const block = node('section', 'brief-group')
+          block.append(detail)
+          sectionsInView.push({ group: block, weight: size })
+        } else {
+          group.append(detail)
+          weight += size
+        }
         position++
       }
-      content.append(group)
+      if (!category) sectionsInView.push({ group, weight })
     }
+    arrange()
     for (const detail of content.querySelectorAll('details:not(.brief-subtopic)')) detail.open = opened.has(detail.dataset.key)
   }
 
@@ -451,7 +507,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const warnings = []
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
     if (data.groupingError) warnings.push('Raggruppamento in attesa')
-    status.textContent = (data.progress && !panel.hidden ? data.progress : data.progress && 'Aggiorno la rassegna…') || [last && 'Ultimo controllo ' + date.format(last), ...warnings].filter(Boolean).join(' · ')
+    const progress = panel.hidden && data.progress ? 'Aggiorno…' : data.progress
+    status.textContent = progress || [last && 'Aggiornato ' + shortDate(last), ...warnings].filter(Boolean).join(' · ')
+    status.title = last ? 'Ultimo controllo ' + date.format(last) : ''
     status.classList.toggle('working', !!data.progress)
     notice.textContent = data.apify ? 'Apify · Richieste di trascrizione inviate: ' + data.apify : ''
   }
@@ -477,6 +535,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     enter() {
       list.append(box)
       observer.observe(filters)
+      observer.observe(box)
       if (!data) status.textContent = 'Carico la rassegna…'
       return load(false)
     },
