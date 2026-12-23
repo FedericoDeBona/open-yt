@@ -241,21 +241,54 @@ export async function resolveSource(ref) {
   })
 }
 
-// The public Videos tab excludes the Shorts shelf. Check ownership, visibility,
-// live status and publication time in one Data API call before any AI request.
-export async function sourceUploads(channelId) {
+// Use the channel's uploads playlist, including Shorts and completed broadcasts.
+// Page size is a YouTube API constraint, never a limit on the number of uploads.
+export async function sourceUploads(channelId, since, pending) {
   if (!validChannel(channelId)) throw new AppError(400, 'Identificativo del canale non valido.')
-  const channel = await (await publicClient()).getChannel(channelId)
-  const feed = await channel.getVideos()
-  const ids = [...new Set(items(feed.videos).map(video => video.id))].slice(0, 50)
-  if (!ids.length) return []
-  return withAccount(async (_, account) => {
-    const data = await youtubeData(account, 'videos', {
-      id: ids.join(','), part: 'snippet,contentDetails,status',
+  return withAccount((_, account) => listUploads(channelId, since, pending,
+    (resource, params) => youtubeData(account, resource, params)))
+}
+
+export async function listUploads(channelId, since, pending, request) {
+  const channels = await request('channels', {
+    id: channelId, part: 'contentDetails', fields: 'items(contentDetails/relatedPlaylists/uploads)'
+  })
+  const playlistId = channels.items?.[0]?.contentDetails?.relatedPlaylists?.uploads
+  if (!playlistId) throw new AppError(502, 'Elenco dei video non disponibile.')
+  const ids = new Set(pending)
+  const pages = new Set()
+  let pageToken
+  do {
+    if (pages.has(pageToken)) throw new AppError(502, 'Paginazione YouTube incompleta.')
+    pages.add(pageToken)
+    const page = await request('playlistItems', {
+      playlistId, part: 'contentDetails', maxResults: 50, ...(pageToken && { pageToken }),
+      fields: 'nextPageToken,items(contentDetails(videoId,videoPublishedAt))'
+    })
+    if (!Array.isArray(page.items)) throw new AppError(502, 'Pagina YouTube incompleta.')
+    let older = !!page.items.length
+    for (const { contentDetails } of page.items) {
+      // Unknown dates need authoritative video metadata. A mixed page, an
+      // empty page or a single out-of-order upload cannot end the scan.
+      if (Date.parse(contentDetails?.videoPublishedAt) < since) continue
+      older = false
+      if (contentDetails?.videoId) ids.add(contentDetails.videoId)
+    }
+    pageToken = !older && page.nextPageToken
+  } while (pageToken)
+
+  // Revalidate visibility even on retries outside the discovery window.
+  const videos = []
+  const all = [...ids]
+  for (let i = 0; i < all.length; i += 50) {
+    const batch = all.slice(i, i + 50)
+    const data = await request('videos', {
+      id: batch.join(','), part: 'snippet,contentDetails,status',
       fields: 'items(id,status(privacyStatus),snippet(channelId,title,publishedAt,liveBroadcastContent),contentDetails(duration))'
     })
-    return publicUploads(data.items, ids, channelId)
-  })
+    videos.push(...publicUploads(data.items, batch, channelId))
+  }
+  return videos.filter(v => v.published >= since || pending?.has(v.id)).sort((a, b) => b.published - a.published)
 }
 
 export function publicUploads(rows, ids, channelId) {

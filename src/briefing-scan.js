@@ -1,0 +1,68 @@
+import { lifetime } from './briefing-memory.js'
+
+const minute = 60_000
+// Leave room for the server's one-minute tick. Spread checks across unused
+// minute slots even for channels added together or after a long downtime.
+function nextCheck(channels, time, random) {
+  const slots = Array.from({ length: 30 }, (_, i) => time + (45 + i) * minute)
+  const loads = slots.map(slot => channels.filter(c => Math.abs(c.nextCheck - slot) < minute).length)
+  const min = Math.min(...loads)
+  const free = slots.filter((_, i) => loads[i] === min)
+  return free[Math.floor(random() * free.length)]
+}
+
+export function due(channel, now) {
+  return channel.attempt == null || (channel.nextCheck ?? channel.attempt + 45 * minute) <= now
+}
+
+export async function scanChannel({ state, channel, manual, uploads, now, random, save }) {
+  const start = now()
+  const queued = state.videos.filter(v => v.channelId === channel.id && (!v.parts || v.pending))
+  const pending = new Set(queued.map(v => v.id))
+  // A failed page never advances the watermark. Re-read the rolling window to
+  // recover late listings, even IDs previously marked seen but never analysed.
+  const since = Math.min(start - lifetime, channel.checked ?? channel.since ?? start)
+  let list
+  try {
+    list = await uploads(channel.id, since, pending)
+  } catch {
+    if (!state.channels.includes(channel)) return []
+    channel.error = 'Canale non raggiungibile. Riprovo al prossimo controllo.'
+    channel.since = since
+    channel.attempt = now()
+    channel.nextCheck = nextCheck(state.channels, channel.attempt, random)
+    save()
+    return []
+  }
+  if (!state.channels.includes(channel)) return []
+  delete channel.error
+  delete channel.seen
+  channel.checked = start
+  channel.since = since
+  channel.attempt = now()
+  channel.nextCheck = nextCheck(state.channels, channel.attempt, random)
+  for (const [id, published] of Object.entries(channel.completed || {})) {
+    if (published < since) delete channel.completed[id]
+  }
+  const known = new Map(state.videos.map(v => [v.id, v]))
+  const listed = new Set()
+  const work = []
+  for (const item of list) {
+    if (channel.completed?.[item.id] === item.published || listed.has(item.id) || (item.published < since && !pending.has(item.id)) || item.published > now()) continue
+    listed.add(item.id)
+    let video = known.get(item.id)
+    if (!video) {
+      video = { ...item, channelId: channel.id }
+      state.videos.push(video)
+    }
+    if (video.channelId !== channel.id || (video.parts && !video.pending)) continue
+    delete video.unavailable
+    if (manual || !video.retry || video.retry <= now()) work.push(video)
+  }
+  // An unlisted recording must never be sent to a provider. Preserve its ID
+  // for public metadata revalidation on the next scan.
+  for (const video of queued) if (!listed.has(video.id)) video.unavailable = true
+  state.videos.sort((a, b) => b.published - a.published)
+  save()
+  return work
+}

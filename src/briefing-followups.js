@@ -1,9 +1,8 @@
 import { createAI } from './ai.js'
 import { notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
+import { lifetime } from './briefing-memory.js'
 
-const lifetime = 48 * 3600_000
-const maxAge = 7 * 86400_000
 const criteria = [
   'Confronta separatamente le coppie di appunti. Devono riguardare ESATTAMENTE lo stesso episodio. Le date indicano la pubblicazione, non provano la sequenza dei fatti.',
   'Sviluppo: dopo aggiunge una decisione, una reazione esplicita, un bilancio aggiornato o un cambiamento concreto successivo a prima. Non basta un dettaglio, una previsione o una conferma.',
@@ -45,7 +44,7 @@ function candidatesFor(rows) {
       candidates.push({ a, b, distinct, repeated, score: common.length + (a.article === b.article ? 2 : 0) + (distinct ? 1 : 0) })
     }
   }
-  return candidates.sort((x, y) => y.score - x.score || y.b.published - x.b.published).slice(0, 64)
+  return candidates.sort((x, y) => y.score - x.score || y.b.published - x.b.published)
 }
 
 // A reviewer sees the passages but neither the outlet names nor the first
@@ -101,27 +100,28 @@ function validLinks(notes, links) {
   })
 }
 
-// Only dated developments carry the deadline backwards through their chain.
-// Refreshing the page, a repeated account or a disagreement cannot extend it.
+// A significant development renews the entire event, including previous
+// branches of its timeline. A repeat or a disagreement never moves the clock.
 function deadlines(notes, links) {
-  const until = new Map(notes.map(n => [n.key, n.published + lifetime]))
-  const parents = new Map()
+  const events = new Map(notes.map(n => [n.key, n.eventId ?? n.key]))
+  const until = new Map(notes.map(n => [n.key, (n.recoveredAt ?? n.published) + lifetime]))
+  const developments = new Map()
   for (const { before, after, kind } of links) {
     if (kind) continue
-    if (!parents.has(after)) parents.set(after, [])
-    parents.get(after).push(before)
+    for (const key of [before, after]) {
+      const event = events.get(key)
+      developments.set(event, Math.max(developments.get(event) || 0, until.get(after)))
+    }
   }
-  for (const n of [...notes].reverse()) {
-    const end = Math.min(until.get(n.key), n.published + maxAge)
-    until.set(n.key, end)
-    for (const parent of parents.get(n.key) || []) until.set(parent, Math.max(until.get(parent), end))
+  for (const note of notes) {
+    const end = developments.get(events.get(note.key))
+    if (end > until.get(note.key)) until.set(note.key, end)
   }
   return until
 }
 
-export function followUpCache(now, compare) {
-  const cache = compressedMemory(now)
-  let expiry = Infinity
+export function followUpCache(now, compare, cache = compressedMemory(now, Infinity)) {
+  let expiry = 0
   function store(notes, links) {
     const until = deadlines(notes, links)
     expiry = Math.min(...until.values())
@@ -139,24 +139,26 @@ export function followUpCache(now, compare) {
     const notes = available.filter(n => until.get(n.key) > now())
     const remaining = validLinks(notes, links)
     store(notes, remaining)
-    return !previous || remaining.length !== previous.links.length
+    return !previous || remaining.length !== previous.links.length || notes.length !== previous.notes.length
   }
 
-  // Reserve a small part of the existing archive for active timelines when
-  // a high-volume channel would otherwise evict their source recordings.
-  function activeSources() {
+  function regroup(groups) {
     const data = cache.get('recent')
-    if (!data) return { videos: new Set(), keys: new Set() }
-    const active = new Set(data.links.flatMap(l => l.kind ? [] : [l.before, l.after]))
-    const videos = new Set(data.notes.filter(n => active.has(n.key)).reverse().map(n => n.videoId))
-    return { videos: new Set([...videos].slice(0, 12)), keys: active }
+    if (!data) return
+    const keys = new Map(groups.flatMap(g => g.keys.map(k => [k, g.eventId || g.keys.at(-1)])))
+    for (const note of data.notes) note.eventId = keys.get(note.key)
+    store(data.notes, data.links)
+  }
+
+  function links() {
+    return cache.get('recent')?.links || []
   }
 
   async function update(videos, groups, current) {
     const previous = cache.get('recent') || { notes: [], links: [] }
     const old = new Map(previous.notes.map(n => [n.key, n]))
     const until = deadlines(previous.notes, previous.links)
-    const keys = new Map(groups.flatMap((g, i) => g.keys.map(k => [k, i])))
+    const keys = new Map(groups.flatMap(g => g.keys.map(k => [k, g.eventId || g.keys.at(-1)])))
     const time = now()
     const retained = new Set()
     const eligible = []
@@ -164,14 +166,12 @@ export function followUpCache(now, compare) {
       if (!keys.has(key) || check?.verdict === 'false' || video.published > time) continue
       const prior = old.get(key)
       const same = prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
-      if (video.published + lifetime <= time && !(same && until.get(key) > time)) continue
+      if ((video.recoveredAt ?? video.published) + lifetime <= time && !(same && until.get(key) > time)) continue
       if (same) retained.add(key)
-      eligible.push({ key, text, published: video.published, videoId: video.id, channelId: video.channelId })
+      eligible.push({ key, text, recoveredAt: video.recoveredAt, eventId: keys.get(key), published: video.published, videoId: video.id, channelId: video.channelId })
     }
-    const active = new Set(previous.links.flatMap(l => l.kind ? [] : [l.before, l.after]))
-    const sorted = eligible.sort((a, b) => a.published - b.published)
-    const notes = sorted.slice(0, -120).filter(n => active.has(n.key)).slice(-40).concat(sorted.slice(-120))
-    if (notes.length === old.size && notes.every(n => retained.has(n.key))) return false
+    const notes = eligible.sort((a, b) => a.published - b.published)
+    if (notes.length === old.size && notes.every(n => retained.has(n.key) && n.eventId === old.get(n.key).eventId)) return false
     const links = previous.links.filter(l => retained.has(l.before) && retained.has(l.after))
     if (notes.length > 1 && notes.some(n => !retained.has(n.key))) {
       const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key), article: keys.get(n.key) }))
@@ -181,7 +181,7 @@ export function followUpCache(now, compare) {
     const valid = validLinks(notes, links)
     store(notes, valid)
     prune()
-    return !!(valid.length || previous.links.length)
+    return true
   }
 
   function apply(owners) {
@@ -202,19 +202,22 @@ export function followUpCache(now, compare) {
           story.comparisons ??= []
           story.comparisons.push(pair)
         }
-      } else if (!history.has(after) || notes.get(history.get(after)).published < a.published) {
-        history.set(after, before)
+      } else {
+        const story = owners.get(after).story
+        if (!history.has(story)) history.set(story, new Set())
+        history.get(story).add(before).add(after)
       }
     }
-    const superseded = new Set(history.values())
-    for (const key of history.keys()) {
-      if (superseded.has(key)) continue
-      const story = owners.get(key).story
-      if (story.timeline?.[0].published >= notes.get(key).published) continue
-      story.timeline = []
-      for (let id = key; id; id = history.get(id)) story.timeline.push(step(id))
+    for (const [story, keys] of history) {
+      const shown = new Set()
+      story.timeline = [...keys].map(step).sort((a, b) => b.published - a.published).filter(n => {
+        const text = normalize(n.text)
+        if (shown.has(text)) return false
+        shown.add(text)
+        return true
+      })
     }
   }
 
-  return { update, apply, prune, activeSources }
+  return { update, apply, prune, links, regroup }
 }

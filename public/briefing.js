@@ -219,7 +219,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   }
   choose(mode)
   const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
-  const privacy = node('p', 'muted', 'All’inizio includo fino a 3 video degli ultimi 7 giorni per canale. Ogni 30 minuti il server controlla i nuovi video. Usa Chiedi con il tuo account YouTube, il modello configurato e fonti web. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
+  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Controllo ogni canale a intervalli di 45–75 minuti. Usa Chiedi con il tuo account YouTube, il modello configurato e fonti web. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
   const heading = node('div', 'dialog-heading')
   const title = node('h2', '', 'Canali delle notizie')
   title.id = 'brief-channel-title'
@@ -357,6 +357,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     author.prepend(avatar(channel, channel.name))
     byline.append(author, node('span', '', date.format(part.published)))
     piece.append(player(video, part.start, channel), byline, node('p', '', step?.text || part.summary))
+    if (part.provenance) piece.append(node('small', 'brief-unchecked', part.provenance))
     if (!step || part.checkKey === step.key) piece.append(evidence(part.check))
     const info = profile(channel, node)
     if (info) piece.append(info)
@@ -379,7 +380,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const row = node('article', 'brief-recording')
     const copy = node('div')
     const channel = data.channels.find(c => c.id === video.channelId)
-    const result = video.error ? video.error + ' Nuovo tentativo dalle ' + date.format(video.retry)
+    const result = video.unavailable ? 'In attesa di pubblicazione verificabile' : video.error ? video.error + ' Nuovo tentativo dalle ' + date.format(video.retry)
       : video.count == null ? 'In attesa di analisi' : video.source + ' · ' + (video.count === 1 ? '1 tema' : video.count + ' temi')
     copy.append(node('small', '', channel.name + ' · ' + date.format(video.published)), node('h3', '', video.title), node('small', '', result))
     row.append(player(video, null, channel), copy)
@@ -449,6 +450,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const last = Math.max(0, ...data.channels.map(c => c.checked || 0))
     const warnings = []
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
+    if (data.unsaved) warnings.push('Salvataggio in attesa · modifiche solo in RAM')
     if (data.groupingError) warnings.push('Raggruppamento in attesa')
     activity.textContent = data.progress || warnings.join(' · ')
     status.textContent = data.progress ? 'Aggiorno…' : warnings.join(' · ')

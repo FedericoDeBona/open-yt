@@ -30,7 +30,7 @@ export function edition({ stories, videos, channels }) {
       const id = [kind, ...sides.map(side => side.key).sort()].join('/')
       return [{ id, kind, sides: sides.map(resolve) }]
     })
-    return { ...story, id: keys.at(-1), keys, parts: story.parts.map(reference), timeline, comparisons }
+    return { ...story, id: story.eventId || keys.at(-1), keys, parts: story.parts.map(reference), timeline, comparisons }
   })
 }
 

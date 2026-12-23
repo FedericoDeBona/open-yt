@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { compareDevelopments, followUpCache } from '../src/briefing-followups.js'
+import { joinEvents } from '../src/briefing-analysis.js'
 import { createBriefing } from '../src/briefing.js'
 
 const hour = 3600_000
@@ -28,7 +29,12 @@ function fixture(compare, groups = [article(a), article(b), article(unrelated)],
     videos, groups, exclusions: [] }
   const open = () => createBriefing({ load: () => structuredClone(saved), persist: (_, data) => { saved = structuredClone(data) },
     now: () => time, account: () => ({}), compare, uploads: async id => videos.filter(v => v.channelId === id),
-    analyze: assert.fail, group: async () => [] })
+    analyze: assert.fail, group: async () => [],
+    join: (videos, groups, links) => joinEvents(videos, groups, links, async (_, { articles }) => ({
+      articles: articles.map(({ id, notes }) => ({
+        id, title: notes.at(-1).text, summary: notes.map(n => n.text).join(' ')
+      }))
+    })) })
   return { open, saved: () => saved, advance: hours => { time += hours * hour } }
 }
 
@@ -45,7 +51,10 @@ test('a development moves above newer headlines and renews its predecessor for 4
   const { stories, revision } = feed.view()
   assert.equal(stories[0].title, b.parts[0].title)
   assert.deepEqual(stories[0].timeline, [b, a].map(v => ({ key: key(v), text: v.parts[0].summary, published: v.published })))
-  assert.ok(!JSON.stringify(store.saved()).match(/timeline|links|before|after/))
+  assert.equal(stories.length, 2)
+  assert.equal(stories[0].parts.length, 2)
+  assert.equal(stories[0].eventId, key(a))
+  assert.deepEqual(store.saved().followups.links, [link(a, b)])
   await feed.refresh(true)
   assert.equal(calls, 1)
   store.advance(35)
@@ -57,12 +66,12 @@ test('a development moves above newer headlines and renews its predecessor for 4
   assert.ok(!expired.stories.some(s => s.timeline))
 })
 
-test('compressed cache is rebuilt from recent notes on restart and respects exclusions and removals', async () => {
+test('a saved event resumes with its timeline on restart and respects exclusions and removals', async () => {
   const store = fixture(async () => [link(a, b)])
   const first = store.open()
   await first.refresh()
   const feed = store.open()
-  assert.ok(!feed.view().stories.some(s => s.timeline))
+  assert.ok(feed.view().stories[0].timeline)
   await feed.refresh()
   assert.ok(feed.view().stories[0].timeline)
   feed.setExcluded('Chiuso', true)
@@ -81,7 +90,7 @@ test('each new step renews the whole active chain without changing the publicati
   store.advance(6)
   assert.deepEqual(feed.view().stories[0].timeline.map(t => t.published), [c.published, b.published, a.published])
   store.advance(35)
-  assert.equal(feed.view().stories[0].timeline, undefined)
+  assert.deepEqual(feed.view().stories, [])
 })
 
 test('retries failed comparisons and does not compare expired, future or disproved notes', async () => {
@@ -192,7 +201,8 @@ test('cross-story disagreements respect the 48 hour deadline, visibility and cha
   const data = feed.view()
   assert.equal(data.stories[0].title, unrelated.parts[0].title)
   assert.ok(!data.stories.some(s => s.timeline))
-  assert.equal(data.stories.filter(s => s.comparisons).length, 2)
+  assert.equal(data.stories.filter(s => s.comparisons).length, 1)
+  assert.equal(data.stories[1].parts.length, 2)
   assert.deepEqual(data.stories[1].comparisons[0].sides.map(s => s.text), [a, b].map(v => v.parts[0].summary))
   assert.ok(!JSON.stringify(store.saved()).includes('comparisons'))
   feed.setExcluded('Chiuso', true)
@@ -207,7 +217,7 @@ test('cross-story disagreements respect the 48 hour deadline, visibility and cha
   assert.ok(!second.view().stories.some(s => s.comparisons))
 })
 
-test('an active chain keeps old steps through repeat scans, bounded to seven days per passage', async () => {
+test('an active chain keeps old steps through repeat scans, even beyond seven days', async () => {
   let time = origin
   const reports = []
   const cache = followUpCache(() => time, async () => [link(reports.at(-2), reports.at(-1))])
@@ -225,10 +235,9 @@ test('an active chain keeps old steps through repeat scans, bounded to seven day
     assert.equal(await cache.update(reports, [article(...reports)], () => true), false)
   }
   assert.deepEqual(timeline(), reports.map(key).reverse())
-  assert.ok(cache.activeSources().videos.has('report0'))
+  assert.ok(cache.links().some(l => l.before === key(reports[0])))
   time = origin + 168 * hour
-  assert.deepEqual(timeline(), reports.slice(1).map(key).reverse())
-  assert.ok(!cache.activeSources().videos.has('report0'))
+  assert.deepEqual(timeline(), reports.map(key).reverse())
   time = origin + 208 * hour
   assert.equal(timeline(), undefined)
 })

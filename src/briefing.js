@@ -1,4 +1,4 @@
-import { AppError, read, write } from './state.js'
+import { AppError } from './state.js'
 import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
 import { articlePhoto, publisherUrl } from './sources.js'
 import { findChannels } from './channel-finder.js'
@@ -6,11 +6,13 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
-import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, joinEvents, notesFor } from './briefing-analysis.js'
+import { describeOrigins } from './briefing-origins.js'
+import { due, scanChannel } from './briefing-scan.js'
+import { lifetime, newsMemory } from './briefing-memory.js'
 
-const file = 'briefing.json'
-const interval = 30 * 60_000
-const week = 7 * 86400_000
+const file = 'briefing.deflate'
+const retryDelay = 30 * 60_000
 const latest = (a, b) => b.published - a.published
 
 // Keep sentences from the same timestamp together in the source drawer.
@@ -19,7 +21,7 @@ function references(notes) {
   const sources = new Map()
   for (const { key, source, video, part, text, check } of notes) {
     if (!sources.has(source)) {
-      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '', keys: [] })
+      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, origin: part.origin, summary: '', keys: [] })
     }
     const row = sources.get(source)
     row.keys.push(key)
@@ -47,6 +49,7 @@ function remainingArticles(notes) {
 
 function edition(videos, groups, editing, exclusions, updates) {
   const owners = new Map()
+  const recordings = new Map(videos.map(v => [v.id, v]))
   const hidden = exclusionFilter(exclusions)
   let hiddenCount = 0
   const notes = new Map(notesFor(videos).map(note => [note.key, note]))
@@ -57,8 +60,9 @@ function edition(videos, groups, editing, exclusions, updates) {
       return
     }
     const { title, summary, tags, insights = [] } = article
-    const story = { title, summary, section: categoryFor(article), topic: topicFor(article),
-      tags, insights, parts, published: parts[0].published }
+    describeOrigins(parts, recordings)
+    const story = { eventId: article.eventId, title, summary, section: categoryFor(article), topic: topicFor(article),
+      tags, insights, parts, published: article.published ?? parts[0].published }
     stories.push(story)
     for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
   }
@@ -84,11 +88,29 @@ export function stories(videos, groups, editing = false) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  analyze = analyzeVideo, group = groupStories, writer, classify, compare, load = read, persist = write, now = Date.now } = {}) {
-  const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
+  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare,
+  load, persist, now = Date.now, random = Math.random } = {}) {
+  const memory = load ? undefined : newsMemory({ now })
+  if (memory) {
+    load = memory.load
+    persist = memory.persist
+    transcripts = { ...transcripts, cache: memory.cache }
+  }
+  let state = load(file) || memory?.migrate(now()) || { channels: [], videos: [], groups: [], revision: 0 }
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
   state.exclusions ??= ['Sport', 'Clima', 'Sponsor', 'Pubblicità']
-  const updates = compare && followUpCache(now, compare)
+  // Store the timeline with the same compressed snapshot as its evidence.
+  const updates = compare && followUpCache(now, compare, {
+    get: () => state.followups,
+    set: (_, data) => { state.followups = data },
+    delete: () => { delete state.followups }
+  })
+  // On restart revalidate public visibility before resuming the saved queue.
+  for (const channel of state.channels) {
+    if ((channel.seen && channel.checked) || state.videos.some(v => v.channelId === channel.id && (!v.parts || v.pending) && !v.retry)) {
+      delete channel.attempt
+    }
+  }
   const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
   function pendingIndexes() {
     const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
@@ -98,7 +120,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
   let backfill = (!!updates && state.groups.length > 0) ||
     (!!classify && pendingIndexes().length > 0) || (!!writer && state.groups.some(article => !article.insights))
-  let running, progress, again = false
+  let running, checking, progress, again = false
+  const queue = new Map()
+  const processing = new Set()
   let apify = 0
 
   function save() {
@@ -106,21 +130,74 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     persist(file, state)
   }
 
+  // Keep the working copy only for the duration of a job or a request.
+  function wake() {
+    state ??= load(file)
+  }
+  function idle() {
+    if (memory && !running && !checking && !queue.size && state && memory.size()) state = undefined
+  }
+
+  function expire() {
+    memory?.prune()
+    let changed = updates?.prune()
+    const active = new Set(updates?.links().flatMap(l => l.kind ? [] : [l.before, l.after]))
+    const time = now()
+    const cutoff = time - lifetime
+    const records = new Map(state.videos.map(v => [v.id, v]))
+    const keep = new Set()
+    const groups = []
+    for (const group of state.groups) {
+      const ids = group.keys.map(k => k.split('.')[0])
+      const start = group.cachedAt ?? group.published ?? Math.min(...ids.map(id => records.get(id)?.recoveredAt ?? records.get(id)?.published ?? 0))
+      if (start > cutoff || group.keys.some(k => active.has(k))) {
+        groups.push(group)
+        ids.forEach(id => keep.add(id))
+      } else if (group.eventId) {
+        // Retiring a mixed-age event must not surface a repeat as a new
+        // standalone story. Legacy articles are regrouped from live notes.
+        for (const key of group.keys) {
+          const video = records.get(key.split('.')[0])
+          if (video) (video.retired ??= []).push(key)
+        }
+      }
+    }
+    if (groups.length !== state.groups.length) {
+      state.groups = groups
+      changed = true
+    }
+    state.videos = state.videos.filter(v => {
+      if ((v.recoveredAt ?? v.published) > cutoff || !v.parts || v.pending || keep.has(v.id) || processing.has(v.id)) return true
+      // The inclusive 48-hour boundary can still be returned by a scan
+      // already in progress. Keep only the ID until its watermark passes.
+      const channel = state.channels.find(c => c.id === v.channelId)
+      if (channel) (channel.completed ??= {})[v.id] = v.published
+      memory?.cache.delete(v.id, v.duration)
+      changed = true
+      return false
+    })
+    if (changed) save()
+  }
+
   function view(after) {
-    if (updates?.prune()) save()
+    wake()
+    if (!running) expire()
     const { revision, channels, videos, groups, groupingError } = state
-    const status = { revision, progress, apify }
-    if (after === String(revision)) return status
-    return {
+    const status = { revision, progress, apify, unsaved: memory?.unsaved() }
+    if (progress && queue.size) status.progress += ' · ' + queue.size + ' in coda'
+    const result = after === String(revision) ? status : {
       ...status, groupingError: !!groupingError,
-      channels: channels.map(({ seen, ...channel }) => channel),
-      videos: videos.map(({ parts, ...video }) => ({ ...video, count: parts?.length })),
+      channels: channels.map(({ seen, completed, ...channel }) => channel),
+      videos: videos.map(({ parts, retired, ...video }) => ({ ...video, count: parts?.length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, state.regroup && !groupingError, state.exclusions, updates)
     }
+    idle()
+    return result
   }
 
   function setExcluded(topic, excluded) {
+    wake()
     const next = changeExclusions(state.exclusions, topic, excluded)
     if (next.length === state.exclusions.length) return
     state.exclusions = next
@@ -133,58 +210,49 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function add(id) {
     if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
+    wake()
     if (state.channels.some(c => c.id === id)) return
     const source = await resolve(id)
+    wake()
     if (state.channels.some(c => c.id === id)) return
-    if (state.channels.length >= 30) throw new AppError(400, 'Puoi seguire fino a 30 canali nella rassegna.')
-    state.channels.push(source)
+    state.channels.push({ ...source, since: now() - lifetime })
     save()
     if (running) again = true
   }
 
   function remove(id) {
     if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
+    wake()
+    for (const v of state.videos) {
+      if (v.channelId !== id) continue
+      queue.delete(v.id)
+      memory?.cache.delete(v.id, v.duration)
+    }
     state.channels = state.channels.filter(c => c.id !== id)
     state.videos = state.videos.filter(v => v.channelId !== id)
     updates?.prune(state.videos)
     const remaining = new Set(state.videos.map(v => v.id))
     state.groups = state.groups.filter(g => g.keys.every(k => remaining.has(k.split('.')[0])))
-    state.regroup = true
+    state.regroup = !!state.videos.length
     delete state.groupingError
     save()
     if (running) again = true
   }
 
-  async function scan(channel, manual) {
-    progress = 'Controllo ' + channel.name
-    let list
-    try {
-      list = await uploads(channel.id)
-    } catch {
-      if (!state.channels.includes(channel)) return []
-      channel.error = 'Canale non raggiungibile. Riprovo al prossimo controllo.'
-      channel.attempt = now()
-      save()
-      return []
-    }
-    if (!state.channels.includes(channel)) return []
-    delete channel.error
-    const seen = new Set(channel.seen)
-    const fresh = channel.seen ? list.filter(v => !seen.has(v.id) && v.published >= channel.since)
-      : list.filter(v => v.published >= now() - week).slice(0, 3)
-    channel.since ??= now() - week
-    channel.seen = [...new Set([...list.map(v => v.id), ...seen])].slice(0, 250)
-    channel.checked = channel.attempt = now()
-    for (const video of fresh) {
-      if (!state.videos.some(v => v.id === video.id)) state.videos.push({ ...video, channelId: channel.id })
-    }
-    // A retry also needs a fresh public listing. Do not send a stale ID to an external provider.
-    const listed = new Set(list.map(video => video.id))
-    state.videos = state.videos.filter(v => v.channelId !== channel.id || v.parts || listed.has(v.id))
-    state.videos.sort(latest)
-    save()
-    return state.videos.filter(v => v.channelId === channel.id && listed.has(v.id) &&
-      (!v.parts || v.pending) && (manual || !v.retry || v.retry <= now()))
+  // Discovery runs independently from the model workers. A timer tick can
+  // enqueue more uploads even while an earlier batch is still being analysed.
+  function discover(manual) {
+    if (checking) return
+    const channels = state.channels.filter(c => manual || due(c, now()))
+    if (!channels.length) return
+    checking = (async () => {
+      for (const channel of channels) {
+        if (!state.channels.includes(channel)) continue
+        progress = 'Controllo ' + channel.name
+        const work = await scanChannel({ state, channel, manual, uploads, now, random, save })
+        for (const v of work) if (!processing.has(v.id)) queue.set(v.id, v)
+      }
+    })().finally(() => { checking = undefined })
   }
 
   async function indexTopics() {
@@ -221,8 +289,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   async function enrich(user, fresh) {
-    const queue = state.groups.filter(article => !article.insights)
-    if (!writer || !queue.length) return
+    const articles = state.groups.filter(article => !article.insights)
+    if (!writer || !articles.length) return
     progress = 'Preparo gli approfondimenti'
     const writeArticle = writer(state.videos, {
       async get(id, duration) {
@@ -233,8 +301,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
     })
     async function worker() {
-      while (queue.length && !again) {
-        const article = queue.shift()
+      while (articles.length && !again && !queue.size && !checking) {
+        const article = articles.shift()
         if (exclusionFilter(state.exclusions)(article)) continue
         let insights
         try {
@@ -251,58 +319,83 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     await Promise.all([worker(), worker()])
   }
 
-  async function run(manual) {
-    const user = account()
-    if (!user) return
-    backfill = false
-    apify = 0
+  async function run() {
     const fresh = new Set()
-    const work = []
-    for (const channel of [...state.channels]) {
-      if (!state.channels.includes(channel) || (!manual && channel.attempt && now() - channel.attempt < interval)) continue
-      work.push(...await scan(channel, manual))
-    }
-    async function processVideo(video) {
-      if (!state.videos.includes(video)) return
-      const channel = state.channels.find(c => c.id === video.channelId)
-      const phase = label => { if (state.videos.includes(video)) progress = label + ' · ' + channel.name }
-      phase('Leggo il video')
-      try {
-        const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
-        if (!state.videos.includes(video)) return
-        // A retry can replace a passage without changing its array index.
-        if (video.parts) state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
-        Object.assign(video, value)
-        if (value.source === 'YouTube AI') fresh.add(video.id)
-        state.regroup = true
-        if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
-        delete video.error
-        delete video.retry
-        delete video.failures
-      } catch (error) {
-        if (!state.videos.includes(video)) return
-        video.failures = (video.failures || 0) + 1
-        video.retry = now() + interval * Math.min(24, 2 ** (video.failures - 1))
-        video.error = error instanceof AppError ? error.message : 'Analisi non riuscita.'
+    apify = 0
+    do {
+      again = false
+      backfill = false
+      if (checking) await checking
+      if (!state.channels.length) return
+      const user = account()
+      if (!user) return
+      // Publish incrementally and alternate sources even if a single channel
+      // fills many pages. No work is discarded between batches.
+      const batch = []
+      while (queue.size && batch.length < 8) {
+        const picked = new Set()
+        for (const video of queue.values()) {
+          if (picked.has(video.channelId)) continue
+          picked.add(video.channelId)
+          batch.push(video)
+          queue.delete(video.id)
+          if (batch.length === 8) break
+        }
       }
-      save()
+      for (const video of batch) processing.add(video.id)
+      async function worker() {
+        while (batch.length) {
+          const video = batch.shift()
+          try { await processVideo(user, video, fresh) }
+          finally { processing.delete(video.id) }
+        }
+      }
+      await Promise.all([worker(), worker()])
+      await edit(user, fresh)
+      expire()
+      if (again) discover(false)
+    } while (checking || queue.size || again)
+  }
+
+  async function processVideo(user, video, fresh) {
+    if (!state.videos.includes(video) || video.unavailable) return
+    const channel = state.channels.find(c => c.id === video.channelId)
+    const phase = label => { if (state.videos.includes(video)) progress = label + ' · ' + channel.name }
+    phase('Leggo il video')
+    try {
+      const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
+      if (!state.videos.includes(video) || video.unavailable) return
+      // A retry can replace a passage without changing its array index.
+      if (video.parts?.some((p, i) => value.parts[i]?.summary !== p.summary)) {
+        state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
+        delete video.retired
+      }
+      // A lengthy outage or provider backlog must not expire an analysis the
+      // instant it first succeeds. Keep the actual publication date for order.
+      if (!video.parts && video.published <= now() - lifetime) video.recoveredAt = now()
+      Object.assign(video, value)
+      if (value.source === 'YouTube AI') fresh.add(video.id)
+      state.regroup = true
+      if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
+      delete video.error
+      delete video.retry
+      delete video.failures
+    } catch (error) {
+      if (!state.videos.includes(video) || video.unavailable) return
+      video.failures = (video.failures || 0) + 1
+      video.retry = now() + retryDelay * Math.min(24, 2 ** (video.failures - 1))
+      video.error = error instanceof AppError ? error.message : 'Analisi non riuscita.'
     }
-    work.sort(latest)
-    async function worker() {
-      while (work.length) await processVideo(work.shift())
-    }
-    await Promise.all([worker(), worker()])
-    // Bound the archive independently from the per-channel deduplication history.
-    const active = updates?.activeSources()
-    const reserved = state.videos.filter(v => v.parts && active?.videos.has(v.id)).length
-    let complete = 0
-    state.videos = state.videos.filter(v => !v.parts || active?.videos.has(v.id) || ++complete <= 60 - reserved)
+    save()
+  }
+
+  async function edit(user, fresh) {
     if (state.regroup) {
       progress = 'Preparo titoli e sezioni'
       // Removing a source replaces the groups. Changing a filter only changes the view.
       const previous = state.groups
       try {
-        const groups = await group(state.videos.filter(v => v.parts?.length), previous, undefined, active?.keys)
+        const groups = await group(state.videos.filter(v => v.parts?.length), previous)
         if (state.groups !== previous) return
         state.edited = true
         state.groups = groups
@@ -317,27 +410,41 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
       try {
-        if (await updates.update(state.videos, groups, () => groups === state.groups)) save()
+        const changed = await updates.update(state.videos, groups, () => groups === state.groups)
+        if (groups !== state.groups) return
+        if (changed) save()
+        const merged = await join(state.videos, groups, updates.links())
+        if (groups !== state.groups) return
+        if (merged !== groups) {
+          state.groups = merged
+          updates.regroup(merged)
+          save()
+        }
       } catch {
         // Keep the last good timeline and retry the new passages next scan.
       }
     }
     await indexTopics()
-    await enrich(user, fresh)
+    if (!queue.size && !checking) await enrich(user, fresh)
   }
 
   function refresh(manual = false) {
-    if (updates?.prune()) save()
+    wake()
+    if (!running) expire()
+    if (!account() || !state.channels.length) {
+      idle()
+      return running || Promise.resolve()
+    }
+    discover(manual && !running)
     if (running) return running
-    const edit = state.regroup && !state.groupingError
-    const recent = state.channels.every(c => c.attempt && now() - c.attempt < interval)
-    if (!state.channels.length || (!manual && !backfill && !edit && recent)) return Promise.resolve()
-    running = run(manual).finally(() => {
+    if (!checking && !queue.size && !backfill && (!state.regroup || state.groupingError)) {
+      idle()
+      return Promise.resolve()
+    }
+    running = run().finally(() => {
       running = progress = undefined
-      if (again) {
-        again = false
-        return refresh()
-      }
+      expire()
+      idle()
     })
     return running
   }

@@ -17,3 +17,5 @@ watched-*.json
 playback.json
 .data/
 briefing.json
+briefing.deflate
+briefing.deflate.writing

@@ -181,26 +181,26 @@ function fixture(overrides = {}) {
   return () => createBriefing(settings)
 }
 
-test('first scan is bounded, scheduled scans deduplicate across restarts and pick up new IDs', async () => {
+test('first scan covers 48 hours, scheduled scans deduplicate across restarts and pick up new IDs', async () => {
   let time = published, calls = 0
-  const list = [0, 1, 2, 3, 10].map(i => ({ ...video, id: String(i), published: published - i * 86400000 }))
+  const list = [0, 0.1, 0.5, 1, 1.8, 3, 10].map(i => ({ ...video, id: String(i), published: published - i * 86400000 }))
   const open = fixture({ now: () => time, uploads: async () => list, analyze: async () => { calls++; return value } })
   let feed = open()
   await Promise.all([feed.add(a), feed.add(a)])
   await feed.refresh()
-  assert.equal(calls, 3)
+  assert.equal(calls, 5)
   assert.equal(feed.view().channels.length, 1)
   assert.equal(feed.view().channels[0].seen, undefined)
   assert.equal(feed.view(String(feed.view().revision)).stories, undefined)
   feed = open()
   list.unshift({ ...video, id: 'new' })
   await feed.refresh()
-  assert.equal(calls, 3)
-  time += 1800000
+  assert.equal(calls, 5)
+  time += 75 * 60000
   await feed.refresh()
   await feed.refresh(true)
-  assert.equal(calls, 4)
-  assert.equal(feed.view().stories.length, 4)
+  assert.equal(calls, 6)
+  assert.equal(feed.view().stories.length, 6)
   feed.remove(a)
   assert.deepEqual(open().view().stories, [])
   assert.deepEqual(open().view().videos, [])
@@ -300,20 +300,29 @@ test('headlines can share a clickable label across sections without sharing thei
   assert.notDeepEqual(groups[1].keys, groups[0].keys)
 })
 
-test('active timeline passages survive regrouping outside the latest 120 sentences without duplicating archived articles', async () => {
-  const videos = Array.from({ length: 122 }, (_, i) => ({
+test('all batches of passages meet the existing events and reuse untouched articles', async () => {
+  const videos = Array.from({ length: 222 }, (_, i) => ({
     ...video, id: 'clip' + i, parts: [{ ...first, summary: 'Passaggio ' + i }]
   }))
-  const archived = [120, 121].map(i => ({ title: 'Articolo ' + i, summary: 'Testo', keys: ['clip' + i + '.0.0'] }))
+  const archived = [220, 221].map(i => ({ title: 'Articolo ' + i, section: 'Cronaca', summary: 'Testo',
+    keys: ['clip' + i + '.0.0'], eventId: 'storia' + i, published }))
+  const seen = new Set()
   const result = await groupStories(videos, archived, async (_, data) => {
     if (data.passages) {
-      assert.equal(data.passages.length, 121)
-      assert.equal(data.passages.at(-1).appunto, 'Passaggio 121')
+      for (const p of data.passages) seen.add(p.appunto)
       return { groups: [{ section: 'Cronaca', ids: data.passages.map(p => p.id) }] }
     }
+    if (data.nuovi) {
+      return { matches: [{ id: 0, events: [1] }] }
+    }
+    assert.equal(data.articles.length, 1)
+    assert.equal(data.articles[0].notes.length, 221)
     return { articles: [{ id: 0, title: 'Cronaca', summary: 'Aggiornamenti', tags: [] }] }
-  }, new Set(archived[1].keys))
+  })
+  assert.equal(seen.size, 220)
   assert.equal(result.length, 2)
-  assert.equal(result[0].keys.at(-1), archived[1].keys[0])
-  assert.deepEqual(result[1], archived[0])
+  assert.equal(result[1].eventId, 'storia221')
+  assert.equal(new Set(result.flatMap(r => r.keys)).size, 222)
+  assert.deepEqual(result[0], archived[0])
+  assert.deepEqual(await groupStories(videos, result, assert.fail), result)
 })
