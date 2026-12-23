@@ -120,7 +120,7 @@ export function followUpCache(now, compare) {
       story.timeline = []
       for (let id = key; id; id = history.get(id)) {
         const { text, published } = notes.get(id)
-        story.timeline.push({ text, published })
+        story.timeline.push({ key: id, text, published })
       }
     }
   }

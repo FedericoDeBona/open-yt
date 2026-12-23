@@ -1,5 +1,6 @@
 import { AppError, read, write } from './state.js'
 import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
+import { articlePhoto, publisherUrl } from './sources.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
 import { changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
@@ -16,13 +17,17 @@ const latest = (a, b) => b.published - a.published
 // A check follows its own claim, never the entire article or recording.
 function references(notes) {
   const sources = new Map()
-  for (const { source, video, part, text, check } of notes) {
+  for (const { key, source, video, part, text, check } of notes) {
     if (!sources.has(source)) {
-      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '' })
+      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '', keys: [] })
     }
     const row = sources.get(source)
+    row.keys.push(key)
     row.summary += (row.summary ? ' ' : '') + text
-    if (check) row.check = check
+    if (check) {
+      row.check = check
+      if (check.evidence?.some(e => publisherUrl(e.url))) row.photo = '/api/briefing/photo/' + key
+    }
   }
   return [...sources.values()].sort(latest)
 }
@@ -321,6 +326,16 @@ export function briefingRoutes(app, allow, transcripts) {
   const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments })
   const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
+  // Only serve photos from citations on currently visible stories.
+  app.get('/api/briefing/photo/:key', async (req, res) => {
+    allow('briefing-photo', req.sessionId, 40, 60000)
+    const parts = briefing.view().stories.flatMap(story => story.parts)
+    const part = parts.find(p => p.photo === '/api/briefing/photo/' + req.params.key)
+    const article = part?.check.evidence.find(e => publisherUrl(e.url))
+    const photo = article && await articlePhoto(article.url).catch(() => null)
+    if (!photo) return res.status(404).end()
+    res.set('Cache-Control', 'private, max-age=900').type(photo.type).send(photo.bytes)
+  })
   app.get('/api/briefing/find', async (req, res) => {
     allow('briefing-find', req.sessionId, 20, 60000)
     res.json({ channels: await findChannels(req.query, req.sessionId) })

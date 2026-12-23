@@ -1,15 +1,17 @@
+import { showActionMenu } from './action-menu.js'
+import { briefingDesk } from './briefing-desk.js'
+import { edition } from './briefing-model.js'
 import { glyph } from './icons.js'
 
 const date = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 const clock = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' })
 const shortDate = value => (new Date(value).toDateString() === new Date().toDateString() ? clock : day).format(value)
-const normalized = text => ' ' + text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() + ' '
 const verdicts = { confirmed: 'Confermata', partial: 'Conferma parziale', false: 'Smentita', unknown: 'Prove insufficienti' }
 
 export function briefingView({ api, list, node, avatar, playItem, openChannel, durationText, notify }) {
   const box = node('section', 'briefing')
-  const toolbar = node('div', 'brief-tools')
+  const toolbar = node('div', 'news-toolbar')
   const status = node('p', 'brief-status')
   status.setAttribute('role', 'status')
   const notice = node('p', 'apify-notice')
@@ -20,45 +22,88 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const sources = node('div', 'brief-sources')
   const feedback = node('p', 'status')
   feedback.setAttribute('role', 'status')
-  let data, timer, request = 0, search = 0, mode = 'topic', matches = [], category = '', tag = ''
+  let data, timer, request = 0, search = 0, mode = 'topic', matches = [], category = '', tag = '', saved = false, deferred = false
 
-  function button(label, click, icon, style = '') {
-    const el = node('button', style, label)
+  function button(label, click, icon, style = '', iconOnly = false) {
+    const el = node('button', style, iconOnly ? '' : label)
+    if (iconOnly) el.setAttribute('aria-label', el.title = label)
     el.type = 'button'
     if (icon) el.prepend(glyph(icon))
     el.onclick = click
     return el
   }
 
-  const filters = node('nav', 'brief-filters')
-  filters.setAttribute('aria-label', 'Macroargomenti')
-  function filterEdges() {
-    filters.classList.toggle('more-right', filters.scrollLeft + filters.clientWidth < filters.scrollWidth - 1)
-    filters.classList.toggle('more-left', filters.scrollLeft > 1)
-  }
-  filters.onscroll = filterEdges
-  const observer = new ResizeObserver(() => {
-    filterEdges()
-    arrange()
+  const desk = briefingDesk({
+    node, button, notify, references, date, selectTag: tag => select('', tag),
+    resumeFeed: force => { if (deferred || force) renderFeed() }
   })
+  const topics = node('nav', 'news-topics')
+  topics.setAttribute('aria-label', 'Argomenti')
+  const filters = node('div', 'news-filters')
+  const menu = node('dialog', 'contextual')
+  menu.setAttribute('aria-label', 'Tutti gli argomenti')
+  document.body.append(menu)
+  const moreTopics = button('Altro', () => {
+    const actions = node('div', 'action-list')
+    for (const tab of filters.querySelectorAll('.news-tab')) {
+      actions.append(button(tab.textContent, () => {
+        menu.close()
+        tab.click()
+      }, tab.getAttribute('aria-pressed') === 'true' ? 'watched' : 'right'))
+    }
+    menu.replaceChildren(actions)
+    showActionMenu(menu, moreTopics)
+  }, 'down', 'news-all-topics')
+  moreTopics.setAttribute('aria-haspopup', 'dialog')
+  moreTopics.setAttribute('aria-expanded', 'false')
+  moreTopics.hidden = true
+  topics.append(filters, moreTopics)
+  function checkTopics() {
+    if (!topics.clientWidth) return
+    const buttons = [...filters.querySelectorAll('.news-tab')]
+    for (const tab of buttons) tab.hidden = false
+    moreTopics.hidden = true
+    if (filters.scrollWidth <= topics.clientWidth + 1) return
+    moreTopics.hidden = false
+    for (const tab of buttons.reverse()) {
+      if (filters.scrollWidth <= filters.clientWidth + 1) break
+      if (tab.getAttribute('aria-pressed') !== 'true') tab.hidden = true
+    }
+  }
+  const observer = new ResizeObserver(checkTopics)
+  const desktop = matchMedia(document.querySelector('link[href="/desktop.css"]').media)
+  function placeToolbar() {
+    if (!box.isConnected) return
+    if (desktop.matches) document.querySelector('#desktop-heading').append(toolbar)
+    else document.querySelector('#refresh').before(toolbar)
+  }
+  desktop.addEventListener('change', placeToolbar)
+  const refresh = button('Aggiorna News', () => load(true), 'refresh', 'news-refresh', true)
+  const stamp = node('span')
+  refresh.append(stamp)
+  const bookmarks = button('Salvate', () => select('', '', !saved), 'save', 'news-saved', true)
+  bookmarks.append(node('span', '', 'Salvate'))
   const recordings = node('details', 'brief-recordings')
-  const manage = button('Canali', togglePanel, 'plus', 'brief-manage')
+  const manage = button('Canali', togglePanel, 'plus', 'news-add-channel')
+  manage.setAttribute('aria-label', manage.title = 'Canali')
   manage.setAttribute('aria-controls', panel.id)
-  const info = node('div', 'brief-info')
   const exclusions = node('section', 'brief-panel brief-exclusions')
   exclusions.id = 'brief-exclusions'
   exclusions.hidden = true
   const exclude = button('Temi esclusi', () => {
     showExclusions(exclusions.hidden)
-    if (!exclusions.hidden) showPanel(false)
+    if (!exclusions.hidden) {
+      showPanel(false)
+      exclusions.scrollIntoView({ block: 'nearest' })
+    }
     renderStatus()
-  }, 'sliders', 'brief-manage')
+  }, 'sliders', 'news-menu', true)
+  exclude.append(node('span', '', 'Temi esclusi'))
   exclude.setAttribute('aria-controls', exclusions.id)
   exclude.setAttribute('aria-expanded', 'false')
-  exclude.disabled = true
-  info.append(status, manage, exclude)
-  toolbar.append(filters, info)
-  box.append(toolbar, notice, exclusions, panel, content)
+  exclude.disabled = bookmarks.disabled = true
+  toolbar.append(refresh, exclude, bookmarks)
+  box.append(topics, status, notice, exclusions, panel, content)
 
   const blocked = node('div', 'brief-chips')
   const suggestions = node('div', 'brief-chips')
@@ -83,7 +128,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function showExclusions(open) {
     exclusions.hidden = !open
     exclude.setAttribute('aria-expanded', String(open))
-    exclude.replaceChildren(glyph(open ? 'close' : 'sliders'), 'Temi esclusi')
+    exclude.replaceChildren(glyph(open ? 'close' : 'sliders'), node('span', '', 'Temi esclusi'))
   }
 
   async function setExcluded(topic, excluded) {
@@ -127,6 +172,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function togglePanel() {
     showPanel(panel.hidden)
     if (!data?.channels.length) renderFeed()
+    checkTopics()
     if (data) renderStatus()
   }
 
@@ -134,7 +180,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (open && !exclusions.hidden) showExclusions(false)
     panel.hidden = !open
     manage.setAttribute('aria-expanded', String(open))
-    manage.replaceChildren(glyph(open ? 'close' : 'plus'), 'Canali')
+    manage.replaceChildren(glyph(open ? 'close' : 'plus'), node('span', '', 'Canali'))
   }
   showPanel(false)
 
@@ -229,11 +275,14 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (data.channels.length) sources.append(node('h3', '', 'I tuoi canali · ' + data.channels.length), ...data.channels.map(c => channelRow(c, true)))
   }
 
-  function player(video, start) {
-    const channel = data.channels.find(c => c.id === video.channelId)
-    const el = button('', () => playItem({ id: video.id, title: video.title, duration: video.duration, author: channel.name, channel }, start ?? 0), null, 'brief-play')
+  function player(video, start, channel) {
+    const el = button('', () => {
+      desk.closeReader()
+      playItem({ id: video.id, title: video.title, duration: video.duration, author: channel.name, channel }, start ?? 0)
+    }, null, 'brief-play')
     const image = node('img')
     image.alt = ''
+    image.onerror = () => image.remove()
     image.loading = 'lazy'
     image.src = 'https://i.ytimg.com/vi/' + video.id + '/mqdefault.jpg'
     const time = node('span', '', durationText(start ?? video.duration))
@@ -244,10 +293,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return el
   }
 
-  function evidence(check, key) {
+  function evidence(check) {
     if (!check) return node('span', 'brief-unchecked', 'Sintesi del video · Nessuna verifica')
     const detail = node('details', 'brief-check')
-    detail.dataset.key = key
     const heading = node('summary')
     const label = node('span', check.verdict, verdicts[check.verdict] || 'Non verificata')
     const count = new Set(check.evidence.map(e => e.url)).size
@@ -265,103 +313,29 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return detail
   }
 
-  function references(story, opened) {
-    const details = node('details', 'brief-references')
-    details.dataset.key = JSON.stringify(story.parts.map(p => [p.videoId, p.title]))
-    const heading = node('summary', '', 'Fonti e verifiche')
+  function references(parts, changed) {
+    const details = node('details', 'news-citations')
+    const heading = node('summary', changed ? 'changed' : '', 'Fonti e verifiche' + (changed ? ' · Nuova fonte' : ''))
     heading.append(glyph('down'))
     details.append(heading)
     details.ontoggle = () => {
       if (!details.open || !details.isConnected || details.childElementCount > 1) return
-      for (const part of story.parts) {
-        const video = data.videos.find(v => v.id === part.videoId)
-        const channel = data.channels.find(c => c.id === video.channelId)
+      for (const part of parts) {
+        const { video } = part
+        const { channel } = video
         const piece = node('section', 'brief-piece')
         const byline = node('div', 'brief-byline')
-        const author = button(channel.name, () => openChannel(channel))
+        const author = button(channel.name, () => {
+          desk.closeReader()
+          openChannel(channel)
+        })
         author.prepend(avatar(channel, channel.name))
         byline.append(author, node('span', '', date.format(part.published)))
-        piece.append(player(video, part.start), byline, node('p', '', part.summary),
-          evidence(part.check, part.videoId + '-' + part.title))
-        const check = piece.querySelector('.brief-check')
-        if (check) check.open = opened.has(check.dataset.key)
+        piece.append(player(video, part.start, channel), byline, node('p', '', part.summary), evidence(part.check))
         details.append(piece)
       }
     }
     return details
-  }
-
-  function insights(story) {
-    const topics = node('div', 'reading-body brief-insights')
-    const heading = node('h4', '', 'Approfondimenti IA')
-    heading.prepend(glyph('sparkle'))
-    topics.append(heading)
-    for (const { title, text } of story.insights) {
-      const detail = node('details', 'reading-topic')
-      detail.dataset.key = JSON.stringify(['insight', story.title, title])
-      const toggle = node('summary')
-      toggle.append(node('span', '', title), glyph('down'))
-      detail.append(toggle, node('p', 'topic-summary', text))
-      topics.append(detail)
-    }
-    return topics
-  }
-
-  function timeline(story) {
-    const details = node('details', 'brief-timeline')
-    details.dataset.key = JSON.stringify(['timeline', story.title])
-    const toggle = node('summary', '', 'Cosa è cambiato')
-    toggle.append(glyph('down'))
-    const list = node('ol')
-    for (const { published, text } of story.timeline) {
-      const row = node('li')
-      const time = node('time', '', date.format(published))
-      time.dateTime = new Date(published).toISOString()
-      time.title = 'Pubblicazione della fonte'
-      row.append(time, node('p', '', text))
-      list.append(row)
-    }
-    details.append(toggle, list)
-    return details
-  }
-
-  function storyCard(story, expanded, opened) {
-    const card = node('article', 'brief-story')
-    const heading = node('h3')
-    const body = node('div', 'brief-body')
-    const published = story.timeline?.[0].published ?? story.published
-    const time = node('time')
-    time.dateTime = new Date(published).toISOString()
-    time.title = date.format(published)
-    const title = button(story.title, () => showStory(body.hidden), null, 'brief-title')
-    function showStory(open) {
-      body.hidden = !open
-      time.textContent = open ? time.title : shortDate(published)
-      title.setAttribute('aria-expanded', String(open))
-    }
-    title.append(glyph('right'))
-    showStory(expanded.has(story.title))
-    heading.append(title)
-    const meta = node('div', 'brief-meta')
-    if (story.timeline) {
-      meta.append(node('strong', 'brief-updated', 'Aggiornata'))
-      body.append(timeline(story))
-    }
-    meta.append(time)
-    for (const label of story.tags) {
-      const chip = button(label, () => select('', label), null, 'brief-tag')
-      chip.setAttribute('aria-label', 'Notizie su ' + label)
-      // Keep all cross-section links accessible when reading the article.
-      const key = normalized(label)
-      if ([story.section, story.topic, tag].some(t => t && normalized(t) === key) ||
-          story.tags.some(t => t.length > label.length && normalized(t).includes(key))) chip.classList.add('brief-repeat')
-      meta.append(chip)
-    }
-    body.append(node('p', '', story.summary))
-    if (story.insights?.length) body.append(insights(story))
-    body.append(references(story, opened))
-    card.append(heading, meta, body)
-    return card
   }
 
   function videoRow(video) {
@@ -371,94 +345,48 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const result = video.error ? video.error + ' Nuovo tentativo dalle ' + date.format(video.retry)
       : video.count == null ? 'In attesa di analisi' : video.source + ' · ' + (video.count === 1 ? '1 tema' : video.count + ' temi')
     copy.append(node('small', '', channel.name + ' · ' + date.format(video.published)), node('h3', '', video.title), node('small', '', result))
-    row.append(player(video), copy)
+    row.append(player(video, null, channel), copy)
     return row
   }
 
-  function select(section, label = '') {
+  function select(section, label = '', bookmarksOnly = false) {
     category = section
     tag = label
+    saved = bookmarksOnly
     showPanel(false)
-    if (!exclusions.hidden) showExclusions(false)
+    showExclusions(false)
     renderStatus()
-    renderFeed(true)
-    filters.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    renderFeed()
+    topics.scrollIntoView({ block: 'nearest' })
   }
 
-  const previewLimit = items => Math.max(category || tag ? 12 : 3, items.filter(s => s.timeline).length)
-
-  function subtopic(section, name, items, open, expanded, opened, single) {
-    const group = node('details', 'brief-subtopic')
-    group.dataset.key = JSON.stringify([section, name])
-    group.open = open
-    const heading = node('summary')
-    if (category || single) {
-      const title = node('h2', '', category ? '' : section)
-      if (category || !normalized(section).includes(normalized(name))) title.append(node('strong', '', name))
-      heading.append(title)
-    } else {
-      heading.append(node('strong', '', name))
-    }
-    heading.append(node('span', '', items.length), glyph('down'))
-    group.append(heading)
-    const limit = previewLimit(items)
-    for (const story of items.slice(0, limit)) group.append(storyCard(story, expanded, opened))
-    if (items.length > limit) {
-      const more = node('details', 'brief-more')
-      more.dataset.key = 'more-' + group.dataset.key
-      const n = items.length - limit
-      const toggle = node('summary', '', n === 1 ? 'Un’altra notizia' : 'Altre ' + n + ' notizie')
-      toggle.append(glyph('down'))
-      more.append(toggle, ...items.slice(limit).map(s => storyCard(s, expanded, opened)))
-      group.append(more)
-    }
-    return group
-  }
-
-  // Keep each section in its column while the reader opens stories.
-  // Rebalance only on a new edition, filter change or width breakpoint.
-  let sectionsInView = []
-  function arrange() {
-    if (!sectionsInView.length || !box.isConnected) return
-    const count = Math.min(sectionsInView.length, Number(getComputedStyle(content).getPropertyValue('--columns')) || 1)
-    const current = content.querySelectorAll('.brief-column')
-    if (current.length === count) return
-    const columns = Array.from({ length: count }, () => node('div', 'brief-column'))
-    current.forEach(column => column.remove())
-    content.append(...columns)
-    const heights = columns.map(() => 0)
-    for (const { group, weight } of sectionsInView) {
-      const i = heights.indexOf(Math.min(...heights))
-      columns[i].append(group)
-      heights[i] += weight
-    }
-  }
-
-  function renderFeed(resetTopics = false) {
+  function renderFeed() {
     if (!data) return
-    const expanded = new Set([...content.querySelectorAll('.brief-title[aria-expanded=true]')].map(el => el.textContent))
-    const opened = new Set([...content.querySelectorAll('details[open]')].map(el => el.dataset.key))
-    const previous = new Map([...content.querySelectorAll('.brief-subtopic')].map(el => [el.dataset.key, el]))
+    if (desk.busy()) {
+      deferred = true
+      return
+    }
+    deferred = false
     const sections = [...new Set(data.stories.map(s => s.section))]
     if (!sections.includes(category)) category = ''
     if (!data.stories.some(s => s.tags.includes(tag))) tag = ''
-    const offset = filters.scrollLeft
+    bookmarks.disabled = false
+    bookmarks.setAttribute('aria-pressed', String(saved))
     filters.replaceChildren()
     for (const section of ['', ...sections]) {
-      const tab = button(section || 'Tutte', () => select(section))
-      tab.setAttribute('aria-pressed', String(section === category))
+      const tab = button(section || 'Per te', () => select(section), section ? null : 'sparkle', 'news-tab')
+      tab.setAttribute('aria-pressed', String(!saved && section === category))
       filters.append(tab)
     }
-    filters.scrollLeft = offset
-    filterEdges()
-    sectionsInView = []
+    filters.append(manage)
+    checkTopics()
     content.replaceChildren()
     if (tag) {
       const reset = button(tag, () => select(''), 'close', 'brief-reset')
       reset.setAttribute('aria-label', 'Rimuovi filtro ' + tag)
       content.append(reset)
     }
-    if (!data.stories.length) {
+    if (!saved && !data.stories.length) {
       if (!data.channels.length) {
         if (panel.hidden) content.append(button('Aggiungi il primo canale', togglePanel, 'plus', 'text-button'))
         return
@@ -472,46 +400,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
           : 'Nessun nuovo video pubblico questa settimana.'
       content.append(node('p', 'brief-empty', message))
     }
-    for (const section of sections) {
-      if (category && category !== section) continue
-      const items = data.stories.filter(s => s.section === section && (!tag || s.tags.includes(tag)))
-      if (!items.length) continue
-      const group = node('section', 'brief-group')
-      const topics = new Map()
-      for (const story of items) {
-        const name = story.topic || 'Altri temi'
-        if (!topics.has(name)) topics.set(name, [])
-        topics.get(name).push(story)
-      }
-      const single = topics.size === 1
-      if (!single && !category) group.append(node('h2', '', section))
-      let weight = single ? 0 : 1
-      let position = 0
-      for (const [name, stories] of topics) {
-        const key = JSON.stringify([section, name])
-        const latest = stories[0].timeline?.[0].published || 0
-        const previousTopic = previous.get(key)
-        const defaultOpen = !!(category || tag || latest || position < 2)
-        const reopen = latest > Number(previousTopic?.dataset.latest || 0)
-        const open = !resetTopics && previousTopic && !reopen ? previousTopic.open : defaultOpen
-        const detail = subtopic(section, name, stories, open, expanded, opened, single)
-        detail.dataset.latest = latest
-        // Estimate collapsed height in heading rows, ignoring temporary user toggles.
-        const size = 1 + (defaultOpen ? 2 * Math.min(stories.length, previewLimit(stories)) : 0)
-        if (category) {
-          const block = node('section', 'brief-group')
-          block.append(detail)
-          sectionsInView.push({ group: block, weight: size })
-        } else {
-          group.append(detail)
-          weight += size
-        }
-        position++
-      }
-      if (!category) sectionsInView.push({ group, weight })
-    }
-    arrange()
-    for (const detail of content.querySelectorAll('details:not(.brief-subtopic)')) detail.open = opened.has(detail.dataset.key)
+    desk.render(edition(data), category, tag, saved)
+    content.append(desk.root)
   }
 
   function update(response) {
@@ -535,7 +425,10 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
     if (data.groupingError) warnings.push('Raggruppamento in attesa')
     const progress = panel.hidden && data.progress ? 'Aggiorno…' : data.progress
-    status.textContent = progress || [last && 'Aggiornato ' + shortDate(last), ...warnings].filter(Boolean).join(' · ')
+    status.textContent = progress || warnings.join(' · ')
+    stamp.textContent = last ? 'Aggiornato ' + shortDate(last) : 'Aggiorna'
+    refresh.classList.toggle('busy', !!data.progress)
+    refresh.disabled = !!data.progress
     status.title = last ? 'Ultimo controllo ' + date.format(last) : ''
     status.classList.toggle('working', !!data.progress)
     notice.textContent = data.apify ? 'Apify · Richieste di trascrizione inviate: ' + data.apify : ''
@@ -561,12 +454,20 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   return {
     enter() {
       list.append(box)
-      observer.observe(filters)
-      observer.observe(box)
+      placeToolbar()
+      observer.observe(topics)
+      if (data) renderFeed()
       if (!data) status.textContent = 'Carico la rassegna…'
       return load(false)
     },
     refresh: () => load(true),
-    leave() { observer.disconnect(); clearTimeout(timer); request++ }
+    leave() {
+      observer.disconnect()
+      toolbar.remove()
+      if (menu.open) menu.close()
+      desk.stop()
+      clearTimeout(timer)
+      request++
+    }
   }
 }

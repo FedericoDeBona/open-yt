@@ -44,7 +44,7 @@ test('a follow-up moves above newer headlines and disappears on expiry even with
   await feed.refresh()
   const { stories, revision } = feed.view()
   assert.equal(stories[0].title, b.parts[0].title)
-  assert.deepEqual(stories[0].timeline, [b, a].map(v => ({ text: v.parts[0].summary, published: v.published })))
+  assert.deepEqual(stories[0].timeline, [b, a].map(v => ({ key: key(v), text: v.parts[0].summary, published: v.published })))
   assert.ok(!JSON.stringify(store.saved()).match(/timeline|links|before|after/))
   await feed.refresh(true)
   assert.equal(calls, 1)
