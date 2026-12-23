@@ -206,6 +206,22 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return details
   }
 
+  function insights(story) {
+    const topics = node('div', 'reading-body brief-insights')
+    const heading = node('h4', '', 'Approfondimenti IA')
+    heading.prepend(glyph('sparkle'))
+    topics.append(heading)
+    for (const { title, text } of story.insights) {
+      const detail = node('details', 'reading-topic')
+      detail.dataset.key = JSON.stringify(['insight', story.title, title])
+      const toggle = node('summary')
+      toggle.append(glyph('menu'), node('span', '', title), glyph('down'))
+      detail.append(toggle, node('p', 'topic-summary', text))
+      topics.append(detail)
+    }
+    return topics
+  }
+
   function storyCard(story, expanded, opened) {
     const card = node('article', 'brief-story')
     const heading = node('h3')
@@ -225,7 +241,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       meta.append(chip)
     }
     meta.append(node('time', '', date.format(story.published)))
-    body.append(node('p', '', story.summary), references(story, opened))
+    body.append(node('p', '', story.summary))
+    if (story.insights?.length) body.append(insights(story))
+    body.append(references(story, opened))
     card.append(heading, meta, body)
     return card
   }

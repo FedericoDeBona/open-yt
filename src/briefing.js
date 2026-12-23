@@ -1,6 +1,8 @@
 import { AppError, read, write } from './state.js'
 import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
 import { findChannels } from './channel-finder.js'
+import { publicTranscript } from './transcript.js'
+import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
 
 const file = 'briefing.json'
@@ -26,26 +28,27 @@ function references(notes) {
 export function stories(videos, groups, editing = false) {
   const notes = new Map(notesFor(videos).map(note => [note.key, note]))
   const stories = []
-  for (const { title, summary, section, tags, keys } of groups) {
+  for (const { title, summary, section, tags, keys, insights = [] } of groups) {
     // Drop the whole article if any reference expires.
     if (!section || !keys.length || !keys.every(key => notes.has(key))) continue
     const parts = references(keys.map(key => notes.get(key)))
-    stories.push({ title, summary, section, tags, parts, published: parts[0].published })
+    stories.push({ title, summary, section, tags, insights, parts, published: parts[0].published })
     keys.forEach(key => notes.delete(key))
   }
   // Do not fill the front page with temporary chapter headings mid-update.
   if (!editing) {
     for (const part of references(notes.values())) {
-      stories.push({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], parts: [part], published: part.published })
+      stories.push({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], insights: [], parts: [part], published: part.published })
     }
   }
   return stories.sort(latest)
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  analyze = analyzeVideo, group = groupStories, load = read, persist = write, now = Date.now } = {}) {
+  analyze = analyzeVideo, group = groupStories, writer, load = read, persist = write, now = Date.now } = {}) {
   const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
+  let backfill = !!writer && state.groups.some(article => !article.insights)
   let running, progress, again = false
   let apify = 0
 
@@ -121,10 +124,42 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       (!v.parts || v.pending) && (manual || !v.retry || v.retry <= now()))
   }
 
+  async function enrich(user, fresh) {
+    const queue = state.groups.filter(article => !article.insights)
+    if (!writer || !queue.length) return
+    progress = 'Preparo gli approfondimenti'
+    const writeArticle = writer(state.videos, {
+      async get(id, duration) {
+        // Only newly scanned public recordings can trigger a caption request.
+        // For archived articles reuse local material without any new downloads.
+        if (!fresh.has(id)) return transcripts?.cache?.get(id, duration)
+        return publicTranscript(user, id, duration, { cache: transcripts?.cache }).catch(() => undefined)
+      }
+    })
+    async function worker() {
+      while (queue.length && !again) {
+        const article = queue.shift()
+        let insights
+        try {
+          insights = await writeArticle(article)
+        } catch {
+          // The headline and sources are already readable. Retry next scan.
+          continue
+        }
+        if (!state.groups.includes(article)) continue
+        article.insights = insights
+        save()
+      }
+    }
+    await Promise.all([worker(), worker()])
+  }
+
   async function run(manual) {
     const user = account()
     if (!user) return
+    backfill = false
     apify = 0
+    const fresh = new Set()
     const work = []
     for (const channel of [...state.channels]) {
       if (!state.channels.includes(channel) || (!manual && channel.attempt && now() - channel.attempt < interval)) continue
@@ -141,6 +176,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         // A retry can replace a passage without changing its array index.
         if (video.parts) state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         Object.assign(video, value)
+        if (value.source === 'YouTube AI') fresh.add(video.id)
         state.regroup = true
         if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
         delete video.error
@@ -177,12 +213,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
       save()
     }
+    await enrich(user, fresh)
   }
 
   function refresh(manual = false) {
     if (running) return running
     const edit = state.regroup && !state.groupingError
-    if (!state.channels.length || (!manual && !edit && state.channels.every(c => c.attempt && now() - c.attempt < interval))) return Promise.resolve()
+    const recent = state.channels.every(c => c.attempt && now() - c.attempt < interval)
+    if (!state.channels.length || (!manual && !backfill && !edit && recent)) return Promise.resolve()
     running = run(manual).finally(() => {
       running = progress = undefined
       if (again) {
@@ -196,7 +234,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts })
+  const briefing = createBriefing({ transcripts, writer: insightWriter })
   const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   app.get('/api/briefing/find', async (req, res) => {

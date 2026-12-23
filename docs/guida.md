@@ -159,9 +159,11 @@ Il primo controllo include fino a tre video pubblici degli ultimi sette giorni p
 
 La prima pagina mostra titoli ed etichette per macroargomento. Le sezioni nascono dalle notizie del momento. Tocca una sezione nella barra in alto per esplorarla o **Tutte** per tornare alla panoramica. Tocca un’etichetta sotto un titolo per trovare le notizie collegate, anche in sezioni diverse. Premi la × sull’etichetta selezionata per togliere il filtro.
 
-Apri un titolo per leggere la sintesi della vicenda. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio. In **Fonti e verifiche** puoi confrontare i contributi originali e riprodurre ciascun video dal minuto indicato sulla miniatura.
+Apri un titolo per leggere la sintesi della vicenda. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 
-La verifica riguarda la singola frase indicata sotto la sintesi. Tocca la frase per leggere la motivazione e, se disponibili, gli estratti e i collegamenti alle fonti. La ricerca considera articoli datati entro sette giorni dalla pubblicazione del video. **Prove insufficienti** indica che i riscontri disponibili non permettono di concludere. Sintesi e valutazioni sono automatiche e possono contenere errori.
+Sotto la sintesi, **Approfondimenti IA** propone fino a tre domande sulla notizia. Toccale per capire, ad esempio, perché è stata presa una decisione, come funziona una misura o quali conseguenze sono già documentate. Puoi tenere aperte più risposte insieme. Le domande arrivano dopo la sintesi e compaiono solo quando il materiale permette di aggiungere informazioni.
+
+In **Fonti e verifiche** puoi confrontare i contributi originali e riprodurre ciascun video dal minuto indicato sulla miniatura. La verifica riguarda la singola frase indicata sotto la sintesi. Tocca la frase per leggere la motivazione e, se disponibili, gli estratti e i collegamenti alle fonti. La ricerca considera articoli datati entro sette giorni dalla pubblicazione del video. **Prove insufficienti** indica che i riscontri disponibili non permettono di concludere. Sintesi e valutazioni sono automatiche e possono contenere errori.
 
 Con **Canali → Rimuovi** interrompi il monitoraggio e cancelli dalla rassegna i contributi di quel canale.
 

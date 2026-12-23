@@ -73,6 +73,17 @@
 .brief-reset { justify-self: start; min-height: 34px; font-size: 14px; }
 .brief-reset .glyph { width: 15px; height: 15px; }
 .brief-body > p { line-height: 1.56; margin: 14px 0 6px; color: var(--copy); font-size: 16px; max-width: 78ch; }
+.brief-insights { --pad: 0px; margin-top: 18px; border-bottom: 1px solid var(--line); }
+.brief-insights h4 {
+  display: flex; align-items: center; gap: 7px; color: var(--muted);
+  font-size: 13px; font-weight: 580; margin: 0 0 9px;
+}
+.brief-insights .glyph { flex: none; width: 16px; height: 16px; color: var(--accent-text); }
+.brief-insights summary span { flex: 1; }
+.brief-insights .topic-summary {
+  max-width: 76ch; font-size: 15px; color: var(--copy); line-height: 1.56;
+  padding: 2px 0 15px; user-select: text; -webkit-user-select: text;
+}
 .briefing summary { cursor: pointer; list-style: none; }
 .briefing summary::-webkit-details-marker { display: none; }
 .brief-more > summary, .brief-references > summary, .brief-recordings > summary {
