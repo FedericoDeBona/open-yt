@@ -155,9 +155,11 @@ L’autoplay segue la radio, salta i doppioni riconoscibili e al termine cerca u
 
 Apri **News → Canali**. Con **Suggerisci per tema** inserisci un argomento e guarda i video che motivano ciascuna proposta. Con **Cerca canale** puoi inserire un nome, un @handle o un link al canale YouTube. Premi **Aggiungi** per includere i suoi video nella rassegna. Le tue iscrizioni YouTube restano invariate.
 
-Il primo controllo include fino a tre video pubblici degli ultimi sette giorni per canale. Poi il server controlla la scheda Video ogni 30 minuti anche con l’app chiusa. Puoi usare il pulsante di aggiornamento per anticipare il controllo. In **Video** trovi le pubblicazioni, l’origine del testo e gli eventuali tentativi da ripetere. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
+Il primo controllo include fino a tre video pubblici degli ultimi sette giorni per canale. Poi il server controlla la scheda Video ogni 30 minuti anche con l’app chiusa. Puoi usare il pulsante di aggiornamento per anticipare il controllo. In **Canali → Video monitorati** trovi le pubblicazioni, l’origine del testo e gli eventuali tentativi da ripetere. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
 
-In **Rassegna** ogni video può contribuire a più temi. Quando più video trattano la stessa vicenda, puoi confrontare le sintesi e aprire ogni contributo dal minuto indicato sulla miniatura. I temi emergono dai contenuti dei canali scelti. La ricerca iniziale serve solo a trovare i canali.
+La prima pagina mostra titoli ed etichette per macroargomento. Le sezioni nascono dalle notizie del momento. Tocca una sezione nella barra in alto per esplorarla o **Tutte** per tornare alla panoramica. Tocca un’etichetta sotto un titolo per trovare le notizie collegate, anche in sezioni diverse. Premi la × sull’etichetta selezionata per togliere il filtro.
+
+Apri un titolo per leggere la sintesi della vicenda. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio. In **Fonti e verifiche** puoi confrontare i contributi originali e riprodurre ciascun video dal minuto indicato sulla miniatura.
 
 La verifica riguarda la singola frase indicata sotto la sintesi. Tocca la frase per leggere la motivazione e, se disponibili, gli estratti e i collegamenti alle fonti. La ricerca considera articoli datati entro sette giorni dalla pubblicazione del video. **Prove insufficienti** indica che i riscontri disponibili non permettono di concludere. Sintesi e valutazioni sono automatiche e possono contenere errori.
 

@@ -98,28 +98,157 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   return { source, parts, pending }
 }
 
-const grouping = [
-  'Raggruppa passaggi da video diversi sulla stessa vicenda concreta, includendo sviluppi e punti di vista diversi.',
-  'Richiedi lo stesso evento, decisione o questione specifica. La sola affinità di settore, luogo, persona o canale non basta.',
-  'Crea titoli neutrali di 3-9 parole. Restituisci solo gruppi con almeno due passaggi, ciascun id al massimo una volta. Ometti gli isolati.',
-  'Formato {"groups":[{"title":"...","ids":[0,3]}]}. Se non ci sono corrispondenze usa {"groups":[]}.'
+const grouping = count => [
+  'Sei caporedattore. Costruisci un indice sintetico per un quotidiano italiano. Hai molti frammenti che ripetono o approfondiscono la stessa notizia. Punta a circa ' + Math.ceil(count / 3) + ' articoli autonomi se il contenuto lo consente. Non forzare accorpamenti per raggiungere il numero.',
+  'Prima trova tutti i frammenti della stessa storia ovunque nella lista. Un articolo può riunire molti id di sviluppi, dichiarazioni, ricordi e retroscena. Un solo articolo per una legge e relative polemiche, uno per le tappe di un caso storico, uno per i diversi aspetti della stessa tecnologia, uno per i ricordi della stessa competizione sportiva. Non fondere vicende estranee.',
+  'Assegna ogni articolo a una delle 4-7 grandi sezioni che emergono dai contenuti. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
+  'Includi ogni id esattamente una volta anche gli isolati. Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
 ].join(' ')
 
-export async function groupStories(videos, generate) {
-  const rows = videos.flatMap(video => video.parts.map((part, i) => ({
-    key: video.id + '.' + i, video: video.id, title: part.title, summary: part.summary.slice(0, 220)
-  }))).slice(0, 120)
-  if (new Set(rows.map(r => r.video)).size < 2) return []
-  const passages = rows.map(({ key, ...row }, id) => ({ id, ...row }))
-  const { groups } = await (generate ?? generator())(grouping, { passages }, 2500)
-  if (!Array.isArray(groups)) throw new Error('Invalid groups')
-  const used = new Set()
-  return groups.flatMap(group => {
-    const title = clean(group?.title, 110)
-    if (!title || !Array.isArray(group.ids)) return []
-    const selected = [...new Set(group.ids)].filter(id => Number.isInteger(id) && rows[id] && !used.has(id))
-    if (new Set(selected.map(id => rows[id].video)).size < 2) return []
-    selected.forEach(id => used.add(id))
-    return [{ title, keys: selected.map(id => rows[id].key) }]
+const writing = [
+  'Scrivi in italiano un articolo breve per ogni gruppo di appunti. Rispetta gli id degli articoli. Integra i contributi in un’unica sintesi di 2-4 frasi informative, senza ripetizioni. Tratta un solo fatto coerente. Usa topic solo come indicazione, mai come prova. In ogni campo, anche nei tag, ESCLUDI le informazioni estranee al fatto principale, anche se compaiono nella stessa frase.',
+  'Titolo giornalistico autonomo di 7-14 parole, con soggetto e verbo. Non parlare di video, canali, puntate, fonti o capitoli. Le date sono di pubblicazione, non dei fatti. Non presentare una rievocazione come attualità. Non inventare nessi o dati, attribuisci le dichiarazioni, mantieni dubbi e divergenze. Se i resoconti indicano cifre discordanti sullo stesso fatto, non sceglierne una. Spiega l’evoluzione se datata oppure ometti il numero anche nel titolo. Includi i punti salienti di tutta la vicenda e gli ultimi sviluppi, evitando i dettagli marginali dell’apertura.',
+  'Per tags scegli 1-2 etichette specifiche di 1-3 parole, con luoghi, protagonisti o temi. Evita ripetizioni della sezione.',
+  'Formato {"articles":[{"id":0,"tags":["Lavoro","Salari"],"title":"...","summary":"..."}]}.'
+].join(' ')
+
+// Review short, ambiguous clusters without the proposed headline, so the
+// label itself cannot persuade the reviewer that two events are connected.
+async function reviewSections(groups, passages, generate) {
+  const index = groups.flatMap(({ ids }, id) => ids.length === 2 || ids.length === 3
+    ? [{ id, notes: ids.map(n => passages[n].appunto) }] : [])
+  if (!index.length) return groups
+  const prompt = [
+    'Gli appunti di ciascun gruppo formano un articolo. Per ogni gruppo, indica nella chiave legame in 6-10 parole il fatto comune o la relazione fra gli appunti. Conserva dettagli, reazioni e sviluppi dello stesso tema anche se solo impliciti.',
+    'Usa separa=true SOLO se ogni appunto è una notizia autonoma, con protagonisti ed eventi diversi e nessun legame diretto. La notorietà dei protagonisti non basta per unirli. In caso di dubbio mantieni il gruppo.',
+    'Rispondi per ogni id. Formato {"checks":[{"id":0,"legame":"...","separa":false}]}.'
+  ].join(' ')
+  const { checks } = await generate(prompt, { index }, 2200)
+  if (!Array.isArray(checks)) return groups
+  const split = new Set(checks.filter(c => c?.separa === true && c.legame).map(c => c.id))
+  return groups.flatMap((group, id) => {
+    if (!split.has(id) || !index.some(entry => entry.id === id)) return [group]
+    return group.ids.map(n => ({ section: group.section, ids: [n] }))
   })
+}
+
+function sectionName(value) {
+  const name = clean(value, 38)
+  if (/^(esteri|mondo|internazional[ei]|politica (estera|internazionale))$/i.test(name)) return 'Esteri'
+  return name || 'Altre notizie'
+}
+
+// Normalise the sections and shared labels across writing batches. Titles
+// alone are sufficient here and keep the original channel context out.
+async function organise(articles, generate) {
+  if (articles.length < 6) return articles
+  const titles = articles.map(({ title }, id) => ({ id, title }))
+  const prompt = [
+    'Impagina un quotidiano italiano. Raggruppa i titoli in 4-8 macroargomenti brevi, scegliendo in base al contenuto. Ogni id in una sola sezione. Una notizia sullo sport o la tecnologia resta in quel settore anche se ambientata all’estero.',
+    'Trova anche etichette specifiche di 1-3 parole condivise da più articoli, anche in sezioni diverse. Niente etichette generiche. Ometti le etichette senza collegamenti.',
+    'Formato {"sections":[{"name":"Economia","ids":[0,3]}],"labels":[{"name":"Manovra","ids":[0,1]}]}.'
+  ].join(' ')
+  const result = await generate(prompt, { titles }, 1800)
+  const sections = new Map()
+  for (const section of Array.isArray(result?.sections) ? result.sections : []) {
+    if (!Array.isArray(section?.ids) || !clean(section.name, 38)) continue
+    for (const id of section.ids) sections.set(id, sectionName(section.name))
+  }
+  for (const [id, article] of articles.entries()) {
+    if (sections.has(id)) article.section = sections.get(id)
+  }
+  for (const label of Array.isArray(result?.labels) ? result.labels : []) {
+    const name = clean(label?.name, 36)
+    if (!name || !Array.isArray(label.ids)) continue
+    const ids = new Set(label.ids.filter(id => Number.isInteger(id) && articles[id]))
+    const years = name.match(/\b(?:19|20)\d{2}\b/g) || []
+    if (ids.size < 2 || [...ids].some(id => years.some(year => !articles[id].title.includes(year)))) continue
+    for (const id of ids) {
+      const article = articles[id]
+      const different = tag => tag.toLowerCase() !== name.toLowerCase()
+      if (different(article.section)) article.tags = [name, ...article.tags.filter(different)].slice(0, 2)
+    }
+  }
+  return articles
+}
+
+// A chapter can contain several unrelated events. Give each sentence its
+// own editorial reference while retaining the timestamp of the original note.
+export function notesFor(videos) {
+  return videos.flatMap(video => (video.parts || []).flatMap((part, i) => {
+    const sentences = part.summary.replace(/, mentre (?=[A-ZÀ-Ú])/gu, '. ').split(/(?<=[.!?]) (?=[A-ZÀ-Ú])/u)
+    const claim = part.check?.claim.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []
+    const overlap = sentences.map(text => claim.filter(word => text.toLowerCase().includes(word)).length)
+    const checked = overlap.indexOf(Math.max(...overlap))
+    const source = video.id + '.' + i
+    return sentences.map((text, j) => ({
+      key: source + '.' + j, source, video, part, text, check: j === checked ? part.check : undefined
+    }))
+  }))
+}
+
+// Source IDs stay out of both editorial steps. Establish story boundaries
+// across all the notes before writing headlines and copy.
+export async function groupStories(videos, previous = [], generate) {
+  const rows = notesFor(videos)
+  if (!rows.length) return []
+  generate ??= generator()
+  const current = rows.slice(0, 120)
+  while (rows[current.length] && current.at(-1).source === rows[current.length].source) current.push(rows[current.length])
+  const passages = current.map(({ text }, id) => ({ id, appunto: text.slice(0, 200) }))
+  const count = new Set(current.map(row => row.source)).size
+  const { groups } = await generate(grouping(count), { passages }, 4000)
+  if (!Array.isArray(groups) || !groups.length) throw new Error('Invalid sections')
+  const used = new Set()
+  const plan = []
+  function add(section, ids, topic) {
+    const selected = [...new Set(ids)].filter(id => Number.isInteger(id) && current[id] && !used.has(id))
+    if (!selected.length) return
+    selected.forEach(id => used.add(id))
+    plan.push({ section: sectionName(section), topic: clean(topic, 80), ids: selected })
+  }
+  for (const group of groups) if (Array.isArray(group?.ids)) add(group.section, group.ids, group.topic)
+  if (!plan.length) throw new Error('No matching notes')
+  for (let id = 0; id < current.length; id++) if (!used.has(id)) add('', [id])
+
+  const articles = []
+  const pending = []
+  const cached = new Map(previous.map(article => [article.keys.join(','), article]))
+  const reviewed = await reviewSections(plan, passages, generate)
+  for (const { section, topic, ids } of reviewed) {
+    const notes = ids.sort((a, b) => a - b).map(id => current[id])
+    const entry = { section: sectionName(section), topic: clean(topic, 80), notes, keys: notes.map(row => row.key) }
+    const article = cached.get(entry.keys.join(','))
+    if (article?.summary) articles.push({ ...article, section: entry.section })
+    else pending.push(entry)
+  }
+  for (let i = 0; i < pending.length; i += 8) {
+    const batch = pending.slice(i, i + 8)
+    const input = batch.map(({ section, topic, notes }, id) => ({
+      id, section, topic,
+      notes: notes.map(({ video, text }) => ({ day: new Date(video.published).toISOString().slice(0, 10), text }))
+    }))
+    const result = await generate(writing, { articles: input }, 3200)
+    if (!Array.isArray(result?.articles)) throw new Error('Invalid articles')
+    for (const [id, { section, keys }] of batch.entries()) {
+      const match = rows => rows?.filter(a => a?.id === id && clean(a.title, 140) && clean(a.summary, 1000))
+      let matches = match(result.articles)
+      // Retry just a missing or ambiguous item, keeping the other articles.
+      if (matches.length !== 1) {
+        const retry = await generate(writing, { articles: [input[id]] }, 800)
+        matches = match(retry?.articles)
+      }
+      if (matches?.length !== 1) throw new Error('Incomplete article')
+      const [row] = matches
+      const title = clean(row.title, 140)
+      const summary = clean(row.summary, 2400)
+      const labels = Array.isArray(row.tags) ? row.tags.map(t => clean(t, 36)) : []
+      const tags = [...new Set(labels)].filter(t => t && t !== section).slice(0, 2)
+      articles.push({ section, tags, title, summary, keys })
+    }
+  }
+  const older = new Set(rows.slice(current.length).map(row => row.key))
+  const archive = previous.filter(a => a.summary && a.keys.every(key => older.has(key)))
+  const edition = await organise(articles, generate).catch(() => articles)
+  return edition.concat(archive)
 }

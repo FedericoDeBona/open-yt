@@ -1,44 +1,51 @@
 import { AppError, read, write } from './state.js'
 import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
 import { findChannels } from './channel-finder.js'
-import { analyzeVideo, groupStories } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
 
 const file = 'briefing.json'
 const interval = 30 * 60_000
 const week = 7 * 86400_000
 const latest = (a, b) => b.published - a.published
 
-// A group is just a reference to the original passages. Removing a source
-// invalidates its group title and never leaves a detached summary or citation.
-export function stories(videos, groups) {
-  const passages = new Map()
-  for (const video of videos) {
-    video.parts?.forEach((part, i) => passages.set(video.id + '.' + i, { ...part, videoId: video.id, published: video.published }))
+// Keep sentences from the same timestamp together in the source drawer.
+// A check follows its own claim, never the entire article or recording.
+function references(notes) {
+  const sources = new Map()
+  for (const { source, video, part, text, check } of notes) {
+    if (!sources.has(source)) {
+      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '' })
+    }
+    const row = sources.get(source)
+    row.summary += (row.summary ? ' ' : '') + text
+    if (check) row.check = check
   }
+  return [...sources.values()].sort(latest)
+}
+
+export function stories(videos, groups, editing = false) {
+  const notes = new Map(notesFor(videos).map(note => [note.key, note]))
   const stories = []
-  for (const { title, keys } of groups) {
-    if (!keys.every(key => passages.has(key))) continue
-    const parts = keys.map(key => passages.get(key)).sort(latest)
-    stories.push({ title, parts, published: parts[0].published })
-    keys.forEach(key => passages.delete(key))
+  for (const { title, summary, section, tags, keys } of groups) {
+    // Drop the whole article if any reference expires.
+    if (!section || !keys.length || !keys.every(key => notes.has(key))) continue
+    const parts = references(keys.map(key => notes.get(key)))
+    stories.push({ title, summary, section, tags, parts, published: parts[0].published })
+    keys.forEach(key => notes.delete(key))
   }
-  for (const part of passages.values()) stories.push({ title: part.title, parts: [part], published: part.published })
-  // Put comparisons and each video's lead topic above its other passages
-  // within the same day. A long episode shouldn't monopolise the first screen.
-  const leads = new Set()
-  const rank = new Map()
-  for (const story of stories) {
-    const id = story.parts[0].videoId
-    rank.set(story, story.parts.length > 1 ? 0 : leads.has(id) ? 2 : 1)
-    leads.add(id)
+  // Do not fill the front page with temporary chapter headings mid-update.
+  if (!editing) {
+    for (const part of references(notes.values())) {
+      stories.push({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], parts: [part], published: part.published })
+    }
   }
-  const day = story => Math.floor(story.published / 86400000)
-  return stories.sort((a, b) => day(b) - day(a) || rank.get(a) - rank.get(b) || latest(a, b))
+  return stories.sort(latest)
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   analyze = analyzeVideo, group = groupStories, load = read, persist = write, now = Date.now } = {}) {
   const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
+  if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
   let running, progress, again = false
   let apify = 0
 
@@ -55,7 +62,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError,
       channels: channels.map(({ seen, ...channel }) => channel),
       videos: videos.map(({ parts, ...video }) => ({ ...video, count: parts?.length })),
-      stories: stories(videos, groups)
+      stories: stories(videos, groups, state.regroup && !groupingError)
     }
   }
 
@@ -79,6 +86,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     state.regroup = true
     delete state.groupingError
     save()
+    if (running) again = true
   }
 
   async function scan(channel, manual) {
@@ -130,6 +138,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       try {
         const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
         if (!state.videos.includes(video)) return
+        // A retry can replace a passage without changing its array index.
+        if (video.parts) state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         Object.assign(video, value)
         state.regroup = true
         if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
@@ -153,11 +163,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     let complete = 0
     state.videos = state.videos.filter(v => !v.parts || ++complete <= 60)
     if (state.regroup) {
-      progress = 'Riunisco i temi comuni'
+      progress = 'Preparo titoli e sezioni'
       const revision = state.revision
       try {
-        const groups = await group(state.videos.filter(v => v.parts?.length))
+        const groups = await group(state.videos.filter(v => v.parts?.length), state.groups)
         if (state.revision !== revision) return
+        state.edited = true
         state.groups = groups
         state.regroup = false
         delete state.groupingError
@@ -170,7 +181,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   function refresh(manual = false) {
     if (running) return running
-    if (!state.channels.length || (!manual && state.channels.every(c => c.attempt && now() - c.attempt < interval))) return Promise.resolve()
+    const edit = state.regroup && !state.groupingError
+    if (!state.channels.length || (!manual && !edit && state.channels.every(c => c.attempt && now() - c.attempt < interval))) return Promise.resolve()
     running = run(manual).finally(() => {
       running = progress = undefined
       if (again) {
@@ -200,6 +212,7 @@ export function briefingRoutes(app, allow, transcripts) {
   app.delete('/api/briefing/channels/:id', (req, res) => {
     allow('briefing-remove', req.sessionId, 30, 60000)
     briefing.remove(req.params.id)
+    void refresh(false)
     res.json(briefing.view())
   })
   app.post('/api/briefing/refresh', (req, res) => {

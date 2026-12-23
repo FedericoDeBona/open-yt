@@ -16,7 +16,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const sources = node('div', 'brief-sources')
   const feedback = node('p', 'status')
   feedback.setAttribute('role', 'status')
-  let data, timer, request = 0, search = 0, mode = 'topic', matches = [], videos = false, size = 12
+  let data, timer, request = 0, search = 0, mode = 'topic', matches = [], category = '', tag = ''
 
   function button(label, click, icon, style = '') {
     const el = node('button', style, label)
@@ -26,23 +26,24 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return el
   }
 
-  const storiesTab = button('Rassegna', () => switchView(false))
-  const videosTab = button('Video', () => switchView(true))
+  const filters = node('nav', 'brief-filters')
+  filters.setAttribute('aria-label', 'Macroargomenti')
+  function filterEdges() {
+    filters.classList.toggle('more-right', filters.scrollLeft + filters.clientWidth < filters.scrollWidth - 1)
+    filters.classList.toggle('more-left', filters.scrollLeft > 1)
+  }
+  filters.onscroll = filterEdges
+  const observer = new ResizeObserver(filterEdges)
+  const recordings = node('details', 'brief-recordings')
   const manage = button('Canali', togglePanel, 'plus', 'brief-manage')
   manage.setAttribute('aria-controls', panel.id)
-  toolbar.append(storiesTab, videosTab, manage)
+  toolbar.append(filters, manage)
   box.append(toolbar, status, notice, panel, content)
 
   function togglePanel() {
     showPanel(panel.hidden)
-    renderFeed()
-  }
-
-  function switchView(showVideos) {
-    videos = showVideos
-    size = 12
-    showPanel(false)
-    renderFeed()
+    if (!data?.channels.length) renderFeed()
+    if (data) renderStatus()
   }
 
   function showPanel(open) {
@@ -80,7 +81,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   choose(mode)
   const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
   const privacy = node('p', 'muted', 'All’inizio includo fino a 3 video degli ultimi 7 giorni per canale. Ogni 30 minuti il server controlla i nuovi video. Usa Chiedi con il tuo account YouTube, il modello configurato e fonti web. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
-  panel.append(node('h2', '', 'Aggiungi una fonte'), intro, modes, form, feedback, results, sources, privacy)
+  panel.append(node('h2', '', 'Aggiungi una fonte'), intro, modes, form, feedback, results, sources, recordings, privacy)
   form.onsubmit = async event => {
     event.preventDefault()
     const token = ++search
@@ -135,6 +136,10 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function renderChannels() {
     if (!data) return
     results.replaceChildren(...matches.map(c => channelRow(c, false)))
+    recordings.hidden = !data.videos.length
+    const failures = data.videos.filter(v => v.error).length
+    const caption = 'Video monitorati · ' + data.videos.length + (failures ? ' · ' + failures + ' in attesa di un nuovo tentativo' : '')
+    recordings.replaceChildren(node('summary', '', caption), ...data.videos.map(videoRow))
     sources.replaceChildren()
     if (data.channels.length) sources.append(node('h3', '', 'I tuoi canali'), ...data.channels.map(c => channelRow(c, true)))
   }
@@ -175,26 +180,53 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return detail
   }
 
-  function storyCard(story) {
+  function references(story, opened) {
+    const details = node('details', 'brief-references')
+    details.dataset.key = JSON.stringify(story.parts.map(p => [p.videoId, p.title]))
+    const heading = node('summary', '', 'Fonti e verifiche')
+    heading.append(glyph('down'))
+    details.append(heading)
+    details.ontoggle = () => {
+      if (!details.open || !details.isConnected || details.childElementCount > 1) return
+      for (const part of story.parts) {
+        const video = data.videos.find(v => v.id === part.videoId)
+        const channel = data.channels.find(c => c.id === video.channelId)
+        const piece = node('section', 'brief-piece')
+        const byline = node('div', 'brief-byline')
+        const author = button(channel.name, () => openChannel(channel))
+        author.prepend(avatar(channel, channel.name))
+        byline.append(author, node('span', '', date.format(part.published)))
+        piece.append(player(video, part.start), byline, node('p', '', part.summary),
+          evidence(part.check, part.videoId + '-' + part.title))
+        const check = piece.querySelector('.brief-check')
+        if (check) check.open = opened.has(check.dataset.key)
+        details.append(piece)
+      }
+    }
+    return details
+  }
+
+  function storyCard(story, expanded, opened) {
     const card = node('article', 'brief-story')
-    const grouped = story.parts.length > 1
-    if (grouped) {
-      const count = new Set(story.parts.map(part => data.videos.find(v => v.id === part.videoId).channelId)).size
-      card.append(node('span', 'brief-shared', count > 1 ? count + ' canali a confronto' : 'Da più video'), node('h2', '', story.title))
+    const heading = node('h3')
+    const body = node('div', 'brief-body')
+    const title = button(story.title, () => {
+      body.hidden = !body.hidden
+      title.setAttribute('aria-expanded', String(!body.hidden))
+    }, null, 'brief-title')
+    title.append(glyph('down'))
+    body.hidden = !expanded.has(story.title)
+    title.setAttribute('aria-expanded', String(!body.hidden))
+    heading.append(title)
+    const meta = node('div', 'brief-meta')
+    for (const tag of story.tags) {
+      const chip = button(tag, () => select('', tag), null, 'brief-tag')
+      chip.setAttribute('aria-label', 'Notizie su ' + tag)
+      meta.append(chip)
     }
-    for (const part of story.parts) {
-      const video = data.videos.find(v => v.id === part.videoId)
-      const channel = data.channels.find(c => c.id === video.channelId)
-      const piece = node('section', 'brief-piece')
-      const byline = node('div', 'brief-byline')
-      const author = button(channel.name, () => openChannel(channel))
-      author.prepend(avatar(channel, channel.name))
-      byline.append(author, node('span', '', date.format(part.published)))
-      piece.append(player(video, part.start), byline)
-      if (!grouped) piece.append(node('h2', '', part.title))
-      piece.append(node('p', '', part.summary), evidence(part.check, part.videoId + '-' + part.title))
-      card.append(piece)
-    }
+    meta.append(node('time', '', date.format(story.published)))
+    body.append(node('p', '', story.summary), references(story, opened))
+    card.append(heading, meta, body)
     return card
   }
 
@@ -209,27 +241,69 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return row
   }
 
+  function select(section, label = '') {
+    category = section
+    tag = label
+    showPanel(false)
+    renderStatus()
+    renderFeed()
+    filters.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+
   function renderFeed() {
     if (!data) return
-    const expanded = new Set([...content.querySelectorAll('details[open]')].map(el => el.dataset.key))
-    storiesTab.setAttribute('aria-pressed', String(!videos))
-    videosTab.setAttribute('aria-pressed', String(videos))
-    videosTab.textContent = 'Video' + (data.videos.length ? ' · ' + data.videos.length : '')
-    const items = videos ? data.videos : data.stories
+    const expanded = new Set([...content.querySelectorAll('.brief-title[aria-expanded=true]')].map(el => el.textContent))
+    const opened = new Set([...content.querySelectorAll('details[open]')].map(el => el.dataset.key))
+    const sections = [...new Set(data.stories.map(s => s.section))]
+    if (!sections.includes(category)) category = ''
+    if (!data.stories.some(s => s.tags.includes(tag))) tag = ''
+    const offset = filters.scrollLeft
+    filters.replaceChildren()
+    for (const section of ['', ...sections]) {
+      const tab = button(section || 'Tutte', () => select(section))
+      tab.setAttribute('aria-pressed', String(section === category))
+      filters.append(tab)
+    }
+    filters.scrollLeft = offset
+    filterEdges()
     content.replaceChildren()
-    if (!items.length) {
+    if (tag) {
+      const reset = button(tag, () => select(''), 'close', 'brief-reset')
+      reset.setAttribute('aria-label', 'Rimuovi filtro ' + tag)
+      content.append(reset)
+    }
+    if (!data.stories.length) {
       if (!data.channels.length) {
         if (panel.hidden) content.append(button('Aggiungi il primo canale', togglePanel, 'plus', 'text-button'))
         return
       }
       const message = data.progress ? 'Preparo la rassegna. Puoi tornare qui anche più tardi.'
-        : data.videos.length ? 'Nessun tema disponibile. Apri Video per vedere lo stato delle analisi.'
+        : data.videos.length ? 'Nessuna notizia disponibile. Apri Canali per vedere lo stato delle analisi.'
           : 'Nessun nuovo video pubblico questa settimana.'
       content.append(node('p', 'brief-empty', message))
     }
-    for (const item of items.slice(0, size)) content.append(videos ? videoRow(item) : storyCard(item))
-    if (items.length > size) content.append(button('Mostra altri', () => { size += 12; renderFeed() }, 'down', 'text-button'))
-    for (const detail of content.querySelectorAll('details')) detail.open = expanded.has(detail.dataset.key)
+    for (const section of sections) {
+      if (category && category !== section) continue
+      const items = data.stories.filter(s => s.section === section && (!tag || s.tags.includes(tag)))
+      if (!items.length) continue
+      const group = node('section', 'brief-group')
+      const head = node('h2', '', section)
+      head.append(node('span', '', items.length))
+      group.append(head)
+      const limit = category || tag ? 12 : 2
+      for (const story of items.slice(0, limit)) group.append(storyCard(story, expanded, opened))
+      if (items.length > limit) {
+        const more = node('details', 'brief-more')
+        more.dataset.key = 'section-' + section
+        const n = items.length - limit
+        const toggle = node('summary', '', n === 1 ? 'Un’altra notizia' : 'Altre ' + n + ' notizie')
+        toggle.append(glyph('down'))
+        more.append(toggle, ...items.slice(limit).map(s => storyCard(s, expanded, opened)))
+        group.append(more)
+      }
+      content.append(group)
+    }
+    for (const detail of content.querySelectorAll('details')) detail.open = opened.has(detail.dataset.key)
   }
 
   function update(response) {
@@ -243,12 +317,15 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       renderChannels()
     }
     if (changed || stopped) renderFeed()
+    renderStatus()
+  }
+
+  function renderStatus() {
     const last = Math.max(0, ...data.channels.map(c => c.checked || 0))
     const warnings = []
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
-    if (data.videos.some(v => v.error)) warnings.push('Analisi da riprovare in Video')
     if (data.groupingError) warnings.push('Raggruppamento in attesa')
-    status.textContent = data.progress || [last && 'Ultimo controllo ' + date.format(last), ...warnings].filter(Boolean).join(' · ')
+    status.textContent = (data.progress && !panel.hidden ? data.progress : data.progress && 'Aggiorno la rassegna…') || [last && 'Ultimo controllo ' + date.format(last), ...warnings].filter(Boolean).join(' · ')
     status.classList.toggle('working', !!data.progress)
     notice.textContent = data.apify ? 'Apify · Richieste di trascrizione inviate: ' + data.apify : ''
   }
@@ -273,10 +350,11 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   return {
     enter() {
       list.append(box)
+      observer.observe(filters)
       if (!data) status.textContent = 'Carico la rassegna…'
       return load(false)
     },
     refresh: () => load(true),
-    leave() { clearTimeout(timer); request++ }
+    leave() { observer.disconnect(); clearTimeout(timer); request++ }
   }
 }

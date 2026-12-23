@@ -92,15 +92,85 @@ test('an unusable guide falls back to timed captions and partial tracks are reje
     video, { fallback: assert.fail }, assert.fail, assert.fail), { status: 401 })
 })
 
-test('grouping keeps every passage exactly once and never retains a deleted source', async () => {
+test('the editor sees no source identifiers and can merge passages within and across recordings', async () => {
   const videos = [{ ...video, parts: [first, { ...first, title: 'Secondo' }] }, { ...video, ...value, id: 'b1234567890' }]
-  const groups = await groupStories(videos, async () => ({ groups: [
-    { title: 'Same video', ids: [0, 1] }, { title: 'Porto', ids: [0, 2, 2, 11] }, { title: 'Repeat', ids: [0, 1] }
-  ] }))
+  const generate = async (_, data) => {
+    assert.ok(!JSON.stringify(data).includes(video.id))
+    assert.ok(!JSON.stringify(data).includes('YouTube'))
+    if (data.passages) return { groups: [
+      { section: 'Economia', ids: [0, 1, 1, 2, 11] }, { section: 'Repeat', ids: [0, 1] }
+    ] }
+    if (data.index) return { checks: [] }
+    assert.equal(data.articles[0].notes.length, 3)
+    return { articles: [{ id: 0, title: 'Genova apre il porto', summary: 'La città inaugura il porto.',
+      tags: ['Genova', 'Genova', 'Economia', 'https://fake'] }] }
+  }
+  const groups = await groupStories(videos, [], generate)
   assert.equal(groups.length, 1)
-  assert.deepEqual(stories(videos, groups).map(s => [s.title, s.parts.length]), [['Porto', 2], ['Secondo', 1]])
+  const [story] = stories(videos, groups)
+  assert.equal(story.title, 'Genova apre il porto')
+  assert.equal(story.summary, 'La città inaugura il porto.')
+  assert.deepEqual(story.tags, ['Genova'])
+  assert.equal(story.section, 'Economia')
+  assert.equal(story.parts.length, 3)
   assert.equal(stories(videos.slice(0, 1), groups).length, 2)
-  assert.deepEqual(await groupStories(videos.slice(1)), [])
+  assert.equal(stories(videos.slice(0, 1), groups, true).length, 0)
+  assert.deepEqual(await groupStories([], [], assert.fail), [])
+  assert.deepEqual(await groupStories(videos, groups, async (_, data) => {
+    assert.ok(data.passages || data.index)
+    return generate(_, data)
+  }), groups)
+})
+
+test('one timestamp can cover unrelated headlines, with the claim only under the matching story', async () => {
+  const check = { claim: 'La squadra vince il torneo', verdict: 'unknown', evidence: [] }
+  const part = { ...first, summary: 'A Genova apre il porto. I lavori sono finiti. La squadra vince il torneo.', check }
+  const videos = [{ ...video, parts: [part] }]
+  const groups = await groupStories(videos, [], async (_, data) => {
+    if (data.passages) return { groups: [
+      { section: 'Economia', ids: [0, 1] }, { section: 'Sport', ids: [2] }
+    ] }
+    return { articles: [
+      { id: 1, title: 'Vittoria', tags: ['Torneo'], summary: 'La squadra ha vinto.' },
+      { id: 0, title: 'Apertura', tags: ['Genova'], summary: 'Sono finiti i lavori al porto.' }
+    ] }
+  })
+  const [economy, sport] = stories(videos, groups)
+  assert.equal(economy.parts.length, 1)
+  assert.equal(economy.parts[0].summary, 'A Genova apre il porto. I lavori sono finiti.')
+  assert.equal(economy.parts[0].check, undefined)
+  assert.equal(sport.title, 'Vittoria')
+  assert.deepEqual(sport.parts[0].check, check)
+  assert.equal(sport.parts[0].start, economy.parts[0].start)
+  assert.equal(sport.parts[0].videoId, video.id)
+})
+
+test('an unrelated pair is split before writing, with only the missing article retried', async () => {
+  const part = { ...first, summary: 'A Genova apre il porto, mentre Milano inaugura una biblioteca.' }
+  const videos = [{ ...video, parts: [part] }]
+  let calls = 0
+  const groups = await groupStories(videos, [], async (_, data) => {
+    if (data.passages) return { groups: [{ section: 'Italia', ids: [0, 1] }] }
+    if (data.index) return { checks: [{ id: 0, separa: true, legame: 'Due fatti in città diverse' }] }
+    assert.equal(data.articles.length, calls ? 1 : 2)
+    const id = calls++
+    const { notes } = data.articles.find(a => a.id === id)
+    return { articles: [{ id, title: notes[0].text, summary: notes[0].text }] }
+  })
+  assert.equal(calls, 2)
+  assert.equal(groups.length, 2)
+  assert.match(groups[1].title, /Milano/)
+})
+
+test('a saved edition is prepared from existing notes without downloading the videos again', async () => {
+  const saved = { channels: [{ id: a, attempt: published }], videos: [{ ...video, ...value }], revision: 1, groups: [] }
+  const feed = createBriefing({ load: () => saved, persist: () => {}, account: () => ({}), now: () => published,
+    uploads: assert.fail, analyze: assert.fail, group: async () => [{
+      section: 'Economia', title: 'Genova apre il porto', summary: 'Il porto riapre.', tags: ['Genova'], keys: [video.id + '.0.0']
+    }] })
+  await feed.refresh()
+  assert.equal(feed.view().stories[0].section, 'Economia')
+  assert.equal(saved.edited, true)
 })
 
 function fixture(overrides = {}) {
@@ -211,4 +281,21 @@ test('temporary verification and grouping errors leave readable stories, then re
   assert.equal(feed.view().videos[0].retry, undefined)
   assert.equal(feed.view().groupingError, false)
   assert.equal(tries, 2)
+})
+
+test('headlines can share a clickable label across sections without sharing their sources', async () => {
+  const parts = Array.from({ length: 6 }, (_, id) => ({ ...first, summary: 'Testo ' + id }))
+  const groups = await groupStories([{ ...video, parts }], [], async (_, data) => {
+    if (data.passages) return { groups: data.passages.map(({ id }) => ({ section: 'Cronaca', ids: [id] })) }
+    if (data.articles) return { articles: data.articles.map(({ id }) => ({ id, title: 'Titolo ' + id, tags: ['Porto'], summary: 'Sintesi' })) }
+    assert.deepEqual(data.titles[0], { id: 0, title: 'Titolo 0' })
+    return { sections: [{ name: 'Economia', ids: [1] }], labels: [
+      { name: 'Genova', ids: [0, 1] }, { name: 'Scarto', ids: [1, 1, 99] }, { name: 'Coppa 2006', ids: [0, 1] }
+    ] }
+  })
+  assert.equal(groups[0].section, 'Cronaca')
+  assert.equal(groups[1].section, 'Economia')
+  assert.deepEqual(groups[0].tags, ['Genova', 'Porto'])
+  assert.deepEqual(groups[1].tags, groups[0].tags)
+  assert.notDeepEqual(groups[1].keys, groups[0].keys)
 })
