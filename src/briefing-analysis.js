@@ -18,6 +18,13 @@ const extraction = [
 
 const clean = (s, max) => typeof s === 'string' && !/https?:|www\./i.test(s) ? s.trim().replace(/\s+/g, ' ').slice(0, max) : ''
 
+// A model may quote numeric JSON fields. Never guess a timestamp or parse
+// prefixes. Callers still require exact membership in the submitted inputs.
+export function modelNumber(value) {
+  if (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) value = Number(value)
+  return Number.isFinite(value) ? value : undefined
+}
+
 async function readVideo(account, video, transcripts) {
   const { id, duration } = video
   let guide
@@ -71,9 +78,10 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
       const starts = new Set(batch.map(([start]) => start))
       if (!Array.isArray(result?.parts)) throw new Error('Invalid extraction')
       let valid = false
-      for (const row of result.parts) {
-        const title = clean(row?.title, 140)
-        const summary = clean(row?.summary, 720)
+      for (const raw of result.parts) {
+        const row = { ...raw, start: modelNumber(raw?.start) }
+        const title = clean(row.title, 140)
+        const summary = clean(row.summary, 720)
         if (!title || !summary || !starts.has(row.start)) continue
         valid = true
         const { start } = row
@@ -135,7 +143,7 @@ function * chunks(rows, size) {
 
 const grouping = [
   'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Le date sono di pubblicazione.',
-  'Assegna ogni articolo a una delle 4-7 grandi sezioni che emergono dai contenuti. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
+  'Non costruire contenitori tematici. Per esempio due conflitti in paesi diversi, due leggi o due scoperte scientifiche diverse sono eventi distinti anche nella stessa rassegna. Usa la sezione solo per classificare ciascun articolo. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
   'Includi ogni id esattamente una volta anche gli isolati. Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
 ].join(' ')
 
@@ -146,23 +154,33 @@ const writing = [
   'Formato {"articles":[{"id":0,"tags":["Lavoro","Salari"],"title":"...","summary":"..."}]}.'
 ].join(' ')
 
-// Review short, ambiguous clusters without the proposed headline, so the
-// label itself cannot persuade the reviewer that two events are connected.
+// Repartition broad model clusters without exposing the proposed topic.
 async function reviewSections(groups, passages, generate) {
-  const index = groups.flatMap(({ ids }, id) => ids.length === 2 || ids.length === 3
-    ? [{ id, notes: ids.map(n => passages[n].appunto) }] : [])
+  const index = groups.flatMap(({ ids }, id) => ids.length > 1
+    ? [{ id, notes: ids.map(n => passages[n]) }] : [])
   if (!index.length) return groups
   const prompt = [
-    'Gli appunti di ciascun gruppo formano un articolo. Per ogni gruppo, indica nella chiave legame in 6-10 parole il fatto comune o la relazione fra gli appunti. Conserva dettagli, reazioni e sviluppi dello stesso episodio anche se solo impliciti.',
-    'Usa separa=true SOLO se ogni appunto è una notizia autonoma, con protagonisti ed eventi diversi e nessun legame diretto. La notorietà dei protagonisti non basta per unirli. In caso di dubbio mantieni il gruppo.',
-    'Rispondi per ogni id. Formato {"checks":[{"id":0,"legame":"...","separa":false}]}.'
+    'Cerca gruppi che confondono notizie diverse. Per ogni gruppo separa gli episodi indipendenti, anche se hanno lo stesso protagonista, settore o paese. Una rassegna di eventi nel mondo va sempre divisa. Conserva insieme le fasi dello stesso episodio, i resoconti, le conseguenze e le reazioni.',
+    'In checks riporta id del gruppo e un breve legame concreto. Per un gruppo coerente usa dividi vuoto. Per un gruppo misto usa dividi con una lista di liste degli id originali degli appunti, una per ciascun episodio. Se tutti gli appunti sono estranei usa separa=true.',
+    'Formato {"checks":[{"id":0,"legame":"...","separa":false,"dividi":[]}]}.'
   ].join(' ')
-  const { checks } = await generate(prompt, { index }, 2200)
+  const { checks } = await generate(prompt, { index }, 4000)
   if (!Array.isArray(checks)) return groups
-  const split = new Set(checks.filter(c => c?.separa === true && c.legame).map(c => c.id))
   return groups.flatMap((group, id) => {
-    if (!split.has(id) || !index.some(entry => entry.id === id)) return [group]
-    return group.ids.map(n => ({ section: group.section, ids: [n] }))
+    const matches = checks.filter(c => modelNumber(c?.id) === id && c.legame)
+    if (matches.length !== 1 || group.ids.length < 2) return [group]
+    const { separa, dividi } = matches[0]
+    const single = n => ({ section: group.section, ids: [n] })
+    if (separa === true) return group.ids.map(single)
+    if (!Array.isArray(dividi) || dividi.length < 2) return [group]
+    const left = new Set(group.ids)
+    const split = []
+    for (const list of dividi) {
+      if (!Array.isArray(list)) continue
+      const ids = list.map(modelNumber).filter(n => left.delete(n))
+      if (ids.length) split.push({ section: group.section, ids })
+    }
+    return split.length ? split.concat([...left].map(single)) : [group]
   })
 }
 
@@ -186,7 +204,7 @@ async function organise(articles, generate) {
   const sections = new Map()
   for (const section of Array.isArray(result?.sections) ? result.sections : []) {
     if (!Array.isArray(section?.ids) || !clean(section.name, 38)) continue
-    for (const id of section.ids) sections.set(id, sectionName(section.name))
+    for (const id of section.ids.map(modelNumber)) sections.set(id, sectionName(section.name))
   }
   for (const [id, article] of articles.entries()) {
     if (sections.has(id)) article.section = sections.get(id)
@@ -194,7 +212,7 @@ async function organise(articles, generate) {
   for (const label of Array.isArray(result?.labels) ? result.labels : []) {
     const name = clean(label?.name, 36)
     if (!name || !Array.isArray(label.ids)) continue
-    const ids = new Set(label.ids.filter(id => Number.isInteger(id) && articles[id]))
+    const ids = new Set(label.ids.map(modelNumber).filter(id => Number.isInteger(id) && articles[id]))
     const years = name.match(/\b(?:19|20)\d{2}\b/g) || []
     if (ids.size < 2 || [...ids].some(id => years.some(year => !articles[id].title.includes(year)))) continue
     for (const id of ids) {
@@ -224,15 +242,15 @@ export function notesFor(videos) {
 // First group new material. An omitted ID remains eligible as a standalone
 // event. Each batch is subsequently reconciled with the entire edition.
 async function planEvents(current, generate) {
-  const passages = current.map(({ text, video }, id) => ({
-    id, appunto: text, day: new Date(video.published).toISOString().slice(0, 10)
+  const passages = current.map(({ text, video, part }, id) => ({
+    id, contesto: part.title, appunto: text, day: new Date(video.published).toISOString().slice(0, 10)
   }))
   const { groups } = await generate(grouping, { passages }, 4000)
   if (!Array.isArray(groups) || !groups.length) throw new Error('Invalid sections')
   const used = new Set()
   const plan = []
   function add(section, ids, topic) {
-    const selected = [...new Set(ids)].filter(id => Number.isInteger(id) && current[id] && !used.has(id))
+    const selected = [...new Set(ids.map(modelNumber))].filter(id => Number.isInteger(id) && current[id] && !used.has(id))
     if (!selected.length) return
     selected.forEach(id => used.add(id))
     plan.push({ section: sectionName(section), topic: clean(topic, 80), ids: selected })
@@ -249,7 +267,12 @@ async function planEvents(current, generate) {
 
 const matching = [
   'Collega ogni nuova notizia agli eventi già aperti SOLO per lo stesso episodio concreto, inclusi sviluppi, reazioni e resoconti discordanti. Non basta lo stesso conflitto, paese, protagonista, tipo di fatto o argomento. Le date sono di pubblicazione.',
-  'Se la nuova notizia riunisce due duplicati già aperti, indica entrambi. Nel dubbio non collegare. Rispondi con {"matches":[{"id":0,"events":[2]}]} usando id di nuovi e indici di aperti. Ometti le notizie senza corrispondenze.'
+  'Gli id N indicano notizie nuove e gli id A eventi aperti. In matches restituisci per ogni collegamento id N e lista events di id A. Se non ci sono corrispondenze esatte rispondi {"matches":[]}. Non suggerire semplici affinità.'
+].join(' ')
+
+const confirmMatch = [
+  'Verifica ciascuna coppia di resoconti. Descrivi brevemente il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
+  'Rispondi con {"checks":[{"id":0,"primo":"...","secondo":"...","stesso":false}]}.'
 ].join(' ')
 
 function describe(entry, id) {
@@ -292,16 +315,34 @@ async function reconcile(open, next, generate) {
   if (!open.length) return next
   const edges = []
   const size = row => row.text.length + 64
-  for (const nuovi of chunks(next.map(describe), size)) {
-    for (const aperti of chunks(open.map(describe), size)) {
+  const fresh = next.map((entry, i) => describe(entry, 'N' + i))
+  const existing = open.map((entry, i) => describe(entry, 'A' + i))
+  const candidates = new Map()
+  for (const nuovi of chunks(fresh, size)) {
+    for (const aperti of chunks(existing, size)) {
       const { matches } = await generate(matching, { nuovi, aperti }, 3200)
       if (!Array.isArray(matches)) throw new Error('Invalid event matches')
       for (const row of matches) {
-        if (!nuovi.some(n => n.id === row?.id) || !Array.isArray(row.events)) continue
+        const second = nuovi.find(n => n.id === row?.id)
+        if (!second || !Array.isArray(row.events)) continue
         for (const id of row.events) {
-          if (aperti.some(a => a.id === id)) edges.push([id, open.length + row.id])
+          const first = aperti.find(a => a.id === id)
+          if (first) candidates.set(id + '/' + row.id, { first, second })
         }
       }
+    }
+  }
+  // An incorrect edge can otherwise contaminate an entire connected event.
+  // Show the reviewer only the paired reports, with no proposed labels or IDs.
+  const pairs = [...candidates.values()].map(({ first, second }, id) => ({
+    id, prima: first.text, seconda: second.text, edge: [existing.indexOf(first), open.length + fresh.indexOf(second)]
+  }))
+  for (const batch of chunks(pairs, p => p.prima.length + p.seconda.length + 512)) {
+    const { checks } = await generate(confirmMatch, { confronti: batch.map(({ edge, ...pair }) => pair) }, 6500)
+    if (!Array.isArray(checks)) throw new Error('Invalid event review')
+    for (const pair of batch) {
+      const matches = checks.filter(c => modelNumber(c?.id) === pair.id)
+      if (matches.length === 1 && matches[0].stesso === true) edges.push(pair.edge)
     }
   }
   return combine(open.concat(next), edges)
@@ -334,7 +375,7 @@ async function writeEvents(entries, generate) {
     const result = await generate(writing, { articles: input }, 3200)
     if (!Array.isArray(result?.articles)) throw new Error('Invalid articles')
     for (const [id, { section, notes, eventId, published, cachedAt }] of batch.entries()) {
-      const match = rows => rows?.filter(a => a?.id === id && clean(a.title, 140) && clean(a.summary, 1000))
+      const match = rows => rows?.filter(a => modelNumber(a?.id) === id && clean(a.title, 140) && clean(a.summary, 1000))
       let matches = match(result.articles)
       // Retry just a missing or ambiguous item, keeping the other articles.
       if (matches.length !== 1) {

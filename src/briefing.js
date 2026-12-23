@@ -111,6 +111,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       delete channel.attempt
     }
   }
+  // Earlier snapshots may contain unreviewed merges. Rebuild only the
+  // editorial layer once, keeping the video analyses and completed checks.
+  const needsReview = () => memory && !state.reviewedEvents && state.groups.length
+  if (needsReview()) state.regroup = true
   const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
   function pendingIndexes() {
     const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
@@ -329,6 +333,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (!state.channels.length) return
       const user = account()
       if (!user) return
+      if (needsReview() && state.regroup && !state.groupingError) await groupEdition()
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
       const batch = []
@@ -389,23 +394,26 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     save()
   }
 
-  async function edit(user, fresh) {
-    if (state.regroup) {
-      progress = 'Preparo titoli e sezioni'
-      // Removing a source replaces the groups. Changing a filter only changes the view.
-      const previous = state.groups
-      try {
-        const groups = await group(state.videos.filter(v => v.parts?.length), previous)
-        if (state.groups !== previous) return
-        state.edited = true
-        state.groups = groups
-        state.regroup = false
-        delete state.groupingError
-      } catch {
-        state.groupingError = true
-      }
-      save()
+  async function groupEdition() {
+    progress = 'Preparo titoli e sezioni'
+    const previous = state.groups
+    try {
+      const groups = await group(state.videos.filter(v => v.parts?.length), needsReview() ? [] : previous)
+      if (state.groups !== previous) return
+      state.edited = true
+      state.reviewedEvents = true
+      state.groups = groups
+      state.regroup = false
+      delete state.groupingError
+    } catch {
+      if (state.groups !== previous) return
+      state.groupingError = true
     }
+    save()
+  }
+
+  async function edit(user, fresh) {
+    if (state.regroup) await groupEdition()
     if (updates && !again && !state.regroup) {
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups

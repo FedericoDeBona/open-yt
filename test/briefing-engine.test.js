@@ -194,7 +194,8 @@ test('one identity evolves with a development, a syndicated repeat adds a source
     analyze: async (_, row) => ({ parts: [{ ...part, summary: details[row.id] }] }),
     group: (videos, previous) => groupStories(videos, previous, async (_, data) => {
       if (data.passages) return { groups: [{ section: 'Cronaca', ids: [0] }] }
-      if (data.nuovi) return { matches: [{ id: 0, events: [0] }] }
+      if (data.nuovi) return { matches: [{ id: 'N0', events: ['A0'] }] }
+      if (data.confronti) return { checks: [{ id: 0, stesso: true }] }
       const { notes } = data.articles[0]
       return { articles: [{ id: 0, title: notes.at(-1).text, summary: notes.map(n => n.text).join(' ') }] }
     }),
@@ -225,4 +226,27 @@ test('one identity evolves with a development, a syndicated repeat adds a source
   assert.deepEqual(feed.view().stories, [])
   await feed.refresh(true)
   assert.deepEqual(feed.view().stories, [])
+})
+
+test('quoted model timestamps and IDs must match their inputs exactly', async () => {
+  const account = { askGuide: async () => '', transcript: async () => ({ cues: [{ start: 1, text: 'Il porto riapre' }] }) }
+  const result = await analyzeVideo(account, video('one'), {}, () => {}, async () => ({
+    parts: ['1', '1secondo', '8', true, null, ''].map((start, i) => ({ ...part, start, summary: 'Passaggio ' + i }))
+  }))
+  assert.deepEqual(result.parts.map(p => [p.start, p.summary]), [[1, 'Passaggio 0']])
+  const groups = await groupStories([{ ...video('one'), ...result }], [], async (_, data) => data.passages
+    ? { groups: [{ ids: ['0'], section: 'Cronaca' }] }
+    : { articles: [{ id: '0', title: 'Riapertura', summary: 'Riapre il porto' }] })
+  assert.deepEqual(groups[0].keys, ['one.0.0'])
+})
+
+test('reviewing a mixed cluster preserves every member while splitting unrelated events', async () => {
+  const parts = ['Un reportage da Gaza.', 'La testimonianza del reporter.', 'Un furto di criptovalute.', 'Le indagini sul furto.']
+    .map(summary => ({ ...part, summary }))
+  const groups = await groupStories([{ ...video('one'), parts }], [], async (_, data) => {
+    if (data.passages) return { groups: [{ ids: [0, 1, 2, 3], section: 'Mondo' }] }
+    if (data.index) return { checks: [{ id: 0, legame: 'Due vicende distinte', dividi: [[0, 1], [2, 3]] }] }
+    return { articles: data.articles.map(({ id, notes }) => ({ id, title: notes[0].text, summary: notes[1].text })) }
+  })
+  assert.deepEqual(groups.map(g => g.keys), [['one.0.0', 'one.1.0'], ['one.2.0', 'one.3.0']])
 })

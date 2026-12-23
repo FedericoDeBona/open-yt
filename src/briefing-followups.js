@@ -1,5 +1,5 @@
 import { createAI } from './ai.js'
-import { notesFor } from './briefing-analysis.js'
+import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
 import { lifetime } from './briefing-memory.js'
 
@@ -53,7 +53,7 @@ function decisions(result, pairs) {
   if (!Array.isArray(result?.pairs)) throw new Error('Invalid comparison')
   const labels = new Map()
   for (const { id } of pairs) {
-    const matches = result.pairs.filter(p => p?.id === id)
+    const matches = result.pairs.filter(p => modelNumber(p?.id) === id)
     if (matches.length === 1) labels.set(id, matches[0].tipo)
   }
   return labels

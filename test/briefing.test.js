@@ -312,8 +312,12 @@ test('all batches of passages meet the existing events and reuse untouched artic
       for (const p of data.passages) seen.add(p.appunto)
       return { groups: [{ section: 'Cronaca', ids: data.passages.map(p => p.id) }] }
     }
-    if (data.nuovi) {
-      return { matches: [{ id: 0, events: [1] }] }
+    if (data.index) return { checks: [] }
+    if (data.nuovi) return { matches: [{ id: 'N0', events: ['A1', 'A0'] }] }
+    if (data.confronti) {
+      assert.equal(data.confronti.length, 2)
+      assert.ok(!JSON.stringify(data.confronti).includes('A0'))
+      return { checks: [{ id: 0, stesso: true }, { id: 1, stesso: false }] }
     }
     assert.equal(data.articles.length, 1)
     assert.equal(data.articles[0].notes.length, 221)
