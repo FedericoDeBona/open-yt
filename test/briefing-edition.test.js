@@ -82,3 +82,23 @@ test('publisher photos only resolve on the publisher or its specific image host'
   assert.equal(articlePhotoUrl('https://www.theguardian.com/a', meta('https://i.guim.co.uk/p')), 'https://i.guim.co.uk/p')
   assert.equal(articlePhotoUrl('https://example.org/', meta('/test.png')), undefined)
 })
+
+test('both sides resolve to the right channel and a new comparison is announced only once', () => {
+  const comparison = { kind: 'opinions', sides: [
+    { key: part.keys[0], text: part.summary, published: 10 },
+    { key: 'new.0.0', text: 'Il sindaco approva.', published: 11 }
+  ] }
+  const feed = {
+    videos: [videos[0], { id: 'new', channelId: 'xyz', count: 1 }],
+    channels: [...channels, { id: 'xyz', name: 'Radio' }],
+    stories: [{ ...first, comparisons: [comparison] }, { ...other, parts: [{ ...part, videoId: 'new', keys: ['new.0.0'] }] }]
+  }
+  const [story] = edition(feed)
+  assert.deepEqual(story.comparisons[0].sides.map(s => s.part.video.channel.name), ['Google', 'Radio'])
+  const read = new Map([[story.id, version(render(first)[0])]])
+  assert.equal(changes(story, read).compared.length, 1)
+  read.set(story.id, version(story))
+  assert.equal(changes(story, read), undefined)
+  assert.equal(changes(render(first)[0], read), undefined)
+  assert.deepEqual(edition({ ...feed, stories: [feed.stories[0]] })[0].comparisons, [])
+})

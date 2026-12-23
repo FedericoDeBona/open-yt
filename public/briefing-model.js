@@ -18,11 +18,17 @@ export function edition({ stories, videos, channels }) {
   }
   return stories.map(story => {
     const keys = story.parts.flatMap(p => p.keys)
-    const timeline = (story.timeline || []).map(step => {
+    function resolve(step) {
       const owner = owners.get(step.key)
       return { ...step, title: owner?.story.title, part: owner && reference(owner.part) }
+    }
+    const timeline = (story.timeline || []).map(resolve)
+    const comparisons = (story.comparisons || []).flatMap(({ kind, sides }) => {
+      if (!sides.every(side => owners.has(side.key))) return []
+      const id = [kind, ...sides.map(side => side.key).sort()].join('/')
+      return [{ id, kind, sides: sides.map(resolve) }]
     })
-    return { ...story, id: keys.at(-1), keys, parts: story.parts.map(reference), timeline }
+    return { ...story, id: keys.at(-1), keys, parts: story.parts.map(reference), timeline, comparisons }
   })
 }
 
@@ -43,7 +49,7 @@ export function version(story) {
   return {
     keys: story.keys, title: story.title, summary: story.summary,
     sources: [...new Set(story.parts.flatMap(p => [p.videoId, ...(p.check?.evidence || []).map(e => e.url)]))],
-    steps: story.timeline.map(step => step.key)
+    steps: story.timeline.map(step => step.key), comparisons: (story.comparisons || []).map(pair => pair.id)
   }
 }
 
@@ -71,5 +77,8 @@ export function changes(story, read) {
   const added = current.steps.slice(0, Math.max(0, latest))
   const source = current.sources.some(key => !previous.sources.includes(key))
   const earlier = current.summary !== previous.summary ? previous.summary : ''
-  if (added.length || source || earlier || current.title !== previous.title) return { added, source, earlier }
+  const compared = current.comparisons.filter(id => !previous.comparisons?.includes(id))
+  if (added.length || source || earlier || compared.length || current.title !== previous.title) {
+    return { added, source, earlier, compared }
+  }
 }

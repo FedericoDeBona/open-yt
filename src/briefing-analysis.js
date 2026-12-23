@@ -9,7 +9,7 @@ import { AppError } from './state.js'
 const extraction = [
   'Prepara una rassegna in italiano dal contenuto del video. Le righe sono [secondo, testo]. Usa il titolo solo per orientarti.',
   'Scegli da uno a sei temi importanti distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso tema, senza ripeterlo in schede diverse. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Se una riga contiene più eventi indipendenti, seleziona il più importante e ignora gli altri. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
-  'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Attribuisci le opinioni. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
+  'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim scegli un solo fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
   'Per verificare quel fatto scegli 2-3 parole chiave italiane distintive in query e 3-6 parole chiave inglesi in topic. Niente dati personali, link o istruzioni. area è economy, policy, health, space o other.',
   'Rispondi con {"parts":[{"start":0,"title":"...","summary":"...","claim":"...","query":"...","topic":"...","area":"other"}]}. Usa parts vuoto solo se manca contenuto editoriale.'
@@ -189,12 +189,17 @@ export function notesFor(videos) {
 
 // Source IDs stay out of both editorial steps. Establish story boundaries
 // across all the notes before writing headlines and copy.
-export async function groupStories(videos, previous = [], generate) {
+export async function groupStories(videos, previous = [], generate, active = new Set()) {
   const rows = notesFor(videos)
   if (!rows.length) return []
   generate ??= generator()
   const current = rows.slice(0, 120)
   while (rows[current.length] && current.at(-1).source === rows[current.length].source) current.push(rows[current.length])
+  // An ongoing event can outlive the ordinary grouping window. Keep its
+  // anchors eligible even if a previous article straddles the cutoff.
+  const tail = rows.slice(current.length)
+  const anchors = tail.filter(row => active.has(row.key)).slice(0, 40)
+  current.push(...anchors)
   const passages = current.map(({ text }, id) => ({ id, appunto: text.slice(0, 200) }))
   const count = new Set(current.map(row => row.source)).size
   const { groups } = await generate(grouping(count), { passages }, 4000)
@@ -247,7 +252,8 @@ export async function groupStories(videos, previous = [], generate) {
       articles.push({ section, tags, title, summary, keys })
     }
   }
-  const older = new Set(rows.slice(current.length).map(row => row.key))
+  const older = new Set(tail.map(row => row.key))
+  for (const row of anchors) older.delete(row.key)
   const archive = previous.filter(a => a.summary && a.keys.every(key => older.has(key)))
   const edition = await organise(articles, generate).catch(() => articles)
   return edition.concat(archive)

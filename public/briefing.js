@@ -1,3 +1,4 @@
+import { profile } from './briefing-profiles.js'
 import { showActionMenu } from './action-menu.js'
 import { briefingDesk } from './briefing-desk.js'
 import { edition } from './briefing-model.js'
@@ -34,7 +35,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   }
 
   const desk = briefingDesk({
-    node, button, notify, references, date, selectTag: tag => select('', tag),
+    node, button, notify, references, sourceRow, date, selectTag: tag => select('', tag),
     resumeFeed: force => { if (deferred || force) renderFeed() }
   })
   const topics = node('nav', 'news-topics')
@@ -233,6 +234,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     }
   }
 
+  const expandedProfiles = new Set()
   function channelRow(channel, selected) {
     const row = node('div', 'brief-channel')
     const name = button('', () => openChannel(channel), null, 'brief-name')
@@ -261,6 +263,18 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     action.disabled = !selected && added
     action.setAttribute('aria-label', action.textContent + ' ' + channel.name)
     row.append(name, action)
+    if (selected) {
+      const info = profile(channel, node)
+      if (info) {
+        info.open = expandedProfiles.has(channel.id)
+        info.ontoggle = () => {
+          if (!info.isConnected) return
+          if (info.open) expandedProfiles.add(channel.id)
+          else expandedProfiles.delete(channel.id)
+        }
+        row.append(info)
+      }
+    }
     return row
   }
 
@@ -313,6 +327,24 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return detail
   }
 
+  function sourceRow(part, step) {
+    const { video } = part
+    const { channel } = video
+    const piece = node('section', 'brief-piece')
+    const byline = node('div', 'brief-byline')
+    const author = button(channel.name, () => {
+      desk.closeReader()
+      openChannel(channel)
+    })
+    author.prepend(avatar(channel, channel.name))
+    byline.append(author, node('span', '', date.format(part.published)))
+    piece.append(player(video, part.start, channel), byline, node('p', '', step?.text || part.summary))
+    if (!step || part.checkKey === step.key) piece.append(evidence(part.check))
+    const info = profile(channel, node)
+    if (info) piece.append(info)
+    return piece
+  }
+
   function references(parts, changed) {
     const details = node('details', 'news-citations')
     const heading = node('summary', changed ? 'changed' : '', 'Fonti e verifiche' + (changed ? ' · Nuova fonte' : ''))
@@ -320,20 +352,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     details.append(heading)
     details.ontoggle = () => {
       if (!details.open || !details.isConnected || details.childElementCount > 1) return
-      for (const part of parts) {
-        const { video } = part
-        const { channel } = video
-        const piece = node('section', 'brief-piece')
-        const byline = node('div', 'brief-byline')
-        const author = button(channel.name, () => {
-          desk.closeReader()
-          openChannel(channel)
-        })
-        author.prepend(avatar(channel, channel.name))
-        byline.append(author, node('span', '', date.format(part.published)))
-        piece.append(player(video, part.start, channel), byline, node('p', '', part.summary), evidence(part.check))
-        details.append(piece)
-      }
+      for (const part of parts) details.append(sourceRow(part))
     }
     return details
   }

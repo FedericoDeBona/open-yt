@@ -77,7 +77,7 @@
 .brief-sources h3 { margin-top: 22px; }
 .briefing .channel-avatar { border-radius: 50%; }
 .briefing small { display: block; font-size: 13px; color: var(--muted); margin-block: 4px; }
-.brief-results, .brief-sources { display: grid; column-gap: 28px; }
+.brief-results, .brief-sources { display: grid; column-gap: 28px; align-items: start; }
 .brief-results:not(:empty) { max-height: 48dvh; overflow-y: auto; }
 .brief-sources h3 { grid-column: 1 / -1; }
 .brief-empty { padding-block: 20px; color: var(--muted); }
@@ -322,3 +322,26 @@
   width: 100%; padding: 8px 0; background: none; border-radius: 0; font-size: 13px; gap: 5px 8px;
 }
 .edition-reader .brief-check > summary .glyph { margin: 0; transform: none; }
+
+.brief-channel:has(.brief-profile) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; }
+.brief-channel .brief-profile { grid-column: 1 / -1; margin-left: 52px; }
+.brief-profile { clear: both; color: var(--muted); font-size: 13px; }
+.brief-profile > summary, .edition-reader .brief-profile > summary {
+  display: flex; align-items: center; gap: 6px; background: none; padding: 3px 0;
+  color: var(--muted); font-size: 12px; min-height: 28px; line-height: 1.4; font-weight: 550;
+}
+.brief-profile summary::after {
+  content: ''; width: 5px; height: 5px; flex: none; border: solid currentColor; border-width: 0 1.5px 1.5px 0; rotate: 45deg;
+}
+.brief-profile[open] summary::after { rotate: 225deg; }
+.brief-profile[open] summary, .brief-profile summary:hover { color: var(--accent-text); }
+.brief-profile p, .brief-panel .brief-profile p { margin: 4px 0; color: var(--copy); font-size: 14px; line-height: 1.5; }
+.brief-profile a { display: inline-block; padding: 6px 12px 6px 0; color: var(--link); }
+.edition-reader .brief-profile { margin-top: 4px; }
+.news-desk .comparison-label { color: var(--highlight); font-weight: 620; }
+.news-desk .comparison-label.conflicts, .edition-reader .edition-compare.conflicts > summary { color: var(--warning); }
+.edition-reader .edition-compare > summary { color: var(--highlight); width: 100%; font-weight: 650; }
+.edition-reader .edition-compare > p { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 12px 0; }
+.comparison-pair + .comparison-pair { margin-top: 16px; }
+.comparison-pair .brief-piece { padding-left: 12px; border-top: 0; border-left: 2px solid var(--line); }
+.comparison-pair .brief-piece + .brief-piece { margin-top: 10px; }

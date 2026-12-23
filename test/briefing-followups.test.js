@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { compareDevelopments } from '../src/briefing-followups.js'
+import { compareDevelopments, followUpCache } from '../src/briefing-followups.js'
 import { createBriefing } from '../src/briefing.js'
 
 const hour = 3600_000
@@ -32,7 +32,7 @@ function fixture(compare, groups = [article(a), article(b), article(unrelated)],
   return { open, saved: () => saved, advance: hours => { time += hours * hour } }
 }
 
-test('a follow-up moves above newer headlines and disappears on expiry even with conditional polling', async () => {
+test('a development moves above newer headlines and renews its predecessor for 48 hours after publication', async () => {
   let calls = 0
   const store = fixture(async rows => {
     calls++
@@ -48,7 +48,7 @@ test('a follow-up moves above newer headlines and disappears on expiry even with
   assert.ok(!JSON.stringify(store.saved()).match(/timeline|links|before|after/))
   await feed.refresh(true)
   assert.equal(calls, 1)
-  store.advance(5)
+  store.advance(35)
   assert.ok(feed.view().stories[0].timeline)
   store.advance(1)
   const expired = feed.view(String(revision))
@@ -73,14 +73,14 @@ test('compressed cache is rebuilt from recent notes on restart and respects excl
   assert.ok(!feed.view().stories.some(s => s.timeline))
 })
 
-test('a merged story keeps the chronological chain, pruning only expired steps', async () => {
+test('each new step renews the whole active chain without changing the publication dates', async () => {
   const store = fixture(async () => [link(a, b), link(a, c), link(b, c)], [article(c, b, a)], [a, b, c])
   const feed = store.open()
   await feed.refresh()
   assert.deepEqual(feed.view().stories[0].timeline.map(t => t.published), [c.published, b.published, a.published])
   store.advance(6)
-  assert.deepEqual(feed.view().stories[0].timeline.map(t => t.published), [c.published, b.published])
-  store.advance(40)
+  assert.deepEqual(feed.view().stories[0].timeline.map(t => t.published), [c.published, b.published, a.published])
+  store.advance(35)
   assert.equal(feed.view().stories[0].timeline, undefined)
 })
 
@@ -105,10 +105,12 @@ test('only new distinct accounts at later times can be selected and both passes 
   const rows = [a, b, video('repeat', 11, 'RIAPRE il viadotto di Genova!')].map((v, i) => ({
     key: key(v), article: i, published: v.published, fresh: i !== 0, text: v.parts[0].summary
   }))
+  let pass = 0
   const compare = approved => compareDevelopments(rows, async (_, { pairs }) => {
     assert.equal(pairs.length, 1)
-    assert.deepEqual(pairs[0], { id: 0, prima: rows[0].text, dopo: rows[1].text })
-    return { selected: [0, 0, 99], approved }
+    assert.deepEqual(pairs[0], { id: 0, prima: rows[0].text, dopo: rows[1].text,
+      pubblicazioni: rows.slice(0, 2).map(n => new Date(n.published).toISOString()) })
+    return { pairs: (pass++ % 2 ? approved : [0, 99]).map(id => ({ id, tipo: 'sviluppo' })) }
   })
   assert.deepEqual(await compare([0, 55]), [link(a, b)])
   assert.deepEqual(await compare([55]), [])
@@ -154,4 +156,89 @@ test('removing a channel while a comparison is running discards the result', asy
   await job
   assert.ok(!feed.view().stories.some(s => s.timeline))
   assert.ok(!JSON.stringify(feed.view()).includes(a.parts[0].summary))
+})
+
+test('only different outlets can disagree, including at the same time, with blind review of the precise category', async () => {
+  const rows = [a, b].map(v => ({
+    key: key(v), channelId: v.channelId, published: origin, fresh: true, text: v.parts[0].summary, article: 1
+  }))
+  const classify = (first, second = first, input = rows) => {
+    let calls = 0
+    return compareDevelopments(input, async (_, { pairs }) => {
+      assert.equal(pairs.length, 1)
+      assert.ok(!JSON.stringify(pairs).includes(channel))
+      assert.equal(pairs[0].motivo, undefined)
+      return { pairs: (calls++ ? second : first).map(tipo => ({ id: 0, tipo, motivo: 'Private draft' })) }
+    })
+  }
+  assert.deepEqual(await classify(['discordanza']), [{ ...link(a, b), kind: 'conflicts' }])
+  assert.deepEqual(await classify(['interpretazioni']), [{ ...link(a, b), kind: 'opinions' }])
+  assert.deepEqual(await classify(['discordanza'], ['interpretazioni']), [])
+  assert.deepEqual(await classify(['discordanza', 'interpretazioni']), [])
+  assert.deepEqual(await classify(['sviluppo']), [])
+  assert.deepEqual(await classify(['scarta']), [])
+  const same = rows.map((row, i) => ({ ...row, channelId: channel, published: origin + i }))
+  assert.deepEqual(await classify(['discordanza'], undefined, same), [])
+  assert.deepEqual(await classify(['interpretazioni'], undefined, same), [])
+  const repeated = [rows[0], { ...rows[1], published: origin + 1 }, { ...rows[1], published: origin + 2, key: key(c) }]
+  repeated[0].fresh = repeated[1].fresh = false
+  assert.deepEqual(await classify(['sviluppo'], undefined, repeated), [])
+})
+
+test('cross-story disagreements respect the 48 hour deadline, visibility and channel removal without bumping either story', async () => {
+  const store = fixture(async () => [{ ...link(a, b), kind: 'conflicts' }])
+  const feed = store.open()
+  await feed.refresh()
+  const data = feed.view()
+  assert.equal(data.stories[0].title, unrelated.parts[0].title)
+  assert.ok(!data.stories.some(s => s.timeline))
+  assert.equal(data.stories.filter(s => s.comparisons).length, 2)
+  assert.deepEqual(data.stories[1].comparisons[0].sides.map(s => s.text), [a, b].map(v => v.parts[0].summary))
+  assert.ok(!JSON.stringify(store.saved()).includes('comparisons'))
+  feed.setExcluded('Chiuso', true)
+  assert.ok(!feed.view().stories.some(s => s.comparisons))
+  feed.setExcluded('Chiuso', false)
+  const { revision } = feed.view()
+  store.advance(6)
+  assert.ok(!feed.view(String(revision)).stories.some(s => s.comparisons))
+  const second = fixture(async () => [{ ...link(a, b), kind: 'opinions' }]).open()
+  await second.refresh()
+  second.remove(other)
+  assert.ok(!second.view().stories.some(s => s.comparisons))
+})
+
+test('an active chain keeps old steps through repeat scans, bounded to seven days per passage', async () => {
+  let time = origin
+  const reports = []
+  const cache = followUpCache(() => time, async () => [link(reports.at(-2), reports.at(-1))])
+  function timeline() {
+    cache.prune()
+    const story = {}
+    cache.apply(new Map(reports.map(v => [key(v), { story, text: v.parts[0].summary }])))
+    return story.timeline?.map(t => t.key)
+  }
+  for (let i = 0; i < 5; i++) {
+    time = origin + i * 40 * hour
+    reports.push(video('report' + i, -i * 40, 'Passaggio ' + i))
+    cache.prune()
+    await cache.update(reports, [article(...reports)], () => true)
+    assert.equal(await cache.update(reports, [article(...reports)], () => true), false)
+  }
+  assert.deepEqual(timeline(), reports.map(key).reverse())
+  assert.ok(cache.activeSources().videos.has('report0'))
+  time = origin + 168 * hour
+  assert.deepEqual(timeline(), reports.slice(1).map(key).reverse())
+  assert.ok(!cache.activeSources().videos.has('report0'))
+  time = origin + 208 * hour
+  assert.equal(timeline(), undefined)
+})
+
+test('a replaced report cannot inherit a cached disagreement or an extended deadline', async () => {
+  const cache = followUpCache(() => origin, async () => [link(a, b), { ...link(a, c), kind: 'opinions' }])
+  await cache.update([a, b, c], [article(a, b, c)], () => true)
+  const story = {}
+  const owners = new Map([a, b, c].map(v => [key(v), { story, text: v.parts[0].summary }]))
+  owners.get(key(a)).text = 'Un altro fatto.'
+  cache.apply(owners)
+  assert.deepEqual(story, {})
 })

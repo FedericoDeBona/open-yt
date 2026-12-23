@@ -25,6 +25,7 @@ function references(notes) {
     row.keys.push(key)
     row.summary += (row.summary ? ' ' : '') + text
     if (check) {
+      row.checkKey = key
       row.check = check
       if (check.evidence?.some(e => publisherUrl(e.url))) row.photo = '/api/briefing/photo/' + key
     }
@@ -273,14 +274,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     }
     await Promise.all([worker(), worker()])
     // Bound the archive independently from the per-channel deduplication history.
+    const active = updates?.activeSources()
+    const reserved = state.videos.filter(v => v.parts && active?.videos.has(v.id)).length
     let complete = 0
-    state.videos = state.videos.filter(v => !v.parts || ++complete <= 60)
+    state.videos = state.videos.filter(v => !v.parts || active?.videos.has(v.id) || ++complete <= 60 - reserved)
     if (state.regroup) {
       progress = 'Preparo titoli e sezioni'
       // Removing a source replaces the groups. Changing a filter only changes the view.
       const previous = state.groups
       try {
-        const groups = await group(state.videos.filter(v => v.parts?.length), previous)
+        const groups = await group(state.videos.filter(v => v.parts?.length), previous, undefined, active?.keys)
         if (state.groups !== previous) return
         state.edited = true
         state.groups = groups
@@ -292,7 +295,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       save()
     }
     if (updates && !again && !state.regroup) {
-      progress = 'Controllo gli sviluppi'
+      progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
       try {
         if (await updates.update(state.videos, groups, () => groups === state.groups)) save()

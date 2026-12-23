@@ -4,6 +4,8 @@ import { glyph } from './icons.js'
 import { mirrorCover, showPicture } from './briefing-pictures.js'
 import { groupsFor, matching, changes, version } from './briefing-model.js'
 
+const comparisonLabels = { conflicts: 'Versioni discordanti', opinions: 'Letture diverse' }
+
 function age(time) {
   const minutes = Math.max(1, Math.floor((Date.now() - time) / 60000))
   if (minutes < 60) return minutes + ' min fa'
@@ -15,7 +17,7 @@ function stored(key) {
   try { return new Map(JSON.parse(localStorage.getItem(key))) } catch { return new Map() }
 }
 
-export function briefingDesk({ node, button, notify, references, resumeFeed, selectTag, date }) {
+export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, selectTag, date }) {
   const root = node('section', 'news-desk')
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
@@ -57,12 +59,16 @@ export function briefingDesk({ node, button, notify, references, resumeFeed, sel
     line.append(time)
     const count = change?.added.length
     if (count) line.append(node('span', 'development-badge', count === 1 ? '1 nuovo sviluppo' : count + ' nuovi sviluppi'))
-    else if (change) line.append(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornata'))
+    else if (change && !change.compared.length) line.append(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornata'))
     else if (!full && item.timeline.length > 1) {
       const n = item.timeline.length - 1
       const badge = node('span', 'development-count', n === 1 ? '1 sviluppo' : n + ' sviluppi')
       badge.append(glyph('right'))
       line.append(badge)
+    }
+    if (!full && item.comparisons?.length) {
+      const kind = item.comparisons.some(p => p.kind === 'conflicts') ? 'conflicts' : 'opinions'
+      line.append(node('span', 'comparison-label ' + kind, comparisonLabels[kind]))
     }
     return line
   }
@@ -70,7 +76,7 @@ export function briefingDesk({ node, button, notify, references, resumeFeed, sel
   function toggleSaved(item) {
     const key = matching(stars, item)
     if (key) stars.delete(key)
-    else stars.set(item.id, { ...item, timeline: [] })
+    else stars.set(item.id, { ...item, timeline: [], comparisons: [] })
     persist(stars)
     if (saved) {
       closeReader()
@@ -212,6 +218,33 @@ export function briefingDesk({ node, button, notify, references, resumeFeed, sel
     return details
   }
 
+  function comparisons(section, item, change) {
+    for (const [kind, label] of Object.entries(comparisonLabels)) {
+      const pairs = item.comparisons?.filter(p => p.kind === kind)
+      if (!pairs?.length) continue
+      const details = node('details', 'edition-compare ' + kind)
+      const toggle = node('summary', '', label)
+      if (pairs.some(p => change?.compared.includes(p.id))) {
+        toggle.append(node('span', 'development-badge', 'Novità'))
+        details.open = true
+      }
+      toggle.append(glyph('down'))
+      const note = kind === 'conflicts'
+        ? 'I resoconti divergono sullo stesso fatto. Le verifiche riguardano solo le singole affermazioni indicate.'
+        : 'I passaggi riportano valutazioni diverse. Il giudizio può essere di una persona citata o intervistata.'
+      details.append(toggle, node('p', '', note + ' Le sintesi sono generate dall’IA.'))
+      details.ontoggle = () => {
+        if (!details.open || !details.isConnected || details.childElementCount > 2) return
+        for (const { sides } of pairs) {
+          const pair = node('div', 'comparison-pair')
+          for (const side of sides) pair.append(sourceRow(side.part, side))
+          details.append(pair)
+        }
+      }
+      section.append(details)
+    }
+  }
+
   function contents(section, item, change) {
     if (change?.earlier) section.append(node('h4', 'changed', 'Dall’ultima lettura'))
     const paragraph = node('p')
@@ -220,6 +253,7 @@ export function briefingDesk({ node, button, notify, references, resumeFeed, sel
       paragraph.append(changed ? node('mark', '', sentence) : sentence)
     }
     section.append(paragraph)
+    comparisons(section, item, change)
     const topics = node('div', 'reading-body edition-topics')
     topics.setAttribute('aria-label', 'Approfondimenti IA')
     if (change?.earlier) topics.append(disclosure('Versione precedente', change.earlier))
@@ -251,6 +285,7 @@ export function briefingDesk({ node, button, notify, references, resumeFeed, sel
         section.open = true
       }
       line.append(node('time', '', date.format(step.published)))
+      if (step.part) line.append(node('span', '', step.part.video.channel.name))
       const title = !index ? 'Ultimo sviluppo' : index === item.timeline.length - 1 ? 'Inizio' : 'Aggiornamento'
       const name = step.title && step.title !== item.title && step.title !== step.text ? step.title : title
       toggle.append(line, node('span', 'development-title', name), glyph('down'))

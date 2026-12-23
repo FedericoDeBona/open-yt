@@ -299,3 +299,21 @@ test('headlines can share a clickable label across sections without sharing thei
   assert.deepEqual(groups[1].tags, groups[0].tags)
   assert.notDeepEqual(groups[1].keys, groups[0].keys)
 })
+
+test('active timeline passages survive regrouping outside the latest 120 sentences without duplicating archived articles', async () => {
+  const videos = Array.from({ length: 122 }, (_, i) => ({
+    ...video, id: 'clip' + i, parts: [{ ...first, summary: 'Passaggio ' + i }]
+  }))
+  const archived = [120, 121].map(i => ({ title: 'Articolo ' + i, summary: 'Testo', keys: ['clip' + i + '.0.0'] }))
+  const result = await groupStories(videos, archived, async (_, data) => {
+    if (data.passages) {
+      assert.equal(data.passages.length, 121)
+      assert.equal(data.passages.at(-1).appunto, 'Passaggio 121')
+      return { groups: [{ section: 'Cronaca', ids: data.passages.map(p => p.id) }] }
+    }
+    return { articles: [{ id: 0, title: 'Cronaca', summary: 'Aggiornamenti', tags: [] }] }
+  }, new Set(archived[1].keys))
+  assert.equal(result.length, 2)
+  assert.equal(result[0].keys.at(-1), archived[1].keys[0])
+  assert.deepEqual(result[1], archived[0])
+})
