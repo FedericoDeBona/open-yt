@@ -128,9 +128,10 @@
           <div class="section-heading">
             <h2 id="section-title"></h2>
             <div id="list-actions" hidden>
-              <button class="icon-button glass" id="play-all" data-icon="play" aria-label="Riproduci in ordine"></button>
-              <button class="icon-button glass" id="mix-all" data-icon="shuffle" aria-label="Riproduci in ordine casuale"></button>
+              <button class="icon-button glass" id="play-all" data-icon="play" aria-label="Riproduci in ordine"><span>Riproduci</span></button>
+              <button class="icon-button glass" id="mix-all" data-icon="shuffle" aria-label="Mescola e riproduci in ordine casuale"><span>Mescola</span></button>
             </div>
+            <div id="playlist-management"></div>
           </div>
           <div id="search-filters" role="group" aria-label="Tipo di risultato" hidden>
             <button data-filter="all">Tutti</button>
@@ -426,6 +427,12 @@
       <button id="comment-more" class="text-button" hidden>Riprova</button>
     </section>
   </dialog>
+  <dialog class="contextual" id="playlist-menu" aria-label="Gestisci playlist">
+    <div class="action-list">
+      <button id="playlist-edit" data-icon="pencil">Modifica playlist</button>
+      <button id="playlist-delete" data-icon="clear">Elimina playlist</button>
+    </div>
+  </dialog>
   <dialog class="contextual" id="item-actions" aria-label="Opzioni di riproduzione">
     <div class="action-list">
       <div class="action-group">
@@ -436,6 +443,7 @@
         <button id="choose-playlist" data-icon="save">Aggiungi a una playlist</button>
         <button id="move-list-video" data-icon="right" hidden>Sposta in un’altra playlist</button>
         <button id="remove-list-video" data-icon="close" hidden>Rimuovi dalla playlist</button>
+        <button id="remove-later" data-icon="close" hidden>Rimuovi da Guarda più tardi</button>
       </div>
       <div class="action-group">
         <div id="music-reason" hidden></div>
@@ -466,7 +474,7 @@
       <h2 id="save-title">Salva in playlist</h2>
       <button type="button" class="icon-button" data-close="save-dialog" data-icon="close" aria-label="Chiudi"></button>
     </div>
-    <button id="save-create" class="library-action">+ Nuova playlist</button>
+    <button id="save-create" class="library-action new-playlist" data-icon="plus">Nuova playlist</button>
     <form id="save-form">
       <fieldset id="playlist-choice" aria-label="Destinazioni">
         <label class="playlist-option" hidden><input type="checkbox" id="save-quick"><span>Rapidi</span></label>

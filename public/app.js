@@ -192,6 +192,13 @@ function tool(label, run, container = libraryTools) {
   return button
 }
 
+function newPlaylistButton(container) {
+  const button = tool('Nuova playlist', () => editor.edit(), container)
+  button.classList.add('new-playlist')
+  button.prepend(glyph('plus'))
+  button.setAttribute('aria-haspopup', 'dialog')
+}
+
 async function detailApi(path, options) {
   const now = state.now
   if (now?.startup && options?.method !== 'POST') {
@@ -889,7 +896,7 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
   main.append(poster)
   if (home) main.setAttribute('aria-label', 'Riproduci ' + item.title)
   else main.append(copy)
-  enableItemActions(main, () => item)
+  const openActions = enableItemActions(main, () => item)
   tapFeedback(main)
   main.addEventListener('click', () => {
     if (queued) {
@@ -958,13 +965,12 @@ function resultRow(item, { queued = false, removable = false, tile = false, sugg
     const add = icon('add', 'Aggiungi alla coda')
     queuePress(add, next => addToQueue(item, next))
     tools.append(add)
-    if (removable && item.entryId) {
-      row.append(icon('close', 'Rimuovi dalla playlist YouTube', () => removeFromPlaylist(item)))
-      moveHandle(node, row, other => reorderPlaylist(item, other.track))
-    }
+    if (removable && item.entryId) moveHandle(node, row, other => reorderPlaylist(item, other.track))
     if (!tile && state.section === 'library') {
-      if (state.currentList === 'WL') row.append(icon('close', 'Rimuovi da Guarda più tardi', () => removeLater(item)))
-      if (state.currentList === 'LL') row.append(icon('close', 'Togli Mi piace', () => removeLiked(item)))
+      const more = icon('more', 'Opzioni · ' + item.title, () => openActions(null, more))
+      more.setAttribute('aria-haspopup', 'dialog')
+      more.setAttribute('aria-controls', actions.id)
+      row.append(more)
     }
     if (state.section === 'history' && item.canRemoveHistory) row.append(icon('close', 'Rimuovi dalla cronologia', () => removeView(item)))
     row.track = item
@@ -3212,19 +3218,18 @@ $('#play-all').addEventListener('click', () => playSelection(false))
 $('#mix-all').addEventListener('click', () => playSelection(true))
 
 function playlistRow(item) {
-  const row = node('div', 'item-main playlist')
-  const button = node('button', 'item-main')
+  const button = node('button', 'item-main playlist')
   enableItemActions(button, () => ({ ...item, kind: 'playlist', source: 'library' }))
   tapFeedback(button)
   button.dataset.id = item.id
   const badge = node('span', 'playlist-icon')
   badge.append(glyph('queue'))
-  const title = node('span', 'item-title', item.title)
-  title.append(node('small', '', ['WL', 'LL'].includes(item.id) ? 'YouTube' : item.editable ? 'Creata da te' : 'Salvata'))
-  button.append(playlistPoster(item, badge), title, glyph('right'))
+  const copy = node('span', 'item-copy')
+  const source = ['WL', 'LL'].includes(item.id) ? 'YouTube' : item.editable ? 'Creata da te' : 'Salvata'
+  copy.append(node('span', 'item-title', item.title), node('small', '', source))
+  button.append(playlistPoster(item, badge), copy, glyph('right'))
   button.addEventListener('click', () => setSection('library', item.id))
-  row.append(button)
-  return row
+  return button
 }
 
 function libraryGroup(label, section) {
@@ -3250,7 +3255,7 @@ async function drawAccount(epoch, refresh) {
     tool('Iscrizioni', () => pushPage(subscriptionsPage), links)
     tool('Guarda più tardi', () => setSection('library', 'WL'), links)
     tool('Video piaciuti', () => setSection('library', 'LL'), links)
-    tool('+ Nuova playlist', () => editor.edit(), links)
+    newPlaylistButton(links)
     ui.list.append(links)
   }
   const history = libraryGroup('Cronologia', 'history')
@@ -3723,12 +3728,16 @@ function collectionTools(response) {
   const noMatches = node('p', 'muted', 'Nessun video corrispondente tra quelli caricati.')
   noMatches.hidden = true
   search.type = 'search'
-  search.placeholder = 'Cerca tra i video caricati'
-  search.setAttribute('aria-label', search.placeholder)
-  const sort = node('div', 'choices')
-  sort.setAttribute('role', 'group')
+  search.placeholder = id ? 'Cerca video' : 'Cerca tra i video caricati'
+  search.setAttribute('aria-label', id ? 'Cerca video tra quelli caricati' : search.placeholder)
+  const sort = id ? node('select') : node('div', 'choices')
+  if (!id) sort.setAttribute('role', 'group')
   sort.setAttribute('aria-label', 'Ordina video')
   for (const [label, value] of [['Ordine originale', ''], ['Titolo A–Z', 'title'], ['Canale A–Z', 'author'], ['Durata crescente', 'duration']]) {
+    if (id) {
+      sort.append(new Option(label, value))
+      continue
+    }
     const option = node('label', '', label)
     const radio = node('input')
     radio.type = 'radio'
@@ -3738,9 +3747,11 @@ function collectionTools(response) {
     option.prepend(radio)
     sort.append(option)
   }
+  const orderLabel = node('span')
   function apply() {
     const filter = search.value.toLowerCase().trim()
-    const field = sort.querySelector(':checked').value
+    const field = id ? sort.value : sort.querySelector(':checked').value
+    if (id) orderLabel.textContent = { title: 'Titolo', author: 'Canale', duration: 'Durata' }[field] || 'Ordina'
     const rows = [...ui.list.children].filter(row => row.track)
     const order = new Map(state.items.map((item, index) => [item, index]))
     rows.sort((a, b) => {
@@ -3757,29 +3768,57 @@ function collectionTools(response) {
     page.sorted = !!field
     page.selection = rows.filter(row => !row.hidden).map(row => row.track)
     noMatches.hidden = !filter || !!page.selection.length
-    $('#list-actions').hidden = page.selection.length < 2
+    $('#list-actions').hidden = (id ? state.items : page.selection).length < 2
+    $('#play-all').disabled = !page.selection.length
+    $('#mix-all').disabled = page.selection.length < 2
   }
   page.applyFilters = search.oninput = sort.onchange = apply
-  libraryTools.append(search, sort, noMatches)
+  if (!id) {
+    libraryTools.append(search, sort, noMatches)
+    return
+  }
+  const find = node('label', 'playlist-search')
+  find.append(glyph('search'), search)
+  const order = node('label', 'playlist-order')
+  order.append(glyph('sort'), orderLabel, glyph('down'), sort)
+  libraryTools.append(find, order, noMatches)
+  playlistManagement(response, page)
+}
+
+function playlistManagement(response, page) {
+  const id = page.listId
+  const management = $('#playlist-management')
   if (response.editable) {
-    const list = { ...response, id }
-    tool('Modifica playlist', () => editor.edit(list))
-    tool('Elimina playlist', () => editor.destroy(list)).classList.add('danger')
-  } else if (id && !['WL', 'LL'].includes(id) && !id.startsWith('RD')) {
+    const { title, description, privacy } = response
+    const list = { id, title, description, privacy }
+    const menu = $('#playlist-menu')
+    const more = icon('more', 'Gestisci playlist', () => showActionMenu(menu, more))
+    more.setAttribute('aria-haspopup', 'dialog')
+    more.setAttribute('aria-controls', menu.id)
+    management.append(more)
+    $('#playlist-edit').onclick = () => { menu.close(); editor.edit(list) }
+    $('#playlist-delete').onclick = () => { menu.close(); editor.destroy(list) }
+  } else if (!['WL', 'LL'].includes(id) && !id.startsWith('RD')) {
     let saved = response.saved ?? (!page.collection || page.collection.source === 'library')
-    const label = () => saved ? 'Rimuovi dalla raccolta' : 'Salva nella raccolta'
-    const toggle = tool(label(), async () => {
+    function updateSaved() {
+      toggle.title = saved ? 'Rimuovi dalla raccolta' : 'Salva nella raccolta'
+      toggle.setAttribute('aria-label', toggle.title)
+      toggle.classList.toggle('saved', saved)
+    }
+    const toggle = icon('save', 'Salva nella raccolta', async () => {
       toggle.disabled = true
       try {
         const result = await api('/library/playlists/' + id + '/saved', { method: 'PUT', body: { saved: !saved } })
         saved = response.saved = result.saved
-        toggle.textContent = label()
+        updateSaved()
         previews.delete('/library/playlists')
         for (const view of stacks.account) if (!view.listId) delete view.responses
         notify(saved ? 'Playlist salvata' : 'Rimossa dalla raccolta')
       } catch (error) { notify(error.message) }
       finally { toggle.disabled = false }
     })
+    updateSaved()
+    management.append(toggle)
   }
 }
 
@@ -3999,7 +4038,9 @@ async function renderView(cursor, restore) {
     drawQuickLinks()
     page.emptyPages = 0
     libraryTools.replaceChildren()
-    if (section === 'library' && !page.listId) tool('+ Nuova playlist', () => editor.edit())
+    $('#playlist-menu').close()
+    $('#playlist-management').replaceChildren()
+    if (section === 'library' && !page.listId) newPlaylistButton()
     if (page.source === 'subscriptions') tool('Canali seguiti', follows.show)
     ui.app.classList.toggle('search-results', searchResults)
     $('#search-filters').hidden = !searchResults
@@ -4270,9 +4311,10 @@ function enableItemActions(element, getItem, reorderable = false) {
     element.classList.remove('holding')
     press = null
   }
-  function open(point) {
+  function open(point, anchor = element) {
     cancel()
     const item = getItem()
+    if (actions.open && anchor.getAttribute('aria-expanded') === 'true') return actions.close()
     if (!item || actions.open || !element.isConnected) return
     cancelPull()
     selectedItem = item
@@ -4284,6 +4326,7 @@ function enableItemActions(element, getItem, reorderable = false) {
     showWatchedButton($('#mark-watched'), item)
     $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
+    $('#remove-later').hidden = state.currentList !== 'WL' || !state.items.includes(item)
     $('#open-list').hidden = !playlist
     const music = !playlist && item.fromMusic && item.author && state.connected
     $('#start-radio').hidden = playlist || !state.connected || !positions.isMusic(item)
@@ -4298,10 +4341,10 @@ function enableItemActions(element, getItem, reorderable = false) {
         ? 'Annulla preferenza musicale' : action === 'more' ? 'Più da questo artista' : 'Meno da questo artista'
     }
     $('#not-interested').hidden = playlist || !state.connected || !item.canDismiss
-    awaitingRelease = true
-    showActionMenu(actions, element, point)
+    awaitingRelease = anchor === element
+    showActionMenu(actions, anchor, point)
     watchQuickLinks()
-    suppressClick = true
+    suppressClick = anchor === element
   }
   element.addEventListener('pointerdown', event => {
     cancel()
@@ -4372,6 +4415,7 @@ actions.querySelector('.action-list').addEventListener('click', event => {
   if (button.id === 'mark-watched') return markWatched(item)
   if (button.id === 'remove-history') return removeView(item)
   if (button.id === 'unlike-video') return removeLiked(item)
+  if (button.id === 'remove-later') return removeLater(item)
   if (button.id === 'not-interested') return dismissSuggestion(item)
   if (button.id === 'remove-list-video') return removeFromPlaylist(item)
   if (button.id === 'move-list-video') return choosePlaylist(item, { list: state.currentList, entry: item.entryId })

@@ -1,4 +1,5 @@
 import { readPage } from './pagination.js'
+import { glyph } from './icons.js'
 
 const $ = selector => document.querySelector(selector)
 const path = '/library/playlists'
@@ -197,7 +198,8 @@ export function playlistEditor({ node, api, notify, changed, status, isQuick, se
 
 // Both touch and mouse use the same row handle. Keyboard users can move one step at a time.
 export function moveHandle(node, row, move) {
-  const handle = node('button', 'move-handle', '⠿')
+  const handle = node('button', 'move-handle')
+  handle.append(glyph('grip'))
   handle.title = 'Trascina per riordinare o usa le frecce su e giù'
   handle.setAttribute('aria-label', handle.title)
   handle.onkeydown = event => {

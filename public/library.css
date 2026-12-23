@@ -32,6 +32,65 @@
 .drop-after { box-shadow: inset 0 -3px var(--accent); }
 .library-tools .danger { color: var(--error); }
 .library-tools > input { flex: 1 1 180px; }
+
+.library-action.new-playlist { min-height: 44px; padding-inline: 16px; border-radius: 24px; color: var(--accent-text); background: var(--tint); }
+.new-playlist .glyph { width: 18px; height: 18px; stroke-width: 2.3; }
+#playlist-management:empty, #list-actions span { display: none; }
+[data-section=library] #section-title { flex: 1; min-width: 0; font-size: clamp(23px, 3vw, 29px); }
+[data-section=library] #list-actions { gap: 9px; }
+[data-section=library] #list-actions span { display: inline; }
+[data-section=library] #list-actions button {
+  width: auto; min-height: 44px; padding-inline: 19px; border-radius: 24px;
+  font-size: 14px; font-weight: 680; background: var(--control); box-shadow: none; backdrop-filter: none;
+}
+[data-section=library] #list-actions #play-all { background: var(--rose); color: var(--bg); }
+#playlist-management button { background: var(--subtle); }
+#playlist-management .saved { color: var(--accent-text); background: var(--tint); }
+#playlist-management .saved .glyph { fill: currentColor; }
+#playlist-delete, #playlist-delete .glyph { color: var(--error); }
+
+.playlist-search, .playlist-order {
+  position: relative; display: flex; align-items: center; border-radius: 14px;
+  min-height: 44px; color: var(--copy); background: var(--subtle);
+}
+.playlist-search { flex: 1; min-width: 0; }
+.playlist-search .glyph { position: absolute; left: 13px; color: var(--muted); pointer-events: none; }
+#library-tools .playlist-search input {
+  width: 100%; padding: 8px 12px 8px 40px; min-height: 44px; border: 0; background: none;
+}
+.playlist-order { gap: 7px; padding-inline: 14px; font-size: 14px; font-weight: 620; }
+.playlist-order select { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; opacity: 0; cursor: pointer; }
+.playlist-order:has(:checked:not([value=""])) { color: var(--accent-text); background: var(--tint); }
+.playlist-order:has(:focus-visible), .playlist-search:focus-within { outline: 2px solid var(--rose); outline-offset: -2px; }
+#library-tools .glyph { width: 18px; height: 18px; }
+#library-tools .down { width: 14px; }
+#library-tools .playlist-order + p { flex-basis: 100%; }
+
+/* Keep the title and row actions together on tablets as well. */
+[data-section=library] #list:has(> .result) { grid-template-columns: minmax(0, 1fr); }
+.move-handle .grip { width: 16px; stroke-width: 4; }
+[data-section=library] #list .result > .icon-button { color: var(--copy); }
+[data-section=library] #list .result > .icon-button .glyph { width: 20px; }
+[data-section=library] #list .result > .icon-button[aria-expanded=true],
+#playlist-management button[aria-expanded=true] { color: var(--accent-text); background: var(--tint); }
+@media (hover: hover) {
+  [data-section=library] #list-actions button:enabled:hover, .new-playlist:hover { filter: brightness(1.12); }
+  .playlist-order:hover, #playlist-management button:hover { background: var(--hover); }
+}
+@media (max-width: 680px) {
+  [data-section=library] .section-heading:has(#list-actions:not([hidden])) { flex-wrap: wrap; row-gap: 16px; }
+  [data-section=library] #section-title { flex-basis: 100%; }
+  [data-section=library] #list-actions { flex: 1; }
+  [data-section=library] #list-actions button { padding-inline: 6px; flex: 1; }
+  .playlist-order { padding-inline: 12px; font-size: 13px; }
+  .playlist-search input::placeholder { font-size: 14px; }
+}
+@media (max-width: 380px) {
+  .playlist-order .down { display: none; }
+  [data-section=library] #list-actions button { font-size: 13px; gap: 5px; }
+  [data-section=library] #list .result .item-main { gap: 8px; }
+  [data-section=library] #list .result .item-title { font-size: 14px; }
+}
 #list .playlist small { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 @media (max-width: 480px) {
   #list .result:has(.move-handle) .poster, #queue-list .result .poster { width: 68px; }
@@ -53,4 +112,3 @@
 @media (max-width: 340px) {
   #save-playlist span { display: none; }
 }
-#app .playlist > button.item-main { min-width: 0; }

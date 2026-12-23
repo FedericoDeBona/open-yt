@@ -1,6 +1,8 @@
 const speaker = 'M3 9h4l5-4v14l-5-4H3Z'
 const paths = {
   plus: 'M12 4v16M4 12h16',
+  sort: 'M3 6h12M3 12h9M3 18h6M18 5v14m-3.5-3.5L18 19l3.5-3.5',
+  grip: 'M9 5v.1M15 5v.1M9 12v.1M15 12v.1M9 19v.1M15 19v.1',
   checks: 'M2 12l5 5L17 6M12 16l2 2 9-11',
   watched: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
   pin: 'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z',
