@@ -3,7 +3,7 @@ import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from '
 import { articlePhoto, publisherUrl } from './sources.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
-import { changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
+import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
@@ -33,6 +33,18 @@ function references(notes) {
   return [...sources.values()].sort(latest)
 }
 
+// A timestamp may be partly covered by a written article. Only reuse the
+// fallback index if the same sentences are still outside the article.
+function remainingArticles(notes) {
+  return references(notes.values()).map(part => {
+    const source = notes.get(part.keys[0]).part
+    const signature = part.keys.join(',')
+    const index = source.fallback?.signature === signature ? source.fallback.index : undefined
+    const article = { title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], index }
+    return { article, part, source, signature }
+  })
+}
+
 function edition(videos, groups, editing, exclusions, updates) {
   const owners = new Map()
   const hidden = exclusionFilter(exclusions)
@@ -45,7 +57,7 @@ function edition(videos, groups, editing, exclusions, updates) {
       return
     }
     const { title, summary, tags, insights = [] } = article
-    const story = { title, summary, section: sectionFor(article.section), topic: topicFor(article),
+    const story = { title, summary, section: categoryFor(article), topic: topicFor(article),
       tags, insights, parts, published: parts[0].published }
     stories.push(story)
     for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
@@ -60,9 +72,7 @@ function edition(videos, groups, editing, exclusions, updates) {
   }
   // Do not fill the front page with temporary chapter headings mid-update.
   if (!editing) {
-    for (const part of references(notes.values())) {
-      publish({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [] }, [part])
-    }
+    for (const { article, part } of remainingArticles(notes)) publish(article, [part])
   }
   updates?.apply(owners)
   stories.sort((a, b) => (b.timeline?.[0].published || 0) - (a.timeline?.[0].published || 0) || latest(a, b))
@@ -79,9 +89,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
   state.exclusions ??= ['Sport', 'Clima', 'Sponsor', 'Pubblicità']
   const updates = compare && followUpCache(now, compare)
-  const needsIndex = article => article.index?.section !== sectionFor(article.section)
+  const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
+  function pendingIndexes() {
+    const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
+    for (const article of state.groups) for (const key of article.keys) notes.delete(key)
+    const queue = state.groups.filter(needsIndex).map(article => ({ article }))
+    return queue.concat(remainingArticles(notes).filter(({ article }) => needsIndex(article)))
+  }
   let backfill = (!!updates && state.groups.length > 0) ||
-    (!!classify && state.groups.some(needsIndex)) || (!!writer && state.groups.some(article => !article.insights))
+    (!!classify && pendingIndexes().length > 0) || (!!writer && state.groups.some(article => !article.insights))
   let running, progress, again = false
   let apify = 0
 
@@ -173,28 +189,31 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function indexTopics() {
     if (!classify) return
-    const queue = state.groups.filter(needsIndex)
+    const queue = pendingIndexes()
     const retried = new Set()
     while (queue.length && !again) {
-      progress = 'Organizzo i sottotemi'
+      progress = 'Organizzo le categorie'
       const batch = queue.splice(0, 24)
       const known = [...new Set(state.groups.map(g => g.index?.topic).filter(Boolean))]
       let results
       try {
-        results = await classify(batch, known)
+        results = await classify(batch.map(entry => entry.article), known)
       } catch {
         // Keep the previous labels and retry on the next scan.
         break
       }
       let changed = false
-      for (const [i, article] of batch.entries()) {
-        if (!state.groups.includes(article)) continue
+      for (const [i, entry] of batch.entries()) {
+        const { article, source, signature } = entry
+        if (source ? !state.videos.some(v => v.parts?.includes(source)) : !state.groups.includes(article)) continue
         if (results[i]) {
-          article.index = results[i]
+          const index = results[i]
+          if (source) source.fallback = { signature, index }
+          else article.index = index
           changed = true
-        } else if (!retried.has(article)) {
-          retried.add(article)
-          queue.push(article)
+        } else if (!retried.has(entry)) {
+          retried.add(entry)
+          queue.push(entry)
         }
       }
       if (changed) save()

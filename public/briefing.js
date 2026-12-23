@@ -1,7 +1,7 @@
 import { profile } from './briefing-profiles.js'
 import { showActionMenu } from './action-menu.js'
 import { briefingDesk } from './briefing-desk.js'
-import { edition } from './briefing-model.js'
+import { edition, sectionsFor } from './briefing-model.js'
 import { glyph } from './icons.js'
 
 const date = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -16,14 +16,16 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const status = node('p', 'brief-status')
   status.setAttribute('role', 'status')
   const notice = node('p', 'apify-notice')
-  const panel = node('section', 'brief-panel')
+  const panel = node('dialog', 'brief-panel')
   panel.id = 'brief-channels'
+  panel.setAttribute('aria-labelledby', 'brief-channel-title')
+  document.body.append(panel)
   const content = node('div', 'brief-content')
   const results = node('div', 'brief-results')
   const sources = node('div', 'brief-sources')
   const feedback = node('p', 'status')
   feedback.setAttribute('role', 'status')
-  let data, timer, request = 0, search = 0, mode = 'topic', matches = [], category = '', tag = '', saved = false, deferred = false
+  let data, timer, request = 0, search = 0, mode = 'channel', matches = [], category = '', saved = false, deferred = false
 
   function button(label, click, icon, style = '', iconOnly = false) {
     const el = node('button', style, iconOnly ? '' : label)
@@ -35,7 +37,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   }
 
   const desk = briefingDesk({
-    node, button, notify, references, sourceRow, date, selectTag: tag => select('', tag),
+    node, button, notify, references, sourceRow, date,
     resumeFeed: force => { if (deferred || force) renderFeed() }
   })
   const topics = node('nav', 'news-topics')
@@ -82,29 +84,28 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const refresh = button('Aggiorna News', () => load(true), 'refresh', 'news-refresh', true)
   const stamp = node('span')
   refresh.append(stamp)
-  const bookmarks = button('Salvate', () => select('', '', !saved), 'save', 'news-saved', true)
+  const bookmarks = button('Salvate', () => select('', !saved), 'save', 'news-saved', true)
   bookmarks.append(node('span', '', 'Salvate'))
   const recordings = node('details', 'brief-recordings')
-  const manage = button('Canali', togglePanel, 'plus', 'news-add-channel')
-  manage.setAttribute('aria-label', manage.title = 'Canali')
+  const manage = button('Canali', openChannels, 'plus', 'news-add-channel', true)
+  manage.append(node('span', '', 'Canali'))
+  manage.setAttribute('aria-haspopup', 'dialog')
   manage.setAttribute('aria-controls', panel.id)
+  filters.append(manage)
   const exclusions = node('section', 'brief-panel brief-exclusions')
   exclusions.id = 'brief-exclusions'
   exclusions.hidden = true
   const exclude = button('Temi esclusi', () => {
     showExclusions(exclusions.hidden)
-    if (!exclusions.hidden) {
-      showPanel(false)
-      exclusions.scrollIntoView({ block: 'nearest' })
-    }
+    if (!exclusions.hidden) exclusions.scrollIntoView({ block: 'nearest' })
     renderStatus()
   }, 'sliders', 'news-menu', true)
   exclude.append(node('span', '', 'Temi esclusi'))
   exclude.setAttribute('aria-controls', exclusions.id)
   exclude.setAttribute('aria-expanded', 'false')
-  exclude.disabled = bookmarks.disabled = true
+  manage.disabled = exclude.disabled = bookmarks.disabled = true
   toolbar.append(refresh, exclude, bookmarks)
-  box.append(topics, status, notice, exclusions, panel, content)
+  box.append(topics, status, notice, exclusions, content)
 
   const blocked = node('div', 'brief-chips')
   const suggestions = node('div', 'brief-chips')
@@ -170,20 +171,25 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     }
   }
 
-  function togglePanel() {
-    showPanel(panel.hidden)
-    if (!data?.channels.length) renderFeed()
-    checkTopics()
-    if (data) renderStatus()
+  function openChannels() {
+    showExclusions(false)
+    renderChannels()
+    panel.showModal()
+    panel.scrollTop = 0
+    manage.setAttribute('aria-expanded', 'true')
+    if (desktop.matches) input.focus()
   }
-
-  function showPanel(open) {
-    if (open && !exclusions.hidden) showExclusions(false)
-    panel.hidden = !open
-    manage.setAttribute('aria-expanded', String(open))
-    manage.replaceChildren(glyph(open ? 'close' : 'plus'), node('span', '', 'Canali'))
+  manage.setAttribute('aria-expanded', 'false')
+  panel.onclose = () => {
+    manage.setAttribute('aria-expanded', 'false')
+    if (deferred && box.isConnected) renderFeed()
   }
-  showPanel(false)
+  panel.onclick = event => {
+    if (event.target !== panel) return
+    const rect = panel.getBoundingClientRect()
+    if (event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom) panel.close()
+  }
 
   const form = node('form', 'brief-find')
   const input = node('input')
@@ -195,9 +201,10 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   submit.type = 'submit'
   form.append(input, submit)
   const modes = node('div', 'brief-modes')
-  const topic = button('Suggerisci per tema', () => choose('topic'))
+  const topic = button('Per tema', () => choose('topic'))
+  topic.setAttribute('aria-label', 'Suggerisci per tema')
   const direct = button('Cerca canale', () => choose('channel'))
-  modes.append(topic, direct)
+  modes.append(direct, topic)
   function choose(value) {
     mode = value
     search++
@@ -207,13 +214,20 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     submit.disabled = false
     topic.setAttribute('aria-pressed', String(mode === 'topic'))
     direct.setAttribute('aria-pressed', String(mode === 'channel'))
-    input.placeholder = mode === 'topic' ? 'Es. geopolitica, scienza…' : 'Nome, @handle o link YouTube'
+    input.placeholder = mode === 'topic' ? 'Es. geopolitica' : 'Nome, @handle o link'
     input.setAttribute('aria-label', mode === 'topic' ? 'Tema da cercare su YouTube' : 'Nome, handle o link del canale')
   }
   choose(mode)
   const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
   const privacy = node('p', 'muted', 'All’inizio includo fino a 3 video degli ultimi 7 giorni per canale. Ogni 30 minuti il server controlla i nuovi video. Usa Chiedi con il tuo account YouTube, il modello configurato e fonti web. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
-  panel.append(node('h2', '', 'Aggiungi una fonte'), intro, modes, form, feedback, results, sources, recordings, privacy)
+  const heading = node('div', 'dialog-heading')
+  const title = node('h2', '', 'Canali delle notizie')
+  title.id = 'brief-channel-title'
+  const close = button('Chiudi', () => panel.close(), 'close', 'icon-button', true)
+  heading.append(title, close)
+  const activity = node('p', 'brief-status')
+  activity.setAttribute('role', 'status')
+  panel.append(heading, intro, modes, form, feedback, results, activity, sources, recordings, privacy)
   form.onsubmit = async event => {
     event.preventDefault()
     const token = ++search
@@ -237,7 +251,10 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const expandedProfiles = new Set()
   function channelRow(channel, selected) {
     const row = node('div', 'brief-channel')
-    const name = button('', () => openChannel(channel), null, 'brief-name')
+    const name = button('', () => {
+      panel.close()
+      openChannel(channel)
+    }, null, 'brief-name')
     const copy = node('span')
     copy.append(node('strong', '', channel.name))
     const hint = selected ? channel.error || channel.handle : channel.examples?.join(' · ') || channel.handle
@@ -253,11 +270,11 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
         if (box.isConnected) {
           update(response)
           schedule()
-          notify(channel.name + (selected ? ' rimosso' : ' aggiunto'))
+          feedback.textContent = channel.name + (selected ? ' rimosso' : ' aggiunto')
         }
       } catch (error) {
         action.disabled = false
-        notify(error.message)
+        feedback.textContent = error.message
       }
     }, null, 'text-button')
     action.disabled = !selected && added
@@ -292,6 +309,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function player(video, start, channel) {
     const el = button('', () => {
       desk.closeReader()
+      if (panel.open) panel.close()
       playItem({ id: video.id, title: video.title, duration: video.duration, author: channel.name, channel }, start ?? 0)
     }, null, 'brief-play')
     const image = node('img')
@@ -368,11 +386,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return row
   }
 
-  function select(section, label = '', bookmarksOnly = false) {
+  function select(section, bookmarksOnly = false) {
     category = section
-    tag = label
     saved = bookmarksOnly
-    showPanel(false)
     showExclusions(false)
     renderStatus()
     renderFeed()
@@ -381,33 +397,26 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
 
   function renderFeed() {
     if (!data) return
-    if (desk.busy()) {
+    if (desk.busy() || panel.open) {
       deferred = true
       return
     }
     deferred = false
-    const sections = [...new Set(data.stories.map(s => s.section))]
+    const sections = sectionsFor(data.stories)
     if (!sections.includes(category)) category = ''
-    if (!data.stories.some(s => s.tags.includes(tag))) tag = ''
-    bookmarks.disabled = false
+    manage.disabled = bookmarks.disabled = false
     bookmarks.setAttribute('aria-pressed', String(saved))
-    filters.replaceChildren()
+    filters.querySelectorAll('.news-tab').forEach(tab => tab.remove())
     for (const section of ['', ...sections]) {
-      const tab = button(section || 'Per te', () => select(section), section ? null : 'sparkle', 'news-tab')
+      const tab = button(section || 'Tutte', () => select(section), null, 'news-tab')
       tab.setAttribute('aria-pressed', String(!saved && section === category))
-      filters.append(tab)
+      filters.insertBefore(tab, manage)
     }
-    filters.append(manage)
     checkTopics()
     content.replaceChildren()
-    if (tag) {
-      const reset = button(tag, () => select(''), 'close', 'brief-reset')
-      reset.setAttribute('aria-label', 'Rimuovi filtro ' + tag)
-      content.append(reset)
-    }
     if (!saved && !data.stories.length) {
       if (!data.channels.length) {
-        if (panel.hidden) content.append(button('Aggiungi il primo canale', togglePanel, 'plus', 'text-button'))
+        content.append(button('Aggiungi il primo canale', openChannels, 'plus', 'text-button'))
         return
       }
       if (data.hiddenCount) {
@@ -419,20 +428,18 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
           : 'Nessun nuovo video pubblico questa settimana.'
       content.append(node('p', 'brief-empty', message))
     }
-    desk.render(edition(data), category, tag, saved)
+    desk.render(edition(data), category, saved)
     content.append(desk.root)
   }
 
   function update(response) {
     if (data && response.revision < data.revision) return
-    const initial = !data
-    const changed = initial || response.revision !== data.revision
+    const changed = !data || response.revision !== data.revision
     const stopped = data?.progress && !response.progress
     data = { ...data, ...response, progress: response.progress }
     if (changed) {
-      showPanel((!data.channels.length && exclusions.hidden) || (!initial && !panel.hidden))
       renderExclusions()
-      renderChannels()
+      if (panel.open) renderChannels()
     }
     if (changed || stopped) renderFeed()
     renderStatus()
@@ -443,8 +450,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const warnings = []
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
     if (data.groupingError) warnings.push('Raggruppamento in attesa')
-    const progress = panel.hidden && data.progress ? 'Aggiorno…' : data.progress
-    status.textContent = progress || warnings.join(' · ')
+    activity.textContent = data.progress || warnings.join(' · ')
+    status.textContent = data.progress ? 'Aggiorno…' : warnings.join(' · ')
     stamp.textContent = last ? 'Aggiornato ' + shortDate(last) : 'Aggiorna'
     refresh.classList.toggle('busy', !!data.progress)
     refresh.disabled = !!data.progress
@@ -484,6 +491,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       observer.disconnect()
       toolbar.remove()
       if (menu.open) menu.close()
+      if (panel.open) panel.close()
       desk.stop()
       clearTimeout(timer)
       request++

@@ -1,8 +1,7 @@
 import { showActionMenu } from './action-menu.js'
-import { brandIcons } from './briefing-brands.js'
 import { glyph } from './icons.js'
 import { mirrorCover, showPicture } from './briefing-pictures.js'
-import { groupsFor, matching, changes, version } from './briefing-model.js'
+import { matching, changes, version } from './briefing-model.js'
 
 const comparisonLabels = { conflicts: 'Versioni discordanti', opinions: 'Letture diverse' }
 
@@ -17,7 +16,7 @@ function stored(key) {
   try { return new Map(JSON.parse(localStorage.getItem(key))) } catch { return new Map() }
 }
 
-export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, selectTag, date }) {
+export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, date }) {
   const root = node('section', 'news-desk')
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
@@ -27,9 +26,8 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   document.body.append(dialog, menu)
   const read = stored('openyt-briefing-read')
   const stars = stored('openyt-briefing-bookmarks')
-  const expanded = new Set()
   const cards = new Map()
-  let category, filter, saved, selected, disconnectCover, groups, limit
+  let category, saved, selected, disconnectCover
 
   function persist(map) {
     while (map.size > (map === read ? 500 : 80)) map.delete(map.keys().next().value)
@@ -43,15 +41,12 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     persist(read)
     const card = cards.get(item)
     card.classList.toggle('was-read', on)
-    card.querySelector('.edition-meta').replaceWith(meta(item, card.closest('.edition-group').querySelector('h2')?.textContent))
+    card.querySelector('.edition-meta').replaceWith(meta(item))
   }
 
-  function meta(item, groupTitle, full = false, change) {
+  function meta(item, full = false, change) {
     const line = node('div', 'edition-meta')
-    const icons = brandIcons(item)
-    if (icons) line.append(icons)
     if (full || item.section !== category) line.append(node('b', '', item.section))
-    if (item.topic && !['Altri temi', item.section, groupTitle].includes(item.topic)) line.append(node('span', '', item.topic))
     const published = item.timeline[0]?.published ?? item.published
     const time = node('time', '', full ? date.format(published) : age(published))
     time.dateTime = new Date(published).toISOString()
@@ -123,7 +118,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     }
   }, { rootMargin: '400px' })
 
-  function article(item, groupTitle) {
+  function article(item, lead) {
     const change = changes(item, read)
     const card = node('article', 'edition-item')
     cards.set(item, card)
@@ -137,45 +132,10 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const copy = node('div', 'edition-copy')
     const heading = node('h3')
     heading.append(button(item.title, () => open(item), null, 'edition-title'))
-    copy.append(heading, meta(item, groupTitle, false, change))
+    copy.append(heading, meta(item, false, change))
+    if (lead && item.summary !== item.title) copy.append(node('p', 'edition-deck', item.summary))
     card.append(slot, copy, bookmark(item))
     return card
-  }
-
-  function drawList() {
-    observer.disconnect()
-    cards.clear()
-    root.replaceChildren()
-    for (const { key, topic, stories } of groups.slice(0, limit)) {
-      const section = node('section', 'edition-group')
-      const [latest, ...earlier] = stories
-      if (earlier.length) {
-        const heading = node('h2', 'grouphead', topic)
-        const details = node('details', 'edition-earlier')
-        const summary = node('summary', '', earlier.length === 1 ? 'Un’altra notizia' : 'Altre ' + earlier.length + ' notizie')
-        summary.append(glyph('down'))
-        details.open = expanded.has(key)
-        details.ontoggle = () => {
-          if (!details.isConnected) return
-          if (details.open) expanded.add(key)
-          else expanded.delete(key)
-        }
-        details.append(summary, ...earlier.map(item => article(item, topic)))
-        section.append(heading, article(latest, topic), details)
-      } else section.append(article(latest))
-      root.append(section)
-    }
-    if (limit < groups.length) {
-      root.append(button('Mostra altre notizie', () => {
-        const next = groups[limit].stories[0]
-        limit += 8
-        drawList()
-        const title = cards.get(next).querySelector('.edition-title')
-        title.focus({ preventScroll: true })
-        title.scrollIntoView({ block: 'nearest' })
-      }, 'down', 'edition-more'))
-    }
-    if (saved && !groups.length) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
   }
 
   function open(item) {
@@ -188,7 +148,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero)
     const heading = node('h2')
     heading.append(node('span', '', item.title))
-    section.append(hero, meta(item, '', true, change), heading)
+    section.append(hero, meta(item, true, change), heading)
     contents(section, item, change)
     body.append(section)
     if (item.timeline.length) body.append(developments(item, change))
@@ -260,14 +220,6 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     for (const { title, text } of item.insights) topics.append(disclosure(title, text))
     if (topics.childElementCount) section.append(topics)
     section.append(references(item.parts, change?.source))
-    if (item.tags.length && !saved) {
-      const tags = node('div', 'brief-chips')
-      for (const tag of item.tags) tags.append(button(tag, () => {
-        closeReader()
-        selectTag(tag)
-      }, null, 'brief-tag'))
-      section.append(tags)
-    }
   }
 
   function developments(item, change) {
@@ -304,19 +256,16 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   }
   dialog.onclose = () => { if (!dialog.open && selected) closeReader() }
 
-  function render(entries, tab, tag, bookmarks) {
-    if (category !== tab || filter !== tag || saved !== bookmarks) {
-      limit = 8
-      expanded.clear()
-    }
+  function render(entries, tab, bookmarks) {
     category = tab
-    filter = tag
     saved = bookmarks
     const stories = saved ? [...stars.values()].reverse().map(story =>
       entries.find(entry => entry.keys.some(key => story.keys.includes(key))) || story)
-      : entries.filter(item => (!tab || item.section === tab) && (!tag || item.tags.includes(tag)))
-    groups = groupsFor([...new Set(stories)])
-    drawList()
+      : entries.filter(item => !tab || item.section === tab)
+    observer.disconnect()
+    cards.clear()
+    root.replaceChildren(...[...new Set(stories)].map((item, index) => article(item, index === 0)))
+    if (saved && !stories.length) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
   }
 
   function stop() {

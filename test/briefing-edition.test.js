@@ -1,8 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { edition, groupsFor, matching, changes, version } from '../public/briefing-model.js'
+import { edition, sectionsFor, matching, changes, version } from '../public/briefing-model.js'
 import { pictureChoices } from '../public/briefing-pictures.js'
-import { newsBrands } from '../public/briefing-brands.js'
 import { articlePhotoUrl } from '../src/sources.js'
 import { stories } from '../src/briefing.js'
 
@@ -21,17 +20,13 @@ test('headlines with a shared timestamp keep separate reading history and bookma
   assert.equal(changes(b, read), undefined)
   assert.equal(matching(new Map([[a.id, a]]), b), undefined)
   assert.equal(changes(a, read), undefined)
-  assert.deepEqual(newsBrands(a), [])
-  assert.equal(newsBrands({ ...b, title: 'Novità per ChatGPT' })[0].name, 'OpenAI')
 })
 
-test('the first item in each subtopic keeps its rank, with separate sections and no catch-all grouping', () => {
-  const [a, b] = render(first, other)
-  const c = { ...a, id: 'c', section: 'Economia' }
-  const d = { ...a, id: 'd', topic: 'Altri temi' }
-  const e = { ...d, id: 'e' }
-  const groups = groupsFor([b, c, a, d, e])
-  assert.deepEqual(groups.map(g => g.stories), [[b, a], [c], [d], [e]])
+test('the category bar uses one stable level regardless of subtopics and publication order', () => {
+  const stories = [first, other, { ...first, section: 'Tecnologia' }, { ...first, section: 'Economia' }]
+  assert.deepEqual(sectionsFor(stories), ['Politica', 'Economia', 'Tecnologia'])
+  assert.deepEqual(sectionsFor(stories.reverse()), ['Politica', 'Economia', 'Tecnologia'])
+  assert.deepEqual(sectionsFor([]), [])
 })
 
 test('a follow-up keeps its own source and counts only steps since the last read passage', () => {

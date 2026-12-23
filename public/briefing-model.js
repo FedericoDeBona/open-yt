@@ -1,3 +1,5 @@
+export const categories = ['Politica', 'Mondo', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport']
+
 // Keep the references needed by the reader with each story, including when
 // the reader stays open across a refresh or a bookmark leaves the live feed.
 export function edition({ stories, videos, channels }) {
@@ -32,17 +34,10 @@ export function edition({ stories, videos, channels }) {
   })
 }
 
-// Keep the server's ordering (developments first). Never put all the
-// unclassified stories or all the stories from one channel in a drawer.
-export function groupsFor(items) {
-  const groups = new Map()
-  for (const story of items) {
-    const { section, topic } = story
-    const key = topic && topic !== 'Altri temi' ? JSON.stringify([section, topic]) : story.id
-    if (!groups.has(key)) groups.set(key, { key, topic, stories: [] })
-    groups.get(key).stories.push(story)
-  }
-  return [...groups.values()]
+// Filtering keeps the server's chronology and priority for developments.
+export function sectionsFor(stories) {
+  const available = new Set(stories.map(s => s.section))
+  return categories.filter(section => available.has(section))
 }
 
 export function version(story) {

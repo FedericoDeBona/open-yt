@@ -10,9 +10,9 @@ const groups = ['La Camera approva la riforma', 'Al via il torneo', 'Arretrano i
   section: ['Politica', 'Cronaca', 'Ambiente'][i], title, summary: title, tags: [], keys: [video.id + '.0.' + i]
 }))
 const indices = [
-  { section: 'Politica', topic: 'Italia', subjects: ['Riforma fiscale'] },
-  { section: 'Cronaca', topic: 'Calcio', subjects: ['Campionato'] },
-  { section: 'Ambiente', topic: 'Glaciologia', subjects: ['Riscaldamento globale'] }
+  { category: 'Politica', section: 'Politica', topic: 'Italia', subjects: ['Riforma fiscale'] },
+  { category: 'Sport', section: 'Cronaca', topic: 'Calcio', subjects: ['Campionato'] },
+  { category: 'Scienza', section: 'Ambiente', topic: 'Glaciologia', subjects: ['Riscaldamento globale'] }
 ]
 
 function fixture(options = {}) {
@@ -124,4 +124,40 @@ test('only missing subtopics are retried and valid topics can be reused', async 
   await open().refresh()
   assert.deepEqual(calls, [[3, []], [1, ['Italia', 'Glaciologia']]])
   assert.equal(open().view().hiddenCount, 2)
+})
+
+test('each headline receives one broad category even with an inconsistent preliminary section', async () => {
+  const batch = Array(4).fill(groups[0])
+  const index = await classifyTopics(batch, [], async () => ({ items: [
+    { id: 0, category: 'Politica', topic: 'ONU', subjects: [] },
+    { id: 1, category: 'Mondo', topic: 'Italia', subjects: [] },
+    { id: 2, category: 'tecnologia', topic: 'Robotica', subjects: [] },
+    { id: 3, category: 'Altre notizie', topic: 'Gaza', subjects: [] }
+  ] }))
+  assert.deepEqual(index.map(row => row.category), ['Mondo', 'Politica', 'Tecnologia', 'Mondo'])
+})
+
+test('unassigned passages get a cached category using only the remaining sentences and respect exclusions', async () => {
+  const saved = { edited: true, channels: [channel], revision: 1, exclusions: [], videos: [structuredClone(video)],
+    groups: [{ ...groups[0], index: indices[0] }] }
+  let calls = 0
+  const open = () => createBriefing({
+    now: () => 10, account: () => ({}), load: () => saved, persist: () => {}, uploads: assert.fail,
+    classify: async batch => {
+      calls++
+      assert.equal(batch.length, 1)
+      assert.equal(batch[0].summary, 'Inizia il torneo. Si sciolgono i ghiacciai.')
+      return [{ section: 'Altre notizie', category: 'Sport', topic: 'Calcio', subjects: ['Campionato'] }]
+    }
+  })
+  const feed = open()
+  await feed.refresh()
+  assert.deepEqual(feed.view().stories.map(s => s.section), ['Politica', 'Sport'])
+  await open().refresh()
+  assert.equal(calls, 1)
+  feed.setExcluded('Campionato', true)
+  assert.deepEqual(feed.view().stories.map(s => s.section), ['Politica'])
+  saved.groups.push({ ...groups[1], index: indices[1] })
+  assert.equal(feed.view().stories.at(-1).parts[0].summary, 'Si sciolgono i ghiacciai.')
+  assert.equal(feed.view().stories.at(-1).section, 'Società')
 })
