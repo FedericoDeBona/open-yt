@@ -157,7 +157,9 @@ Apri **News → Canali**. Con **Suggerisci per tema** inserisci un argomento e g
 
 Il primo controllo include fino a tre video pubblici degli ultimi sette giorni per canale. Poi il server controlla la scheda Video ogni 30 minuti anche con l’app chiusa. Puoi usare il pulsante di aggiornamento per anticipare il controllo. In **Canali → Video monitorati** trovi le pubblicazioni, l’origine del testo e gli eventuali tentativi da ripetere. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
 
-La prima pagina mostra titoli ed etichette per macroargomento. Le sezioni nascono dalle notizie del momento. Tocca una sezione nella barra in alto per esplorarla o **Tutte** per tornare alla panoramica. Tocca un’etichetta sotto un titolo per trovare le notizie collegate, anche in sezioni diverse. Premi la × sull’etichetta selezionata per togliere il filtro.
+La prima pagina mostra titoli ed etichette per macroargomento. Dentro ogni sezione trovi sottotemi apribili con il numero di notizie. In **Politica**, per esempio, l’IA raggruppa le vicende per paese o conflitto, come **Italia**, **Israele/Palestina** o **Russia/Ucraina**. Compaiono solo i sottotemi con notizie visibili. Tocca una sezione nella barra in alto per esplorarla o **Tutte** per tornare alla panoramica. Tocca un’etichetta sotto un titolo per trovare le notizie collegate, anche in sezioni diverse. Premi la × sull’etichetta selezionata per togliere il filtro.
+
+In **News → Temi esclusi** trovi già **Sport**, **Clima**, **Sponsor** e **Pubblicità**. Tocca **+** su un suggerimento o scrivi un tema e premi **Escludi**. Il filtro vale per le notizie attuali e future di tutti i canali e lascia visibili le altre notizie dello stesso video. Tocca **×** sul tema per rimuovere il filtro. Le preferenze si sincronizzano tra i dispositivi.
 
 Apri un titolo per leggere la sintesi della vicenda. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 

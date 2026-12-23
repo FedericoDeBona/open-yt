@@ -11,9 +11,18 @@
 }
 .brief-manage { color: var(--accent-text); gap: 4px; }
 .brief-manage .glyph { width: 17px; height: 17px; }
-.brief-status { color: var(--muted); font-size: 13px; margin: 12px 0 18px; }
+.brief-info { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 8px; }
+.brief-status { color: var(--muted); font-size: 13px; }
+.brief-info .brief-manage { color: var(--muted); }
+.brief-info .brief-manage:is(:hover,[aria-expanded=true]) { color: var(--accent-text); }
+.brief-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+.brief-chips:empty { display: none; }
+.brief-chips button { min-height: 34px; gap: 5px; font-size: 13px; text-align: left; }
+.brief-chips .glyph { flex: none; width: 14px; height: 14px; }
+.brief-chips .brief-reset { flex-direction: row-reverse; }
+.brief-exclusions .brief-find { margin-top: 18px; }
+.brief-exclusions p { font-size: 14px; }
 .brief-status.working { color: var(--accent-text); }
-.brief-status:empty { margin: 14px 0 0; }
 .brief-panel {
   background: var(--panel); border-radius: 20px; padding: clamp(16px, 2cqw, 23px); box-shadow: var(--rim);
 }
@@ -52,10 +61,20 @@
 .brief-empty { padding-block: 32px; color: var(--muted); }
 .brief-group { border-radius: 20px; padding: clamp(10px,1.3cqw,16px); background: var(--panel); box-shadow: var(--rim); }
 .brief-group h2 {
-  display: flex; align-items: center; gap: 10px; font-size: clamp(18px,2.1cqw,22px); margin: 4px 5px 14px;
+  display: flex; align-items: center; gap: 10px; font-size: clamp(18px,2.1cqw,22px); margin: 4px 5px 2px;
 }
 .brief-group h2::before { content: ''; width: 4px; height: 1em; background: var(--accent-text); border-radius: 3px; }
 .brief-group h2 span { margin-left: auto; font-size: 13px; letter-spacing: 0; color: var(--muted); font-weight: 550; }
+.brief-subtopic + .brief-subtopic { border-top: 1px solid var(--line); }
+.brief-subtopic[open]:not(:last-child) { padding-bottom: 12px; }
+.brief-subtopic > summary {
+  display: flex; align-items: center; gap: 8px; min-height: 44px;
+  padding: 6px; color: var(--accent-text); font-size: 15px;
+}
+.brief-subtopic > summary strong { font-weight: 630; }
+.brief-subtopic > summary span { color: var(--muted); font-size: 12px; font-weight: 560; }
+.brief-subtopic > summary .glyph { margin-left: auto; width: 16px; height: 16px; flex: none; }
+.brief-subtopic[open] > summary .glyph { rotate: 180deg; }
 .brief-story { background: var(--bg); box-shadow: var(--rim); padding: 14px clamp(14px,1.8cqw,22px); border-radius: 13px; }
 .brief-story + .brief-story { margin-top: 9px; }
 .brief-title {

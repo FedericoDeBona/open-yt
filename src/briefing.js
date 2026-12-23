@@ -2,6 +2,7 @@ import { AppError, read, write } from './state.js'
 import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
+import { changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
 
@@ -25,30 +26,48 @@ function references(notes) {
   return [...sources.values()].sort(latest)
 }
 
-export function stories(videos, groups, editing = false) {
+function edition(videos, groups, editing, exclusions) {
+  const hidden = exclusionFilter(exclusions)
+  let hiddenCount = 0
   const notes = new Map(notesFor(videos).map(note => [note.key, note]))
   const stories = []
-  for (const { title, summary, section, tags, keys, insights = [] } of groups) {
+  function publish(article, parts) {
+    if (hidden(article)) {
+      hiddenCount++
+      return
+    }
+    const { title, summary, tags, insights = [] } = article
+    stories.push({ title, summary, section: sectionFor(article.section), topic: topicFor(article),
+      tags, insights, parts, published: parts[0].published })
+  }
+  for (const article of groups) {
+    const { section, keys } = article
     // Drop the whole article if any reference expires.
     if (!section || !keys.length || !keys.every(key => notes.has(key))) continue
-    const parts = references(keys.map(key => notes.get(key)))
-    stories.push({ title, summary, section, tags, insights, parts, published: parts[0].published })
+    // Consume the references even when hidden, or they reappear as unedited stories.
+    publish(article, references(keys.map(key => notes.get(key))))
     keys.forEach(key => notes.delete(key))
   }
   // Do not fill the front page with temporary chapter headings mid-update.
   if (!editing) {
     for (const part of references(notes.values())) {
-      stories.push({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], insights: [], parts: [part], published: part.published })
+      publish({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [] }, [part])
     }
   }
-  return stories.sort(latest)
+  return { stories: stories.sort(latest), hiddenCount }
+}
+
+export function stories(videos, groups, editing = false) {
+  return edition(videos, groups, editing, []).stories
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  analyze = analyzeVideo, group = groupStories, writer, load = read, persist = write, now = Date.now } = {}) {
+  analyze = analyzeVideo, group = groupStories, writer, classify, load = read, persist = write, now = Date.now } = {}) {
   const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
-  let backfill = !!writer && state.groups.some(article => !article.insights)
+  state.exclusions ??= ['Sport', 'Clima', 'Sponsor', 'Pubblicità']
+  const needsIndex = article => article.index?.section !== sectionFor(article.section)
+  let backfill = (!!classify && state.groups.some(needsIndex)) || (!!writer && state.groups.some(article => !article.insights))
   let running, progress, again = false
   let apify = 0
 
@@ -65,7 +84,19 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError,
       channels: channels.map(({ seen, ...channel }) => channel),
       videos: videos.map(({ parts, ...video }) => ({ ...video, count: parts?.length })),
-      stories: stories(videos, groups, state.regroup && !groupingError)
+      exclusions: state.exclusions,
+      ...edition(videos, groups, state.regroup && !groupingError, state.exclusions)
+    }
+  }
+
+  function setExcluded(topic, excluded) {
+    const next = changeExclusions(state.exclusions, topic, excluded)
+    if (next.length === state.exclusions.length) return
+    state.exclusions = next
+    save()
+    if (!excluded && writer && state.groups.some(article => !article.insights)) {
+      backfill = true
+      if (running) again = true
     }
   }
 
@@ -124,6 +155,36 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       (!v.parts || v.pending) && (manual || !v.retry || v.retry <= now()))
   }
 
+  async function indexTopics() {
+    if (!classify) return
+    const queue = state.groups.filter(needsIndex)
+    const retried = new Set()
+    while (queue.length && !again) {
+      progress = 'Organizzo i sottotemi'
+      const batch = queue.splice(0, 24)
+      const known = [...new Set(state.groups.map(g => g.index?.topic).filter(Boolean))]
+      let results
+      try {
+        results = await classify(batch, known)
+      } catch {
+        // Keep the previous labels and retry on the next scan.
+        break
+      }
+      let changed = false
+      for (const [i, article] of batch.entries()) {
+        if (!state.groups.includes(article)) continue
+        if (results[i]) {
+          article.index = results[i]
+          changed = true
+        } else if (!retried.has(article)) {
+          retried.add(article)
+          queue.push(article)
+        }
+      }
+      if (changed) save()
+    }
+  }
+
   async function enrich(user, fresh) {
     const queue = state.groups.filter(article => !article.insights)
     if (!writer || !queue.length) return
@@ -139,6 +200,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     async function worker() {
       while (queue.length && !again) {
         const article = queue.shift()
+        if (exclusionFilter(state.exclusions)(article)) continue
         let insights
         try {
           insights = await writeArticle(article)
@@ -200,10 +262,11 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     state.videos = state.videos.filter(v => !v.parts || ++complete <= 60)
     if (state.regroup) {
       progress = 'Preparo titoli e sezioni'
-      const revision = state.revision
+      // Removing a source replaces the groups. Changing a filter only changes the view.
+      const previous = state.groups
       try {
-        const groups = await group(state.videos.filter(v => v.parts?.length), state.groups)
-        if (state.revision !== revision) return
+        const groups = await group(state.videos.filter(v => v.parts?.length), previous)
+        if (state.groups !== previous) return
         state.edited = true
         state.groups = groups
         state.regroup = false
@@ -213,6 +276,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
       save()
     }
+    await indexTopics()
     await enrich(user, fresh)
   }
 
@@ -230,16 +294,22 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     })
     return running
   }
-  return { view, add, remove, refresh }
+  return { view, add, remove, refresh, setExcluded }
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts, writer: insightWriter })
+  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics })
   const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   app.get('/api/briefing/find', async (req, res) => {
     allow('briefing-find', req.sessionId, 20, 60000)
     res.json({ channels: await findChannels(req.query, req.sessionId) })
+  })
+  app.post('/api/briefing/exclusions', (req, res) => {
+    allow('briefing-exclusions', req.sessionId, 60, 60000)
+    briefing.setExcluded(req.body?.topic, req.body?.excluded)
+    void refresh(false)
+    res.json(briefing.view())
   })
   app.post('/api/briefing/channels', async (req, res) => {
     allow('briefing-add', req.sessionId, 20, 60000)
