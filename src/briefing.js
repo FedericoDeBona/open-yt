@@ -7,6 +7,7 @@ import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, section
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, joinEvents, notesFor, reconcileHeadlines } from './briefing-analysis.js'
+import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
 import { due, scanChannel } from './briefing-scan.js'
 import { lifetime, newsMemory } from './briefing-memory.js'
@@ -41,8 +42,9 @@ function remainingArticles(notes) {
   return references(notes.values()).map(part => {
     const source = notes.get(part.keys[0]).part
     const signature = part.keys.join(',')
-    const index = source.fallback?.signature === signature ? source.fallback.index : undefined
-    const article = { title: part.title, summary: part.summary, section: 'Altre notizie', tags: [], index }
+    const saved = source.fallback?.signature === signature ? source.fallback : {}
+    const article = { title: part.title, summary: part.summary, section: 'Altre notizie', tags: [],
+      index: saved.index, cover: saved.cover, coverChecked: saved.coverChecked }
     return { article, part, source, signature }
   })
 }
@@ -61,7 +63,7 @@ function edition(videos, groups, editing, exclusions, updates) {
     }
     const { title, summary, tags, insights = [] } = article
     describeOrigins(parts, recordings)
-    const story = { eventId: article.eventId, title, summary, section: categoryFor(article), topic: topicFor(article),
+    const story = { eventId: article.eventId, cover: coverReference(article.cover), title, summary, section: categoryFor(article), topic: topicFor(article),
       tags, insights, parts, published: article.published ?? parts[0].published }
     stories.push(story)
     for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
@@ -88,7 +90,7 @@ export function stories(videos, groups, editing = false) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare,
+  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers,
   load, persist, now = Date.now, random = Math.random } = {}) {
   const memory = load ? undefined : newsMemory({ now })
   if (memory) {
@@ -117,14 +119,13 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   const needsReconciliation = () => memory && state.groups.some(article => !article.reconciled)
   if (needsReconciliation()) state.regroup = true
   const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
-  function pendingIndexes() {
-    const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
-    for (const article of state.groups) for (const key of article.keys) notes.delete(key)
-    const queue = state.groups.filter(needsIndex).map(article => ({ article }))
-    return queue.concat(remainingArticles(notes).filter(({ article }) => needsIndex(article)))
+  function articles(notes = notesFor(state.videos)) {
+    const remaining = new Map(notes.map(note => [note.key, note]))
+    for (const article of state.groups) for (const key of article.keys) remaining.delete(key)
+    return state.groups.map(article => ({ article })).concat(remainingArticles(remaining))
   }
-  let backfill = (!!updates && state.groups.length > 0) ||
-    (!!classify && pendingIndexes().length > 0) || (!!writer && state.groups.some(article => !article.insights))
+  let backfill = (!!updates && state.groups.length > 0) || (!!writer && state.groups.some(article => !article.insights)) ||
+    ((!!covers || !!classify) && articles().some(({ article }) => (covers && !article.cover) || (classify && needsIndex(article))))
   let running, checking, progress, again = false
   const queue = new Map()
   const processing = new Set()
@@ -260,9 +261,61 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     })().finally(() => { checking = undefined })
   }
 
+  function getCover(id) {
+    wake()
+    const hidden = exclusionFilter(state.exclusions)
+    const matches = g => g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
+    const group = state.groups.find(matches) || ((!state.regroup || state.groupingError)
+      && articles().find(({ article }) => matches(article))?.article)
+    idle()
+    return group?.cover
+  }
+
+  async function illustrate() {
+    if (!covers) return
+    const rows = notesFor(state.videos)
+    const notes = new Map(rows.map(note => [note.key, note]))
+    const groups = state.groups
+    const pending = []
+    let changed = false
+    function assign({ article, source, signature }, cover) {
+      const target = source ? (source.fallback = { signature, index: article.index }) : article
+      target.cover = cover
+      target.coverChecked = now()
+      changed = true
+    }
+    for (const entry of articles(rows)) {
+      const { article, part } = entry
+      if (part && state.regroup && !state.groupingError) continue
+      const cited = (part || article).keys.map(k => notes.get(k)).find(n => n?.part.cover &&
+        n.check?.evidence?.some(e => e.url === n.part.cover.page))
+      if (cited) {
+        if (article.cover?.image === cited.part.cover.image && article.cover.page === cited.part.cover.page) continue
+        assign(entry, cited.part.cover)
+      } else {
+        if (article.cover && !article.cover.subject) assign(entry, undefined)
+        else if (article.cover || article.coverChecked + lifetime > now()) continue
+        pending.push(entry)
+      }
+    }
+    if (pending.length) {
+      progress = 'Cerco le copertine'
+      try {
+        const results = await covers(pending.map(entry => entry.article))
+        if (state.groups !== groups) return
+        for (const [i, entry] of pending.entries()) {
+          if (results[i] !== undefined) assign(entry, results[i])
+        }
+      } catch {
+        // A missing image must never prevent publication or block the queue.
+      }
+    }
+    if (changed) save()
+  }
+
   async function indexTopics() {
     if (!classify) return
-    const queue = pendingIndexes()
+    const queue = articles().filter(({ article }) => needsIndex(article))
     const retried = new Set()
     while (queue.length && !again) {
       progress = 'Organizzo le categorie'
@@ -281,8 +334,11 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         if (source ? !state.videos.some(v => v.parts?.includes(source)) : !state.groups.includes(article)) continue
         if (results[i]) {
           const index = results[i]
-          if (source) source.fallback = { signature, index }
-          else article.index = index
+          if (source) source.fallback = { signature, index, cover: article.cover }
+          else {
+            article.index = index
+            if (!article.cover) delete article.coverChecked
+          }
           changed = true
         } else if (!retried.has(entry)) {
           retried.add(entry)
@@ -329,6 +385,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     apify = 0
     do {
       again = false
+      if (backfill) await illustrate()
       backfill = false
       if (checking) await checking
       if (!state.channels.length) return
@@ -418,6 +475,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function edit(user, fresh) {
     if (state.regroup) await groupEdition()
+    await indexTopics()
+    await illustrate()
     if (updates && !again && !state.regroup) {
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
@@ -431,12 +490,13 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           state.groups = merged
           updates.regroup(merged)
           save()
+          await indexTopics()
+          await illustrate()
         }
       } catch {
         // Keep the last good timeline and retry the new passages next scan.
       }
     }
-    await indexTopics()
     if (!queue.size && !checking) await enrich(user, fresh)
   }
 
@@ -460,13 +520,21 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     })
     return running
   }
-  return { view, add, remove, refresh, setExcluded }
+  return { view, add, remove, refresh, setExcluded, getCover }
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments })
+  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers })
   const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
+  // The client supplies an opaque key, never a remote URL.
+  app.get('/api/briefing/cover/:id', async (req, res) => {
+    allow('briefing-cover', req.sessionId, 120, 60000)
+    const cover = briefing.getCover(req.params.id)
+    const photo = cover && await articlePhoto(cover.page, cover.image).catch(() => null)
+    if (!photo) return res.status(404).end()
+    res.set('Cache-Control', 'private, max-age=86400').type(photo.type).send(photo.bytes)
+  })
   // Only serve photos from citations on currently visible stories.
   app.get('/api/briefing/photo/:key', async (req, res) => {
     allow('briefing-photo', req.sessionId, 40, 60000)

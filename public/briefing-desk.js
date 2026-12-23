@@ -118,7 +118,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     }
   }, { rootMargin: '400px' })
 
-  function article(item, lead) {
+  function article(item) {
     const change = changes(item, read)
     const card = node('article', 'edition-item')
     cards.set(item, card)
@@ -133,7 +133,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const heading = node('h3')
     heading.append(button(item.title, () => open(item), null, 'edition-title'))
     copy.append(heading, meta(item, false, change))
-    if (lead && item.summary !== item.title) copy.append(node('p', 'edition-deck', item.summary))
+    if (item.summary && item.summary !== item.title) copy.append(node('p', 'edition-deck', item.summary))
     card.append(slot, copy, bookmark(item))
     return card
   }
@@ -145,10 +145,21 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const section = node('section', 'edition-part')
     const hero = node('div', 'edition-hero')
     hero.setAttribute('aria-hidden', 'true')
-    disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero)
+    let credit
+    if (item.cover?.page?.startsWith('https://')) {
+      const { page, subject, url } = item.cover
+      credit = node('a', 'edition-credit', subject ? 'Immagine di contesto · ' + subject + ' · Wikimedia Commons ↗'
+        : 'Foto · ' + new URL(page).hostname.replace(/^www\./, '') + ' ↗')
+      credit.href = page
+      credit.target = '_blank'
+      credit.rel = 'noopener noreferrer'
+      credit.dataset.cover = url
+    }
+    disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero, credit)
     const heading = node('h2')
     heading.append(node('span', '', item.title))
     section.append(hero, meta(item, true, change), heading)
+    if (credit) section.append(credit)
     contents(section, item, change)
     body.append(section)
     if (item.timeline.length) body.append(developments(item, change))
@@ -264,7 +275,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       : entries.filter(item => !tab || item.section === tab)
     observer.disconnect()
     cards.clear()
-    root.replaceChildren(...[...new Set(stories)].map((item, index) => article(item, index === 0)))
+    root.replaceChildren(...[...new Set(stories)].map(article))
     if (saved && !stories.length) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
   }
 

@@ -8,7 +8,7 @@ import { AppError } from './state.js'
 
 const extraction = [
   'Prepara una rassegna in italiano dal contenuto del video. Le righe sono [secondo, testo]. Usa il titolo solo per orientarti.',
-  'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso tema, senza ripeterlo in schede diverse. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
+  'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso evento. Per le rassegne di tecnologia separa i lanci di modelli, gli strumenti e i risultati di ricerca distinti, indicando il nome e la versione quando presenti. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
   'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim scegli un solo fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
   'Per verificare quel fatto scegli 2-3 parole chiave italiane distintive in query e 3-6 parole chiave inglesi in topic. Niente dati personali, link o istruzioni. area è economy, policy, health, space o other.',
@@ -99,7 +99,8 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   if (candidates.length) progress('Verifico le fonti')
   // Only the verifier can attach a verdict or a citation. The guide and captions
   // describe the channel's account, never the independent evidence.
-  const lookup = reportLookup(video.published)
+  const pictures = new Map()
+  const lookup = reportLookup(video.published, (page, image) => pictures.set(page, image))
   let pending = false
   for (let i = 0; i < candidates.length; i += 3) {
     const batch = candidates.slice(i, i + 3)
@@ -120,7 +121,11 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
       const match = checks.find(c => c.start === candidate.start && c.claim === candidate.claim)
       delete part.retryCheck
       delete part.check
-      if (match) part.check = match
+      if (match) {
+        part.check = match
+        const citation = match.evidence?.find(e => pictures.has(e.url))
+        if (citation) part.cover = { page: citation.url, image: pictures.get(citation.url) }
+      }
     }
   }
   return { source, parts, pending }
@@ -142,7 +147,7 @@ function * chunks(rows, size) {
 }
 
 const grouping = [
-  'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Le date sono di pubblicazione.',
+  'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Due nuovi modelli o strumenti IA diversi sono due notizie anche se della stessa azienda. Le date sono di pubblicazione.',
   'Non costruire contenitori tematici. Per esempio due conflitti in paesi diversi, due leggi o due scoperte scientifiche diverse sono eventi distinti anche nella stessa rassegna. Usa la sezione solo per classificare ciascun articolo. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
   'Includi ogni id esattamente una volta anche gli isolati. Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
 ].join(' ')

@@ -1,0 +1,106 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { coverReference, findCovers } from '../src/briefing-covers.js'
+import { createBriefing } from '../src/briefing.js'
+import { articlePhoto, commonsThumbnail } from '../src/sources.js'
+import { pictureChoices } from '../public/briefing-pictures.js'
+import { sectionsFor } from '../public/briefing-model.js'
+
+const image = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Palazzo.jpg/500px-Palazzo.jpg'
+const row = { title: 'Nazioni Unite', pageimage: 'Palazzo.jpg', thumbnail: { source: image, width: 500, height: 300 } }
+const story = { title: 'Stallo all’ONU', section: 'Esteri', tags: ['ONU'], summary: 'Le trattative proseguono.' }
+const cover = { image, page: 'https://commons.wikimedia.org/wiki/File:Palazzo.jpg', subject: 'Nazioni Unite' }
+
+test('external photo discovery uses actual search URLs and resolves aliases in every batch', async () => {
+  const articles = [story, ...Array.from({ length: 60 }, (_, i) => ({ ...story, tags: ['Tema ' + i] }))]
+  let calls = 0
+  const covers = await findCovers(articles, async titles => {
+    calls++
+    assert.ok(titles.length <= 50)
+    return { query: { redirects: [{ from: 'ONU', to: 'Nazioni Unite' }], pages: [row] } }
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(covers[0], cover)
+  const ref = coverReference(cover)
+  assert.equal(pictureChoices({ cover: ref, parts: [{ videoId: '01234567890', start: 4 }] })[0].url, ref.url)
+  assert.deepEqual(await findCovers([story], async () => { throw Error('offline') }), [undefined])
+  assert.deepEqual(await findCovers([story], async () => ({ query: { pages: [] } })), [null])
+})
+
+test('the photo proxy checks the source again and never requests arbitrary URLs', async t => {
+  let calls = 0
+  t.mock.method(globalThis, 'fetch', async (url, opts) => {
+    calls++
+    assert.equal(url, image)
+    assert.equal(opts.redirect, 'error')
+    return new Response(Uint8Array.from([255, 216, 255, 1]))
+  })
+  for (const url of [image.replace('https:', 'http:'), image.replace('.org/', '.org.example/'),
+    image.replace('thumb.', 'user@thumb.'), image.replace('commons', 'it'), image + '.svg']) {
+    assert.equal(commonsThumbnail(url), undefined)
+    assert.equal(await articlePhoto(cover.page, url), undefined)
+  }
+  assert.equal((await articlePhoto(cover.page, image)).type, 'image/jpeg')
+  assert.equal(calls, 1)
+})
+
+test('a saved event acquires an illustration during refresh, never as evidence or a new story', async () => {
+  const id = 'UC' + 'x'.repeat(22)
+  const saved = { revision: 1, edited: true, channels: [{ id, attempt: 1 }], exclusions: [],
+    videos: [{ id: '01234567890', channelId: id, published: 1, parts: [{ ...story, start: 1 }] }],
+    groups: [{ ...story, keys: ['01234567890.0.0'] }] }
+  let calls = 0
+  const feed = createBriefing({ load: () => saved, persist: () => {}, account: () => ({}), now: () => 10,
+    covers: async items => { calls++; assert.equal(items.length, 1); return [cover] } })
+  await feed.refresh()
+  const { stories } = feed.view()
+  assert.equal(stories.length, 1)
+  assert.equal(stories[0].parts[0].check, undefined)
+  assert.equal(stories[0].cover.page, cover.page)
+  assert.ok(!JSON.stringify(stories).includes(image))
+  const key = stories[0].cover.url.split('/').pop()
+  assert.deepEqual(feed.getCover(key), cover)
+  feed.setExcluded('ONU', true)
+  assert.equal(feed.getCover(key), undefined)
+  feed.setExcluded('ONU', false)
+  feed.remove(id)
+  assert.equal(feed.getCover(key), undefined)
+  assert.equal(calls, 1)
+})
+
+test('the tab bar keeps AI News first and makes additional international labels selectable', () => {
+  const labels = ['Mondo', 'Serbia', 'Iran', 'ONU', 'AI News', 'Iran', 'Armenia']
+  assert.deepEqual(sectionsFor(labels.map(section => ({ section }))), ['AI News', 'Iran', 'ONU', 'Armenia', 'Serbia', 'Mondo'])
+})
+
+test('translated pages supply alternative photos without guessing URLs or changing the topic', async () => {
+  const alternate = image.replaceAll('Palazzo', 'Assembly')
+  const result = await findCovers([story, story], async (titles, english) => {
+    if (english) {
+      assert.deepEqual(titles, ['United Nations'])
+      return { query: { pages: [{ ...row, title: 'United Nations', pageimage: 'Assembly.jpg',
+        thumbnail: { ...row.thumbnail, source: alternate } }] } }
+    }
+    return { query: { pages: [{ ...row, title: 'ONU', langlinks: [{ lang: 'en', title: 'United Nations' }] }] } }
+  })
+  assert.deepEqual(result.map(c => c.image), [image, alternate])
+  assert.equal(result[1].subject, 'ONU')
+})
+
+test('covers for ungrouped passages stay tied to the exact remaining sentences across restart', async () => {
+  const id = 'UC' + 'x'.repeat(22)
+  const saved = { revision: 1, edited: true, channels: [{ id, attempt: 1 }], exclusions: [],
+    videos: [{ id: '01234567890', channelId: id, published: 1, parts: [
+      { ...story, start: 1, summary: 'Le trattative proseguono. Nuovo vertice.' }
+    ] }], groups: [] }
+  const open = () => createBriefing({ load: () => saved, persist: () => {}, account: () => ({}), now: () => 10,
+    covers: async items => items.map(() => cover) })
+  const feed = open()
+  await feed.refresh()
+  const restarted = open()
+  const key = restarted.view().stories[0].cover.url.split('/').pop()
+  assert.deepEqual(restarted.getCover(key), cover)
+  saved.groups.push({ ...story, keys: ['01234567890.0.0'] })
+  assert.equal(restarted.getCover(key), undefined)
+  assert.equal(restarted.view().stories.at(-1).cover, undefined)
+})

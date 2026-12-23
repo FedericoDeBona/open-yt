@@ -47,13 +47,15 @@ async function photo(url) {
   img.referrerPolicy = 'no-referrer'
   img.src = url
   await img.decode()
-  if (img.naturalWidth >= 300 && img.naturalHeight >= 145) return img
+  if (img.naturalWidth >= 240 && img.naturalHeight >= 145) return img
 }
 
 export function pictureChoices(story) {
   const choices = []
   const photo = story.parts.find(p => /^\/api\/briefing\/photo\/[\w.-]+$/.test(p.photo))
-  if (photo) choices.push({ url: photo.photo })
+  const cover = story.cover
+  if (/^\/api\/briefing\/cover\/[a-f0-9]{64}$/.test(cover?.url)) choices.push({ url: cover.url })
+  if (photo && (!choices.length || cover.subject)) choices.push({ url: photo.photo })
   const { videoId, start, shared } = story.parts[0]
   if (!/^[\w-]{11}$/.test(videoId)) return choices
   if (Number.isFinite(start) && start >= 0) choices.push({ id: videoId, time: start })
@@ -91,9 +93,11 @@ function paint(slot, source) {
 
 // Mirror the visible cover, including a frame that finishes while reading.
 // A second video seek or publisher request is unnecessary.
-export function mirrorCover(cover, hero) {
+export function mirrorCover(cover, hero, credit) {
   const sync = () => {
-    if (cover.firstElementChild) paint(hero, cover.firstElementChild)
+    const source = cover.firstElementChild
+    if (source) paint(hero, source)
+    if (credit) credit.hidden = source?.getAttribute('src') !== credit.dataset.cover
   }
   sync()
   const observer = new MutationObserver(sync)
@@ -104,38 +108,16 @@ export function mirrorCover(cover, hero) {
 export async function showPicture(slot, story) {
   if (!slot.isConnected) return
   const choices = pictureChoices(story)
-  // Prefer a decoded cover immediately on returning to a topic, even if a
-  // higher priority source was unavailable on the previous visit.
-  for (const { url, id, time } of choices) {
-    const source = pictures.get(url || id + '/' + time)?.source
-    if (source) {
+  // A contextual image is already resolved during research. Only start a
+  // YouTube seek when all relevant external photos have actually failed.
+  for (const choice of choices) {
+    if (!slot.isConnected) return false
+    if (choice.id && navigator.connection?.saveData) continue
+    const source = await loadPicture(choice, slot)
+    if (source && slot.isConnected) {
       paint(slot, source)
       return true
     }
   }
-  const thumb = choices.find(c => c.url?.startsWith('https://i.ytimg.com/'))
-  const article = choices.find(c => c.url?.startsWith('/api/'))
-  const video = !navigator.connection?.saveData && choices.find(c => c.id)
-  // Paint the first usable result, then upgrade to a more specific one.
-  // Never wait on a slow frame before showing a single-topic thumbnail.
-  let priority = 0
-  async function display(choice, rank) {
-    if (!choice || !slot.isConnected || priority >= rank) return false
-    const source = await loadPicture(choice, slot)
-    if (!source || !slot.isConnected || priority >= rank) return false
-    priority = rank
-    paint(slot, source)
-    return true
-  }
-  const quick = display(thumb, 1)
-  const publisher = display(article, 3)
-  // Roundups have no safe generic thumbnail. Give the publisher a head
-  // start, then allow a frame in parallel if it is still pending.
-  if (article && video && !thumb) {
-    let timer
-    await Promise.race([publisher, new Promise(resolve => { timer = setTimeout(resolve, 800) })])
-    clearTimeout(timer)
-  } else if (article) await publisher
-  await Promise.all([quick, publisher, display(video, 2)])
-  return priority > 0
+  return false
 }

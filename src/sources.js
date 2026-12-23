@@ -73,24 +73,45 @@ const imageHosts = new Map([
   ['www.bbc.co.uk', 'ichef.bbci.co.uk']
 ])
 
+function publisherImage(page, value) {
+  const url = value && URL.parse(value, page)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
+      (url.hostname !== page.hostname && url.hostname !== imageHosts.get(page.hostname)) ||
+      /(?:logo|favicon|placeholder|default[-_]image|\.svg\b)/i.test(url.pathname)) return
+  return url.href
+}
+
 export function articlePhotoUrl(article, html) {
   const page = URL.parse(publisherUrl(article))
   if (!page) return
-  const doc = parseDocument(html)
-  for (const { attribs } of byTag(doc, 'meta')) {
+  for (const { attribs } of byTag(parseDocument(html), 'meta')) {
     if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
-    const url = attribs.content && URL.parse(attribs.content, page)
-    if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
-        (url.hostname !== page.hostname && url.hostname !== imageHosts.get(page.hostname)) ||
-        /(?:logo|favicon|placeholder|default[-_]image|\.svg\b)/i.test(url.pathname)) continue
-    return url.href
+    const url = publisherImage(page, attribs.content)
+    if (url) return url
   }
 }
 
-export async function articlePhoto(article) {
+export function commonsThumbnail(value) {
+  const url = URL.parse(value)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
+      !['upload.wikimedia.org', 'thumb.wikimedia.org'].includes(url.hostname) ||
+      !/^\/wikipedia\/commons\/thumb\/[a-f0-9]\/[a-f0-9]{2}\/[^/]+\/[^/]+\.(?:png|jpe?g|webp)$/i.test(url.pathname)) return
+  return url.href
+}
+
+export async function pageImages(titles, english = false) {
+  const endpoint = english ? 'https://en.wikipedia.org/w/api.php' : 'https://it.wikipedia.org/w/api.php'
+  return json(endpoint, {
+    action: 'query', titles: titles.join('|'), redirects: 1,
+    ...(english ? { prop: 'pageimages' } : { prop: 'pageimages|langlinks', lllang: 'en', lllimit: 'max' }),
+    piprop: 'thumbnail|name', pilicense: 'free', pithumbsize: 500, format: 'json', formatversion: 2
+  })
+}
+
+export async function articlePhoto(article, image) {
   const page = publisherUrl(article)
-  if (!page) return
-  const url = articlePhotoUrl(page, await request(page))
+  const url = page ? (image ? publisherImage(new URL(page), image) : articlePhotoUrl(page, await request(page)))
+    : commonsThumbnail(image)
   if (!url) return
   const bytes = await download(url, 4 * 1024 * 1024)
   if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { bytes, type: 'image/jpeg' }
@@ -365,7 +386,7 @@ export function reportDate(url, date, published) {
   }
 }
 
-export function reportLookup(published) {
+export function reportLookup(published, onImage) {
   const pages = new Map()
   return async ({ query, topic }, lines, claim) => {
     if (!bulletin || Date.now() >= bulletin.until) bulletin = { until: Date.now() + 600000, result: reportingLinks() }
@@ -388,6 +409,10 @@ export function reportLookup(published) {
       const html = await pages.get(url)
       const [source] = html ? await readPage(url, words, undefined, html) : []
       if (!source || relevance(source.text, words) < 2) return []
+      if (onImage) {
+        const image = articlePhotoUrl(url, html)
+        if (image) onImage(url, image)
+      }
       return [{ ...source, title: day + ' · ' + source.title }]
     }))
     return result.flat()

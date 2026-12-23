@@ -1,4 +1,5 @@
-export const categories = ['Politica', 'Mondo', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport']
+export const categories = ['AI News', 'Politica', 'Israele/Palestina', 'Russia/Ucraina', 'Iran', 'ONU', 'Stati Uniti',
+  'Unione europea', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport', 'Mondo']
 
 // Keep the references needed by the reader with each story, including when
 // the reader stays open across a refresh or a bookmark leaves the live feed.
@@ -37,7 +38,9 @@ export function edition({ stories, videos, channels }) {
 // Filtering keeps the server's chronology and priority for developments.
 export function sectionsFor(stories) {
   const available = new Set(stories.map(s => s.section))
-  return categories.filter(section => available.has(section))
+  const ordered = categories.filter(section => section !== 'Mondo' && available.has(section))
+  const extra = [...available].filter(s => s && !categories.includes(s)).sort((a, b) => a.localeCompare(b, 'it'))
+  return ordered.concat(extra, available.has('Mondo') ? ['Mondo'] : [])
 }
 
 export function version(story) {

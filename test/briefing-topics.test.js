@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { classifyTopics, changeExclusions, exclusionFilter } from '../src/briefing-topics.js'
+import { categoryFor, classifyTopics, changeExclusions, exclusionFilter } from '../src/briefing-topics.js'
 import { createBriefing } from '../src/briefing.js'
 
 const channel = { id: 'UC' + 'a'.repeat(22), attempt: 1 }
@@ -126,7 +126,7 @@ test('only missing subtopics are retried and valid topics can be reused', async 
   assert.equal(open().view().hiddenCount, 2)
 })
 
-test('each headline receives one broad category even with an inconsistent preliminary section', async () => {
+test('indexed international topics become flat labels even with an inconsistent preliminary section', async () => {
   const batch = Array(4).fill(groups[0])
   const index = await classifyTopics(batch, [], async () => ({ items: [
     { id: 0, category: 'Politica', topic: 'ONU', subjects: [] },
@@ -134,7 +134,7 @@ test('each headline receives one broad category even with an inconsistent prelim
     { id: 2, category: 'tecnologia', topic: 'Robotica', subjects: [] },
     { id: 3, category: 'Altre notizie', topic: 'Gaza', subjects: [] }
   ] }))
-  assert.deepEqual(index.map(row => row.category), ['Mondo', 'Politica', 'Tecnologia', 'Mondo'])
+  assert.deepEqual(index.map(row => row.category), ['ONU', 'Politica', 'Tecnologia', 'Israele/Palestina'])
 })
 
 test('unassigned passages get a cached category using only the remaining sentences and respect exclusions', async () => {
@@ -160,4 +160,40 @@ test('unassigned passages get a cached category using only the remaining sentenc
   saved.groups.push({ ...groups[1], index: indices[1] })
   assert.equal(feed.view().stories.at(-1).parts[0].summary, 'Si sciolgono i ghiacciai.')
   assert.equal(feed.view().stories.at(-1).section, 'Società')
+})
+
+test('existing articles and those awaiting the model have immediate topic labels', () => {
+  const abroad = (title, topic) => ({ title, section: 'Esteri', tags: [],
+    index: topic && { section: 'Politica', category: 'Mondo', topic } })
+  for (const [title, topic, label] of [
+    ['Aiuti a Gaza', undefined, 'Israele/Palestina'],
+    ['Colloqui a Kiev', undefined, 'Russia/Ucraina'],
+    ['Israele e Stati Uniti attaccano l’Iran', undefined, 'Iran'],
+    ['Guterres lascia le Nazioni Unite', undefined, 'ONU'],
+    ['Conflitti spingono russi e ucraini in Armenia', 'Armenia', 'Armenia'],
+    ['La diplomazia riprende i colloqui', 'Gaza', 'Israele/Palestina'],
+    ['La Camera vota gli aiuti per Kiev', 'Italia', 'Politica']
+  ]) assert.equal(categoryFor(abroad(title, topic)), label)
+  assert.ok(exclusionFilter(['Mondo'])(abroad('Guterres lascia le Nazioni Unite', 'ONU')))
+})
+
+test('AI News is content based, covers model releases, and avoids matching the Italian preposition', () => {
+  const tech = title => ({ title, summary: title, tags: [], section: 'Tecnologia' })
+  for (const title of ['Nuovi agenti IA', 'OpenAI, arriva GPT-6', 'Nuova versione di Claude', 'Kling genera video', 'DeepSeek apre il modello']) {
+    assert.equal(categoryFor(tech(title)), 'AI News')
+  }
+  assert.equal(categoryFor(tech('Aggiornamento ai dispositivi mobili')), 'Tecnologia')
+  assert.equal(categoryFor({ ...tech('Un modello più veloce'), index: {
+    section: 'Tecnologia', category: 'Tecnologia', topic: 'Intelligenza artificiale'
+  } }), 'AI News')
+  assert.ok(exclusionFilter(['Intelligenza artificiale'])(tech('DeepSeek apre il modello')))
+})
+
+test('conflicts stay identifiable when indexed by economic impact or a broad region', () => {
+  const index = { section: 'Politica', category: 'Economia', topic: 'Energia' }
+  const title = 'Tensioni tra Stati Uniti, Israele e Iran spingono il greggio oltre 93 dollari'
+  assert.equal(categoryFor({ section: 'Esteri', title, index }), 'Iran')
+  assert.equal(categoryFor({ section: 'Esteri', title: 'Riaperti i valichi a Gaza',
+    index: { ...index, category: 'Mondo', topic: 'Medio Oriente' } }), 'Israele/Palestina')
+  assert.equal(categoryFor({ section: 'Esteri', title: 'La delegazione usa il veto' }), 'Mondo')
 })

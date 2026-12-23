@@ -219,7 +219,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   }
   choose(mode)
   const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
-  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Controllo ogni canale a intervalli di 45–75 minuti. Usa Chiedi con il tuo account YouTube, il modello configurato e fonti web. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
+  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Controllo ogni canale a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
   const heading = node('div', 'dialog-heading')
   const title = node('h2', '', 'Canali delle notizie')
   title.id = 'brief-channel-title'
@@ -426,7 +426,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       }
       const message = data.progress ? 'Preparo la rassegna. Puoi tornare qui anche più tardi.'
         : data.videos.length ? 'Nessuna notizia disponibile. Apri Canali per vedere lo stato delle analisi.'
-          : 'Nessun nuovo video pubblico questa settimana.'
+          : 'Nessun nuovo video pubblico nelle ultime 48 ore.'
       content.append(node('p', 'brief-empty', message))
     }
     desk.render(edition(data), category, saved)
