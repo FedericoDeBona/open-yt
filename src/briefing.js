@@ -3,6 +3,7 @@ import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from '
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
 import { changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
+import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, notesFor } from './briefing-analysis.js'
 
@@ -26,7 +27,8 @@ function references(notes) {
   return [...sources.values()].sort(latest)
 }
 
-function edition(videos, groups, editing, exclusions) {
+function edition(videos, groups, editing, exclusions, updates) {
+  const owners = new Map()
   const hidden = exclusionFilter(exclusions)
   let hiddenCount = 0
   const notes = new Map(notesFor(videos).map(note => [note.key, note]))
@@ -37,8 +39,10 @@ function edition(videos, groups, editing, exclusions) {
       return
     }
     const { title, summary, tags, insights = [] } = article
-    stories.push({ title, summary, section: sectionFor(article.section), topic: topicFor(article),
-      tags, insights, parts, published: parts[0].published })
+    const story = { title, summary, section: sectionFor(article.section), topic: topicFor(article),
+      tags, insights, parts, published: parts[0].published }
+    stories.push(story)
+    for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
   }
   for (const article of groups) {
     const { section, keys } = article
@@ -54,7 +58,9 @@ function edition(videos, groups, editing, exclusions) {
       publish({ title: part.title, summary: part.summary, section: 'Altre notizie', tags: [] }, [part])
     }
   }
-  return { stories: stories.sort(latest), hiddenCount }
+  updates?.apply(owners)
+  stories.sort((a, b) => (b.timeline?.[0].published || 0) - (a.timeline?.[0].published || 0) || latest(a, b))
+  return { stories, hiddenCount }
 }
 
 export function stories(videos, groups, editing = false) {
@@ -62,12 +68,14 @@ export function stories(videos, groups, editing = false) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  analyze = analyzeVideo, group = groupStories, writer, classify, load = read, persist = write, now = Date.now } = {}) {
+  analyze = analyzeVideo, group = groupStories, writer, classify, compare, load = read, persist = write, now = Date.now } = {}) {
   const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
   state.exclusions ??= ['Sport', 'Clima', 'Sponsor', 'Pubblicità']
+  const updates = compare && followUpCache(now, compare)
   const needsIndex = article => article.index?.section !== sectionFor(article.section)
-  let backfill = (!!classify && state.groups.some(needsIndex)) || (!!writer && state.groups.some(article => !article.insights))
+  let backfill = (!!updates && state.groups.length > 0) ||
+    (!!classify && state.groups.some(needsIndex)) || (!!writer && state.groups.some(article => !article.insights))
   let running, progress, again = false
   let apify = 0
 
@@ -77,6 +85,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   function view(after) {
+    if (updates?.prune()) save()
     const { revision, channels, videos, groups, groupingError } = state
     const status = { revision, progress, apify }
     if (after === String(revision)) return status
@@ -85,7 +94,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       channels: channels.map(({ seen, ...channel }) => channel),
       videos: videos.map(({ parts, ...video }) => ({ ...video, count: parts?.length })),
       exclusions: state.exclusions,
-      ...edition(videos, groups, state.regroup && !groupingError, state.exclusions)
+      ...edition(videos, groups, state.regroup && !groupingError, state.exclusions, updates)
     }
   }
 
@@ -115,6 +124,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
     state.channels = state.channels.filter(c => c.id !== id)
     state.videos = state.videos.filter(v => v.channelId !== id)
+    updates?.prune(state.videos)
     const remaining = new Set(state.videos.map(v => v.id))
     state.groups = state.groups.filter(g => g.keys.every(k => remaining.has(k.split('.')[0])))
     state.regroup = true
@@ -276,11 +286,21 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
       save()
     }
+    if (updates && !again && !state.regroup) {
+      progress = 'Controllo gli sviluppi'
+      const groups = state.groups
+      try {
+        if (await updates.update(state.videos, groups, () => groups === state.groups)) save()
+      } catch {
+        // Keep the last good timeline and retry the new passages next scan.
+      }
+    }
     await indexTopics()
     await enrich(user, fresh)
   }
 
   function refresh(manual = false) {
+    if (updates?.prune()) save()
     if (running) return running
     const edit = state.regroup && !state.groupingError
     const recent = state.channels.every(c => c.attempt && now() - c.attempt < interval)
@@ -298,7 +318,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics })
+  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments })
   const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   app.get('/api/briefing/find', async (req, res) => {

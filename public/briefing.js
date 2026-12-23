@@ -307,23 +307,46 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     return topics
   }
 
+  function timeline(story) {
+    const details = node('details', 'brief-timeline')
+    details.dataset.key = JSON.stringify(['timeline', story.title])
+    const toggle = node('summary', '', 'Cosa è cambiato')
+    toggle.append(glyph('down'))
+    const list = node('ol')
+    for (const { published, text } of story.timeline) {
+      const row = node('li')
+      const time = node('time', '', date.format(published))
+      time.dateTime = new Date(published).toISOString()
+      time.title = 'Pubblicazione della fonte'
+      row.append(time, node('p', '', text))
+      list.append(row)
+    }
+    details.append(toggle, list)
+    return details
+  }
+
   function storyCard(story, expanded, opened) {
     const card = node('article', 'brief-story')
     const heading = node('h3')
     const body = node('div', 'brief-body')
+    const published = story.timeline?.[0].published ?? story.published
     const time = node('time')
-    time.dateTime = new Date(story.published).toISOString()
-    time.title = date.format(story.published)
+    time.dateTime = new Date(published).toISOString()
+    time.title = date.format(published)
     const title = button(story.title, () => showStory(body.hidden), null, 'brief-title')
     function showStory(open) {
       body.hidden = !open
-      time.textContent = open ? time.title : shortDate(story.published)
+      time.textContent = open ? time.title : shortDate(published)
       title.setAttribute('aria-expanded', String(open))
     }
     title.append(glyph('right'))
     showStory(expanded.has(story.title))
     heading.append(title)
     const meta = node('div', 'brief-meta')
+    if (story.timeline) {
+      meta.append(node('strong', 'brief-updated', 'Aggiornata'))
+      body.append(timeline(story))
+    }
     meta.append(time)
     for (const label of story.tags) {
       const chip = button(label, () => select('', label), null, 'brief-tag')
@@ -362,7 +385,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     filters.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
-  const previewLimit = () => category || tag ? 12 : 3
+  const previewLimit = items => Math.max(category || tag ? 12 : 3, items.filter(s => s.timeline).length)
 
   function subtopic(section, name, items, open, expanded, opened, single) {
     const group = node('details', 'brief-subtopic')
@@ -378,7 +401,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     }
     heading.append(node('span', '', items.length), glyph('down'))
     group.append(heading)
-    const limit = previewLimit()
+    const limit = previewLimit(items)
     for (const story of items.slice(0, limit)) group.append(storyCard(story, expanded, opened))
     if (items.length > limit) {
       const more = node('details', 'brief-more')
@@ -415,7 +438,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (!data) return
     const expanded = new Set([...content.querySelectorAll('.brief-title[aria-expanded=true]')].map(el => el.textContent))
     const opened = new Set([...content.querySelectorAll('details[open]')].map(el => el.dataset.key))
-    const previous = new Map([...content.querySelectorAll('.brief-subtopic')].map(el => [el.dataset.key, el.open]))
+    const previous = new Map([...content.querySelectorAll('.brief-subtopic')].map(el => [el.dataset.key, el]))
     const sections = [...new Set(data.stories.map(s => s.section))]
     if (!sections.includes(category)) category = ''
     if (!data.stories.some(s => s.tags.includes(tag))) tag = ''
@@ -466,11 +489,15 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       let position = 0
       for (const [name, stories] of topics) {
         const key = JSON.stringify([section, name])
-        const defaultOpen = !!(category || tag || position < 2)
-        const open = !resetTopics && previous.has(key) ? previous.get(key) : defaultOpen
+        const latest = stories[0].timeline?.[0].published || 0
+        const previousTopic = previous.get(key)
+        const defaultOpen = !!(category || tag || latest || position < 2)
+        const reopen = latest > Number(previousTopic?.dataset.latest || 0)
+        const open = !resetTopics && previousTopic && !reopen ? previousTopic.open : defaultOpen
         const detail = subtopic(section, name, stories, open, expanded, opened, single)
+        detail.dataset.latest = latest
         // Estimate collapsed height in heading rows, ignoring temporary user toggles.
-        const size = 1 + (defaultOpen ? 2 * Math.min(stories.length, previewLimit()) : 0)
+        const size = 1 + (defaultOpen ? 2 * Math.min(stories.length, previewLimit(stories)) : 0)
         if (category) {
           const block = node('section', 'brief-group')
           block.append(detail)

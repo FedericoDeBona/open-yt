@@ -161,6 +161,8 @@ La prima pagina mostra titoli ed etichette per macroargomento. Se una sezione ha
 
 In **News → Temi esclusi** trovi già **Sport**, **Clima**, **Sponsor** e **Pubblicità**. Tocca **+** su un suggerimento o scrivi un tema e premi **Escludi**. Il filtro vale per le notizie attuali e future di tutti i canali e lascia visibili le altre notizie dello stesso video. Tocca **×** sul tema per rimuovere il filtro. Le preferenze si sincronizzano tra i dispositivi.
 
+Le notizie con nuovi sviluppi tornano in cima alla rassegna con la dicitura **Aggiornata**. Apri il titolo e tocca **Cosa è cambiato** per leggere la cronologia, dalla tappa più recente. Gli orari indicano la pubblicazione delle fonti. L’IA confronta i passaggi delle ultime 48 ore e può perdere o collegare per errore alcuni sviluppi. Alla scadenza la notizia resta nella rassegna secondo le normali regole di archivio.
+
 Apri un titolo per leggere la sintesi, la data con l’orario e tutte le etichette, comprese quelle già presenti nell’intestazione. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 
 Sotto la sintesi, **Approfondimenti IA** propone fino a tre domande sulla notizia. Toccale per capire, ad esempio, perché è stata presa una decisione, come funziona una misura o quali conseguenze sono già documentate. Puoi tenere aperte più risposte insieme. Le domande arrivano dopo la sintesi e compaiono solo quando il materiale permette di aggiungere informazioni.

@@ -103,6 +103,25 @@
 .brief-reset, .brief-tag:hover { color: var(--accent-text); background: var(--tint); }
 .brief-reset { justify-self: start; min-height: 34px; font-size: 14px; }
 .brief-reset .glyph { width: 15px; height: 15px; }
+.brief-updated { color: var(--accent-text); font-weight: 650; }
+.brief-timeline > summary {
+  display: flex; align-items: center; gap: 6px; min-height: 34px;
+  color: var(--accent-text); font-size: 14px; font-weight: 610;
+}
+.brief-timeline .glyph { width: 15px; height: 15px; }
+.brief-timeline[open] .glyph { rotate: 180deg; }
+.brief-timeline ol { list-style: none; padding: 0; margin: 2px 0 12px 4px; max-width: 76ch; }
+.brief-timeline li { position: relative; padding-left: 15px; color: var(--muted); font-size: 12px; }
+.brief-timeline li:first-child { color: var(--accent-text); }
+.brief-timeline li::before {
+  content: ''; position: absolute; top: 5px; left: -3px;
+  width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+}
+.brief-timeline li:not(:last-child) { padding-bottom: 9px; }
+.brief-timeline li:not(:last-child)::after {
+  content: ''; position: absolute; left: 0; top: 13px; bottom: -4px; border-left: 1px solid var(--line);
+}
+.brief-timeline p { color: var(--copy); font-size: 14px; line-height: 1.45; margin-top: 2px; }
 .brief-body > p { line-height: 1.48; margin: 4px 0 6px; color: var(--copy); font-size: 15px; max-width: 78ch; }
 .brief-insights { --pad: 0px; margin-top: 11px; border-bottom: 1px solid var(--line); }
 .brief-insights h4 {
