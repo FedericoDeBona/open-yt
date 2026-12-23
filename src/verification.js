@@ -180,7 +180,9 @@ async function review(checks, lines, complete, context) {
   if (!claims.length) return checks
   const task = [
     'Svolgi due controlli separati per ciascuna tesi in claims.',
-    '1. In presente indica se la tesi compare davvero nel parlato vicino a start. Considera negazioni, ironia, pubblicità e rettifiche nel contesto. Se assente o attribuita male, usa false e verdict reject.',
+    context?.notes
+      ? '1. Il campo parlato contiene appunti generati da YouTube, con tempi approssimativi. In presente indica se riportano questa tesi vicino a start. Se assente o attribuita male usa false e verdict reject. Gli appunti non sono prove.'
+      : '1. In presente indica se la tesi compare davvero nel parlato vicino a start. Considera negazioni, ironia, pubblicità e rettifiche nel contesto. Se assente o attribuita male, usa false e verdict reject.',
     '2. In riscontro indica in una frase il dato ricavato esclusivamente da evidence. Valuta il fatto indipendentemente dal parlato. Verifica che la data nelle prove riguardi proprio lo stesso evento e soggetto. Per le dichiarazioni controlla chi ha detto cosa e quando. Un commento altrui sullo stesso evento non prova la dichiarazione.',
     scope,
     'In verdict valuta solo le prove esterne. Usa confirmed per una tesi interamente provata, false se direttamente smentita, partial per una limitazione specifica dimostrata, unknown per prove inconcludenti.',

@@ -1,0 +1,211 @@
+import { AppError, read, write } from './state.js'
+import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
+import { findChannels } from './channel-finder.js'
+import { analyzeVideo, groupStories } from './briefing-analysis.js'
+
+const file = 'briefing.json'
+const interval = 30 * 60_000
+const week = 7 * 86400_000
+const latest = (a, b) => b.published - a.published
+
+// A group is just a reference to the original passages. Removing a source
+// invalidates its group title and never leaves a detached summary or citation.
+export function stories(videos, groups) {
+  const passages = new Map()
+  for (const video of videos) {
+    video.parts?.forEach((part, i) => passages.set(video.id + '.' + i, { ...part, videoId: video.id, published: video.published }))
+  }
+  const stories = []
+  for (const { title, keys } of groups) {
+    if (!keys.every(key => passages.has(key))) continue
+    const parts = keys.map(key => passages.get(key)).sort(latest)
+    stories.push({ title, parts, published: parts[0].published })
+    keys.forEach(key => passages.delete(key))
+  }
+  for (const part of passages.values()) stories.push({ title: part.title, parts: [part], published: part.published })
+  // Put comparisons and each video's lead topic above its other passages
+  // within the same day. A long episode shouldn't monopolise the first screen.
+  const leads = new Set()
+  const rank = new Map()
+  for (const story of stories) {
+    const id = story.parts[0].videoId
+    rank.set(story, story.parts.length > 1 ? 0 : leads.has(id) ? 2 : 1)
+    leads.add(id)
+  }
+  const day = story => Math.floor(story.published / 86400000)
+  return stories.sort((a, b) => day(b) - day(a) || rank.get(a) - rank.get(b) || latest(a, b))
+}
+
+export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
+  analyze = analyzeVideo, group = groupStories, load = read, persist = write, now = Date.now } = {}) {
+  const state = load(file) || { channels: [], videos: [], groups: [], revision: 0 }
+  let running, progress, again = false
+  let apify = 0
+
+  function save() {
+    state.revision++
+    persist(file, state)
+  }
+
+  function view(after) {
+    const { revision, channels, videos, groups, groupingError } = state
+    const status = { revision, progress, apify }
+    if (after === String(revision)) return status
+    return {
+      ...status, groupingError: !!groupingError,
+      channels: channels.map(({ seen, ...channel }) => channel),
+      videos: videos.map(({ parts, ...video }) => ({ ...video, count: parts?.length })),
+      stories: stories(videos, groups)
+    }
+  }
+
+  async function add(id) {
+    if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
+    if (state.channels.some(c => c.id === id)) return
+    const source = await resolve(id)
+    if (state.channels.some(c => c.id === id)) return
+    if (state.channels.length >= 30) throw new AppError(400, 'Puoi seguire fino a 30 canali nella rassegna.')
+    state.channels.push(source)
+    save()
+    if (running) again = true
+  }
+
+  function remove(id) {
+    if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
+    state.channels = state.channels.filter(c => c.id !== id)
+    state.videos = state.videos.filter(v => v.channelId !== id)
+    const remaining = new Set(state.videos.map(v => v.id))
+    state.groups = state.groups.filter(g => g.keys.every(k => remaining.has(k.split('.')[0])))
+    state.regroup = true
+    delete state.groupingError
+    save()
+  }
+
+  async function scan(channel, manual) {
+    progress = 'Controllo ' + channel.name
+    let list
+    try {
+      list = await uploads(channel.id)
+    } catch {
+      if (!state.channels.includes(channel)) return []
+      channel.error = 'Canale non raggiungibile. Riprovo al prossimo controllo.'
+      channel.attempt = now()
+      save()
+      return []
+    }
+    if (!state.channels.includes(channel)) return []
+    delete channel.error
+    const seen = new Set(channel.seen)
+    const fresh = channel.seen ? list.filter(v => !seen.has(v.id) && v.published >= channel.since)
+      : list.filter(v => v.published >= now() - week).slice(0, 3)
+    channel.since ??= now() - week
+    channel.seen = [...new Set([...list.map(v => v.id), ...seen])].slice(0, 250)
+    channel.checked = channel.attempt = now()
+    for (const video of fresh) {
+      if (!state.videos.some(v => v.id === video.id)) state.videos.push({ ...video, channelId: channel.id })
+    }
+    // A retry also needs a fresh public listing. Do not send a stale ID to an external provider.
+    const listed = new Set(list.map(video => video.id))
+    state.videos = state.videos.filter(v => v.channelId !== channel.id || v.parts || listed.has(v.id))
+    state.videos.sort(latest)
+    save()
+    return state.videos.filter(v => v.channelId === channel.id && listed.has(v.id) &&
+      (!v.parts || v.pending) && (manual || !v.retry || v.retry <= now()))
+  }
+
+  async function run(manual) {
+    const user = account()
+    if (!user) return
+    apify = 0
+    const work = []
+    for (const channel of [...state.channels]) {
+      if (!state.channels.includes(channel) || (!manual && channel.attempt && now() - channel.attempt < interval)) continue
+      work.push(...await scan(channel, manual))
+    }
+    async function processVideo(video) {
+      if (!state.videos.includes(video)) return
+      const channel = state.channels.find(c => c.id === video.channelId)
+      const phase = label => { if (state.videos.includes(video)) progress = label + ' · ' + channel.name }
+      phase('Leggo il video')
+      try {
+        const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
+        if (!state.videos.includes(video)) return
+        Object.assign(video, value)
+        state.regroup = true
+        if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
+        delete video.error
+        delete video.retry
+        delete video.failures
+      } catch (error) {
+        if (!state.videos.includes(video)) return
+        video.failures = (video.failures || 0) + 1
+        video.retry = now() + interval * Math.min(24, 2 ** (video.failures - 1))
+        video.error = error instanceof AppError ? error.message : 'Analisi non riuscita.'
+      }
+      save()
+    }
+    work.sort(latest)
+    async function worker() {
+      while (work.length) await processVideo(work.shift())
+    }
+    await Promise.all([worker(), worker()])
+    // Bound the archive independently from the per-channel deduplication history.
+    let complete = 0
+    state.videos = state.videos.filter(v => !v.parts || ++complete <= 60)
+    if (state.regroup) {
+      progress = 'Riunisco i temi comuni'
+      const revision = state.revision
+      try {
+        const groups = await group(state.videos.filter(v => v.parts?.length))
+        if (state.revision !== revision) return
+        state.groups = groups
+        state.regroup = false
+        delete state.groupingError
+      } catch {
+        state.groupingError = true
+      }
+      save()
+    }
+  }
+
+  function refresh(manual = false) {
+    if (running) return running
+    if (!state.channels.length || (!manual && state.channels.every(c => c.attempt && now() - c.attempt < interval))) return Promise.resolve()
+    running = run(manual).finally(() => {
+      running = progress = undefined
+      if (again) {
+        again = false
+        return refresh()
+      }
+    })
+    return running
+  }
+  return { view, add, remove, refresh }
+}
+
+export function briefingRoutes(app, allow, transcripts) {
+  const briefing = createBriefing({ transcripts })
+  const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
+  app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
+  app.get('/api/briefing/find', async (req, res) => {
+    allow('briefing-find', req.sessionId, 20, 60000)
+    res.json({ channels: await findChannels(req.query, req.sessionId) })
+  })
+  app.post('/api/briefing/channels', async (req, res) => {
+    allow('briefing-add', req.sessionId, 20, 60000)
+    await briefing.add(req.body?.id)
+    void refresh(false)
+    res.json(briefing.view())
+  })
+  app.delete('/api/briefing/channels/:id', (req, res) => {
+    allow('briefing-remove', req.sessionId, 30, 60000)
+    briefing.remove(req.params.id)
+    res.json(briefing.view())
+  })
+  app.post('/api/briefing/refresh', (req, res) => {
+    allow('briefing-refresh', req.sessionId, 6, 10 * 60000)
+    void refresh(true)
+    res.status(202).json(briefing.view())
+  })
+  return () => refresh(false)
+}

@@ -159,6 +159,14 @@ Choose a provider in `.env` or the service environment.
 
 The server rereads AI settings from `.env` for each new request. Restart the service after editing its systemd environment file.
 
+### News
+
+Open **News → Canali** to find channels by topic, name, handle or channel link. Only channels you add supply videos. The server polls their public Videos tabs every 30 minutes while the account is connected, even with the browser closed. It starts with up to three videos per channel from the past week. This list is separate from your YouTube subscriptions.
+
+Adding a channel enables automatic analysis using Ask YouTube, the configured model and the same public caption services and cache described above, including the optional Apify fallback. This can consume API quota and provider credit. The model extracts timestamped passages and proposes facts to check. Searches use keywords and dated articles within seven days of publication. A verdict applies only to the displayed claim. Multiple videos about the same event can appear together with separate attributions and checks.
+
+The private data directory stores channel selections, scan history, summaries, citations and retry state in `briefing.json`. The server retains up to 60 completed videos and compares the latest 120 passages for grouping. Removing a channel clears its contributions and stops future scans. The shared caption cache expires separately.
+
 ## Troubleshooting
 
 | Symptom | What to check |

@@ -1,3 +1,4 @@
+import { briefingView } from './briefing.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
 import { chapterBar, frameTime, sampleFrameRate, seekPreview } from './seeking.js'
@@ -81,7 +82,7 @@ const queue = new PlayQueue(restoreQueue(), localStorage.getItem('openyt-shuffle
 // Discard retired browser data without clearing player or account preferences.
 for (const key of ['openyt-news-read', 'openyt-news-bookmarks', 'openyt-news-saved']) localStorage.removeItem(key)
 
-const sections = ['home', 'music', 'account']
+const sections = ['home', 'music', 'briefing', 'account']
 const stacks = Object.fromEntries(sections.map(section => [section, [{ section }]]))
 const homePage = stacks.home[0]
 const subscriptionsPage = { section: 'home', source: 'subscriptions' }
@@ -2702,7 +2703,7 @@ function saveBackPreview() {
     backPreview.id = 'back-preview'
     backPreview.inert = true
     backPreview.hidden = true
-    backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode())
+    backPreview.attachShadow({ mode: 'open' }).append($('link[href="/style.css"]').cloneNode(), $('link[href="/briefing.css"]').cloneNode())
     ui.app.before(backPreview)
   }
   const { scroll, rails, tabScroll } = state.page
@@ -2790,7 +2791,7 @@ setupDesktop(ui, state, { isIOS, skip: controls.skip, jumpTo, stepFrame, desktop
 const desktopHeading = $('#desktop-heading')
 const desktopRefresh = $('#desktop-refresh')
 const pageTitles = {
-  subscriptions: 'Iscrizioni', music: 'Music', account: 'Account',
+  subscriptions: 'Iscrizioni', music: 'Music', briefing: 'News', account: 'Account',
   history: 'Cronologia', library: 'Playlist', search: 'Cerca'
 }
 const mobileTitles = { home: 'NanniTube', channel: 'Canale', ...pageTitles }
@@ -2872,7 +2873,7 @@ async function showPage(direction = 0, restoring = false) {
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = mobileTitles[page.source || section] || ''
-  ui.refresh.hidden = !['history', 'library'].includes(section)
+  ui.refresh.hidden = !['history', 'library', 'briefing'].includes(section)
   ui.accountSettings.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
@@ -2980,7 +2981,8 @@ async function refreshView() {
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
-    await drawView()
+    if (state.section === 'briefing') await briefing.refresh()
+    else await drawView()
   } finally {
     ui.pullRefresh.hidden = true
     delete ui.pullRefresh.dataset.state
@@ -3955,7 +3957,7 @@ function firstPage(page, url, refresh = false) {
 }
 
 function prepareHistoryPage(page) {
-  if (page === state.page || !state.connected) return
+  if (page === state.page || !state.connected || page.section === 'briefing') return
   if (page.section === 'account') {
     for (const path of ['/library/history', '/library/playlists']) preview(path).catch(() => {})
   } else if (page.section === 'home' || page.section === 'music') {
@@ -4009,6 +4011,8 @@ function pagination(next, retry = false) {
   stopPaging = watchEnd(moreStatus, () => drawView(next), { delay })
 }
 
+const briefing = briefingView({ api, list: ui.list, node, avatar, playItem, openChannel, durationText, notify })
+
 function drawView(cursor = null, restore = false) {
   if (cursor) return renderView(cursor, restore)
   return showNavigation(() => renderView(cursor, restore))
@@ -4024,6 +4028,7 @@ async function renderView(cursor, restore) {
   pagination(null)
   const searchResults = section === 'search' && !!query
   if (!cursor) {
+    briefing.leave()
     musicExposure.disconnect()
     reorder.cancel()
     drawQuickLinks()
@@ -4078,6 +4083,7 @@ async function renderView(cursor, restore) {
     ui.title.textContent = ''
   }
   status(ui.status)
+  if (section === 'briefing') return briefing.enter()
   if (section === 'account') return drawAccount(epoch, !restore)
   if (section === 'search' && !query) return showRecentSearches()
   if (!searchResults && section !== 'channel' && page.collection?.source !== 'search' && !state.connected) {

@@ -1,5 +1,6 @@
 const speaker = 'M3 9h4l5-4v14l-5-4H3Z'
 const paths = {
+  newspaper: 'M19 20H5a3 3 0 0 1-3-3V4h15v13a2.5 2.5 0 0 0 5 0V8h-5M6 8h7M6 12h3v4H6zM12 12h1m-1 4h1',
   plus: 'M12 4v16M4 12h16',
   sort: 'M3 6h12M3 12h9M3 18h6M18 5v14m-3.5-3.5L18 19l3.5-3.5',
   grip: 'M9 5v.1M15 5v.1M9 12v.1M15 12v.1M9 19v.1M15 19v.1',

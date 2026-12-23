@@ -217,12 +217,54 @@ async function webRelated(client, id) {
     ['Video', 'CompactVideo'].includes(node.type) || node.content_type === 'VIDEO'))
 }
 
-const validChannel = id => typeof id === 'string' && /^UC[\w-]{22}$/.test(id)
+export const validChannel = id => typeof id === 'string' && /^UC[\w-]{22}$/.test(id)
 function channelImage(images, minWidth = 120) {
   if (!Array.isArray(images)) return
   const sources = images.filter(image => /^https:\/\/(?:yt3\.(?:googleusercontent\.com|ggpht\.com)|lh3\.googleusercontent\.com)\//.test(image?.url))
   sources.sort((a, b) => a.width - b.width)
   return (sources.find(image => image.width >= minWidth) || sources.at(-1))?.url
+}
+
+// Look up the canonical identity on YouTube. Never persist client-supplied names or images.
+export async function resolveSource(ref) {
+  const selector = validChannel(ref) ? { id: ref } : { forHandle: ref }
+  return withAccount(async (_, account) => {
+    const data = await youtubeData(account, 'channels', {
+      ...selector, part: 'snippet', fields: 'items(id,snippet(title,customUrl,thumbnails))'
+    })
+    const row = data.items?.[0]
+    if (!validChannel(row?.id) || (selector.id && row.id !== selector.id) || !row.snippet?.title) {
+      throw new AppError(404, 'Canale non trovato su YouTube.')
+    }
+    const { title, customUrl, thumbnails } = row.snippet
+    return { id: row.id, name: title, handle: customUrl, avatar: channelImage(Object.values(thumbnails || {})) }
+  })
+}
+
+// The public Videos tab excludes the Shorts shelf. Check ownership, visibility,
+// live status and publication time in one Data API call before any AI request.
+export async function sourceUploads(channelId) {
+  if (!validChannel(channelId)) throw new AppError(400, 'Identificativo del canale non valido.')
+  const channel = await (await publicClient()).getChannel(channelId)
+  const feed = await channel.getVideos()
+  const ids = [...new Set(items(feed.videos).map(video => video.id))].slice(0, 50)
+  if (!ids.length) return []
+  return withAccount(async (_, account) => {
+    const data = await youtubeData(account, 'videos', {
+      id: ids.join(','), part: 'snippet,contentDetails,status',
+      fields: 'items(id,status(privacyStatus),snippet(channelId,title,publishedAt,liveBroadcastContent),contentDetails(duration))'
+    })
+    return publicUploads(data.items, ids, channelId)
+  })
+}
+
+export function publicUploads(rows, ids, channelId) {
+  return rows.flatMap(({ id, snippet, status, contentDetails }) => {
+    const duration = isoDuration(contentDetails?.duration)
+    if (!ids.includes(id) || !duration || status?.privacyStatus !== 'public' || snippet?.channelId !== channelId ||
+        snippet.liveBroadcastContent !== 'none' || !Date.parse(snippet.publishedAt)) return []
+    return [{ id, title: snippet.title, duration, published: Date.parse(snippet.publishedAt) }]
+  }).sort((a, b) => b.published - a.published)
 }
 
 // TV recommendations omit channel links. Resolve a page separately so the

@@ -3,6 +3,7 @@ import express from 'express'
 import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
+import { briefingRoutes } from './briefing.js'
 import { createReader } from './reading.js'
 import { transcriptCache } from './transcript-cache.js'
 import { transcriptFallback } from './transcript-providers.js'
@@ -168,6 +169,7 @@ app.use('/api/videos/:id', (req, res, next) => {
 })
 app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
 const transcripts = { cache: transcriptCache(), fallback: transcriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
+const checkChannels = briefingRoutes(app, allow, transcripts)
 const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts,
   report => console.info('In breve', JSON.stringify(report)))
 app.post('/api/videos/:id/reading', async (req, res) => {
@@ -384,6 +386,8 @@ app.use((error, req, res, next) => {
 })
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  void checkChannels()
+  setInterval(checkChannels, 60_000).unref()
   setInterval(transcripts.cache.prune, 3600000).unref()
   app.listen(port, '127.0.0.1', () => console.log('NanniTube è in ascolto sulla porta ' + port))
 }

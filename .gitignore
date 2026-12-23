@@ -16,3 +16,4 @@ quick-*.json
 watched-*.json
 playback.json
 .data/
+briefing.json

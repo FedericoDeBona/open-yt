@@ -2,7 +2,7 @@
 
 Per installare e configurare il server, consulta il [README in inglese](../README.md).
 
-[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [In breve e verifica](#punti-chiave-e-verifica)
+[Desktop](#desktop-e-passaggio-tra-dispositivi) · [Lettore](#usare-il-lettore) · [Coda](#coda-e-riproduzione-automatica) · [Rapidi](#rapidi) · [Music](#music) · [News](#news) · [In breve e verifica](#punti-chiave-e-verifica)
 
 ## Accesso a YouTube
 
@@ -76,7 +76,7 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - Su telefono, trascina dal bordo sinistro verso destra per tornare alla pagina precedente da un canale, una playlist, la ricerca o la cronologia. Puoi vedere in anteprima la pagina di provenienza e annullare il gesto tornando indietro con il dito.
 - Nei canali ogni video occupa una riga, con la miniatura a sinistra. Scorri sui video per cambiare scheda oppure trascina la barra delle schede per trovare quella che cerchi. Ogni scheda ricorda la posizione di lettura.
 - Sul computer apri il menu accanto al video con i tre puntini. Sul telefono tieni premuta la copertina. Per rimuovere un consiglio scegli **Non mi interessa**, se disponibile. La scheda viene rimossa solo quando YouTube conferma la richiesta. NanniTube non conserva una lista locale di esclusioni.
-- Per passare da Home a Music o Account, tocca una scheda oppure trascina il dito lungo la barra inferiore e rilascialo sulla scheda che vuoi aprire. Per annullare, torna alla scheda di partenza o sposta il dito sopra la barra prima di rilasciarlo.
+- Per passare tra Home, Music, News e Account, tocca una scheda oppure trascina il dito lungo la barra inferiore e rilascialo sulla scheda che vuoi aprire. Per annullare, torna alla scheda di partenza o sposta il dito sopra la barra prima di rilasciarlo.
 - Ogni scheda conserva la pagina aperta, i risultati caricati e la posizione di scorrimento. Tocca di nuovo la scheda attiva per tornare alla schermata principale o risalire in cima. La ricerca mostra le ultime sei ricerche finché la pagina rimane aperta. Tocca la × accanto a una voce per eliminarla.
 - Riduci il lettore con la freccia in alto oppure trascina verso il basso dal video, dalla copertina, dal titolo o dai comandi. Sul telefono il video segue il dito. Basta trascinarlo per 72 pixel o fare un gesto rapido più breve. Al rilascio si aggancia in basso a destra con la coda richiusa. Riporta il dito al punto di partenza per annullare. La freccia in alto richiama invece l’angolo scelto manualmente. Nei commenti, su telefono in verticale, puoi continuare a controllare il video in alto. Nel mini-player la linea rossa indica solo l’avanzamento. Per spostarti nel video, tocca l’immagine fuori dai comandi e usa la barra del lettore aperto. Il pulsante centrale mette in pausa o riprende la riproduzione. Per chiudere il mini-player, interrompere la riproduzione e svuotare la coda, premi **×** o `Esc`. Se la coda è aperta, il primo `Esc` la richiude.
 - Trascina il video del mini-player o la barra del titolo e rilascia per agganciarlo all’angolo più vicino. Con la tastiera puoi usare Alt e le frecce quando il mini-player ha il focus. Il browser ricorda l’angolo scelto.
@@ -150,6 +150,18 @@ Sotto l’artista trovi il formato della pubblicazione (singolo, EP, album o alt
 Per recuperare gli ascolti senza posizione di ripresa, il browser invia al server di NanniTube fino a 12 identificativi di brani ascoltati quando richiede Music. Il server li usa per le radio solo se li ritrova nella cronologia dell’account e li riconosce come musica. Consulta fino a 20 pagine e conserva fino a 500 voci in memoria per 15 minuti. Rilegge la pagina più recente all’aggiornamento. Gli ascolti molto vecchi o mancanti e le versioni con crediti diversi possono sfuggire ai filtri.
 
 L’autoplay segue la radio, salta i doppioni riconoscibili e al termine cerca una nuova radio dall’ultimo brano. Se YouTube non offre altre proposte musicali, la riproduzione si ferma.
+
+## News
+
+Apri **News → Canali**. Con **Suggerisci per tema** inserisci un argomento e guarda i video che motivano ciascuna proposta. Con **Cerca canale** puoi inserire un nome, un @handle o un link al canale YouTube. Premi **Aggiungi** per includere i suoi video nella rassegna. Le tue iscrizioni YouTube restano invariate.
+
+Il primo controllo include fino a tre video pubblici degli ultimi sette giorni per canale. Poi il server controlla la scheda Video ogni 30 minuti anche con l’app chiusa. Puoi usare il pulsante di aggiornamento per anticipare il controllo. In **Video** trovi le pubblicazioni, l’origine del testo e gli eventuali tentativi da ripetere. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
+
+In **Rassegna** ogni video può contribuire a più temi. Quando più video trattano la stessa vicenda, puoi confrontare le sintesi e aprire ogni contributo dal minuto indicato sulla miniatura. I temi emergono dai contenuti dei canali scelti. La ricerca iniziale serve solo a trovare i canali.
+
+La verifica riguarda la singola frase indicata sotto la sintesi. Tocca la frase per leggere la motivazione e, se disponibili, gli estratti e i collegamenti alle fonti. La ricerca considera articoli datati entro sette giorni dalla pubblicazione del video. **Prove insufficienti** indica che i riscontri disponibili non permettono di concludere. Sintesi e valutazioni sono automatiche e possono contenere errori.
+
+Con **Canali → Rimuovi** interrompi il monitoraggio e cancelli dalla rassegna i contributi di quel canale.
 
 ## Punti chiave e verifica
 

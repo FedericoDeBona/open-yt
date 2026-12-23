@@ -274,10 +274,11 @@ async function government(query) {
   }).slice(0, 4)
 }
 
-async function readPage(url, words, record) {
-  const doc = parseDocument(await request(url))
+async function readPage(url, words, record, html) {
+  const doc = parseDocument(html ?? await request(url))
   const title = text(byTag(doc, 'title')[0])
-  const main = byTag(doc, 'article')[0] || byTag(doc, 'main')[0] || doc
+  const articles = byTag(doc, 'article')
+  const main = articles.find(a => a.attribs.class === 'detail-article') || articles[0] || byTag(doc, 'main')[0] || doc
   const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
     .map(text).filter(p => p.length >= 50 && !/cookie|newsletter|javascript/i.test(p))
   const phrases = record?.[2].toLowerCase().split('|') || []
@@ -301,6 +302,63 @@ async function readPage(url, words, record) {
   const label = record?.[0] || title
   return [{ title: (new URL(url).hostname + ' · ' + label).slice(0, 180), url,
     text: passages.join(' […] ').slice(0, 2400), kind: 'pagina' }]
+}
+
+// These indexes are consulted only for a specific claim from a selected
+// channel. A headline can locate a page but never serves as evidence.
+let bulletin
+async function reportingLinks() {
+  const feeds = [
+    'https://www.rainews.it/rss/tutti',
+    ...['italia', 'politica', 'economia', 'mondo', 'sport', 'cultura'].map(s => 'https://www.ansa.it/sito/notizie/' + s + '/' + s + '_rss.xml'),
+    ...['cronaca', 'politica', 'mondo', 'economia'].map(s => 'https://tg24.sky.it/rss/tg24_' + s + '.xml')
+  ]
+  const results = await Promise.allSettled(feeds.map(async url => {
+    const rows = byTag(parseDocument(await request(url), { xmlMode: true }), 'item')
+    return rows.flatMap(row => {
+      const url = publisherUrl(text(byTag(row, 'link')[0])) || publisherUrl(text(byTag(row, 'guid')[0]))
+      if (!url || url.includes('/video/')) return []
+      return [{ url, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }]
+    })
+  }))
+  return results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
+}
+
+export function reportDate(url, date, published) {
+  const path = new URL(url).pathname.match(/\/(20\d\d)\/(\d\d)\/(\d\d)(?:\/|$)/)
+  const time = path ? Date.parse(path.slice(1).join('-')) : date
+  if (Number.isFinite(time) && Math.abs(time - published) <= 7 * 86400000 && time <= Date.now()) {
+    return new Date(time).toISOString().slice(0, 10)
+  }
+}
+
+export function reportLookup(published) {
+  const pages = new Map()
+  return async ({ query, topic }, lines, claim) => {
+    if (!bulletin || Date.now() >= bulletin.until) bulletin = { until: Date.now() + 600000, result: reportingLinks() }
+    const keys = keywords(terms(query))
+    const words = [...new Set([...keys, ...keywords(claim), ...keywords(terms(topic))])]
+    const [feed, articles, links] = await Promise.all([
+      bulletin.result, archive(keys.slice(0, 2)).catch(() => []), web(terms(query)).catch(() => [])
+    ])
+    const ranked = new Map()
+    for (const { url, title, date } of [...feed, ...[...articles, ...links].map(url => ({ url, title: '' }))]) {
+      const day = reportDate(url, date, published)
+      if (!day) continue
+      const label = title + ' ' + new URL(url).pathname
+      const score = relevance(label, keys) * 2 + relevance(label, words)
+      if (score >= 3 && !ranked.has(url)) ranked.set(url, { url, score, day })
+    }
+    const best = [...ranked.values()].sort((a, b) => b.score - a.score).slice(0, 5)
+    const result = await Promise.all(best.map(async ({ url, day }) => {
+      if (!pages.has(url)) pages.set(url, request(url).catch(() => ''))
+      const html = await pages.get(url)
+      const [source] = html ? await readPage(url, words, undefined, html) : []
+      if (!source || relevance(source.text, words) < 2) return []
+      return [{ ...source, title: day + ' · ' + source.title }]
+    }))
+    return result.flat()
+  }
 }
 
 function selectSources(items, words, indexed) {

@@ -38,13 +38,16 @@ test('only sessions bound to the Google owner can use private routes', async t =
   const stranger = await fetch(origin + '/api/session?account=1', { headers: { Cookie: sessionCookieFor('other') } })
   assert.deepEqual(await stranger.json(), { authenticated: false })
   for (const path of [
-    '/account', '/library/history', video, video + '/comments', video + '/like',
+    '/briefing', '/briefing/find', '/account', '/library/history', video, video + '/comments', video + '/like',
     '/feeds/home', '/feeds/subscriptions', '/feeds/music', '/home/collections/RDtest', '/music/collections/RDtest'
   ]) {
     assert.equal((await fetch(origin + '/api' + path)).status, 401, path)
   }
+  assert.deepEqual((await (await get('/briefing')).json()).channels, [])
+  assert.equal((await get('/briefing/find?mode=channel')).status, 400)
+  assert.equal((await post('/briefing/channels')).status, 400)
   const foreign = { method: 'POST', headers: { ...headers, Origin: 'https://example.net' } }
-  for (const path of [video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
+  for (const path of ['/briefing/channels', '/briefing/refresh', video + '/reading', video + '/comments/like', video + '/watched', '/session/end']) {
     assert.equal((await fetch(origin + '/api' + path, { method: 'POST' })).status, 401, path)
     assert.equal((await fetch(origin + '/api' + path, foreign)).status, 403, path)
   }
