@@ -643,6 +643,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           return
         }
       }
+      // A refutation can prevent a feature from being published. If it is
+      // withdrawn, let the editor reassess fragmented articles after review.
+      const disputed = video.parts?.flatMap((p, i) =>
+        p.retryCheck?.pendingReview?.some(r => r.verdict === 'false') ? [i] : []) || []
       const value = await analyze(user, video, {
         ...transcripts, onApify: () => { apify++ },
         saveChecks(parts) {
@@ -674,6 +678,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         delete video.formatDraft
       } else if (video.parts) {
         for (const [i, p] of video.parts.entries()) if (p.aside) value.parts[i].aside = p.aside
+        if (disputed.some(i => !value.parts[i].retryCheck && value.parts[i].check?.verdict === 'unknown')) {
+          const belongs = key => key.startsWith(video.id + '.')
+          const articles = state.groups.filter(g => g.keys.some(belongs))
+          if (articles.length > 1 && articles.every(g => g.keys.every(belongs))) {
+            delete video.formatReviewed
+            delete video.formatDraft
+            state.regroup = true
+          }
+        }
       }
       // A lengthy outage or provider backlog must not expire an analysis the
       // instant it first succeeds. Keep the actual publication date for order.

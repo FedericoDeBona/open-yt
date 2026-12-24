@@ -77,8 +77,6 @@ export function queueEvidence(video) {
       // Recheck older refutations for comparable scope using the exact
       // citations. Incorrect refutations may have prevented a feature.
       part.retryCheck = { claim: check.claim, start: part.start, pendingReview: [{ ...check, start: part.start }] }
-      delete video.formatReviewed
-      delete video.formatDraft
     } else if (check.verdict === 'unknown' && !part.evidenceVersion) {
       part.retryCheck ??= { claim: check.claim, start: part.start }
     } else continue
@@ -89,7 +87,7 @@ export function queueEvidence(video) {
   return queued
 }
 
-async function restoreSearches(candidates, generate) {
+async function restoreSearches(candidates, generate, save) {
   const missing = candidates.filter(({ candidate }) => !candidate.search && !candidate.pendingReview)
   for (const batch of chunks(missing, c => c.candidate.claim.length + c.part.title.length + 100, 4000)) {
     const fatti = batch.map(({ candidate, part }, id) => ({ id, claim: candidate.claim, titolo: part.title }))
@@ -103,6 +101,7 @@ async function restoreSearches(candidates, generate) {
       const query = clean(row?.query, 110), topic = clean(row?.topic, 110)
       if (query && topic && !/@/.test(query + topic)) candidate.search = { query, topic }
     }
+    save()
   }
 }
 
@@ -172,7 +171,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   // describe the channel's account, never the independent evidence.
   const pictures = new Map()
   const lookup = reportLookup(video.published, (page, image) => pictures.set(page, image), () => videoDetails(video.id))
-  if (retry) await restoreSearches(candidates, generate)
+  if (retry) await restoreSearches(candidates, generate, () => transcripts?.saveChecks?.(parts))
   // Never mix saved first-pass evidence with items that still need a search.
   const reviews = candidates.filter(c => c.candidate.pendingReview)
   const searches = candidates.filter(c => !c.candidate.pendingReview && c.candidate.search)

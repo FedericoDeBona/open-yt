@@ -197,3 +197,21 @@ test('a cooldown between editorial reviews resumes only the confirmation without
   assert.equal(reopened.view().editing, false)
   assert.equal(reopened.view().stories.length, 3)
 })
+
+test('a withdrawn refutation reopens fragmented articles for editorial review without losing their checks', async () => {
+  const copy = structuredClone(video)
+  const part = copy.parts[0]
+  Object.assign(copy, { formatReviewed: true, rateLimited: true, retry: now, pending: true })
+  part.retryCheck = { pendingReview: [{ verdict: 'false' }] }
+  const store = fixture(copy, {
+    confirm: async () => true,
+    analyze: async () => ({ parts: structuredClone(video.parts), pending: false }),
+    format: v => reviewFormat(v, async () => outline)
+  })
+  const feed = store.open()
+  await feed.refresh()
+  const items = edition(feed.view())
+  assert.equal(items.length, 1)
+  assert.equal(items[0].title, outline.titolo)
+  assert.equal(items[0].parts[0].check.verdict, 'unknown')
+})

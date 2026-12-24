@@ -139,3 +139,21 @@ test('a different figure cannot refute a claim unless both the scope and the con
     assert.equal(queueEvidence({ ...video, ...result }), false)
   }
 })
+
+test('long backfills keep completed searches if the next planning request hits the provider limit', async () => {
+  const parts = Array.from({ length: 60 }, (_, start) => ({
+    start, title: 'Porto', summary: claim, check: { claim, verdict: 'unknown', evidence: [] }
+  }))
+  const video = { id: 'test', published, source: 'Sottotitoli YouTube', duration: 150, parts }
+  queueEvidence(video)
+  let saved
+  const account = { transcript: async () => ({ cues: [{ start: 0, text: claim }] }) }
+  const plan = async (_, { fatti }) => {
+    if (saved) throw new AppError(429)
+    return { items: fatti.map(({ id }) => ({ id, ...search })) }
+  }
+  await assert.rejects(analyzeVideo(account, video, { saveChecks: p => { saved = structuredClone(p) } },
+    () => {}, plan, assert.fail), { status: 429 })
+  assert.ok(saved.some(p => p.retryCheck.search))
+  assert.ok(saved.some(p => !p.retryCheck.search))
+})
