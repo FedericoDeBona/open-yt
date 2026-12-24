@@ -5,15 +5,10 @@
 .news-toolbar { display: flex; align-items: center; gap: 8px; margin-left: auto; justify-content: flex-end; }
 .news-toolbar:empty { display: none; }
 .news-toolbar button { min-height: 34px; padding: 0 11px; font-size: 13px; font-weight: 580; border-radius: 9px; }
-.news-toolbar .news-refresh { color: var(--muted); font-weight: 520; font-size: 12px; }
+.news-update { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 .news-saved { background: var(--control); }
 .news-saved[aria-pressed=true] { color: var(--accent-text); background: var(--tint); }
 .news-toolbar .glyph, .news-filters .glyph { width: 16px; height: 16px; }
-.news-refresh.busy .glyph { color: var(--accent-text); }
-@media (prefers-reduced-motion: no-preference) {
-  .news-refresh.busy .glyph { animation: news-spin 1s linear infinite; }
-  @keyframes news-spin { to { transform: rotate(360deg); } }
-}
 .news-topics { display: flex; border-bottom: 1px solid var(--line); }
 .news-all-topics { flex: none; color: var(--muted); padding: 0 3px 0 16px; font-size: 13px; font-weight: 580; gap: 4px; }
 .news-all-topics .glyph { width: 17px; order: 2; }
@@ -23,9 +18,10 @@
 }
 .news-filters button { position: relative; font-size: 14px; white-space: nowrap; gap: 5px; font-weight: 540; color: var(--muted); }
 .news-filters button[aria-pressed=true] { color: var(--accent-text); font-weight: 670; box-shadow: inset 0 -2px; }
-.briefing .apify-notice:not(:empty) { margin-bottom: 12px; }
+#brief-channels .apify-notice:not(:empty) { margin-bottom: 12px; }
 #app[data-section=briefing] #library-view { max-width: 1040px; margin-inline: auto; }
 #app .top .news-toolbar { gap: 3px; }
+.top .news-update { font-size: 11px; margin-right: 4px; }
 .top .news-toolbar button { min-width: 38px; min-height: 42px; padding: 0; background: none; }
 .top .news-toolbar .glyph { width: 20px; height: 20px; }
 .top .news-toolbar button span { display: none; }
@@ -59,7 +55,6 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
 .brief-chips .brief-reset { flex-direction: row-reverse; }
 .brief-exclusions .brief-find { margin-top: 12px; }
 .brief-exclusions p { font-size: 14px; }
-.brief-status.working { color: var(--accent-text); }
 .brief-panel {
   background: var(--panel); border-radius: 12px; padding: 14px; margin-bottom: 12px;
 }

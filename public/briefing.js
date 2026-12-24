@@ -83,12 +83,12 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function placeToolbar() {
     if (!box.isConnected) return
     if (desktop.matches) document.querySelector('#desktop-heading').append(toolbar)
-    else document.querySelector('#refresh').before(toolbar)
+    else document.querySelector('#search-open').before(toolbar)
+    if (data) renderStatus()
   }
   desktop.addEventListener('change', placeToolbar)
-  const refresh = button('Aggiorna News', () => load(true), 'refresh', 'news-refresh', true)
-  const stamp = node('span')
-  refresh.append(stamp)
+  const stamp = node('span', 'news-update')
+  stamp.setAttribute('role', 'status')
   const bookmarks = button('Salvate', () => select('', !saved), 'save', 'news-saved', true)
   bookmarks.append(node('span', '', 'Salvate'))
   const recordings = node('details', 'brief-recordings')
@@ -109,8 +109,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   exclude.setAttribute('aria-controls', exclusions.id)
   exclude.setAttribute('aria-expanded', 'false')
   manage.disabled = exclude.disabled = bookmarks.disabled = true
-  toolbar.append(refresh, exclude, bookmarks)
-  box.append(topics, status, notice, exclusions, content)
+  toolbar.append(stamp, exclude, bookmarks)
+  box.append(topics, status, exclusions, content)
 
   const blocked = node('div', 'brief-chips')
   const suggestions = node('div', 'brief-chips')
@@ -232,7 +232,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   heading.append(title, close)
   const activity = node('p', 'brief-status')
   activity.setAttribute('role', 'status')
-  panel.append(heading, intro, modes, form, feedback, results, activity, sources, recordings, privacy)
+  panel.append(heading, intro, modes, form, feedback, results, activity, notice, sources, recordings, privacy)
   form.onsubmit = async event => {
     event.preventDefault()
     const token = ++search
@@ -462,26 +462,24 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (data.unsaved) warnings.push('Salvataggio in attesa · modifiche solo in RAM')
     if (data.groupingError) warnings.push('Aggiornamento parziale · riprovo ' +
       (data.groupRetry > Date.now() ? 'dalle ' + clock.format(data.groupRetry) : 'a breve'))
-    activity.textContent = data.progress || warnings.join(' · ')
-    status.textContent = warnings.join(' · ') || (data.progress ? 'Aggiorno…' : '')
-    stamp.textContent = last ? 'Aggiornato ' + shortDate(last) : 'Aggiorna'
-    refresh.classList.toggle('busy', !!data.progress)
-    refresh.disabled = !!data.progress
-    status.title = last ? 'Ultimo controllo ' + date.format(last) : ''
-    status.classList.toggle('working', !!data.progress)
+    activity.textContent = [data.progress, ...warnings].filter(Boolean).join(' · ')
+    status.textContent = ''
+    const label = desktop.matches ? 'Ultimo aggiornamento' : 'Aggiornato'
+    const text = data.progress ? 'Aggiornando…' : last ? label + ' ' + shortDate(last) : ''
+    if (stamp.textContent !== text) stamp.textContent = text
+    stamp.title = last ? 'Ultimo controllo ' + date.format(last) : ''
     notice.textContent = data.apify ? 'Apify · Richieste di trascrizione inviate: ' + data.apify : ''
   }
 
   function schedule() {
     clearTimeout(timer)
-    if (box.isConnected) timer = setTimeout(() => load(false), data?.progress ? 3500 : 60000)
+    if (box.isConnected) timer = setTimeout(load, data?.progress ? 3500 : 60000)
   }
-  async function load(refresh) {
+  async function load() {
     const token = ++request
     clearTimeout(timer)
     try {
-      const result = refresh ? await api('/briefing/refresh', { method: 'POST' })
-        : await api('/briefing' + (data ? '?after=' + data.revision : ''))
+      const result = await api('/briefing' + (data ? '?after=' + data.revision : ''))
       if (token === request && box.isConnected) update(result)
     } catch (error) {
       if (token === request) status.textContent = error.message
@@ -496,9 +494,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       observer.observe(topics)
       if (data) renderFeed()
       if (!data) status.textContent = 'Carico la rassegna…'
-      return load(false)
+      return load()
     },
-    refresh: () => load(true),
     leave() {
       observer.disconnect()
       toolbar.remove()

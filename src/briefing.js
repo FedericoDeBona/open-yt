@@ -691,7 +691,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
 export function briefingRoutes(app, allow, transcripts) {
   const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers })
-  const refresh = manual => briefing.refresh(manual).catch(() => console.error('Rassegna: aggiornamento non riuscito'))
+  const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.
   app.get('/api/briefing/cover/:id', async (req, res) => {
@@ -718,25 +718,20 @@ export function briefingRoutes(app, allow, transcripts) {
   app.post('/api/briefing/exclusions', (req, res) => {
     allow('briefing-exclusions', req.sessionId, 60, 60000)
     briefing.setExcluded(req.body?.topic, req.body?.excluded)
-    void refresh(false)
+    void refresh()
     res.json(briefing.view())
   })
   app.post('/api/briefing/channels', async (req, res) => {
     allow('briefing-add', req.sessionId, 20, 60000)
     await briefing.add(req.body?.id)
-    void refresh(false)
+    void refresh()
     res.json(briefing.view())
   })
   app.delete('/api/briefing/channels/:id', (req, res) => {
     allow('briefing-remove', req.sessionId, 30, 60000)
     briefing.remove(req.params.id)
-    void refresh(false)
+    void refresh()
     res.json(briefing.view())
   })
-  app.post('/api/briefing/refresh', (req, res) => {
-    allow('briefing-refresh', req.sessionId, 6, 10 * 60000)
-    void refresh(true)
-    res.status(202).json(briefing.view())
-  })
-  return () => refresh(false)
+  return refresh
 }

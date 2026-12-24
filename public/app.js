@@ -2873,7 +2873,8 @@ async function showPage(direction = 0, restoring = false) {
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = mobileTitles[page.source || section] || ''
-  ui.refresh.hidden = !['history', 'library', 'briefing'].includes(section)
+  ui.refresh.hidden = !['history', 'library'].includes(section)
+  desktopRefresh.hidden = section === 'briefing'
   ui.accountSettings.hidden = section !== 'account'
   $('#search-open').hidden = section === 'search'
   desktopHeader()
@@ -2977,12 +2978,11 @@ for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 ui.refresh.addEventListener('click', refreshView)
 
 async function refreshView() {
-  if (ui.pullRefresh.dataset.state === 'loading') return
+  if (state.section === 'briefing' || ui.pullRefresh.dataset.state === 'loading') return
   ui.pullRefresh.dataset.state = 'loading'
   ui.pullRefresh.hidden = true
   try {
-    if (state.section === 'briefing') await briefing.refresh()
-    else await drawView()
+    await drawView()
   } finally {
     ui.pullRefresh.hidden = true
     delete ui.pullRefresh.dataset.state
@@ -3009,7 +3009,7 @@ for (const type of ['gesturestart', 'gesturechange']) {
 }
 document.addEventListener('touchstart', event => {
   cancelPull()
-  if (event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden ||
+  if (state.section === 'briefing' || event.touches.length !== 1 || browseScroll().scrollTop > 1 || ui.app.hidden ||
       ui.pullRefresh.dataset.state === 'loading' || state.expanded || $('dialog[open]') ||
       event.target.closest(`footer, #player, input, textarea, [contenteditable=true], ${nativeControls}`) ||
       !window.getSelection()?.isCollapsed) return
