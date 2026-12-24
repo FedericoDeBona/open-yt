@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBriefing } from '../src/briefing.js'
 import { notesFor, reconcileHeadlines, reviewVersion } from '../src/briefing-analysis.js'
-import { reviewFormat } from '../src/briefing-format.js'
+import { coherentFeature, reviewFormat } from '../src/briefing-format.js'
 import { lifetime } from '../src/briefing-memory.js'
 import { edition } from '../public/briefing-model.js'
 
@@ -265,4 +265,61 @@ test('old completed split reviews are reconsidered once with confirmed exclusion
     assert.deepEqual(stories.flatMap(a => a.parts.map(p => p.start)), [5, 100, 200])
     assert.equal(stories[0].parts[0].check.verdict, 'unknown')
   }
+})
+
+test('coherence is assessed without the video title or excluded material and requires a real outlying passage', async () => {
+  const copy = { ...video, title: 'Ironia del conduttore' }
+  assert.equal(await coherentFeature(copy, [0], async (_, data) => {
+    assert.deepEqual(Object.keys(data), ['appunti'])
+    assert.deepEqual(data.appunti.map(p => p.id), [1, 2])
+    return { soggetto: 'Tradizioni', estranei: [] }
+  }), true)
+  const outlier = { id: 2, titolo: copy.parts[2].title, motivo: 'Vicenda indipendente' }
+  assert.equal(await coherentFeature(copy, [], async () => ({ soggetto: 'Altro', estranei: [outlier] })), false)
+  await assert.rejects(coherentFeature(copy, [], async () => ({
+    soggetto: 'Altro', estranei: [{ ...outlier, titolo: 'Inventato' }]
+  })), /Invalid feature references/)
+})
+
+test('coherence cooldown keeps an unpublished outline private and resumes without rewriting it', async () => {
+  let formats = 0, checks = 0
+  const store = fixture(video, {
+    format: v => reviewFormat(v, async () => { formats++; return outline }),
+    coherence: async () => {
+      if (!checks++) throw Object.assign(new Error('busy'), { status: 429 })
+      return true
+    }
+  }, [])
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 0)
+  assert.ok(!('featureDraft' in feed.view().videos[0]))
+  store.advance(60_000)
+  const resumed = store.open()
+  await resumed.refresh()
+  assert.equal(formats, 1)
+  assert.equal(checks, 2)
+  assert.equal(resumed.view().stories[0].chapters.length, 2)
+})
+
+test('an unrelated cached feature is replaced only once the independent articles are ready', async () => {
+  const separate = groups(video)
+  const feature = { ...separate[0], keys: separate.flatMap(g => g.keys), chapters: outline.capitoli }
+  let checks = 0, drafts = 0
+  const store = fixture(video, {
+    coherence: async () => { checks++; return false },
+    draft: async (_, base) => {
+      assert.equal(base.length, 0)
+      if (!drafts++) throw Object.assign(new Error('busy'), { status: 429 })
+      return separate
+    }
+  }, [feature])
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 1)
+  store.advance(60_000)
+  const resumed = store.open()
+  await resumed.refresh()
+  assert.equal(checks, 1)
+  assert.equal(resumed.view().stories.length, 3)
 })

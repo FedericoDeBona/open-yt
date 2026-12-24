@@ -7,7 +7,7 @@ import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFo
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { insightWriter } from './briefing-insights.js'
-import { formatVersion, reviewFormat } from './briefing-format.js'
+import { coherentFeature, formatVersion, reviewFormat } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
@@ -134,6 +134,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
+  coherence = format === reviewFormat ? coherentFeature : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
   load, persist, now = Date.now, random = Math.random } = {}) {
@@ -207,7 +208,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // editorial layer once, keeping the video analyses and completed checks.
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
   const needsReconciliation = () => memory && state.groups.some(article => article.reconciled !== reviewVersion)
-  if (needsReconciliation()) state.regroup = true
+  if (needsReconciliation() || (coherence && state.groups.some(g => g.chapters && !g.coherent))) state.regroup = true
   // Resume from the last published events, including editions left with
   // unassigned chapters by the earlier all-or-nothing grouping job.
   function pendingNotes() {
@@ -306,7 +307,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, formatReviewed, formatDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
+      videos: videos.map(({ parts, retired, extraction, formatReviewed, formatDraft, featureDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -676,6 +677,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         delete video.retired
         delete video.formatReviewed
         delete video.formatDraft
+        delete video.featureDraft
       } else if (video.parts) {
         for (const [i, p] of video.parts.entries()) if (p.aside) value.parts[i].aside = p.aside
         if (disputed.some(i => !value.parts[i].retryCheck && value.parts[i].check?.verdict === 'unknown')) {
@@ -727,17 +729,39 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (draft) {
         for (const video of videos.filter(needsFormat)) {
           progress = 'Distinguo notizie e approfondimenti'
-          const decision = await format(video, undefined, proposal => {
+          const decision = video.featureDraft ?? await format(video, undefined, proposal => {
             if (state.videos.includes(video)) video.formatDraft = proposal
           })
           if (state.groups !== previous || !state.videos.includes(video)) return false
+          if (coherence && decision.feature) {
+            video.featureDraft = decision
+            const accepted = await coherence(video, decision.discarded)
+            if (state.groups !== previous || !state.videos.includes(video)) return false
+            if (accepted) decision.feature.coherent = true
+            else delete decision.feature
+          }
           applyFormat(state, video, decision, now())
+          delete video.featureDraft
           delete video.formatDraft
           video.formatReviewed = formatVersion
           previous = state.groups
           save()
         }
-        const base = needsReview() ? previous.filter(a => a.chapters) : previous
+        // Older features were selected with the recording title in view.
+        // Keep them readable until replacement articles have been drafted.
+        if (coherence) for (const article of previous) {
+          if (!article.chapters || article.coherent !== undefined) continue
+          const video = videos.find(v => article.keys.every(k => k.startsWith(v.id + '.')))
+          if (!video || video.unavailable) continue
+          const included = new Set(article.keys.map(k => Number(k.split('.')[1])))
+          const discarded = video.parts.flatMap((_, i) => included.has(i) ? [] : [i])
+          const accepted = await coherence(video, discarded)
+          if (state.groups !== previous || !state.videos.includes(video)) return false
+          article.coherent = accepted
+          save()
+        }
+        const review = needsReview()
+        const base = previous.filter(a => a.coherent !== false && (!review || a.chapters))
         const keys = new Set(notesFor(videos).map(n => n.key))
         let pending = state.drafts
         if (!pending?.length || !pending.every(a => a.keys.every(k => keys.has(k)))) {

@@ -6,7 +6,7 @@ export const formatVersion = 2
 const structure = [
   'Valuta insieme tutti gli appunti. Scegli approfondimento se spiegano un unico fenomeno, una storia o una domanda centrale. Punti di vista, periodi e discipline diversi possono essere capitoli della stessa ricostruzione.',
   'Scegli notizie per una cronaca puntuale o per una rassegna di eventi autonomi. Il solo fatto che più notizie riguardino uno stesso settore, luogo o protagonista non ne fa un approfondimento.',
-  'Solo per approfondimento scrivi un titolo italiano specifico e una sintesi introduttiva di due o tre frasi che spieghi il filo conduttore. Mantieni incertezze e attribuzioni, evita cifre non verificate e riferimenti al video. Non presentare antefatti come sviluppi recenti.',
+  'Solo per approfondimento scrivi un titolo giornalistico italiano fondato interamente sugli appunti e una sintesi introduttiva di due o tre frasi che spieghi il filo conduttore. Mantieni incertezze e attribuzioni, evita cifre non verificate e riferimenti alla registrazione o a chi la conduce. Non presentare antefatti come sviluppi recenti.',
   'Organizza la lettura in almeno due capitoli tematici con titoli brevi e distinti. Scegli una categoria tra ' + categories.join(', ') + ' e un soggetto fotografico specifico, un singolo nome presente nel titolo adatto alla ricerca su Wikipedia.'
 ].join(' ')
 
@@ -126,4 +126,23 @@ function featureFor(appunti, discarded, result) {
   }
   if (available.size || chapters.length < 2) return decision
   return { discarded, feature: { title, summary, section, chapters, tags: [clean(result.soggetto)].filter(Boolean) } }
+}
+
+// Check the retained notes without the recording title or proposed outline.
+// A broad label is not a sufficient link between independent reports.
+export async function coherentFeature(video, discarded, generate = createAI().generate) {
+  const appunti = video.parts.flatMap(({ title, summary }, id) => discarded.includes(id) ? [] :
+    [{ id, titolo: title, testo: summary }])
+  const prompt = [
+    'Controllo di coerenza di un approfondimento già proposto. Leggi TUTTI gli appunti prima di individuare il soggetto. Non scegliere il taglio della maggioranza per poi scartare altri aspetti.',
+    'Individua il fenomeno concreto trattato in comune. Le sue dimensioni storiche, sociali, economiche, tecniche, le sue manifestazioni e conseguenze sono pertinenti anche se rispondono a domande diverse. Non restringere il soggetto a un singolo aspetto.',
+    'Cerca salti di argomento: un appunto è estraneo solo se non riguarda neppure indirettamente quel fenomeno. Una categoria generica, un paese o un settore in comune non bastano a collegare vicende altrimenti autonome.',
+    'Restituisci {"soggetto":"...","estranei":[{"id":0,"titolo":"...","motivo":"..."}]}. Per ogni salto copia id e titolo letterali e spiega di quale altro soggetto tratta. Se tutti riguardano il fenomeno scrivi estranei vuoto.'
+  ].join(' ')
+  const result = await generate(prompt, { appunti }, 1600)
+  if (!Array.isArray(result?.estranei)) throw new Error('Invalid feature review')
+  if (!result.estranei.length && clean(result.soggetto)) return true
+  if (result.estranei.some(row => clean(row?.motivo) &&
+      appunti.some(p => p.id === index(row.id) && p.titolo === clean(row.titolo)))) return false
+  throw new Error('Invalid feature references')
 }
