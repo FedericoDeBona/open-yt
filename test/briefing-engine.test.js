@@ -339,3 +339,27 @@ test('a candidate from the editorial catalogue still requires review, keeping th
   assert.equal(merged[0].eventId, 'first')
   assert.equal(merged[0].keys.length, 2)
 })
+
+test('legacy headlines get a fresh review and a failed rewrite reuses only the same checked pairs', async () => {
+  const { reconcileHeadlines, reviewVersion } = await import('../src/briefing-analysis.js')
+  const videos = [video('one'), video('two')].map(v => ({ ...v, ...analyzed }))
+  const groups = videos.map(v => ({ ...part, section: 'Cronaca', keys: [v.id + '.0.0'], eventId: v.id,
+    published: start, tags: [], reconciled: true }))
+  const checkpoint = { checked: {}, save: () => {} }
+  let checks = 0, rewrites = 0
+  const run = () => reconcileHeadlines(videos, groups, async (_, data) => {
+    if (data.confronti) {
+      checks++
+      return { checks: [{ id: 0, stesso: true }] }
+    }
+    if (!rewrites++) throw Error('offline')
+    return { articles: [{ id: 0, ...part }] }
+  }, checkpoint)
+  await assert.rejects(run(), /offline/)
+  const [article] = await run()
+  assert.equal(article.reconciled, reviewVersion)
+  assert.equal(checks, 1)
+  groups[0].summary += ' Aggiornamento.'
+  await run()
+  assert.equal(checks, 2)
+})

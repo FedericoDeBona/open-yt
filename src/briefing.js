@@ -6,7 +6,7 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
-import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
 import { due, scanChannel } from './briefing-scan.js'
@@ -124,7 +124,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // Earlier snapshots may contain unreviewed merges. Rebuild only the
   // editorial layer once, keeping the video analyses and completed checks.
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
-  const needsReconciliation = () => memory && state.groups.some(article => !article.reconciled)
+  const needsReconciliation = () => memory && state.groups.some(article => article.reconciled !== reviewVersion)
   if (needsReconciliation()) state.regroup = true
   // Resume from the last published events, including editions left with
   // unassigned chapters by the earlier all-or-nothing grouping job.
@@ -263,6 +263,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     state.regroup = !!state.videos.length
     delete state.groupingError
     delete state.drafts
+    delete state.checkedPairs
+    delete state.checkedChanges
     delete state.groupRetry
     save()
     if (running) again = true
@@ -419,13 +421,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (backfill) await illustrate()
       backfill = false
       if (checking) await checking
-      if (!state.channels.length) return
+      if (!state.channels.length || state.modelRetry > now()) return
       const user = account()
       if (!user) return
       if (ready() && (draft || needsReconciliation())) {
         await groupEdition()
         await illustrate()
       }
+      if (state.modelRetry > now()) return
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
       const batch = []
@@ -468,6 +471,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (video.parts?.some((p, i) => value.parts[i]?.summary !== p.summary)) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         delete state.drafts
+        delete state.checkedPairs
         delete video.retired
       }
       // A lengthy outage or provider backlog must not expire an analysis the
@@ -508,7 +512,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           }
         }
         progress = 'Verifico gli eventi già pubblicati'
-        groups = await reconcile(videos, base.concat(pending))
+        const checked = state.checkedPairs ??= {}
+        groups = await reconcile(videos, base.concat(pending), undefined, {
+          checked, save: () => { if (state.groups === previous) save() }
+        })
         if (state.groups !== previous) return false
         const covered = new Set(groups.flatMap(g => g.keys))
         if ([...base, ...pending].some(a => a.keys.some(k => !covered.has(k))) ||
@@ -520,6 +527,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           if (!existing.has(g.eventId) && g.cachedAt <= now() - lifetime) g.cachedAt = now()
         }
         delete state.drafts
+        delete state.checkedPairs
       } else {
         groups = await group(videos, needsReview() ? [] : previous)
         if (state.groups !== previous) return false
@@ -536,6 +544,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       // The channel timer also retries editorial work, including when
       // there have been no uploads since the failed request.
       state.groupRetry = now() + 60_000
+      if (error.status === 429) state.modelRetry = state.groupRetry
       console.warn('News: elaborazione eventi sospesa', state.drafts?.length ? 'verifica' : 'stesura', error.status || error.name)
     }
     save()
@@ -544,14 +553,19 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function edit(user, fresh) {
     if (ready()) await groupEdition()
+    if (state.modelRetry > now()) return
     await indexTopics()
     await illustrate()
     if (updates && !again && (!state.compareRetry || state.compareRetry <= now()) && (!state.regroup || draft)) {
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
       try {
-        const changed = await updates.update(state.videos, groups, () => groups === state.groups)
+        const changed = await updates.update(state.videos, groups, () => groups === state.groups, {
+          checked: state.checkedChanges ??= {},
+          save: () => { if (state.groups === groups) save() }
+        })
         if (groups !== state.groups) return
+        delete state.checkedChanges
         if (changed || state.compareRetry) {
           delete state.compareRetry
           save()
@@ -566,9 +580,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           await indexTopics()
           await illustrate()
         }
-      } catch {
+      } catch (error) {
         // Keep the last good timeline and retry without requiring new uploads.
         state.compareRetry = now() + 60_000
+        if (error.status === 429) state.modelRetry = state.compareRetry
         save()
       }
     }
@@ -585,6 +600,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (manual && !running) {
       delete state.groupRetry
       delete state.compareRetry
+      delete state.modelRetry
     }
     discover(manual && !running)
     if (running) return running

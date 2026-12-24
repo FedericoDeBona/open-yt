@@ -262,3 +262,17 @@ test('editorial developments require a real new passage in the same event, exclu
   assert.deepEqual(await compareDevelopments([rows[0], { ...rows[1], eventId: 'altro' }], assert.fail), [])
   assert.deepEqual(await compareDevelopments(rows.map(n => ({ ...n, agency: 'Reuters' })), assert.fail), [])
 })
+
+test('a provider interruption resumes the independent comparison review with the original evidence', async () => {
+  const rows = [a, b].map(v => ({ eventId: 'ponte', article: 'ponte', channelId: v.channelId,
+    videoId: v.id, key: key(v), fresh: true, text: v.parts[0].summary, published: v.published }))
+  const checkpoint = { checked: {}, save: () => {} }
+  let calls = 0
+  const run = () => compareDevelopments(rows, async () => {
+    if (++calls === 2) throw Error('busy')
+    return { pairs: [{ id: 0, tipo: 'sviluppo', cambiamento: 'Riapre il viadotto' }] }
+  }, checkpoint)
+  await assert.rejects(run(), /busy/)
+  assert.deepEqual(await run(), [link(a,b)])
+  assert.equal(calls, 3)
+})

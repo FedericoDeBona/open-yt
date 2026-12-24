@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
 import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
@@ -77,15 +78,36 @@ function decisions(result, pairs, candidates) {
   return labels
 }
 
-export async function compareDevelopments(rows, generate = createAI().generate) {
+export async function compareDevelopments(rows, generate = createAI().generate, checkpoint) {
   const candidates = candidatesFor(rows)
   const pairs = candidates.map(({ a, b }, id) => ({
     id, prima: a.text, dopo: b.text, pubblicazioni: [a, b].map(n => new Date(n.published).toISOString())
   }))
+  async function classify(task, batch) {
+    if (!checkpoint) return decisions(await generate(task, { pairs: batch }, 3600), batch, candidates)
+    const result = new Map()
+    const keys = new Map()
+    for (const { id, prima, dopo, pubblicazioni } of batch) {
+      const key = createHash('sha256').update(JSON.stringify([task, prima, dopo, pubblicazioni])).digest('hex')
+      keys.set(id, key)
+      if (checkpoint.checked[key]) result.set(id, checkpoint.checked[key])
+    }
+    const pending = batch.filter(p => !result.has(p.id))
+    if (pending.length) {
+      const labels = decisions(await generate(task, { pairs: pending }, 3600), pending, candidates)
+      for (const { id } of pending) {
+        const label = labels.get(id) || 'scarta'
+        checkpoint.checked[keys.get(id)] = label
+        result.set(id, label)
+      }
+      checkpoint.save()
+    }
+    return result
+  }
   const links = []
   for (let i = 0; i < pairs.length; i += 32) {
     const batch = pairs.slice(i, i + 32)
-    const result = decisions(await generate(prompt, { pairs: batch }, 3600), batch, candidates)
+    const result = await classify(prompt, batch)
     const proposed = batch.filter(({ id }) => {
       const kind = result.get(id)
       const { a, b, distinct, repeated } = candidates[id]
@@ -93,7 +115,7 @@ export async function compareDevelopments(rows, generate = createAI().generate) 
       return distinct && (kind === 'discordanza' || kind === 'interpretazioni')
     })
     if (!proposed.length) continue
-    const checked = decisions(await generate(review, { pairs: proposed }, 3600), proposed, candidates)
+    const checked = await classify(review, proposed)
     for (const { id } of proposed) {
       const kind = result.get(id)
       if (checked.get(id) !== kind) continue
@@ -184,7 +206,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     return cache.get('recent')?.links || []
   }
 
-  async function update(videos, groups, current) {
+  async function update(videos, groups, current, checkpoint) {
     const previous = cache.get('recent') || { notes: [], links: [] }
     const old = new Map(previous.notes.map(n => [n.key, n]))
     const until = deadlines(previous.notes, previous.links)
@@ -207,7 +229,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     if (notes.length > 1) {
       const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key) ||
         (compare === compareDevelopments && n.eventId !== old.get(n.key)?.eventId), article: keys.get(n.key) }))
-      if (rows.some(n => n.fresh)) links.push(...await compare(rows))
+      if (rows.some(n => n.fresh)) links.push(...await compare(rows, undefined, checkpoint))
     }
     if (!current()) return false
     const valid = validLinks(notes, [...new Map(links.map(l => [JSON.stringify(l), l])).values()])

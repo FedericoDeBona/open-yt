@@ -212,3 +212,8 @@ test('international tabs are stable and incidental AI references stay in the app
     assert.equal(indexed('AI News', 'Intelligenza artificiale', title), expected)
   }
 })
+
+test('domestic ministry news stays in Politics with a descriptive index topic', () => {
+  assert.equal(categoryFor({ section: 'Politica', title: 'Dimissioni al ministero della Cultura',
+    index: { category: 'Politica', section: 'Politica', topic: 'Ministero della Cultura' } }), 'Politica')
+})

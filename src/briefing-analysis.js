@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { categories } from '../public/briefing-model.js'
 import { sectionFor } from './briefing-topics.js'
 import { createAI } from './ai.js'
@@ -263,6 +264,7 @@ const deskPrompt = [
   groupingRules,
   'Le righe dello stesso servizio sono spesso dettagli di una sola vicenda. Ricongiungi orari, testimonianze, antecedenti, cifre, dichiarazioni e reazioni al fatto a cui si riferiscono. Ad esempio la piena in Bolivia, il suo orario e le ricerche sono UN evento. Nomina, insediamento e discorso della stessa persona sono UN evento.',
   'Scrivi per ciascun evento un titolo italiano autonomo con soggetto e verbo e una sintesi di due o tre frasi in italiano, basati sui soli appunti. Sii preciso, attribuisci versioni discordanti, non usare titoli di capitoli. Non inventare connessioni. Le date non provano la cronologia dei fatti.',
+  'Per i titoli escludi etichette come Timeline, Tempistica e Contesto. Usa un verbo coniugato. Non attribuire mai una cifra complessiva a una singola voce e non confondere gli importi in inglese. Mantieni i nomi propri solo se completi e chiari.',
   'Il catalogo contiene solo titoli già pubblicati. In collegati indica gli id del catalogo che potrebbero descrivere lo stesso episodio, senza usare il catalogo per scrivere il pezzo.',
   'Scegli section tra ' + categories.join(', ') + '. Usa AI News per lanci, ricerca tecnica, agenti, nuovi strumenti e modelli IA. Per mercati usa Economia, per impatto sociale Società. In topic indica paese o tema preciso. Nei tags indica soggetti concreti utili per una fotografia, persone, prodotti, edifici o luoghi specifici.',
   'Formato {"groups":[{"ids":[0,1],"section":"Economia","topic":"Lavoro","tags":["Genova"],"title":"...","summary":"...","collegati":[]}]}'
@@ -367,6 +369,7 @@ const matching = [
 ].join(' ')
 
 const confirmMatch = [
+  'Nello stesso episodio rientrano i dettagli dello stesso servizio, le tappe della stessa cerimonia e le conseguenze dirette. Distingui invece provvedimenti diversi nella stessa legge, fatti diversi dello stesso conflitto e sviluppi di prodotti diversi.',
   'Verifica ciascuna coppia di resoconti. Descrivi in massimo sei parole il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
   'Rispondi con {"checks":[{"id":0,"primo":"...","secondo":"...","stesso":false}]}.'
 ].join(' ')
@@ -436,15 +439,27 @@ async function reconcile(open, next, generate) {
   return combine(open.concat(next), await reviewPairs(pairs, generate))
 }
 
-async function reviewPairs(pairs, generate) {
+async function reviewPairs(pairs, generate, checkpoint) {
   const edges = []
-  for (const batch of chunks(pairs, p => p.prima.length + p.seconda.length + 1000)) {
+  // A rate limit partway through rechecking a saved edition must not
+  // force a replay of every verified pair. Keys depend on both actual
+  // reports, so edits or a change in ordering cannot reuse stale decisions.
+  const key = pair => createHash('sha256').update(JSON.stringify([pair.prima, pair.seconda])).digest('hex')
+  const pending = pairs.filter(pair => {
+    const known = checkpoint?.checked[key(pair)]
+    if (known === true) edges.push(pair.edge)
+    return known === undefined
+  })
+  for (const batch of chunks(pending, p => p.prima.length + p.seconda.length + 1000)) {
     const { checks } = await generate(confirmMatch, { confronti: batch.map(({ edge, ...pair }) => pair) }, 6500)
     if (!Array.isArray(checks)) throw new Error('Invalid event review')
     for (const pair of batch) {
       const matches = checks.filter(c => modelNumber(c?.id) === pair.id)
-      if (matches.length === 1 && matches[0].stesso === true) edges.push(pair.edge)
+      if (matches.length !== 1 || typeof matches[0].stesso !== 'boolean') continue
+      if (matches[0].stesso) edges.push(pair.edge)
+      if (checkpoint) checkpoint.checked[key(pair)] = matches[0].stesso
     }
+    checkpoint?.save()
   }
   return edges
 }
@@ -541,7 +556,9 @@ export async function joinEvents(videos, groups, links, generate) {
 
 // A second look across the finished edition catches duplicates within one
 // batch and across batches. Shared words nominate pairs, never decide a merge.
-export async function reconcileHeadlines(videos, articles, generate) {
+export const reviewVersion = 2
+
+export async function reconcileHeadlines(videos, articles, generate, checkpoint) {
   const names = new Set()
   const tokens = articles.map(({ title }) => {
     const words = title.match(/[\p{L}\p{N}]+/gu) || []
@@ -552,7 +569,7 @@ export async function reconcileHeadlines(videos, articles, generate) {
   for (const [j, b] of articles.entries()) {
     for (let i = 0; i < j; i++) {
       const a = articles[i]
-      if (a.reconciled && b.reconciled) continue
+      if (a.reconciled === reviewVersion && b.reconciled === reviewVersion) continue
       const suggested = b.related?.includes(a.eventId) || a.related?.includes(b.eventId)
       const shared = [...tokens[i]].filter(w => tokens[j].has(w))
       if (!suggested && a.title !== b.title && shared.length < 2 && !shared.some(w => names.has(w))) continue
@@ -563,12 +580,12 @@ export async function reconcileHeadlines(videos, articles, generate) {
   let result = articles
   if (pairs.length) {
     generate ??= generator()
-    const edges = await reviewPairs(pairs, generate)
+    const edges = await reviewPairs(pairs, generate, checkpoint)
     if (edges.length) {
       const entries = previousEvents(articles, new Map(notesFor(videos).map(n => [n.key, n])))
       if (entries.length !== articles.length) throw new Error('Missing event references')
       result = await writeEvents(combine(entries, edges), generate)
     }
   }
-  return result.map(({ related, ...article }) => ({ ...article, reconciled: true }))
+  return result.map(({ related, ...article }) => ({ ...article, reconciled: reviewVersion }))
 }

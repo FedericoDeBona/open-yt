@@ -116,6 +116,7 @@ export function categoryFor(article) {
     if (region) return region
     if (worldLabels.has(name)) return name
     if (worldLabels.has(category)) return category
+    if (index?.category === 'Politica' && /^politica( italiana| interna| nazionale)?$/i.test(article.section)) return 'Politica'
     return 'Mondo'
   }
   if (!index && focus && !categories.includes(category)) return focus
