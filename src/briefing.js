@@ -8,7 +8,7 @@ import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { insightWriter } from './briefing-insights.js'
 import { reviewFormat } from './briefing-format.js'
-import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
 import { acceptScan, due, scanChannel, sourcesOf } from './briefing-scan.js'
@@ -168,6 +168,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   const needsFormat = v => draft && format && v.parts?.length && !v.formatReviewed && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
     video.channelName ??= state.channels.find(c => c.id === video.channelId)?.name
+    if (memory && analyze === analyzeVideo && queueEvidence(video)) {
+      // Reuse the restart queue and its public visibility check without
+      // changing the scheduled channel scan or the article's expiry.
+      video.retry = now()
+      video.rateLimited = true
+      delete video.failures
+      migrated = true
+    }
     const legacy = video.parts?.some(p => p.aside === true)
     if (legacy) delete video.formatReviewed
     if (!needsFormat(video)) continue
@@ -602,6 +610,11 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       async function worker() {
         while (batch.length) {
           const video = batch.shift()
+          if (state.modelRetry > now()) {
+            processing.delete(video.id)
+            if (state.videos.includes(video)) queue.set(video.id, video)
+            continue
+          }
           try { await processVideo(user, video, fresh) }
           finally { processing.delete(video.id) }
         }
@@ -624,7 +637,6 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (video.rateLimited) {
         const visible = await confirm(video.channelId, video.id)
         if (!state.videos.includes(video)) return
-        delete video.rateLimited
         if (!visible || video.unavailable) {
           video.unavailable = true
           save()
@@ -633,6 +645,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
       const value = await analyze(user, video, {
         ...transcripts, onApify: () => { apify++ },
+        saveChecks(parts) {
+          if (!state.videos.includes(video) || video.unavailable) return
+          // A refutation must invalidate the affected articles atomically
+          // with the final update below. Other checks can appear as they finish.
+          if (parts.some((p, i) => p.check?.verdict === 'false' && video.parts[i].check?.verdict !== 'false')) return
+          video.parts = structuredClone(parts)
+          save()
+        },
         saveExtraction(partial) {
           if (!state.videos.includes(video) || video.unavailable) return
           video.extraction = partial
@@ -642,9 +662,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (!state.videos.includes(video) || video.unavailable) return
       delete video.extraction
       // A retry can replace a passage without changing its array index.
-      if (video.parts && (value.parts.length !== video.parts.length ||
+      const changed = !video.parts || value.parts.length !== video.parts.length ||
           video.parts.some((p, i) => value.parts[i].summary !== p.summary ||
-            (p.check?.verdict !== 'false' && value.parts[i].check?.verdict === 'false')))) {
+            (p.check?.verdict !== 'false' && value.parts[i].check?.verdict === 'false'))
+      if (video.parts && changed) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         delete state.drafts
         delete state.checkedPairs
@@ -657,9 +678,11 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       // A lengthy outage or provider backlog must not expire an analysis the
       // instant it first succeeds. Keep the actual publication date for order.
       if (!video.parts && video.published <= now() - lifetime) video.recoveredAt = now()
+      delete video.rateLimited
       Object.assign(video, value)
       if (value.source === 'YouTube AI') fresh.add(video.id)
-      state.regroup = true
+      if (changed) state.regroup = true
+      if (value.rateLimited) throw new AppError(429, 'Verifica in attesa di NVIDIA.')
       if (value.pending) throw new AppError(503, 'Sintesi disponibile. Verifica incompleta.')
       delete video.error
       delete video.retry

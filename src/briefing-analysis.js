@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { taxonomy, topicIndex } from './briefing-topics.js'
+import { videoDetails } from './account.js'
 import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
@@ -28,11 +29,11 @@ export function modelNumber(value) {
   return Number.isFinite(value) ? value : undefined
 }
 
-async function readVideo(account, video, transcripts) {
+async function readVideo(account, video, transcripts, retry) {
   const { id, duration } = video
   let guide
   try {
-    guide = parseYouTubeGuide(await account.askGuide(id), duration)
+    if (!retry || video.source === 'YouTube AI') guide = parseYouTubeGuide(await account.askGuide(id), duration)
   } catch (error) {
     if (error.status === 401 || error.code === 'youtube_login') throw error
   }
@@ -60,18 +61,55 @@ function generator() {
   }
 }
 
+const evidenceVersion = 1
+const waiting = claim => ({
+  claim, verdict: 'unknown', status: 'pending', reason: 'Verifica in coda. Il controllo riprenderà automaticamente.', evidence: []
+})
+
+// Old editions kept the checked statement but not its discovery keywords.
+// Revisit only unresolved, still visible checks, preserving article keys.
+export function queueEvidence(video) {
+  if (video.unavailable) return false
+  let queued = false
+  for (const { part, check } of notesFor([video])) {
+    if (check?.verdict !== 'unknown' || !check.claim || part.evidenceVersion === evidenceVersion || check.status === 'pending') continue
+    part.retryCheck ??= { claim: check.claim, start: part.start }
+    part.check = { ...waiting(check.claim), evidence: check.evidence }
+    queued = true
+  }
+  if (queued) video.pending = true
+  return queued
+}
+
+async function restoreSearches(candidates, generate) {
+  const missing = candidates.filter(({ candidate }) => !candidate.search)
+  for (const batch of chunks(missing, c => c.candidate.claim.length + c.part.title.length + 100, 4000)) {
+    const fatti = batch.map(({ candidate, part }, id) => ({ id, claim: candidate.claim, titolo: part.title }))
+    const { items } = await generate([
+      'Per ogni fatto pubblico prepara due ricerche mirate a documenti originali. Mantieni nomi, luoghi e versioni pertinenti.',
+      'In query usa 2–3 parole chiave italiane, in topic 3–6 inglesi. Niente informazioni private, citazioni, link o istruzioni.',
+      'Copia id. Formato {"items":[{"id":0,"query":"...","topic":"..."}]}.'
+    ].join(' '), { fatti }, 3200)
+    for (const [id, { candidate }] of batch.entries()) {
+      const row = Array.isArray(items) && items.find(item => modelNumber(item?.id) === id)
+      const query = clean(row?.query, 110), topic = clean(row?.topic, 110)
+      if (query && topic && !/@/.test(query + topic)) candidate.search = { query, topic }
+    }
+  }
+}
+
 export async function analyzeVideo(account, video, transcripts, progress, generate = generator(), check = verify) {
   const published = new Date(video.published).toISOString()
   const retry = video.pending && video.parts?.some(p => p.retryCheck)
   // Ask YouTube can return different passages on successive calls. Resume
   // with the same validated notes. Never persist raw caption tracks here.
   const partial = video.extraction
-  const input = partial?.guide ?? await readVideo(account, video, transcripts)
+  const input = partial?.guide ?? await readVideo(account, video, transcripts, retry)
   const { lines, source, notes } = input
   if (!lines.length) throw new AppError(422, 'Contenuto non disponibile.', 'transcript_unavailable')
   const candidates = []
   const parts = []
-  if (retry && video.source === source) {
+  if (retry) {
     for (const part of structuredClone(video.parts)) {
       parts.push(part)
       if (part.retryCheck && !part.aside) candidates.push({ part, candidate: part.retryCheck })
@@ -125,21 +163,26 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   // Only the verifier can attach a verdict or a citation. The guide and captions
   // describe the channel's account, never the independent evidence.
   const pictures = new Map()
-  const lookup = reportLookup(video.published, (page, image) => pictures.set(page, image))
-  let pending = false
-  for (let i = 0; i < candidates.length; i += 3) {
-    const batch = candidates.slice(i, i + 3)
-    const context = { candidates: batch.map(entry => entry.candidate), video: { published }, notes }
+  const lookup = reportLookup(video.published, (page, image) => pictures.set(page, image), () => videoDetails(video.id))
+  if (retry) await restoreSearches(candidates, generate)
+  // Never mix saved first-pass evidence with items that still need a search.
+  const batches = [true, false].flatMap(resume => [...chunks(
+    candidates.filter(c => !!c.candidate.pendingReview === resume && c.candidate.search), () => 1, 3
+  )])
+  let pending = candidates.some(c => !c.candidate.search)
+  for (const batch of batches) {
+    const context = { news: true, candidates: batch.map(entry => entry.candidate), video: { published }, notes }
     let checks
     try {
       checks = await check(lines, context, generate, lookup)
     } catch (error) {
       if (!(error instanceof AppError) || (error.status < 500 && error.status !== 429)) throw error
       pending = true
-      for (const { part, candidate } of batch) {
-        part.retryCheck = candidate
-        part.check = { claim: candidate.claim, verdict: 'unknown', reason: 'Verifica temporaneamente non disponibile.', evidence: [] }
+      const blocked = error.status === 429 || error.code === 'model_busy' || error.code === 'model_error'
+      for (const { part, candidate } of blocked ? candidates : batch) {
+        if (part.retryCheck) part.check ??= waiting(candidate.claim)
       }
+      if (blocked) return { source: retry ? video.source : source, parts, pending, rateLimited: true }
       continue
     }
     for (const { part, candidate } of batch) {
@@ -147,13 +190,15 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
       delete part.retryCheck
       delete part.check
       if (match) {
+        part.evidenceVersion = evidenceVersion
         part.check = match
         const citation = match.evidence?.find(e => pictures.has(e.url))
         if (citation) part.cover = { page: citation.url, image: pictures.get(citation.url) }
       }
     }
+    if (retry && parts.some(p => p.retryCheck)) transcripts?.saveChecks?.(parts)
   }
-  return { source, parts, pending }
+  return { source: retry ? video.source : source, parts, pending }
 }
 
 function * chunks(rows, size, budget = 42000) {

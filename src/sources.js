@@ -1,3 +1,4 @@
+import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { parseDocument, DomUtils } from 'htmlparser2'
 import { AppError } from './state.js'
 import { readTable } from './istat.js'
@@ -435,36 +436,126 @@ export async function publisherCovers(articles, used) {
   return results
 }
 
-export function reportLookup(published, onImage) {
+// Search results and links in a description are discovery hints only.
+// They never become citations until we read a matching passage on the
+// publisher's site. Keep project pages separate from the photo proxy.
+const referencesOnly = new Set((
+  'arxiv.org github.com huggingface.co research.meta.ai ai.meta.com mistral.ai seed.bytedance.com ' +
+  'www.aljazeera.com www.economist.com www.lemonde.fr www.france24.com www.politico.eu time.com ' +
+  'www.internazionale.it www.repubblica.it www.corriere.it it.euronews.com www.euronews.com ' +
+  'www.ilfoglio.it www.lastampa.it www.ilfattoquotidiano.it www.ilmanifesto.it www.wired.com ' +
+  'www.open.online www.ilmessaggero.it www.rsi.ch ilmanifesto.it www.avvenire.it www.agi.it ' +
+  'www.theverge.com techcrunch.com arstechnica.com www.technologyreview.com'
+).split(' '))
+
+function referenceUrl(value) {
+  const url = URL.parse(value)
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
+      /\.(pdf|jpe?g|png|mp4|zip)$/i.test(url.pathname)) return
+  const project = /^[a-z0-9-]+\.github\.io$/.test(url.hostname)
+  if (!publisherUrl(value) && !referencesOnly.has(url.hostname) && !project) return
+  url.hash = ''
+  return url.href
+}
+
+function declaredLinks({ description = '', descriptionLinks = [] }) {
+  const rows = []
+  const links = descriptionLinks.length ? descriptionLinks :
+    [...description.matchAll(/https:\/\/[^\s<>"']+/g)].map(m => ({ href: m[0], start: m.index }))
+  for (const { href, start } of links) {
+    const link = referenceUrl(href)
+    if (!link) continue
+    const page = new URL(link)
+    page.search = ''
+    const label = description.slice(description.lastIndexOf('\n', start) + 1, start)
+    rows.push({ url: page.href, title: label })
+  }
+  return rows
+}
+
+async function newsSearch(query, language) {
+  const xml = await request(href('https://www.bing.com/news/search', {
+    format: 'rss', q: query, setlang: language, cc: language === 'it' ? 'IT' : 'US'
+  }))
+  return byTag(parseDocument(xml, { xmlMode: true }), 'item').flatMap(row => {
+    const link = URL.parse(text(byTag(row, 'link')[0]))
+    if (!link) return []
+    const target = link.hostname === 'www.bing.com' ? link.searchParams.get('url') : link.href
+    const url = referenceUrl(target)
+    return url ? [{ url, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }] : []
+  })
+}
+
+function documentDate(html) {
+  const meta = byTag(parseDocument(html), 'meta').find(({ attribs }) =>
+    ['article:published_time', 'datePublished', 'date'].includes(attribs.property || attribs.itemprop || attribs.name))
+  return Date.parse(meta?.attribs.content)
+}
+
+export function reportLookup(published, onImage, description) {
   const pages = new Map()
+  let declared
   return async ({ query, topic }, lines, claim) => {
     const bulletin = currentBulletin()
     const keys = keywords(terms(query))
-    const words = [...new Set([...keys, ...keywords(claim), ...keywords(terms(topic))])]
-    const [feed, articles, links] = await Promise.all([
-      bulletin.result, archive(keys.slice(0, 2)).catch(() => []), web(terms(query)).catch(() => [])
+    const english = keywords(terms(topic))
+    const words = [...new Set([...keys, ...keywords(claim), ...english])]
+    declared ??= description ? Promise.resolve().then(description).then(declaredLinks).catch(() => []) : []
+    const results = await Promise.allSettled([
+      bulletin.result, archive(keys.slice(0, 2)), web(terms(query)),
+      newsSearch(terms(query), 'it'), newsSearch(terms(topic), 'en'), declared
     ])
+    const [feed, articles, links, domestic, abroad, direct] = results.map(r => r.status === 'fulfilled' ? r.value : [])
     const ranked = new Map()
-    for (const { url, title, date } of [...feed, ...[...articles, ...links].map(url => ({ url, title: '' }))]) {
-      const day = reportDate(url, date, published)
-      if (!day) continue
-      const label = title + ' ' + new URL(url).pathname
-      const score = relevance(label, keys) * 2 + relevance(label, words)
-      if (score >= 3 && !ranked.has(url)) ranked.set(url, { url, score, day })
+    function add(row, score, day) {
+      const current = ranked.get(row.url)
+      if (!current || current.score < score) ranked.set(row.url, { ...row, score, day })
     }
-    const best = [...ranked.values()].sort((a, b) => b.score - a.score).slice(0, 5)
-    const result = await Promise.all(best.map(async ({ url, day }) => {
-      if (!pages.has(url)) pages.set(url, request(url).catch(() => ''))
-      const html = await pages.get(url)
-      const [source] = html ? await readPage(url, words, undefined, html) : []
+    const score = label => {
+      const tokens = new Set(keywords(label))
+      const hits = list => list.filter(word => tokens.has(word)).length
+      return hits(keys) * 2 + hits(english) * 2 + hits(words)
+    }
+    // Restrict rolling headlines to the event window. Explicit references
+    // and targeted searches may instead document research or older facts.
+    for (const row of [...feed, ...articles.map(url => ({ url, title: '' }))]) {
+      const day = reportDate(row.url, row.date, published)
+      const weight = score(row.title + ' ' + new URL(row.url).pathname)
+      if (day && weight >= 3) add(row, weight, day)
+    }
+    for (const row of [...domestic, ...abroad, ...links.map(url => ({ url, title: '' })), ...direct]) {
+      const weight = score(row.title + ' ' + new URL(row.url).pathname)
+      if (row.date > Date.now() || weight < 3) continue
+      add(row, weight, reportDate(row.url, row.date, published))
+    }
+    const declaredUrls = new Set(direct.map(row => row.url))
+    const best = [...ranked.values()].sort((a, b) => b.score - a.score ||
+      Number(declaredUrls.has(b.url)) - Number(declaredUrls.has(a.url)))
+    const read = async ({ url, day, date }) => {
+      if (!pages.has(url)) pages.set(url, request(url).then(html => deflateRawSync(html, { level: 1 })).catch(() => null))
+      const packed = await pages.get(url)
+      if (!packed) return []
+      const html = inflateRawSync(packed).toString()
+      const [source] = await readPage(url, words, undefined, html)
       if (!source || relevance(source.text, words) < 2) return []
-      if (onImage) {
+      const path = new URL(url).pathname.match(/\/(20\d\d)\/(\d\d)\/(\d\d)(?:\/|$)/)
+      const time = path ? Date.parse(path.slice(1).join('-')) : Number.isFinite(date) ? date : documentDate(html)
+      if (time > Date.now()) return []
+      if (onImage && day && publisherUrl(url)) {
         const image = articlePhotoUrl(url, html)
         if (image) onImage(url, image)
       }
-      return [{ ...source, title: day + ' · ' + source.title }]
-    }))
-    return result.flat()
+      const when = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : 'Data non indicata'
+      const origin = declaredUrls.has(url) ? 'Fonte indicata dal canale · ' : ''
+      return [{ ...source, title: origin + when + ' · ' + source.title }]
+    }
+    // A paywall or empty page should not consume a document slot.
+    const documents = []
+    while (best.length && documents.length < 5) {
+      const found = await Promise.all(best.splice(0, 5 - documents.length).map(read))
+      documents.push(...found.flat())
+    }
+    return documents
   }
 }
 

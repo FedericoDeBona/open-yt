@@ -366,10 +366,11 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     if (!check) return node('span', 'brief-unchecked', 'Sintesi del video · Nessuna verifica')
     const detail = node('details', 'brief-check')
     const heading = node('summary')
-    const label = node('span', check.verdict, verdicts[check.verdict] || 'Non verificata')
+    const status = { pending: 'Verifica in coda', not_found: 'Nessun riscontro trovato' }
+    const label = node('span', check.verdict, status[check.status] || verdicts[check.verdict] || 'Non verificata')
     const count = new Set(check.evidence.map(e => e.url)).size
     heading.append(node('strong', '', check.claim), glyph('verify'), label)
-    if (count) heading.append(node('small', '', count === 1 ? '1 articolo' : count + ' articoli'))
+    if (count) heading.append(node('small', '', count === 1 ? '1 documento' : count + ' documenti'))
     detail.append(heading, node('p', '', check.reason))
     for (const ref of check.evidence) {
       if (!ref.url.startsWith('https://')) continue
