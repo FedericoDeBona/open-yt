@@ -7,7 +7,7 @@ import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFo
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { insightWriter } from './briefing-insights.js'
-import { reviewFormat } from './briefing-format.js'
+import { formatVersion, reviewFormat } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
@@ -165,7 +165,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     delete: () => { delete state.followups }
   }, timelineReview)
   let migrated = false
-  const needsFormat = v => draft && format && v.parts?.length && !v.formatReviewed && !v.retired?.length && !v.unavailable
+  const needsFormat = v => draft && format && v.parts?.length && v.formatReviewed !== formatVersion && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
     video.channelName ??= state.channels.find(c => c.id === video.channelId)?.name
     if (memory && analyze === analyzeVideo && queueEvidence(video)) {
@@ -185,7 +185,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const used = new Set(articles.flatMap(a => a.keys))
     if (!legacy && notesFor([video]).every(n => used.has(n.key)) &&
         (articles.length === 1 || articles.some(a => !a.keys.every(belongs)))) {
-      video.formatReviewed = true
+      video.formatReviewed = formatVersion
       migrated = true
     } else state.regroup = true
   }
@@ -733,7 +733,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           if (state.groups !== previous || !state.videos.includes(video)) return false
           applyFormat(state, video, decision, now())
           delete video.formatDraft
-          video.formatReviewed = true
+          video.formatReviewed = formatVersion
           previous = state.groups
           save()
         }

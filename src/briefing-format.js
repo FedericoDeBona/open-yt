@@ -1,14 +1,31 @@
 import { categories } from '../public/briefing-model.js'
 import { createAI } from './ai.js'
 
+export const formatVersion = 2
+
+const structure = [
+  'Valuta insieme tutti gli appunti. Scegli approfondimento se spiegano un unico fenomeno, una storia o una domanda centrale. Punti di vista, periodi e discipline diversi possono essere capitoli della stessa ricostruzione.',
+  'Scegli notizie per una cronaca puntuale o per una rassegna di eventi autonomi. Il solo fatto che più notizie riguardino uno stesso settore, luogo o protagonista non ne fa un approfondimento.',
+  'Solo per approfondimento scrivi un titolo italiano specifico e una sintesi introduttiva di due o tre frasi che spieghi il filo conduttore. Mantieni incertezze e attribuzioni, evita cifre non verificate e riferimenti al video. Non presentare antefatti come sviluppi recenti.',
+  'Organizza la lettura in almeno due capitoli tematici con titoli brevi e distinti. Scegli una categoria tra ' + categories.join(', ') + ' e un soggetto fotografico specifico, un singolo nome presente nel titolo adatto alla ricerca su Wikipedia.'
+].join(' ')
+
+const outline = (review = false) => '{"formato":"approfondimento",' + (review ? '"scarti":[],' : '') + '"titolo":"...","sintesi":"...","categoria":"Cultura","soggetto":"...","capitoli":[{"titolo":"...","ids":[0,1]}]}'
+
 const prompt = [
   'Valuta la struttura editoriale dell’intera registrazione. Il titolo serve solo a orientarti, può essere ironico. Usa esclusivamente gli appunti.',
   'Un passaggio è editoriale se comunica un fatto di interesse pubblico, un’analisi, una spiegazione o un’opinione in merito. Proponi in scarti soltanto le parti interamente estranee a questi contenuti, relative alla conduzione, alla sfera personale o alla promozione della trasmissione e dei suoi sponsor. Valuta il senso nel contesto. Conserva ogni passaggio misto o dubbio. Copia id e titolo esatti dello scarto.',
-  'Scegli formato approfondimento solo per documentari, ricostruzioni e spiegazioni monografiche. Tutti i passaggi rimasti devono contribuire a rispondere a una stessa domanda. Gli aspetti di una stessa spiegazione sono capitoli anche se ricadono in categorie diverse.',
-  'Per una notizia di attualità, una rassegna o più eventi autonomi scegli formato notizie, anche se hanno in comune un settore, un paese o un protagonista. Nel dubbio scegli notizie. Formato {"formato":"notizie","scarti":[{"id":0,"titolo":"..."}]}.',
-  'Solo per approfondimento scrivi un titolo italiano specifico e una sintesi introduttiva di due o tre frasi che spieghi il filo conduttore con dettagli concreti. Mantieni incertezze e attribuzioni, evita cifre non verificate e riferimenti al video. Non presentare antefatti come sviluppi recenti.',
-  'Organizza la lettura in capitoli tematici con titoli brevi e distinti. Assegna ogni id non scartato a un solo capitolo. Scegli una categoria tra ' + categories.join(', ') + ' e un soggetto fotografico specifico, un singolo nome presente nel titolo adatto alla ricerca su Wikipedia.',
-  'Formato {"formato":"approfondimento","scarti":[],"titolo":"...","sintesi":"...","categoria":"Cultura","soggetto":"...","capitoli":[{"titolo":"...","ids":[0,1]}]}.'
+  structure,
+  'Una parte informativa non è uno scarto perché cambia argomento, disciplina o registro. Assegna ogni id non scartato a un solo capitolo.',
+  'Rispondi con {"formato":"notizie","scarti":[{"id":0,"titolo":"..."}]} oppure ' + outline(true)
+].join(' ')
+
+// This pass is about structure only. It cannot discard, reintroduce or
+// rewrite a passage after the independent editorial check.
+const layout = [
+  'Determina la struttura editoriale della registrazione. Il titolo serve solo per orientarti. Usa esclusivamente gli appunti forniti, già selezionati e tutti da conservare.',
+  structure,
+  'Se sono notizie autonome restituisci {"formato":"notizie"}. Altrimenti assegna ogni id fornito esattamente una volta senza rinumerarlo, anche se gli id non sono consecutivi. Formato ' + outline()
 ].join(' ')
 
 const clean = value => typeof value === 'string' && !/https?:|www\./i.test(value) ? value.trim().replace(/\s+/g, ' ') : ''
@@ -39,6 +56,13 @@ export async function reviewFormat(video, generate = createAI().generate, checkp
     id, titolo: part.title, testo: part.summary, verifica: part.check?.verdict
   }))
   if (!appunti.length) return { discarded: [] }
+  // Older reviews marked a failed outline as a completed digest. Keep
+  // their confirmed exclusions and reconsider only the surviving material.
+  if (video.formatReviewed === true && appunti.length > 1) {
+    const discarded = appunti.filter(p => video.parts[p.id].aside === 'reviewed').map(p => p.id)
+    return arrange(appunti, discarded, video.title, generate)
+  }
+  if (video.formatDraft?.retained) return arrange(appunti, video.formatDraft.discarded, video.title, generate)
   // Retry malformed or oversized responses using the complete list of
   // headings. If still unusable, let the regular desk process every passage.
   let result = video.formatDraft
@@ -52,20 +76,40 @@ export async function reviewFormat(video, generate = createAI().generate, checkp
     }
   }
   if (!result) return { discarded: [] }
-  const available = new Set(appunti.map(p => p.id))
   let discarded
   try {
     discarded = await verifyDiscards(appunti, result.scarti, generate)
   } catch (error) {
     // A provider cooldown between reviews must not consume the next
     // available request redoing the first pass.
-    if (!video.formatDraft) checkpoint?.(result)
+    if (!video.formatDraft) checkpoint?.({ ...result, retained: false })
     throw error
   }
-  for (const id of discarded) available.delete(id)
+  const decision = featureFor(appunti, discarded, result)
+  if (result.formato !== 'approfondimento' || decision.feature) return decision
+
+  // The outline was written before the exclusions were checked. Rebuild
+  // an incomplete index from the final list, including reinstated passages.
+  try {
+    return await arrange(appunti, discarded, video.title, generate)
+  } catch (error) {
+    checkpoint?.({ retained: true, discarded })
+    throw error
+  }
+}
+
+async function arrange(appunti, discarded, titolo, generate) {
+  const retained = appunti.filter(p => !discarded.includes(p.id))
+  if (retained.length < 2 || retained.some(p => p.verifica === 'false')) return { discarded }
+  const result = await generate(layout, { titolo, appunti: retained }, 3200)
+  return featureFor(appunti, discarded, result)
+}
+
+function featureFor(appunti, discarded, result) {
+  const available = new Set(appunti.map(p => p.id).filter(id => !discarded.includes(id)))
   const decision = { discarded }
-  if (result.formato !== 'approfondimento' || available.size < 2 || !Array.isArray(result.capitoli) ||
-      [...available].some(id => video.parts[id].check?.verdict === 'false')) return decision
+  if (result?.formato !== 'approfondimento' || available.size < 2 || !Array.isArray(result.capitoli) ||
+      [...available].some(id => appunti[id].verifica === 'false')) return decision
 
   // Reuse the actual passages and checks, never invented timestamps or
   // chapter bodies. An incomplete outline cannot swallow independent news.

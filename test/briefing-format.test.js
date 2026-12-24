@@ -215,3 +215,54 @@ test('a withdrawn refutation reopens fragmented articles for editorial review wi
   assert.equal(items[0].title, outline.titolo)
   assert.equal(items[0].parts[0].check.verdict, 'unknown')
 })
+
+test('reinstated passages return to the same feature after a cooldown without repeating the exclusion review', async () => {
+  const calls = []
+  const store = fixture(video, {
+    format: (v, _, checkpoint) => reviewFormat(v, async (_, { appunti }) => {
+      calls.push(appunti.map(p => p.id))
+      if (calls.length === 1) return {
+        ...outline, scarti: [{ id: 0, titolo: video.parts[0].title }],
+        capitoli: [{ titolo: 'Prima', ids: [1] }, { titolo: 'Seconda', ids: [2] }]
+      }
+      if (calls.length === 2) return { esclusi: [] }
+      if (calls.length === 3) throw Object.assign(new Error('busy'), { status: 429 })
+      return outline
+    }, checkpoint)
+  }, [])
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 0)
+  store.advance(60_000)
+  const resumed = store.open()
+  await resumed.refresh()
+  assert.deepEqual(calls, [[0, 1, 2], [0], [0, 1, 2], [0, 1, 2]])
+  const stories = edition(resumed.view())
+  assert.equal(stories.length, 1)
+  assert.equal(stories[0].parts[0].check.claim, video.parts[0].check.claim)
+  assert.deepEqual(stories[0].chapters.flatMap(c => c.keys).sort(), ['documentary.0.0', 'documentary.1.0', 'documentary.2.0'])
+})
+
+test('old completed split reviews are reconsidered once with confirmed exclusions preserved', async () => {
+  const copy = structuredClone(video)
+  copy.formatReviewed = true
+  copy.parts.splice(1, 0, { start: 50, title: 'Pausa', summary: 'Messaggio promozionale.', aside: 'reviewed' })
+  const articles = groups(copy).filter(g => g.keys.length)
+  for (const digest of [false, true]) {
+    let calls = 0
+    const store = fixture(copy, { format: v => reviewFormat(v, async (_, { appunti }) => {
+      calls++
+      assert.deepEqual(appunti.map(p => p.id), [0, 2, 3])
+      return digest ? { formato: 'notizie' } :
+        { ...outline, capitoli: [{ titolo: 'Prima', ids: [0] }, { titolo: 'Seconda', ids: [2, 3] }] }
+    }) }, articles)
+    await store.open().refresh()
+    const reopened = store.open()
+    await reopened.refresh()
+    assert.equal(calls, 1)
+    const stories = edition(reopened.view())
+    assert.equal(stories.length, digest ? 3 : 1)
+    assert.deepEqual(stories.flatMap(a => a.parts.map(p => p.start)), [5, 100, 200])
+    assert.equal(stories[0].parts[0].check.verdict, 'unknown')
+  }
+})
