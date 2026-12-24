@@ -238,7 +238,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, ...video }) => ({ ...video, count: parts?.length })),
+      videos: videos.map(({ parts, retired, extraction, ...video }) => ({ ...video, count: parts?.length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -507,8 +507,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           return
         }
       }
-      const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
+      const value = await analyze(user, video, {
+        ...transcripts, onApify: () => { apify++ },
+        saveExtraction(partial) {
+          if (!state.videos.includes(video) || video.unavailable) return
+          video.extraction = partial
+          save()
+        }
+      }, phase)
       if (!state.videos.includes(video) || video.unavailable) return
+      delete video.extraction
       // A retry can replace a passage without changing its array index.
       if (video.parts?.some((p, i) => value.parts[i]?.summary !== p.summary)) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))

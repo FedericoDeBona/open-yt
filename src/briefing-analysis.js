@@ -63,7 +63,11 @@ function generator() {
 export async function analyzeVideo(account, video, transcripts, progress, generate = generator(), check = verify) {
   const published = new Date(video.published).toISOString()
   const retry = video.pending && video.parts?.some(p => p.retryCheck)
-  const { lines, source, notes } = await readVideo(account, video, transcripts)
+  // Ask YouTube can return different passages on successive calls. Resume
+  // with the same validated notes. Never persist raw caption tracks here.
+  const partial = video.extraction
+  const input = partial?.guide ?? await readVideo(account, video, transcripts)
+  const { lines, source, notes } = input
   if (!lines.length) throw new AppError(422, 'Contenuto non disponibile.', 'transcript_unavailable')
   const candidates = []
   const parts = []
@@ -74,10 +78,25 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
     }
   } else {
     progress('Estraggo i temi')
-    // Process the complete transcript, including material beyond a single
-    // model context. Do not silently truncate the list of events.
-    for (const batch of chunks(lines, line => line[1].length + 12)) {
-      const result = await generate(extraction, { published, title: video.title, source, lines: batch }, 7500)
+    // A compact guide can contain many more events per character than
+    // captions. Bound each request, never the number of passages processed.
+    const signature = createHash('sha256').update(JSON.stringify([extraction, published, video.title, source, lines])).digest('hex')
+    let cursor = 0
+    if (signature === partial?.signature) {
+      cursor = partial.cursor
+      parts.push(...structuredClone(partial.parts))
+    }
+    const checkpoint = () => transcripts?.saveExtraction?.({
+      signature, cursor, parts: structuredClone(parts), guide: notes ? input : undefined
+    })
+    for (const batch of chunks(lines.slice(cursor), line => line[1].length + 12, notes ? 1600 : 16000)) {
+      let result
+      try {
+        result = await generate(extraction, { published, title: video.title, source, lines: batch }, 7500)
+      } catch (error) {
+        if (notes && !cursor) checkpoint()
+        throw error
+      }
       const starts = new Set(batch.map(([start]) => start))
       if (!Array.isArray(result?.parts)) throw new Error('Invalid extraction')
       let valid = false
@@ -94,10 +113,13 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
         if (origin) part.origin = origin
         parts.push(part)
         const [candidate] = prepareClaims([{ ...row, kind: 'fact' }], batch, [[start - 30, start + 45]])
-        if (candidate) candidates.push({ part, candidate })
+        if (candidate) part.retryCheck = candidate
       }
       if (result.parts.length && !valid) throw new Error('No valid timestamps')
+      cursor += batch.length
+      if (cursor < lines.length) checkpoint()
     }
+    for (const part of parts) if (part.retryCheck) candidates.push({ part, candidate: part.retryCheck })
   }
   if (candidates.length) progress('Verifico le fonti')
   // Only the verifier can attach a verdict or a citation. The guide and captions
@@ -134,11 +156,11 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   return { source, parts, pending }
 }
 
-function * chunks(rows, size) {
+function * chunks(rows, size, budget = 42000) {
   let batch = [], length = 0
   for (const row of rows) {
     const n = size(row)
-    if (batch.length && length + n > 42000) {
+    if (batch.length && length + n > budget) {
       yield batch
       batch = []
       length = 0

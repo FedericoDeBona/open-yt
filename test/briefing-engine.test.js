@@ -457,3 +457,48 @@ test('a provider cooldown resumes a recovered issue without rescanning or sendin
     assert.equal(reopened.view().stories.length, visible ? 1 : 0)
   }
 })
+
+test('long news digests resume after the last complete block and keep unfinished analysis private', async () => {
+  const row = video('weekly', start - lifetime - minute)
+  const cues = [1, 2, 3].map(start => ({ start, text: String(start).repeat(15000) }))
+  const account = { askGuide: async () => '', transcript: async () => ({ cues }) }
+  const starts = []
+  const store = fixture({
+    uploads: async () => [row], confirm: async () => true,
+    analyze: (_, v, options, phase) => analyzeVideo(account, v, options, phase, async (_, { lines }) => {
+      const start = lines[0][0]
+      starts.push(start)
+      if (starts.length === 2) throw Object.assign(Error('quota'), { status: 429 })
+      return { parts: [{ start, title: 'Evento', summary: 'Passaggio ' + start }] }
+    })
+  })
+  const feed = store.open()
+  await feed.add(a)
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 0)
+  assert.equal(feed.view().videos[0].extraction, undefined)
+  store.advance(minute)
+  const resumed = store.open()
+  await resumed.refresh()
+  assert.deepEqual(starts, [1, 2, 2, 3])
+  assert.equal(resumed.view().stories.length, 3)
+})
+
+test('a resumed YouTube guide keeps all original topics without asking again', async () => {
+  let requests = 0, calls = 0
+  const account = { askGuide: async () => {
+    requests++
+    return 'CLICKBAIT|assente|Preciso BREVE|Novità ' + [1, 2, 3].map(i =>
+      'TEMA|Strumento ' + i + '|' + 'Ricerca '.repeat(120) + '|00:0' + i + ' Esempio FATTO|-').join(' ')
+  } }
+  const row = video('item')
+  const options = { saveExtraction: value => { row.extraction = structuredClone(value) } }
+  const generate = async (_, { lines }) => {
+    if (++calls === 2) throw Object.assign(Error('quota'), { status: 429 })
+    return { parts: lines.map(([start]) => ({ ...part, start })) }
+  }
+  await assert.rejects(analyzeVideo(account, row, options, () => {}, generate), { status: 429 })
+  const result = await analyzeVideo(account, row, options, () => {}, generate)
+  assert.equal(requests, 1)
+  assert.deepEqual(result.parts.map(p => p.start), [1, 2, 3])
+})
