@@ -6,6 +6,7 @@ import { articlePhoto, commonsThumbnail } from '../src/sources.js'
 import { pictureChoices } from '../public/briefing-pictures.js'
 import { sectionsFor } from '../public/briefing-model.js'
 
+const lookup = (articles, search) => findCovers(articles, search, [], async () => [])
 const image = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Palazzo.jpg/500px-Palazzo.jpg'
 const row = { title: 'Nazioni Unite', pageimage: 'Palazzo.jpg', thumbnail: { source: image, width: 500, height: 300 } }
 const story = { title: 'Stallo all’ONU', section: 'Esteri', tags: ['ONU'], summary: 'Le trattative proseguono.' }
@@ -14,7 +15,7 @@ const cover = { image, page: 'https://commons.wikimedia.org/wiki/File:Palazzo.jp
 test('external photo discovery uses actual search URLs and resolves aliases in every batch', async () => {
   const articles = [story, ...Array.from({ length: 60 }, (_, i) => ({ ...story, tags: ['Tema ' + i] }))]
   let calls = 0
-  const covers = await findCovers(articles, async titles => {
+  const covers = await lookup(articles, async titles => {
     calls++
     assert.ok(titles.length <= 50)
     return { query: { redirects: [{ from: 'ONU', to: 'Nazioni Unite' }], pages: [row] } }
@@ -23,8 +24,8 @@ test('external photo discovery uses actual search URLs and resolves aliases in e
   assert.deepEqual(covers[0], cover)
   const ref = coverReference(cover)
   assert.equal(pictureChoices({ cover: ref, parts: [{ videoId: '01234567890', start: 4 }] })[0].url, ref.url)
-  assert.deepEqual(await findCovers([story], async () => { throw Error('offline') }), [undefined])
-  assert.deepEqual(await findCovers([story], async () => ({ query: { pages: [] } })), [null])
+  assert.deepEqual(await lookup([story], async () => { throw Error('offline') }), [undefined])
+  assert.deepEqual(await lookup([story], async () => ({ query: { pages: [] } })), [null])
 })
 
 test('the photo proxy checks the source again and never requests arbitrary URLs', async t => {
@@ -75,7 +76,7 @@ test('the tab bar keeps AI News first and makes additional international labels 
 
 test('translated pages supply alternative photos without guessing URLs or changing the topic', async () => {
   const alternate = image.replaceAll('Palazzo', 'Assembly')
-  const result = await findCovers([story, story], async (titles, english) => {
+  const result = await lookup([story, story], async (titles, english) => {
     if (english) {
       assert.deepEqual(titles, ['United Nations'])
       return { query: { pages: [{ ...row, title: 'United Nations', pageimage: 'Assembly.jpg',
@@ -103,4 +104,16 @@ test('covers for ungrouped passages stay tied to the exact remaining sentences a
   saved.groups.push({ ...story, keys: ['01234567890.0.0'] })
   assert.equal(restarted.getCover(key), undefined)
   assert.equal(restarted.view().stories.at(-1).cover, undefined)
+})
+
+test('journalistic photos take priority, flags and previously used illustrations are skipped', async () => {
+  const { photoScore } = await import('../src/sources.js')
+  assert.equal(photoScore('Nuovi raid a Gaza', 'Una festa di Natale a Gaza'), 0)
+  assert.ok(photoScore('Catherine Pollard alla guida ONU', 'ONU, Catherine Pollard presta giuramento') > 0)
+  const press = async () => [{ page: 'https://www.ansa.it/articolo', image: 'https://www.ansa.it/foto.jpg', context: true }]
+  const [picture] = await findCovers([story], assert.fail, [], press)
+  assert.equal(picture.page, 'https://www.ansa.it/articolo')
+  const search = async () => ({query:{pages:[{...row,title:'ONU'}]}})
+  assert.deepEqual(await findCovers([story], search, [image], async () => []), [null])
+  assert.deepEqual(await lookup([story], async () => ({query:{pages:[{...row,title:'ONU',pageimage:'Flag_of_the_UN.svg'}]}})), [null])
 })

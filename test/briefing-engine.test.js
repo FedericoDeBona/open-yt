@@ -271,3 +271,71 @@ test('finished titles identify duplicate events while a shared person alone cann
   assert.equal(result.find(a => a.eventId === 'event2').title, groups[2].title)
   assert.deepEqual(await reconcileHeadlines(videos, result, assert.fail), result)
 })
+
+test('a provider outage preserves the last edition and resumes the saved draft without rescanning', async () => {
+  let time = start, requests = 0, merges = 0
+  let snapshot = { edited: true, regroup: true, revision: 1, groups: [], channels: [{id: a, attempt: time}],
+    videos: ['one', 'two'].map(id => ({ ...video(id), channelId: a, ...analyzed })) }
+  const open = () => createBriefing({
+    load: () => structuredClone(snapshot), persist: (_, s) => { snapshot = structuredClone(s) },
+    account: () => ({}), now: () => time, uploads: assert.fail,
+    draft: async (videos, groups) => {
+      requests++
+      const v = videos[groups.length]
+      return [{ ...part, title: 'Evento ' + v.id, eventId: v.id, section: 'Cronaca', tags: [],
+        published: time, cachedAt: time, keys: [v.id + '.0.0'] }]
+    },
+    reconcile: async (_, groups) => {
+      if (++merges === 2) throw Object.assign(new Error(), { status: 429 })
+      return groups.map(g => ({ ...g, reconciled: true }))
+    }
+  })
+  const feed = open()
+  await feed.refresh()
+  assert.equal(feed.view().groupingError, true)
+  assert.deepEqual(feed.view().stories.map(g => g.title), ['Evento one'])
+  assert.equal(snapshot.drafts.length, 1)
+  const restarted = open()
+  await restarted.refresh()
+  assert.equal(merges, 2)
+  time += minute
+  await restarted.refresh()
+  assert.equal(requests, 2)
+  assert.deepEqual(restarted.view().stories.map(s => s.title).sort(), ['Evento one', 'Evento two'])
+  assert.equal(snapshot.drafts, undefined)
+  assert.equal(restarted.view().groupingError, false)
+})
+
+test('all recordings stay eligible across editorial batches and incomplete responses', async () => {
+  const { nextDraft } = await import('../src/briefing-analysis.js')
+  const videos = Array.from({ length: 111 }, (_, i) => ({ ...video(i), ...analyzed }))
+  const groups = []
+  const counts = []
+  const generate = async (_, { passages }) => {
+    counts.push(passages.length)
+    const ids = passages.map(p => p.id)
+    if (counts.length === 1) ids.pop()
+    return { groups: [{ ids, section: 'Società', topic: 'Infrastrutture', title: 'Riapertura del porto', summary: 'Riapre il porto.' }] }
+  }
+  while (true) {
+    const next = await nextDraft(videos, groups, generate)
+    if (!next.length) break
+    groups.push(...next)
+  }
+  assert.deepEqual(counts, [48, 48, 16])
+  assert.equal(new Set(groups.flatMap(g => g.keys)).size, videos.length)
+})
+
+test('a candidate from the editorial catalogue still requires review, keeping the published identity', async () => {
+  const { reconcileHeadlines } = await import('../src/briefing-analysis.js')
+  const videos = [video('first'), video('second', start - minute)].map(v => ({ ...v, ...analyzed }))
+  const groups = videos.map((v, i) => ({ ...part, title: i ? 'Lo scalo è operativo' : 'Genova riapre il porto',
+    section: 'Cronaca', keys: [v.id + '.0.0'], eventId: v.id, published: v.published, tags: [],
+    reconciled: !i, related: i ? ['first'] : [] }))
+  const merged = await reconcileHeadlines(videos, groups, async (_, data) => data.confronti
+    ? { checks: [{ id: 0, stesso: true }] }
+    : { articles: [{ id: 0, ...part }] })
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].eventId, 'first')
+  assert.equal(merged[0].keys.length, 2)
+})

@@ -6,7 +6,7 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, sectionFor, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { insightWriter } from './briefing-insights.js'
-import { analyzeVideo, groupStories, joinEvents, notesFor, reconcileHeadlines } from './briefing-analysis.js'
+import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
 import { due, scanChannel } from './briefing-scan.js'
@@ -44,7 +44,7 @@ function remainingArticles(notes) {
     const signature = part.keys.join(',')
     const saved = source.fallback?.signature === signature ? source.fallback : {}
     const article = { title: part.title, summary: part.summary, section: 'Altre notizie', tags: [],
-      index: saved.index, cover: saved.cover, coverChecked: saved.coverChecked }
+      index: saved.index, cover: saved.cover, coverChecked: saved.coverChecked, coverVersion: saved.coverVersion }
     return { article, part, source, signature }
   })
 }
@@ -91,6 +91,7 @@ export function stories(videos, groups, editing = false) {
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers,
+  draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
   load, persist, now = Date.now, random = Math.random } = {}) {
   const memory = load ? undefined : newsMemory({ now })
   if (memory) {
@@ -102,9 +103,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   if (!state.edited && state.videos.some(v => v.parts?.length)) state.regroup = true
   state.exclusions ??= ['Sport', 'Clima', 'Sponsor', 'Pubblicità']
   // Store the timeline with the same compressed snapshot as its evidence.
+  // Earlier comparisons could join episodes by theme alone. Retain the
+  // underlying notes for a fresh review under the event-scoped criteria.
+  if (compare === compareDevelopments && state.followups && !state.followups.eventScoped) {
+    state.followups.links = []
+    for (const note of state.followups.notes) note.review = true
+    state.followups.eventScoped = true
+  }
   const updates = compare && followUpCache(now, compare, {
     get: () => state.followups,
-    set: (_, data) => { state.followups = data },
+    set: (_, data) => { state.followups = { ...data, eventScoped: compare === compareDevelopments } },
     delete: () => { delete state.followups }
   })
   // On restart revalidate public visibility before resuming the saved queue.
@@ -118,11 +126,20 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
   const needsReconciliation = () => memory && state.groups.some(article => !article.reconciled)
   if (needsReconciliation()) state.regroup = true
+  // Resume from the last published events, including editions left with
+  // unassigned chapters by the earlier all-or-nothing grouping job.
+  function pendingNotes() {
+    const taken = new Set(state.groups.flatMap(g => g.keys))
+    return notesFor(state.videos).filter(n => !taken.has(n.key))
+  }
+  if (draft && (state.drafts?.length || (memory && pendingNotes().length))) state.regroup = true
+  const editing = () => !!state.regroup
+  const ready = () => state.regroup && (!state.groupRetry || state.groupRetry <= now())
   const needsIndex = article => !article.index?.category || article.index.section !== sectionFor(article.section)
   function articles(notes = notesFor(state.videos)) {
     const remaining = new Map(notes.map(note => [note.key, note]))
     for (const article of state.groups) for (const key of article.keys) remaining.delete(key)
-    return state.groups.map(article => ({ article })).concat(remainingArticles(remaining))
+    return state.groups.map(article => ({ article })).concat(editing() ? [] : remainingArticles(remaining))
   }
   let backfill = (!!updates && state.groups.length > 0) || (!!writer && state.groups.some(article => !article.insights)) ||
     ((!!covers || !!classify) && articles().some(({ article }) => (covers && !article.cover) || (classify && needsIndex(article))))
@@ -172,6 +189,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       state.groups = groups
       changed = true
     }
+    // Already analysed material waiting for the editor must survive long
+    // provider outages just like videos awaiting transcription.
+    if (draft && state.regroup) for (const n of pendingNotes()) keep.add(n.video.id)
     state.videos = state.videos.filter(v => {
       if ((v.recoveredAt ?? v.published) > cutoff || !v.parts || v.pending || keep.has(v.id) || processing.has(v.id)) return true
       // The inclusive 48-hour boundary can still be returned by a scan
@@ -192,11 +212,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const status = { revision, progress, apify, unsaved: memory?.unsaved() }
     if (progress && queue.size) status.progress += ' · ' + queue.size + ' in coda'
     const result = after === String(revision) ? status : {
-      ...status, groupingError: !!groupingError,
+      ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
+      editing: editing(),
       channels: channels.map(({ seen, completed, ...channel }) => channel),
       videos: videos.map(({ parts, retired, ...video }) => ({ ...video, count: parts?.length })),
       exclusions: state.exclusions,
-      ...edition(videos, groups, state.regroup && !groupingError, state.exclusions, updates)
+      ...edition(videos, groups, editing(), state.exclusions, updates)
     }
     idle()
     return result
@@ -241,6 +262,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     state.groups = state.groups.filter(g => g.keys.every(k => remaining.has(k.split('.')[0])))
     state.regroup = !!state.videos.length
     delete state.groupingError
+    delete state.drafts
+    delete state.groupRetry
     save()
     if (running) again = true
   }
@@ -265,7 +288,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     wake()
     const hidden = exclusionFilter(state.exclusions)
     const matches = g => g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
-    const group = state.groups.find(matches) || ((!state.regroup || state.groupingError)
+    const group = state.groups.find(matches) || (!editing()
       && articles().find(({ article }) => matches(article))?.article)
     idle()
     return group?.cover
@@ -277,31 +300,39 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const notes = new Map(rows.map(note => [note.key, note]))
     const groups = state.groups
     const pending = []
+    const used = new Set()
     let changed = false
     function assign({ article, source, signature }, cover) {
       const target = source ? (source.fallback = { signature, index: article.index }) : article
       target.cover = cover
       target.coverChecked = now()
+      target.coverVersion = 2
       changed = true
     }
     for (const entry of articles(rows)) {
       const { article, part } = entry
-      if (part && state.regroup && !state.groupingError) continue
-      const cited = (part || article).keys.map(k => notes.get(k)).find(n => n?.part.cover &&
+      if (part && editing()) continue
+      const cited = (part || article).keys.map(k => notes.get(k)).find(n => n?.part.cover && !used.has(n.part.cover.image) &&
         n.check?.evidence?.some(e => e.url === n.part.cover.page))
       if (cited) {
+        used.add(cited.part.cover.image)
         if (article.cover?.image === cited.part.cover.image && article.cover.page === cited.part.cover.page) continue
         assign(entry, cited.part.cover)
       } else {
-        if (article.cover && !article.cover.subject) assign(entry, undefined)
-        else if (article.cover || article.coverChecked + lifetime > now()) continue
+        if (article.coverVersion === 2 || covers !== findCovers) {
+          if (article.cover && (article.cover.subject || article.cover.context) && !used.has(article.cover.image)) {
+            used.add(article.cover.image)
+            continue
+          }
+          if (!article.cover && article.coverChecked + lifetime > now()) continue
+        }
         pending.push(entry)
       }
     }
     if (pending.length) {
       progress = 'Cerco le copertine'
       try {
-        const results = await covers(pending.map(entry => entry.article))
+        const results = await covers(pending.map(entry => entry.article), undefined, used)
         if (state.groups !== groups) return
         for (const [i, entry] of pending.entries()) {
           if (results[i] !== undefined) assign(entry, results[i])
@@ -391,7 +422,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (!state.channels.length) return
       const user = account()
       if (!user) return
-      if (needsReconciliation() && state.regroup && !state.groupingError) await groupEdition()
+      if (ready() && (draft || needsReconciliation())) {
+        await groupEdition()
+        await illustrate()
+      }
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
       const batch = []
@@ -413,11 +447,13 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           finally { processing.delete(video.id) }
         }
       }
+      // Alternate completed batches with new uploads even during a backlog.
+      // Keep only one model request for editing in flight at a time.
       await Promise.all([worker(), worker()])
       await edit(user, fresh)
       expire()
       if (again) discover(false)
-    } while (checking || queue.size || again)
+    } while (checking || queue.size || again || (draft && ready()))
   }
 
   async function processVideo(user, video, fresh) {
@@ -431,6 +467,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       // A retry can replace a passage without changing its array index.
       if (video.parts?.some((p, i) => value.parts[i]?.summary !== p.summary)) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
+        delete state.drafts
         delete video.retired
       }
       // A lengthy outage or provider backlog must not expire an analysis the
@@ -453,38 +490,74 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   async function groupEdition() {
-    progress = 'Preparo titoli e sezioni'
+    progress = 'Preparo gli eventi'
     const previous = state.groups
     try {
       const videos = state.videos.filter(v => v.parts?.length)
-      let groups = await group(videos, needsReview() ? [] : previous)
-      if (state.groups !== previous) return
-      if (group === groupStories) groups = await reconcileHeadlines(videos, groups)
-      if (state.groups !== previous) return
+      let groups
+      if (draft) {
+        const base = needsReview() ? [] : previous
+        const keys = new Set(notesFor(videos).map(n => n.key))
+        let pending = state.drafts
+        if (!pending?.length || !pending.every(a => a.keys.every(k => keys.has(k)))) {
+          pending = await draft(videos, base)
+          if (state.groups !== previous) return false
+          if (pending.length) {
+            state.drafts = pending
+            save()
+          }
+        }
+        progress = 'Verifico gli eventi già pubblicati'
+        groups = await reconcile(videos, base.concat(pending))
+        if (state.groups !== previous) return false
+        const covered = new Set(groups.flatMap(g => g.keys))
+        if ([...base, ...pending].some(a => a.keys.some(k => !covered.has(k))) ||
+            (!pending.length && covered.size < keys.size)) throw new Error('Incomplete edition')
+        // Old material recovered after a provider outage gets its first
+        // editorial window on publication. Repeats never renew older events.
+        const existing = new Set(base.map(a => a.eventId))
+        for (const g of groups) {
+          if (!existing.has(g.eventId) && g.cachedAt <= now() - lifetime) g.cachedAt = now()
+        }
+        delete state.drafts
+      } else {
+        groups = await group(videos, needsReview() ? [] : previous)
+        if (state.groups !== previous) return false
+      }
       state.edited = true
       state.reviewedEvents = true
       state.groups = groups
-      state.regroup = false
+      state.regroup = !!draft && pendingNotes().length > 0
       delete state.groupingError
-    } catch {
-      if (state.groups !== previous) return
+      delete state.groupRetry
+    } catch (error) {
+      if (state.groups !== previous) return false
       state.groupingError = true
+      // The channel timer also retries editorial work, including when
+      // there have been no uploads since the failed request.
+      state.groupRetry = now() + 60_000
+      console.warn('News: elaborazione eventi sospesa', state.drafts?.length ? 'verifica' : 'stesura', error.status || error.name)
     }
     save()
+    return !state.groupingError
   }
 
   async function edit(user, fresh) {
-    if (state.regroup) await groupEdition()
+    if (ready()) await groupEdition()
     await indexTopics()
     await illustrate()
-    if (updates && !again && !state.regroup) {
+    if (updates && !again && (!state.compareRetry || state.compareRetry <= now()) && (!state.regroup || draft)) {
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
       try {
         const changed = await updates.update(state.videos, groups, () => groups === state.groups)
         if (groups !== state.groups) return
-        if (changed) save()
-        const merged = await join(state.videos, groups, updates.links())
+        if (changed || state.compareRetry) {
+          delete state.compareRetry
+          save()
+        }
+        // Production comparisons run inside an already reconciled event.
+        const merged = compare === compareDevelopments ? groups : await join(state.videos, groups, updates.links())
         if (groups !== state.groups) return
         if (merged !== groups) {
           state.groups = merged
@@ -494,10 +567,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           await illustrate()
         }
       } catch {
-        // Keep the last good timeline and retry the new passages next scan.
+        // Keep the last good timeline and retry without requiring new uploads.
+        state.compareRetry = now() + 60_000
+        save()
       }
     }
-    if (!queue.size && !checking) await enrich(user, fresh)
+    if (!queue.size && !checking && !state.regroup && !state.compareRetry) await enrich(user, fresh)
   }
 
   function refresh(manual = false) {
@@ -507,9 +582,13 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       idle()
       return running || Promise.resolve()
     }
+    if (manual && !running) {
+      delete state.groupRetry
+      delete state.compareRetry
+    }
     discover(manual && !running)
     if (running) return running
-    if (!checking && !queue.size && !backfill && (!state.regroup || state.groupingError)) {
+    if (!checking && !queue.size && !backfill && !ready() && !(state.compareRetry <= now())) {
       idle()
       return Promise.resolve()
     }

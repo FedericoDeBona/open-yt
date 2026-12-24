@@ -43,20 +43,25 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const topics = node('nav', 'news-topics')
   topics.setAttribute('aria-label', 'Argomenti')
   const filters = node('div', 'news-filters')
-  const menu = node('dialog', 'contextual')
-  menu.setAttribute('aria-label', 'Tutti gli argomenti')
+  const menu = node('dialog', 'contextual news-section-menu')
+  menu.setAttribute('aria-label', 'Altri argomenti')
   document.body.append(menu)
   const moreTopics = button('Altro', () => {
-    const actions = node('div', 'action-list')
-    for (const tab of filters.querySelectorAll('.news-tab')) {
-      actions.append(button(tab.textContent, () => {
+    const actions = node('div', 'news-section-options')
+    for (const tab of filters.querySelectorAll('.news-tab[hidden]')) {
+      const option = button(tab.textContent, () => {
         menu.close()
-        tab.click()
-      }, tab.getAttribute('aria-pressed') === 'true' ? 'watched' : 'right'))
+        select(tab.dataset.section)
+      })
+      const count = node('small', '', tab.dataset.count)
+      count.setAttribute('aria-hidden', 'true')
+      option.append(count)
+      actions.append(option)
     }
     menu.replaceChildren(actions)
     showActionMenu(menu, moreTopics)
   }, 'down', 'news-all-topics')
+  menu.addEventListener('close', () => { if (deferred) renderFeed() })
   moreTopics.setAttribute('aria-haspopup', 'dialog')
   moreTopics.setAttribute('aria-expanded', 'false')
   moreTopics.hidden = true
@@ -398,7 +403,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
 
   function renderFeed() {
     if (!data) return
-    if (desk.busy() || panel.open) {
+    if (desk.busy() || panel.open || menu.open) {
       deferred = true
       return
     }
@@ -407,9 +412,13 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     if (!sections.includes(category)) category = ''
     manage.disabled = bookmarks.disabled = false
     bookmarks.setAttribute('aria-pressed', String(saved))
+    const counts = new Map()
+    for (const { section } of data.stories) counts.set(section, (counts.get(section) || 0) + 1)
     filters.querySelectorAll('.news-tab').forEach(tab => tab.remove())
     for (const section of ['', ...sections]) {
       const tab = button(section || 'Tutte', () => select(section), null, 'news-tab')
+      tab.dataset.section = section
+      tab.dataset.count = section ? counts.get(section) : data.stories.length
       tab.setAttribute('aria-pressed', String(!saved && section === category))
       filters.insertBefore(tab, manage)
     }
@@ -424,7 +433,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
         content.append(node('p', 'brief-empty', 'Tutte le notizie sono nascoste. Apri Temi esclusi per riattivarle.'))
         return
       }
-      const message = data.progress ? 'Preparo la rassegna. Puoi tornare qui anche più tardi.'
+      const message = data.progress || data.editing ? 'Preparo la rassegna. Puoi tornare qui anche più tardi.'
         : data.videos.length ? 'Nessuna notizia disponibile. Apri Canali per vedere lo stato delle analisi.'
           : 'Nessun nuovo video pubblico nelle ultime 48 ore.'
       content.append(node('p', 'brief-empty', message))
@@ -451,9 +460,10 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const warnings = []
     if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
     if (data.unsaved) warnings.push('Salvataggio in attesa · modifiche solo in RAM')
-    if (data.groupingError) warnings.push('Raggruppamento in attesa')
+    if (data.groupingError) warnings.push('Aggiornamento parziale · riprovo ' +
+      (data.groupRetry > Date.now() ? 'dalle ' + clock.format(data.groupRetry) : 'a breve'))
     activity.textContent = data.progress || warnings.join(' · ')
-    status.textContent = data.progress ? 'Aggiorno…' : warnings.join(' · ')
+    status.textContent = warnings.join(' · ') || (data.progress ? 'Aggiorno…' : '')
     stamp.textContent = last ? 'Aggiornato ' + shortDate(last) : 'Aggiorna'
     refresh.classList.toggle('busy', !!data.progress)
     refresh.disabled = !!data.progress

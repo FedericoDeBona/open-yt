@@ -251,3 +251,14 @@ test('a replaced report cannot inherit a cached disagreement or an extended dead
   cache.apply(owners)
   assert.deepEqual(story, {})
 })
+
+test('editorial developments require a real new passage in the same event, excluding wire copies', async () => {
+  const rows = [a, b].map(v => ({ eventId: 'porto', article: 'porto', channelId: v.channelId,
+    videoId: v.id, key: key(v), fresh: true, text: v.parts[0].summary, published: v.published }))
+  const check = cambiamento => async () => ({ pairs: [{ id: 0, tipo: 'sviluppo', cambiamento }] })
+  assert.deepEqual(await compareDevelopments(rows, check('Riapre il viadotto')), [link(a,b)])
+  assert.deepEqual(await compareDevelopments(rows, check('il viadotto')), [])
+  assert.deepEqual(await compareDevelopments(rows, check('Firmato un ordine')), [])
+  assert.deepEqual(await compareDevelopments([rows[0], { ...rows[1], eventId: 'altro' }], assert.fail), [])
+  assert.deepEqual(await compareDevelopments(rows.map(n => ({ ...n, agency: 'Reuters' })), assert.fail), [])
+})

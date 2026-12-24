@@ -5,7 +5,7 @@ import { AppError } from './state.js'
 const prompt = [
   'Assegna a ogni articolo una sola categoria principale (category), scegliendo esattamente tra: ' + categories.join(', ') + '. Usa titolo e sintesi. La sezione preliminare può essere imprecisa.',
   'Politica per la politica italiana. Usa la categoria geografica o istituzionale più precisa per diplomazia, politica estera e conflitti. Riserva Mondo ai casi residui e indica il paese o istituzione in topic. Economia per aziende, mercati e lavoro, AI News per modelli, agenti, ricerca e strumenti di intelligenza artificiale, Tecnologia per il resto dell’innovazione digitale, Scienza per ricerca, salute e ambiente, Cultura per storia e spettacoli, Società per cronaca, giustizia e questioni sociali. Scegli in base al fatto centrale.',
-  'Per i lanci di modelli, tecniche generative, agenti, benchmark e strumenti IA scegli AI News anche se il titolo contiene solo il nome del prodotto. Se l’IA è citata di passaggio, classifica il fatto principale.',
+  'Per i lanci di modelli, tecniche generative, agenti, benchmark e strumenti IA scegli AI News anche se il titolo contiene solo il nome del prodotto. Per borsa, assunzioni, truffe, proteste, diritti e impatto culturale scegli il settore corrispondente anche se si parla di IA. Per nazioni senza una categoria dedicata scegli la loro area geografica e conserva il paese nel topic.',
   'Crea un indice tematico in italiano. Per ogni id restituisci un solo sottotema (topic) della sezione e 2-5 argomenti centrali (subjects) per filtrare la notizia.',
   'Usa topic brevi e riutilizzabili, di 1-3 parole. Riusa la stessa dicitura per articoli affini anche se cambiano protagonisti e date. Evita titoli, nomi di singole persone, anni e ripetizioni della sezione.',
   'Per Politica e tutte le categorie internazionali usa il paese o il conflitto al centro della vicenda. Usa Italia per governo, parlamento, partiti e amministrazioni italiane, anche quando discutono aiuti esteri. Usa Israele/Palestina per Gaza, Hamas, Cisgiordania e la questione israelo-palestinese. Usa Russia/Ucraina per la guerra in Ucraina. Per altre vicende usa il paese, l’area o l’istituzione pertinente, come Iran, Stati Uniti, Unione europea o ONU.',
@@ -41,6 +41,7 @@ export function sectionFor(section) {
 }
 
 const international = [
+  ['Afghanistan/Pakistan', /\b(?:afghanistan|afganistan)\b.*\bpakistan\b|\bpakistan\b.*\b(?:afghanistan|afganistan)\b/],
   ['Israele/Palestina', /\b(gaza|hamas|palestin\w*|cisgiordania|west bank)\b/],
   ['Russia/Ucraina', /\b(ucrain\w*|kiev|kyiv|donbass?|zelensk\w*)\b/],
   ['Iran', /\b(iran|iranian\w*|teheran|hormuz)\b/],
@@ -49,7 +50,27 @@ const international = [
   ['Unione europea', /\b(ue|unione europea|parlamento europeo|commissione europea)\b/],
   ['Stati Uniti', /\b(stati uniti|casa bianca)\b/]
 ]
-const worldLabels = new Set(international.map(([name]) => name))
+// Keep the country in topic and expose only a stable regional label in
+// the tab bar. Model-generated strings never become new navigation items.
+const regions = {
+  Europa: 'AL AD AT BY BE BA BG HR CY CZ DK EE FI FR DE GR HU IS IE XK LV LI LT LU MT MD MC ME NL MK NO PL PT RO RU SM RS SK SI ES SE CH GB VA',
+  'Medio Oriente': 'BH IQ JO KW LB OM QA SA SY TR AE YE',
+  Asia: 'AF AM AZ BD BT BN KH CN GE HK IN ID JP KZ KP KR KG LA MY MV MN MM NP PK PH SG LK TW TJ TH TL TM UZ VN',
+  Africa: 'DZ AO BJ BW BF BI CV CM CF TD KM CG CD CI DJ EG GQ ER SZ ET GA GM GH GN GW KE LS LR LY MG MW ML MR MU MA MZ NA NE NG RW ST SN SC SL SO ZA SS SD TZ TG TN UG ZM ZW',
+  Americhe: 'AG AR BS BB BZ BO BR CA CL CO CR CU DM DO EC SV GD GT GY HT HN JM MX NI PA PY PE PR KN LC VC SR TT UY VE GL',
+  Oceania: 'AU NZ FJ KI MH FM NR PW PG WS SB TO TV VU'
+}
+const countryNames = new Intl.DisplayNames('it', { type: 'region' })
+const regionByCountry = new Map(Object.entries(regions).flatMap(([region, list]) =>
+  list.split(' ').map(code => [normalize(countryNames.of(code)), region])))
+const worldLabels = new Set([...international.map(([name]) => name), ...Object.keys(regions)])
+const aliasesByRegion = new Map([
+  ['sud sudan', 'Africa'], ['congo', 'Africa'], ['santa sede', 'Europa'], ['vaticano', 'Europa'],
+  ['birmania', 'Asia'], ['myanmar', 'Asia'], ['america latina', 'Americhe'], ['sud est asiatico', 'Asia'],
+  ['nato', 'Europa'], ['inghilterra', 'Europa'], ['gran bretagna', 'Europa']
+])
+const regionFor = name => regionByCountry.get(normalize(name)) || aliasesByRegion.get(normalize(name))
+
 const aiTerms = /\b(intelligenza artificiale|artificial intelligence|ai news|openai|anthropic|chatgpt|deepseek|gpt\d*|llm|gemini|claude|midjourney|mistral ai|qwen|seedance|kling|nano banana|copilot|modelli linguistici|modelli generativi|reti neurali)\b/
 
 // Resolve the same flat labels immediately for cached and unindexed news.
@@ -65,8 +86,19 @@ export function categoryFor(article) {
   const ai = text => /\b(?:AI|IA)\b/.test(text) || aiTerms.test(normalize(text))
   const technology = category === 'Tecnologia' || category === 'Scienza'
   const internationalNews = category === 'Politica' || category === 'Mondo' || worldLabels.has(category)
-  if (category === 'AI News' || ai(topic) || (ai(title) && (!internationalNews || labels.some(ai))) ||
-      (technology && [...labels, ...(index?.subjects || [])].some(ai))) return 'AI News'
+  const aiSubject = category === 'AI News' || ai(title) || ai(topic) ||
+    (technology && [...labels, ...(index?.subjects || [])].some(ai))
+  if (aiSubject) {
+    // The subject of a story takes precedence over a company or a passing
+    // mention of AI, especially for articles indexed before this taxonomy.
+    if (/\b(borsa|nasdaq|quotazione|azioni|immobiliar\w*|assunzioni|licenziament\w*|mercati|listino|fatturato|stipendi|dazi|export|trimestrale|investiment\w*|crescita eurozona)\b/.test(head)) return 'Economia'
+    if (/\b(dadaismo|mostra d arte|cinema|arte contemporanea)\b/.test(head)) return 'Cultura'
+    if (/\b(protest\w*|truff\w*|manifestazion\w*|lavoro|educazione|bambin\w*|antropologic\w*)\b/.test(head)) return 'Società'
+    if (/\b(regolamentazione|normativa|restrizioni|legge)\b/.test(head)) return internationalNews ? category : 'Tecnologia'
+    const technical = /\b(modell\w*|agent[ei]|benchmark|llm|generativ\w*|gpt\w*|chatbot|addestramento|inferenza|genera|ragionamento|strument\w*|versione|rilasci\w*|lancia|presenta|speriment\w*|testa\w*|ricerca|ricercatori)\b/.test(head)
+    if (technical || (category === 'AI News' && !index) || (technology && /^(openai|deepseek|chatgpt|gemini|claude)\b/.test(head))) return 'AI News'
+    if (category === 'AI News') return 'Tecnologia'
+  }
   const focus = international.find(([, pattern]) => pattern.test(head))?.[0] || (/\bUSA\b/.test(title) && 'Stati Uniti')
   // When the headline leads with a conflict, keep it under that conflict
   // even when the index emphasizes its economic consequences.
@@ -74,12 +106,16 @@ export function categoryFor(article) {
       (internationalNews || category === 'Economia')) return focus
   if (internationalNews) {
     if (topicFor(article) === 'Italia' || /\b(governo italiano|parlamento italiano|senato italiano)\b/.test(head)) return 'Politica'
-    if (worldLabels.has(category)) return category
+    if (worldLabels.has(category) && !regions[category]) return category
     const name = canonical(topic, 'Politica')
-    if (worldLabels.has(name)) return name
-    if (focus && /^(medio oriente|europa|asia|africa|relazioni internazionali)$/i.test(name)) return focus
-    if (name && !/^(politica|esteri|mondo|internazionale|geopolitica|diplomazia|conflitti|altri temi)\b/i.test(name)) return name
+    if (worldLabels.has(name) && !regions[name]) return name
+    if (/^(energia|finanza|economia|lavoro)$/i.test(name)) return 'Economia'
+    const region = regionFor(name)
+    if (region && head.includes(normalize(name))) return region
     if (focus) return focus
+    if (region) return region
+    if (worldLabels.has(name)) return name
+    if (worldLabels.has(category)) return category
     return 'Mondo'
   }
   if (!index && focus && !categories.includes(category)) return focus
@@ -94,6 +130,8 @@ export function categoryFor(article) {
 function canonical(name, section) {
   const key = normalize(name)
   if (section !== 'Politica' && !worldLabels.has(section)) return name
+  if (/^(afgh?anistan pakistan|pakistan afgh?anistan)$/.test(key)) return 'Afghanistan/Pakistan'
+  if (/^(iran|teheran)$/.test(key)) return 'Iran'
   if (/^(onu|nazioni unite|organizzazione delle nazioni unite)$/.test(key)) return 'ONU'
   if (/^(ue|unione europea)$/.test(key)) return 'Unione europea'
   if (/^(israele|palestina|israele palestina|palestina israele|gaza|striscia di gaza|cisgiordania|conflitto israelo palestinese)$/.test(key)) return 'Israele/Palestina'

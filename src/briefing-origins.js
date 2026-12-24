@@ -26,6 +26,11 @@ export function reportingOrigin(row, lines) {
   if (!matches.size && firsthand.test(proof.toLowerCase())) return 'direct'
 }
 
+export function agencyOf(part, channel) {
+  if (part.origin && part.origin !== 'direct') return part.origin
+  if (channel === 'UChqUTb7kYRX8-EiaN3XFrSQ') return 'Reuters'
+}
+
 export function describeOrigins(parts, videos) {
   const sources = new Map()
   const outlets = new Set()
@@ -34,7 +39,7 @@ export function describeOrigins(parts, videos) {
     if (!channel) continue
     outlets.add(channel)
     // A Reuters publication and a syndication of that same wire are one origin.
-    if ((!part.origin || part.origin === 'direct') && channel === 'UChqUTb7kYRX8-EiaN3XFrSQ') part.origin = 'Reuters'
+    part.origin = agencyOf(part, channel) || part.origin
     if (!part.origin) continue
     if (!sources.has(part.origin)) sources.set(part.origin, new Set())
     sources.get(part.origin).add(channel)

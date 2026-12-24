@@ -1,19 +1,19 @@
 import { createHash } from 'node:crypto'
 import { categoryFor } from './briefing-topics.js'
-import { commonsThumbnail, pageImages } from './sources.js'
+import { commonsThumbnail, pageImages, publisherCovers } from './sources.js'
 
 // Only search for illustration subjects from the selected channels' articles.
 // These pages never enter the evidence pool or the editorial model.
 const context = new Map([
-  ['AI News', ['Apprendimento profondo', 'Rete neurale artificiale', 'Robotica']],
-  ['Israele/Palestina', ['Israele', 'Palestina']],
-  ['Russia/Ucraina', ['Kiev', 'Ucraina']],
-  ['ONU', ['Palazzo di vetro delle Nazioni Unite', 'Organizzazione delle Nazioni Unite']],
-  ['Iran', ['Iran', 'Teheran']],
+  ['AI News', ['Centro elaborazione dati', 'Processore grafico']],
+  ['Israele/Palestina', ['Gerusalemme', 'Striscia di Gaza']],
+  ['Russia/Ucraina', ['Kiev', 'Cremlino di Mosca']],
+  ['ONU', ['Palazzo di vetro delle Nazioni Unite', 'Consiglio di sicurezza delle Nazioni Unite']],
+  ['Iran', ['Teheran', 'Stretto di Hormuz']],
   ['Stati Uniti', ['Campidoglio (Washington)', 'Casa Bianca']],
   ['Unione europea', ['Parlamento europeo', 'Bruxelles']],
   ['Politica', ['Palazzo Montecitorio', 'Palazzo Chigi']],
-  ['Economia', ['Borsa valori', 'Euro']],
+  ['Economia', ['Borsa Italiana', 'Banca centrale europea']],
   ['Tecnologia', ['Microprocessore', 'Computer']]
 ])
 const key = s => s.replace(/_/g, ' ').trim().toLowerCase()
@@ -24,7 +24,7 @@ const related = [
   [/\b(criptovalut\w*|binance|bitcoin|stablecoin|crypto)\b/i, ['Bitcoin', 'Blockchain']],
   [/\b(lunar\w*|superluna|artemis)\b/i, ['Luna']],
   [/\b(iran|teheran|hormuz)\b/i, ['Stretto di Hormuz', 'Iran']],
-  [/\b(ucrain\w*|kiev|kyiv)\b/i, ['Kiev', 'Ucraina']]
+  [/\b(ucrain\w*|kiev|kyiv)\b/i, ['Kiev', 'Cremlino di Mosca']]
 ]
 
 function subjects(article) {
@@ -33,11 +33,12 @@ function subjects(article) {
   const labels = [...(article.tags || []), article.index?.topic, ...(article.index?.subjects || [])]
     .filter(s => typeof s === 'string' && /^[\p{L}\p{N} ()'’.-]+$/u.test(s))
   const mentioned = labels.filter(s => key(title).includes(key(s)))
-  const places = labels.filter(s => s === article.index?.topic && article.index?.category === 'Mondo')
+
   const section = categoryFor(article)
   const specific = related.flatMap(([pattern, terms]) => pattern.test(title) ? terms : [])
-  const primary = [...places, ...names, ...mentioned].filter(s => !['AI', 'IA', 'Santo Stefano'].includes(s))
-  return { primary: [...new Set([...primary, ...specific])], fallback: [...new Set([...labels, ...(context.get(section) || [])])] }
+  const primary = [...names, ...mentioned].filter(s => !['AI', 'IA', 'Santo Stefano'].includes(s))
+  const subjects = [...new Set([...primary, ...specific])]
+  return { primary: subjects, fallback: [...new Set([...labels, ...(context.get(section) || [])])].filter(s => !subjects.includes(s)) }
 }
 
 async function lookup(titles, search, english = false) {
@@ -62,22 +63,23 @@ async function lookup(titles, search, english = false) {
       if (translation) labels.set(key(title), translation)
       const image = commonsThumbnail(thumbnail?.source)
       if (!image || !pageimage || thumbnail.width < 240 || thumbnail.height < 145 ||
-          /(?:logo|icon|disambig|question.mark|placeholder)/i.test(pageimage)) continue
+          /(?:\.svg$|logo|icon|disambig|question.mark|placeholder|flag|bandiera|coat.of.arms|emblem|stemma|seal.of|signature|locator|(?:^|[_ -])(?:map|mappa|montage|collage)[_. -])/i.test(pageimage)) continue
       const page = 'https://commons.wikimedia.org/wiki/File:' + encodeURIComponent(pageimage)
-      photos.set(key(title), { page, image, subject: title, diagram: /\.svg$/i.test(pageimage) })
+      photos.set(key(title), { page, image, subject: title })
     }
   }
   const name = title => aliases.get(key(title)) || key(title)
   return { get: title => photos.get(name(title)), translation: title => labels.get(name(title)), failed }
 }
 
-export async function findCovers(articles, search = pageImages) {
-  const queries = articles.map(subjects)
+export async function findCovers(articles, search = pageImages, existing = [], press = publisherCovers) {
+  const used = new Set(existing)
+  const news = await press(articles, used).catch(() => [])
+  const queries = articles.map((article, i) => news[i] ? { primary: [], fallback: [] } : subjects(article))
   const titles = [...new Set(queries.flatMap(q => q.primary.concat(q.fallback)))]
   const italian = await lookup(titles, search)
   const translated = [...new Set(titles.map(italian.translation).filter(Boolean))]
   const english = await lookup(translated, search, true)
-  const used = new Set()
   function options(terms) {
     return terms.flatMap(term => {
       const name = italian.translation(term)
@@ -85,12 +87,9 @@ export async function findCovers(articles, search = pageImages) {
       return [italian.get(term), alternative && { ...alternative, subject: term }].filter(Boolean)
     })
   }
-  return queries.map(({ primary, fallback }) => {
-    const exact = options(primary)
-    const other = options(fallback)
-    const candidates = exact.length ? exact : other
-    const ordered = [...candidates.filter(p => !p.diagram), ...candidates.filter(p => p.diagram)]
-    const best = ordered.find(p => !used.has(p.image)) || ordered[0]
+  return queries.map(({ primary, fallback }, i) => {
+    if (news[i]) return news[i]
+    const best = options(primary.concat(fallback)).find(p => !used.has(p.image))
     if (best) {
       used.add(best.image)
       return { page: best.page, image: best.image, subject: best.subject }
@@ -104,5 +103,5 @@ export async function findCovers(articles, search = pageImages) {
 export function coverReference(cover) {
   if (!cover?.image) return
   const id = createHash('sha256').update(cover.image).digest('hex')
-  return { url: '/api/briefing/cover/' + id, page: cover.page, subject: cover.subject }
+  return { url: '/api/briefing/cover/' + id, page: cover.page, subject: cover.subject, context: cover.context }
 }

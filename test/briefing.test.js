@@ -263,7 +263,7 @@ test('headlines only locate articles, unrelated previews and stale reports stay 
   assert.equal(reads, 2)
 })
 
-test('temporary verification and grouping errors leave readable stories, then recover on refresh', async () => {
+test('temporary grouping errors keep the analysed video pending without publishing raw chapters', async () => {
   let tries = 0
   const feed = fixture({
     analyze: async () => ({ ...value, pending: !tries++ }),
@@ -274,7 +274,7 @@ test('temporary verification and grouping errors leave readable stories, then re
   })()
   await feed.add(a)
   await feed.refresh()
-  assert.equal(feed.view().stories.length, 1)
+  assert.equal(feed.view().stories.length, 0)
   assert.ok(feed.view().videos[0].retry)
   assert.ok(feed.view().groupingError)
   await feed.refresh(true)

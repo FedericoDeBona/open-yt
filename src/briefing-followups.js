@@ -1,6 +1,7 @@
 import { createAI } from './ai.js'
 import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
+import { agencyOf } from './briefing-origins.js'
 import { lifetime } from './briefing-memory.js'
 
 const criteria = [
@@ -11,7 +12,8 @@ const criteria = [
   'Interpretazioni: valutazioni, proposte o analisi esplicite in contrasto sul medesimo punto. Non basta una differenza di enfasi, tono, dettagli o omissioni. Rispetta le attribuzioni a intervistati e terzi.',
   'Una classe per OGNI coppia, anche se irrilevante. Scarta casi dubbi, fatti separati con protagonisti comuni, ripetizioni e riassunti storici. Non usare conoscenze esterne.',
   'Per ogni id indica prima il punto preciso di cambiamento o contrasto (massimo 10 parole), quindi classifica: sviluppo, discordanza, interpretazioni oppure scarta.',
-  'Rispondi con {"pairs":[{"id":0,"motivo":"...","tipo":"..."}]}. Mantieni gli id ricevuti.'
+  'Per uno sviluppo indica anche cambiamento copiando da dopo le esatte parole che provano un nuovo stato del medesimo fatto. Niente richiami storici o semplice contesto. Due prodotti diversi o due dichiarazioni simili non sono sviluppi.',
+  'Rispondi con {"pairs":[{"id":0,"motivo":"...","tipo":"...","cambiamento":"..."}]}. Mantieni gli id ricevuti.'
 ].join(' ')
 const prompt = 'Sei caporedattore di una rassegna quotidiana. ' + criteria
 const review = 'Verifica ogni coppia in modo indipendente. Valuta anche spiegazioni alternative prima di classificare. ' + criteria
@@ -27,18 +29,26 @@ function candidatesFor(rows) {
   const candidates = []
   const seen = new Set()
   const reported = new Set()
+  const byEvent = new Map()
   for (const [j, b] of rows.entries()) {
-    const repeated = reported.has(texts[j])
-    reported.add(texts[j])
-    for (let i = 0; i < j; i++) {
+    const event = b.eventId
+    const keyText = JSON.stringify([event, texts[j]])
+    const repeated = reported.has(keyText)
+    reported.add(keyText)
+    if (!byEvent.has(event)) byEvent.set(event, [])
+    const prior = byEvent.get(event)
+    prior.push(j)
+    for (const i of prior) {
       const a = rows[i]
+      if (a.videoId && a.videoId === b.videoId) continue
+      if (a.agency && a.agency === b.agency) continue
       if (!(a.fresh || b.fresh) || texts[i] === texts[j]) continue
       const distinct = a.channelId && b.channelId && a.channelId !== b.channelId
       if (repeated && !distinct) continue
       if (a.published > b.published || (a.published === b.published && !distinct)) continue
       const common = [...words[i]].filter(w => words[j].has(w))
       if (a.article !== b.article && common.length < 2 && !common.some(w => w.length >= 7)) continue
-      const key = JSON.stringify([texts[i], texts[j], !!distinct])
+      const key = JSON.stringify([event, texts[i], texts[j], !!distinct])
       if (seen.has(key)) continue
       seen.add(key)
       candidates.push({ a, b, distinct, repeated, score: common.length + (a.article === b.article ? 2 : 0) + (distinct ? 1 : 0) })
@@ -49,12 +59,20 @@ function candidatesFor(rows) {
 
 // A reviewer sees the passages but neither the outlet names nor the first
 // decision. Reject contradictory categories and never publish generated prose.
-function decisions(result, pairs) {
+function decisions(result, pairs, candidates) {
   if (!Array.isArray(result?.pairs)) throw new Error('Invalid comparison')
   const labels = new Map()
   for (const { id } of pairs) {
     const matches = result.pairs.filter(p => modelNumber(p?.id) === id)
-    if (matches.length === 1) labels.set(id, matches[0].tipo)
+    if (matches.length !== 1) continue
+    const { tipo, cambiamento } = matches[0]
+    const { a, b } = candidates[id]
+    if (tipo === 'sviluppo' && b.eventId) {
+      if (typeof cambiamento !== 'string') continue
+      const proof = normalize(cambiamento)
+      if (!proof || !normalize(b.text).includes(proof) || normalize(a.text).includes(proof)) continue
+    }
+    labels.set(id, tipo)
   }
   return labels
 }
@@ -67,7 +85,7 @@ export async function compareDevelopments(rows, generate = createAI().generate) 
   const links = []
   for (let i = 0; i < pairs.length; i += 32) {
     const batch = pairs.slice(i, i + 32)
-    const result = decisions(await generate(prompt, { pairs: batch }, 1800), batch)
+    const result = decisions(await generate(prompt, { pairs: batch }, 3600), batch, candidates)
     const proposed = batch.filter(({ id }) => {
       const kind = result.get(id)
       const { a, b, distinct, repeated } = candidates[id]
@@ -75,7 +93,7 @@ export async function compareDevelopments(rows, generate = createAI().generate) 
       return distinct && (kind === 'discordanza' || kind === 'interpretazioni')
     })
     if (!proposed.length) continue
-    const checked = decisions(await generate(review, { pairs: proposed }, 1800), proposed)
+    const checked = decisions(await generate(review, { pairs: proposed }, 3600), proposed, candidates)
     for (const { id } of proposed) {
       const kind = result.get(id)
       if (checked.get(id) !== kind) continue
@@ -85,7 +103,18 @@ export async function compareDevelopments(rows, generate = createAI().generate) 
       links.push(link)
     }
   }
-  return links
+  // Many pairs may prove the same step. Keep one transition per update
+  // and prefer the most recent predecessor over cumulative retellings.
+  const steps = new Map()
+  const byKey = new Map(rows.map(n => [n.key, n]))
+  for (const link of links) {
+    const b = byKey.get(link.after)
+    if (link.kind || !b.eventId) continue
+    const key = JSON.stringify([b.eventId, b.videoId])
+    const old = steps.get(key)
+    if (!old || byKey.get(old.before).published < byKey.get(link.before).published) steps.set(key, link)
+  }
+  return links.filter(l => l.kind || !byKey.get(l.after).eventId).concat([...steps.values()])
 }
 
 // Both comparisons and timelines are always resolved against the current
@@ -95,6 +124,7 @@ function validLinks(notes, links) {
   return links.filter(({ before, after, kind }) => {
     const a = index.get(before), b = index.get(after)
     if (!a || !b || normalize(a.text) === normalize(b.text)) return false
+    if (a.agency && a.agency === b.agency) return false
     if (!kind) return a.published < b.published
     return ['conflicts', 'opinions'].includes(kind) && a.channelId && b.channelId && a.channelId !== b.channelId
   })
@@ -162,23 +192,25 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const time = now()
     const retained = new Set()
     const eligible = []
-    for (const { key, text, video, check } of notesFor(videos)) {
+    for (const { key, text, video, part, check } of notesFor(videos)) {
       if (!keys.has(key) || check?.verdict === 'false' || video.published > time) continue
       const prior = old.get(key)
-      const same = prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
+      const agency = agencyOf(part, video.channelId)
+      const same = !prior?.review && prior?.agency === agency && prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
       if ((video.recoveredAt ?? video.published) + lifetime <= time && !(same && until.get(key) > time)) continue
       if (same) retained.add(key)
-      eligible.push({ key, text, recoveredAt: video.recoveredAt, eventId: keys.get(key), published: video.published, videoId: video.id, channelId: video.channelId })
+      eligible.push({ key, text, agency, recoveredAt: video.recoveredAt, eventId: keys.get(key), published: video.published, videoId: video.id, channelId: video.channelId })
     }
     const notes = eligible.sort((a, b) => a.published - b.published)
     if (notes.length === old.size && notes.every(n => retained.has(n.key) && n.eventId === old.get(n.key).eventId)) return false
     const links = previous.links.filter(l => retained.has(l.before) && retained.has(l.after))
-    if (notes.length > 1 && notes.some(n => !retained.has(n.key))) {
-      const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key), article: keys.get(n.key) }))
-      links.push(...await compare(rows))
+    if (notes.length > 1) {
+      const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key) ||
+        (compare === compareDevelopments && n.eventId !== old.get(n.key)?.eventId), article: keys.get(n.key) }))
+      if (rows.some(n => n.fresh)) links.push(...await compare(rows))
     }
     if (!current()) return false
-    const valid = validLinks(notes, links)
+    const valid = validLinks(notes, [...new Map(links.map(l => [JSON.stringify(l), l])).values()])
     store(notes, valid)
     prune()
     return true
@@ -209,10 +241,12 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       }
     }
     for (const [story, keys] of history) {
-      const shown = new Set()
+      const shown = new Set(), recordings = new Set()
       story.timeline = [...keys].map(step).sort((a, b) => b.published - a.published).filter(n => {
         const text = normalize(n.text)
-        if (shown.has(text)) return false
+        const recording = notes.get(n.key).videoId
+        if (shown.has(text) || recordings.has(recording)) return false
+        recordings.add(recording)
         shown.add(text)
         return true
       })

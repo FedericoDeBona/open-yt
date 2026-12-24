@@ -1,5 +1,6 @@
 export const categories = ['AI News', 'Politica', 'Israele/Palestina', 'Russia/Ucraina', 'Iran', 'ONU', 'Stati Uniti',
-  'Unione europea', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport', 'Mondo']
+  'Unione europea', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport',
+  'Afghanistan/Pakistan', 'Medio Oriente', 'Europa', 'Africa', 'Asia', 'Americhe', 'Oceania', 'Mondo']
 
 // Keep the references needed by the reader with each story, including when
 // the reader stays open across a refresh or a bookmark leaves the live feed.

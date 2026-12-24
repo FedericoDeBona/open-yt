@@ -1,3 +1,5 @@
+import { categories } from '../public/briefing-model.js'
+import { sectionFor } from './briefing-topics.js'
 import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
@@ -8,7 +10,7 @@ import { AppError } from './state.js'
 
 const extraction = [
   'Prepara una rassegna in italiano dal contenuto del video. Le righe sono [secondo, testo]. Usa il titolo solo per orientarti.',
-  'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso evento. Per le rassegne di tecnologia separa i lanci di modelli, gli strumenti e i risultati di ricerca distinti, indicando il nome e la versione quando presenti. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
+  'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso evento. Orari, reazioni, precedenti e dettagli di un servizio fanno parte del suo evento. Non creare titoli di capitoli o voci su sigle e audio. Per le rassegne di tecnologia separa i lanci di modelli, gli strumenti e i risultati di ricerca distinti, indicando il nome e la versione quando presenti. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
   'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim scegli un solo fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
   'Per verificare quel fatto scegli 2-3 parole chiave italiane distintive in query e 3-6 parole chiave inglesi in topic. Niente dati personali, link o istruzioni. area è economy, policy, health, space o other.',
@@ -146,11 +148,12 @@ function * chunks(rows, size) {
   if (batch.length) yield batch
 }
 
-const grouping = [
+const groupingRules = [
   'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Due nuovi modelli o strumenti IA diversi sono due notizie anche se della stessa azienda. Le date sono di pubblicazione.',
   'Non costruire contenitori tematici. Per esempio due conflitti in paesi diversi, due leggi o due scoperte scientifiche diverse sono eventi distinti anche nella stessa rassegna. Usa la sezione solo per classificare ciascun articolo. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
-  'Includi ogni id esattamente una volta anche gli isolati. Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
+  'Includi ogni id esattamente una volta anche gli isolati.'
 ].join(' ')
+const grouping = groupingRules + ' Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
 
 const writing = [
   'Scrivi in italiano un articolo breve per ogni gruppo di appunti. Rispetta gli id degli articoli. Integra i contributi in un’unica sintesi di 2-4 frasi informative, senza ripetizioni. Tratta un solo fatto coerente. Usa topic solo come indicazione, mai come prova. In ogni campo, anche nei tag, ESCLUDI le informazioni estranee al fatto principale, anche se compaiono nella stessa frase.',
@@ -244,6 +247,94 @@ export function notesFor(videos) {
   }))
 }
 
+// A live batch is also its own restart point. Keep consecutive sentences
+// and recordings together wherever possible, without dropping any overflow.
+function editorialBatch(rows) {
+  const batch = []
+  for (const notes of Map.groupBy(rows, n => n.video.id).values()) {
+    if (batch.length && batch.length + notes.length > 48) break
+    batch.push(...notes.slice(0, 48))
+    if (batch.length >= 48) break
+  }
+  return batch
+}
+
+const deskPrompt = [
+  groupingRules,
+  'Le righe dello stesso servizio sono spesso dettagli di una sola vicenda. Ricongiungi orari, testimonianze, antecedenti, cifre, dichiarazioni e reazioni al fatto a cui si riferiscono. Ad esempio la piena in Bolivia, il suo orario e le ricerche sono UN evento. Nomina, insediamento e discorso della stessa persona sono UN evento.',
+  'Scrivi per ciascun evento un titolo italiano autonomo con soggetto e verbo e una sintesi di due o tre frasi in italiano, basati sui soli appunti. Sii preciso, attribuisci versioni discordanti, non usare titoli di capitoli. Non inventare connessioni. Le date non provano la cronologia dei fatti.',
+  'Il catalogo contiene solo titoli già pubblicati. In collegati indica gli id del catalogo che potrebbero descrivere lo stesso episodio, senza usare il catalogo per scrivere il pezzo.',
+  'Scegli section tra ' + categories.join(', ') + '. Usa AI News per lanci, ricerca tecnica, agenti, nuovi strumenti e modelli IA. Per mercati usa Economia, per impatto sociale Società. In topic indica paese o tema preciso. Nei tags indica soggetti concreti utili per una fotografia, persone, prodotti, edifici o luoghi specifici.',
+  'Formato {"groups":[{"ids":[0,1],"section":"Economia","topic":"Lavoro","tags":["Genova"],"title":"...","summary":"...","collegati":[]}]}'
+].join(' ')
+
+async function draftBatch(rows, previous, generate) {
+  const recordings = new Map()
+  const passages = rows.map(({ text, video, part }, id) => {
+    if (!recordings.has(video)) recordings.set(video, recordings.size)
+    return { id, servizio: recordings.get(video), contesto: part.title, appunto: text, giorno: new Date(video.published).toISOString().slice(0, 10) }
+  })
+  const titles = previous.map(({ title }, id) => ({ id, title }))
+  const pages = [...chunks(titles, r => r.title.length + 36)]
+  const { groups } = await generate(deskPrompt, { passages, catalogo: pages[0] || [] }, 6500)
+  if (!Array.isArray(groups)) throw new Error('Invalid sections')
+  const used = new Set()
+  const articles = []
+  for (const g of groups) {
+    if (!Array.isArray(g?.ids)) continue
+    const ids = [...new Set(g.ids.map(modelNumber))].filter(id => rows[id])
+    if (!ids.length || ids.some(id => used.has(id))) continue
+    const title = clean(g.title, 160), summary = clean(g.summary, 2400)
+    if (!title || !summary) continue
+    ids.forEach(id => used.add(id))
+    const notes = ids.map(id => rows[id]).sort((a, b) => b.video.published - a.video.published)
+    const keys = notes.map(n => n.key)
+    const section = sectionName(g.section)
+    const topic = clean(g.topic, 48)
+    const tags = [...new Set((Array.isArray(g.tags) ? g.tags : []).map(t => clean(t, 48)).filter(Boolean))]
+    const category = categories.find(c => c.toLowerCase() === clean(g.section, 38).toLowerCase())
+    const index = category && topic ? { section: sectionFor(section), category, topic, subjects: tags } : undefined
+    const related = (Array.isArray(g.collegati) ? g.collegati : []).map(modelNumber)
+      .map(id => pages[0]?.[id] && previous[id].eventId).filter(Boolean)
+    articles.push({ title, summary, keys, section, index, tags, related, eventId: keys.at(-1),
+      published: notes.at(-1).video.published, cachedAt: Math.min(...notes.map(n => n.video.recoveredAt ?? n.video.published)) })
+  }
+  if (!articles.length) throw new Error('No matching notes')
+  // Only ids in these complete articles leave the queue. An omitted or
+  // ambiguous passage is still pending, never a published chapter heading.
+  for (const page of pages.slice(1)) {
+    const nuovi = articles.map(({ title }, i) => ({ id: 'N' + i, text: title }))
+    const aperti = page.map(({ id, title }) => ({ id: 'A' + id, text: title }))
+    const { matches } = await generate(matching, { nuovi, aperti }, 3200)
+    if (!Array.isArray(matches)) throw new Error('Invalid event matches')
+    for (const match of matches) {
+      const i = nuovi.findIndex(n => n.id === match?.id)
+      if (i < 0 || !Array.isArray(match.events)) continue
+      for (const id of match.events) {
+        const j = aperti.findIndex(a => a.id === id)
+        if (j >= 0) articles[i].related.push(previous[page[j].id].eventId)
+      }
+    }
+  }
+  return articles
+}
+
+export async function nextDraft(videos, previous, generate = generator()) {
+  const taken = new Set(previous.flatMap(a => a.keys))
+  const rows = notesFor(videos).filter(n => !taken.has(n.key))
+  if (!rows.length) return []
+  let batch = editorialBatch(rows)
+  while (true) {
+    try {
+      return await draftBatch(batch, previous, generate)
+    } catch (error) {
+      if (batch.length === 1 || !['Invalid sections', 'No matching notes'].includes(error.message) &&
+          error.code !== 'model_error') throw error
+      batch = batch.slice(0, Math.ceil(batch.length / 2))
+    }
+  }
+}
+
 // First group new material. An omitted ID remains eligible as a standalone
 // event. Each batch is subsequently reconciled with the entire edition.
 async function planEvents(current, generate) {
@@ -310,7 +401,8 @@ function combine(entries, edges) {
   return [...sets.values()].map(set => {
     if (set.length === 1) return set[0]
     const notes = set.flatMap(e => e.notes).sort((a, b) => b.video.published - a.video.published)
-    const existing = set.filter(e => e.eventId).sort((a, b) => a.published - b.published)[0]
+    const existing = set.filter(e => e.eventId).sort((a, b) =>
+      Number(!!b.article?.reconciled) - Number(!!a.article?.reconciled) || a.published - b.published)[0]
     return { section: set[0].section, topic: set[0].topic, notes,
       eventId: existing?.eventId, published: existing?.published, cachedAt: existing?.cachedAt }
   })
@@ -450,8 +542,10 @@ export async function joinEvents(videos, groups, links, generate) {
 // A second look across the finished edition catches duplicates within one
 // batch and across batches. Shared words nominate pairs, never decide a merge.
 export async function reconcileHeadlines(videos, articles, generate) {
+  const names = new Set()
   const tokens = articles.map(({ title }) => {
     const words = title.match(/[\p{L}\p{N}]+/gu) || []
+    for (const word of words) if (/^[A-ZÀ-Ú]/.test(word)) names.add(word.toLowerCase())
     return new Set(words.filter(w => w.length >= 5 || /^[A-Z]{2,}$/.test(w)).map(w => w.toLowerCase()))
   })
   const pairs = []
@@ -459,7 +553,9 @@ export async function reconcileHeadlines(videos, articles, generate) {
     for (let i = 0; i < j; i++) {
       const a = articles[i]
       if (a.reconciled && b.reconciled) continue
-      if (a.title !== b.title && ![...tokens[i]].some(w => tokens[j].has(w))) continue
+      const suggested = b.related?.includes(a.eventId) || a.related?.includes(b.eventId)
+      const shared = [...tokens[i]].filter(w => tokens[j].has(w))
+      if (!suggested && a.title !== b.title && shared.length < 2 && !shared.some(w => names.has(w))) continue
       const report = row => row.title + '. ' + row.summary
       pairs.push({ id: pairs.length, prima: report(a), seconda: report(b), edge: [i, j] })
     }
@@ -474,5 +570,5 @@ export async function reconcileHeadlines(videos, articles, generate) {
       result = await writeEvents(combine(entries, edges), generate)
     }
   }
-  return result.map(article => ({ ...article, reconciled: true }))
+  return result.map(({ related, ...article }) => ({ ...article, reconciled: true }))
 }

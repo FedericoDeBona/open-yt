@@ -52,6 +52,13 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     time.dateTime = new Date(published).toISOString()
     time.title = date.format(published)
     line.append(time)
+    const channels = [...new Set(item.parts.map(p => p.video?.channel?.name).filter(Boolean))]
+    if (channels.length) {
+      const label = channels.length === 1 ? channels[0] : channels.length + ' canali'
+      const sources = node('span', 'edition-byline', label)
+      sources.title = channels.join(' · ')
+      line.append(sources)
+    }
     const count = change?.added.length
     if (count) line.append(node('span', 'development-badge', count === 1 ? '1 nuovo sviluppo' : count + ' nuovi sviluppi'))
     else if (change && !change.compared.length) line.append(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornata'))
@@ -149,7 +156,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     if (item.cover?.page?.startsWith('https://')) {
       const { page, subject, url } = item.cover
       credit = node('a', 'edition-credit', subject ? 'Immagine di contesto · ' + subject + ' · Wikimedia Commons ↗'
-        : 'Foto · ' + new URL(page).hostname.replace(/^www\./, '') + ' ↗')
+        : (item.cover.context ? 'Immagine di contesto · ' : 'Foto · ') + new URL(page).hostname.replace(/^www\./, '') + ' ↗')
       credit.href = page
       credit.target = '_blank'
       credit.rel = 'noopener noreferrer'
@@ -224,13 +231,13 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       paragraph.append(changed ? node('mark', '', sentence) : sentence)
     }
     section.append(paragraph)
+    section.append(references(item.parts, change?.source))
     comparisons(section, item, change)
     const topics = node('div', 'reading-body edition-topics')
     topics.setAttribute('aria-label', 'Approfondimenti IA')
     if (change?.earlier) topics.append(disclosure('Versione precedente', change.earlier))
     for (const { title, text } of item.insights) topics.append(disclosure(title, text))
     if (topics.childElementCount) section.append(topics)
-    section.append(references(item.parts, change?.source))
   }
 
   function developments(item, change) {

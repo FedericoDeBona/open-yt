@@ -361,18 +361,20 @@ async function readPage(url, words, record, html) {
 // These indexes are consulted only for a specific claim from a selected
 // channel. A headline can locate a page but never serves as evidence.
 let bulletin
-async function reportingLinks() {
-  const feeds = [
+async function reportingLinks(feeds = [
     'https://www.rainews.it/rss/tutti',
     ...['italia', 'politica', 'economia', 'mondo', 'sport', 'cultura'].map(s => 'https://www.ansa.it/sito/notizie/' + s + '/' + s + '_rss.xml'),
     ...['cronaca', 'politica', 'mondo', 'economia'].map(s => 'https://tg24.sky.it/rss/tg24_' + s + '.xml')
-  ]
+  ]) {
   const results = await Promise.allSettled(feeds.map(async url => {
     const rows = byTag(parseDocument(await request(url), { xmlMode: true }), 'item')
     return rows.flatMap(row => {
       const url = publisherUrl(text(byTag(row, 'link')[0])) || publisherUrl(text(byTag(row, 'guid')[0]))
       if (!url || url.includes('/video/')) return []
-      return [{ url, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }]
+      const media = [...byTag(row, 'media:content'), ...byTag(row, 'media:thumbnail')]
+        .sort((a, b) => Number(b.attribs.width) - Number(a.attribs.width))
+      const image = media.map(m => publisherImage(new URL(url), m.attribs.url)).find(Boolean)
+      return [{ url, image, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }]
     })
   }))
   return results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
@@ -386,10 +388,57 @@ export function reportDate(url, date, published) {
   }
 }
 
+function currentBulletin() {
+  if (!bulletin || Date.now() >= bulletin.until) bulletin = { until: Date.now() + 600000, result: reportingLinks() }
+  return bulletin
+}
+
+// Use publisher feeds for images independently of evidence. A geographic
+// name alone cannot identify a photograph of the event.
+export function photoScore(title, headline) {
+  const tokens = value => new Set(keywords(value.normalize('NFD').replace(/\p{M}/gu, ''))
+    .filter(w => !/^(?:con|per|tra|gli|alla|dalla|dai|dei|degli|del\w*|nell\w*|sul\w*|una|uno|dopo|prima|come|anche|che|sono|sara|contro|nuov\w*|dove|senza|anni|oggi|ultim\w*|notizi\w*|aggiornamenti|live|diretta)$/.test(w)))
+  const terms = tokens(title), words = tokens(headline)
+  const shared = [...terms].filter(w => words.has(w))
+  if (shared.length < 2 || !shared.some(w => w.length >= 5)) return 0
+  return shared.length ** 2 / (terms.size * words.size)
+}
+
+export async function publisherCovers(articles, used) {
+  const news = currentBulletin()
+  news.world ??= reportingLinks(['https://feeds.bbci.co.uk/news/world/rss.xml',
+    'https://www.theguardian.com/world/rss', 'https://www.theguardian.com/technology/rss'])
+  const rows = (await Promise.all([news.result, news.world])).flat()
+  const results = []
+  const jobs = []
+  for (const [i, article] of articles.entries()) {
+    const matches = rows.map(row => ({ row, score: photoScore(article.title, row.title) }))
+      .filter(({ row, score }) => score && reportDate(row.url, row.date, article.published))
+      .sort((a, b) => b.score - a.score)
+    if (matches.length) jobs.push({ i, matches })
+  }
+  const pages = new Map()
+  async function worker() {
+    while (jobs.length) {
+      const { i, matches } = jobs.shift()
+      for (const { row: { url, image } } of matches) {
+        if (!image && !pages.has(url)) pages.set(url, request(url).then(html => articlePhotoUrl(url, html)).catch(() => undefined))
+        const src = image || await pages.get(url)
+        if (!src || used.has(src)) continue
+        results[i] = { page: url, image: src, context: true }
+        used.add(src)
+        break
+      }
+    }
+  }
+  await Promise.all([worker(), worker()])
+  return results
+}
+
 export function reportLookup(published, onImage) {
   const pages = new Map()
   return async ({ query, topic }, lines, claim) => {
-    if (!bulletin || Date.now() >= bulletin.until) bulletin = { until: Date.now() + 600000, result: reportingLinks() }
+    const bulletin = currentBulletin()
     const keys = keywords(terms(query))
     const words = [...new Set([...keys, ...keywords(claim), ...keywords(terms(topic))])]
     const [feed, articles, links] = await Promise.all([

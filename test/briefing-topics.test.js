@@ -170,7 +170,7 @@ test('existing articles and those awaiting the model have immediate topic labels
     ['Colloqui a Kiev', undefined, 'Russia/Ucraina'],
     ['Israele e Stati Uniti attaccano l’Iran', undefined, 'Iran'],
     ['Guterres lascia le Nazioni Unite', undefined, 'ONU'],
-    ['Conflitti spingono russi e ucraini in Armenia', 'Armenia', 'Armenia'],
+    ['Conflitti spingono russi e ucraini in Armenia', 'Armenia', 'Asia'],
     ['La diplomazia riprende i colloqui', 'Gaza', 'Israele/Palestina'],
     ['La Camera vota gli aiuti per Kiev', 'Italia', 'Politica']
   ]) assert.equal(categoryFor(abroad(title, topic)), label)
@@ -196,4 +196,19 @@ test('conflicts stay identifiable when indexed by economic impact or a broad reg
   assert.equal(categoryFor({ section: 'Esteri', title: 'Riaperti i valichi a Gaza',
     index: { ...index, category: 'Mondo', topic: 'Medio Oriente' } }), 'Israele/Palestina')
   assert.equal(categoryFor({ section: 'Esteri', title: 'La delegazione usa il veto' }), 'Mondo')
+})
+
+test('international tabs are stable and incidental AI references stay in the appropriate sector', () => {
+  const indexed = (category, topic, title) => categoryFor({ section: 'Esteri', title, tags: [],
+    index: { section: 'Politica', category, topic } })
+  for (const topic of ['Afghanistan Pakistan', 'Pakistan / Afghanistan']) {
+    assert.equal(indexed('Mondo', topic, 'Raid aerei al confine'), 'Afghanistan/Pakistan')
+  }
+  assert.equal(indexed('Mondo', 'Energia', 'Rincara il gas'), 'Economia')
+  assert.equal(indexed('Mondo', 'Al Salam', 'Accordo sul cessate il fuoco'), 'Mondo')
+  for (const [title, expected] of [['Anthropic cala al debutto nel Nasdaq 100', 'Economia'],
+    ['Protesta contro l’IA a Londra', 'Società'], ['IA e truffe online', 'Società'],
+    ['Dadaismo e AI slop', 'Cultura'], ['Agenti di OpenAI testano Hugging Face', 'AI News']]) {
+    assert.equal(indexed('AI News', 'Intelligenza artificiale', title), expected)
+  }
 })
