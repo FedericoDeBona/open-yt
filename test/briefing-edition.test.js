@@ -97,3 +97,11 @@ test('both sides resolve to the right channel and a new comparison is announced 
   assert.equal(changes(render(first)[0], read), undefined)
   assert.deepEqual(edition({ ...feed, stories: [feed.stories[0]] })[0].comparisons, [])
 })
+
+test('separating an existing historical note does not mark a read story as updated', () => {
+  const background = 'Un altro ponte è stato ristrutturato anni fa.'
+  const [before] = render({ ...first, summary: first.summary + ' ' + background })
+  const read = new Map([[before.id, version(before)]])
+  const [after] = render({ ...first, background })
+  assert.equal(changes(after, read), undefined)
+})

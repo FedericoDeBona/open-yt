@@ -3,6 +3,7 @@ import { createAI } from './ai.js'
 import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
 import { agencyOf } from './briefing-origins.js'
+import { timelineInput } from './briefing-timeline.js'
 import { lifetime } from './briefing-memory.js'
 
 const criteria = [
@@ -158,8 +159,8 @@ function deadlines(notes, links) {
   const events = new Map(notes.map(n => [n.key, n.eventId ?? n.key]))
   const until = new Map(notes.map(n => [n.key, (n.recoveredAt ?? n.published) + lifetime]))
   const developments = new Map()
-  for (const { before, after, kind } of links) {
-    if (kind) continue
+  for (const { before, after, kind, pending } of links) {
+    if (kind || pending) continue
     for (const key of [before, after]) {
       const event = events.get(key)
       developments.set(event, Math.max(developments.get(event) || 0, until.get(after)))
@@ -172,7 +173,7 @@ function deadlines(notes, links) {
   return until
 }
 
-export function followUpCache(now, compare, cache = compressedMemory(now, Infinity)) {
+export function followUpCache(now, compare, cache = compressedMemory(now, Infinity), reviewTimeline) {
   let expiry = 0
   function store(notes, links) {
     const until = deadlines(notes, links)
@@ -203,7 +204,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
   }
 
   function links() {
-    return cache.get('recent')?.links || []
+    return cache.get('recent')?.links.filter(l => !l.pending) || []
   }
 
   async function update(videos, groups, current, checkpoint) {
@@ -225,17 +226,93 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     }
     const notes = eligible.sort((a, b) => a.published - b.published)
     if (notes.length === old.size && notes.every(n => retained.has(n.key) && n.eventId === old.get(n.key).eventId)) return false
-    const links = previous.links.filter(l => retained.has(l.before) && retained.has(l.after))
+    const links = previous.links.filter(l => retained.has(l.before) && retained.has(l.after) &&
+      (!reviewTimeline || keys.get(l.before) === keys.get(l.after)))
+    if (reviewTimeline) {
+      // A merger can place two independent chains in one article even
+      // when the new pairs don't supply a further development.
+      const moved = new Set(notes.filter(n => retained.has(n.key) && n.eventId !== old.get(n.key).eventId).map(n => n.eventId))
+      for (const [i, link] of links.entries()) {
+        if (!link.kind && moved.has(keys.get(link.after))) links[i] = { ...link, pending: true }
+      }
+    }
     if (notes.length > 1) {
       const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key) ||
         (compare === compareDevelopments && n.eventId !== old.get(n.key)?.eventId), article: keys.get(n.key) }))
-      if (rows.some(n => n.fresh)) links.push(...await compare(rows, undefined, checkpoint))
+      if (rows.some(n => n.fresh)) {
+        const proposed = await compare(rows, undefined, checkpoint)
+        for (const link of proposed) {
+          if (reviewTimeline && !link.kind) links.push({ ...link, pending: true })
+          else links.push(link)
+        }
+      }
     }
     if (!current()) return false
     const valid = validLinks(notes, [...new Map(links.map(l => [JSON.stringify(l), l])).values()])
     store(notes, valid)
     prune()
     return true
+  }
+
+  function awaitingReview() {
+    return !!reviewTimeline && cache.get('recent')?.links.some(l => l.pending)
+  }
+
+  // Pending pairs are private suggestions. Never extend a deadline or
+  // promote a story until a coherent sequence has passed the final review.
+  async function review(groups, current, save) {
+    if (!awaitingReview()) return
+    const { notes, links } = cache.get('recent')
+    const byKey = new Map(notes.map(n => [n.key, n]))
+    const byEvent = Map.groupBy(notes, n => n.eventId)
+    const pending = new Set(links.filter(l => l.pending).map(l => byKey.get(l.after)?.eventId))
+    const events = groups.filter(g => pending.has(g.eventId)).map(g => timelineInput(g, byEvent.get(g.eventId)))
+      .sort((a, b) => Number(b.retrospective) - Number(a.retrospective))
+    const active = new Set(groups.map(g => g.eventId))
+    const retained = links.filter(l => !l.pending || active.has(byKey.get(l.after)?.eventId))
+    if (retained.length !== links.length) store(notes, retained)
+    // An explicitly identified precedent stays separate even when
+    // the provider is unavailable during the review.
+    let changed = retained.length !== links.length
+    for (const { group, context } of events) {
+      if (!context.length || group.background?.length) continue
+      group.background = context
+      changed = true
+    }
+    if (changed) save()
+    const nominated = new Set(links.filter(l => !l.kind).map(l => l.after))
+    let batch = [], size = 0
+    async function publish() {
+      const results = await reviewTimeline(batch)
+      if (!current()) return false
+      const reviewed = new Set(batch.map(e => e.group.eventId))
+      const remaining = cache.get('recent').links.filter(l => l.kind || !reviewed.has(byKey.get(l.after)?.eventId))
+      for (const [i, { group }] of batch.entries()) {
+        const accepted = results[i].links
+        // Both the independent pair checks and the whole-event review
+        // must identify the same new evidence. Stop at any broken link.
+        for (const link of accepted) {
+          if (!nominated.has(link.after)) break
+          remaining.push(link)
+        }
+        group.background = results[i].context
+      }
+      store(notes, validLinks(notes, remaining))
+      save()
+      return true
+    }
+    for (const event of events) {
+      const length = JSON.stringify(event.input).length
+      // Batch whole events, never split a timeline at a prompt boundary.
+      if (batch.length && size + length > 24000) {
+        if (!await publish()) return
+        batch = []
+        size = 0
+      }
+      batch.push(event)
+      size += length
+    }
+    if (batch.length) await publish()
   }
 
   function apply(owners) {
@@ -247,7 +324,8 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       const { text, published } = notes.get(key)
       return { key, text, published }
     }
-    for (const { before, after, kind } of data.links) {
+    for (const { before, after, kind, pending } of data.links) {
+      if (pending) continue
       const a = notes.get(before), b = notes.get(after)
       if (owners.get(before)?.text !== a.text || owners.get(after)?.text !== b.text) continue
       if (kind) {
@@ -275,5 +353,5 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     }
   }
 
-  return { update, apply, prune, links, regroup }
+  return { update, apply, prune, links, regroup, awaitingReview, review }
 }

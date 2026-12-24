@@ -158,6 +158,7 @@ const grouping = groupingRules + ' Formato {"groups":[{"section":"Economia","top
 
 const writing = [
   'Scrivi in italiano un articolo breve per ogni gruppo di appunti. Rispetta gli id degli articoli. Integra i contributi in un’unica sintesi di 2-4 frasi informative, senza ripetizioni. Tratta un solo fatto coerente. Usa topic solo come indicazione, mai come prova. In ogni campo, anche nei tag, ESCLUDI le informazioni estranee al fatto principale, anche se compaiono nella stessa frase.',
+  'Se un episodio distinto è ricordato come precedente, escludilo dalla sintesi della notizia attuale. Non unire test diversi della stessa azienda o casi analoghi solo perché trattano lo stesso problema.',
   'Titolo giornalistico autonomo di 7-14 parole, con soggetto e verbo. Non parlare di video, canali, puntate, fonti o capitoli. Le date sono di pubblicazione, non dei fatti. Non presentare una rievocazione come attualità. Non inventare nessi o dati, attribuisci le dichiarazioni, mantieni dubbi e divergenze. Se i resoconti indicano cifre discordanti sullo stesso fatto, non sceglierne una. Spiega l’evoluzione se datata oppure ometti il numero anche nel titolo. Includi i punti salienti di tutta la vicenda e gli ultimi sviluppi, evitando i dettagli marginali dell’apertura.',
   'Per tags scegli 1-2 etichette specifiche di 1-3 parole, con luoghi, protagonisti o temi. Evita ripetizioni della sezione.',
   'Formato {"articles":[{"id":0,"tags":["Lavoro","Salari"],"title":"...","summary":"..."}]}.'
@@ -264,6 +265,7 @@ const deskPrompt = [
   groupingRules,
   'Le righe dello stesso servizio sono spesso dettagli di una sola vicenda. Ricongiungi orari, testimonianze, antecedenti, cifre, dichiarazioni e reazioni al fatto a cui si riferiscono. Ad esempio la piena in Bolivia, il suo orario e le ricerche sono UN evento. Nomina, insediamento e discorso della stessa persona sono UN evento.',
   'Scrivi per ciascun evento un titolo italiano autonomo con soggetto e verbo e una sintesi di due o tre frasi in italiano, basati sui soli appunti. Sii preciso, attribuisci versioni discordanti, non usare titoli di capitoli. Non inventare connessioni. Le date non provano la cronologia dei fatti.',
+  'Distingui i fatti attuali dai precedenti storici. Non includere nel riassunto episodi diversi usati come paragone o antefatto, anche se hanno lo stesso protagonista.',
   'Per i titoli escludi etichette come Timeline, Tempistica e Contesto. Usa un verbo coniugato. Non attribuire mai una cifra complessiva a una singola voce e non confondere gli importi in inglese. Mantieni i nomi propri solo se completi e chiari.',
   'Il catalogo contiene solo titoli già pubblicati. In collegati indica gli id del catalogo che potrebbero descrivere lo stesso episodio, senza usare il catalogo per scrivere il pezzo.',
   'Scegli section tra ' + categories.join(', ') + '. Usa AI News per lanci, ricerca tecnica, agenti, nuovi strumenti e modelli IA. Per mercati usa Economia, per impatto sociale Società. In topic indica paese o tema preciso. Nei tags indica soggetti concreti utili per una fotografia, persone, prodotti, edifici o luoghi specifici.',
@@ -369,6 +371,7 @@ const matching = [
 ].join(' ')
 
 const confirmMatch = [
+  'Un precedente storico o un diverso esperimento dello stesso soggetto non costituisce uno sviluppo. Distingui sempre il caso principale dagli esempi analoghi citati per spiegarlo.',
   'Se è indicato un contesto comune valuta la sequenza intera. Le fasi dello stesso spettacolo, i dettagli della stessa testimonianza o di una stessa operazione costituiscono un solo evento anche se ciascun titolo descrive un momento diverso. Uno stesso servizio può però trattare episodi indipendenti.',
   'Nello stesso episodio rientrano i dettagli dello stesso servizio, le tappe della stessa cerimonia e le conseguenze dirette. Distingui invece provvedimenti diversi nella stessa legge, fatti diversi dello stesso conflitto e sviluppi di prodotti diversi.',
   'Verifica ciascuna coppia di resoconti. Descrivi in massimo sei parole il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',

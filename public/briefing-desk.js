@@ -235,6 +235,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     comparisons(section, item, change)
     const topics = node('div', 'reading-body edition-topics')
     topics.setAttribute('aria-label', 'Approfondimenti IA')
+    if (item.background) topics.append(disclosure('Antefatti', item.background))
     if (change?.earlier) topics.append(disclosure('Versione precedente', change.earlier))
     for (const { title, text } of item.insights) topics.append(disclosure(title, text))
     if (topics.childElementCount) section.append(topics)
@@ -254,9 +255,9 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
         section.classList.add('is-new')
         section.open = true
       }
-      line.append(node('time', '', date.format(step.published)))
+      line.append(node('time', '', 'Fonte del ' + date.format(step.published)))
       if (step.part) line.append(node('span', '', step.part.video.channel.name))
-      const title = !index ? 'Ultimo sviluppo' : index === item.timeline.length - 1 ? 'Inizio' : 'Aggiornamento'
+      const title = !index ? 'Ultimo sviluppo' : index === item.timeline.length - 1 ? 'Prima segnalazione' : 'Aggiornamento'
       const name = step.title && step.title !== item.title && step.title !== step.text ? step.title : title
       toggle.append(line, node('span', 'development-title', name), glyph('down'))
       section.append(toggle, node('p', '', step.text))

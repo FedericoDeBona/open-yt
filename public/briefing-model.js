@@ -75,7 +75,10 @@ export function changes(story, read) {
   const latest = current.steps.findIndex(key => seen.has(key))
   const added = current.steps.slice(0, Math.max(0, latest))
   const source = current.sources.some(key => !previous.sources.includes(key))
-  const earlier = current.summary !== previous.summary ? previous.summary : ''
+  // Moving an existing sentence to Antefatti is not a new edition.
+  const prior = story.background ? previous.summary.split(/(?<=[.!?])\s+/u)
+    .filter(sentence => !story.background.includes(sentence)).join(' ') : previous.summary
+  const earlier = current.summary !== prior ? previous.summary : ''
   const compared = current.comparisons.filter(id => !previous.comparisons?.includes(id))
   if (added.length || source || earlier || compared.length || current.title !== previous.title) {
     return { added, source, earlier, compared }
