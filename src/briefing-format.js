@@ -1,6 +1,21 @@
 import { categories } from '../public/briefing-model.js'
 import { createAI } from './ai.js'
 
+// Never discard a public report just because the model listed its ID.
+// The passage itself must support the specific reason for skipping it.
+const asideSignals = new Map([
+  ['saluti', /\b(?:salut[io]|saluta(?:no|re)?|ringrazia\w*|benvenut[ioe]|arrivederci|sigla|prossima puntata|aftershow)\b/i],
+  ['promozione', /\b(?:sponsor(?:izzato|izzata)?|promozione (?:del canale|commerciale|sponsor)|codice sconto|link in descrizione|iscriver\w*|abbonar\w*|abbonati al canale|contenuti extra)\b/i],
+  ['regia', /\b(?:prov[ae] (?:audio|tecniche)|microfono|problemi (?:tecnici|di connessione|audio)|gestione della (?:live|diretta))\b/i],
+  ['privato', /\b(?:scherza\w*|battute|chiacchier\w*|(?:malessere|febbre|raffreddore|indisposizione) (?:in diretta|del(?:la)? (?:conduttore|conduttrice))|aneddot\w* personal\w*|vita privata|cosa ha mangiato)\b/i]
+])
+
+export function supportsAside(part, reason) {
+  const text = part.title + ' ' + part.summary
+  if (reason) return asideSignals.get(reason)?.test(text) === true
+  return [...asideSignals.values()].some(pattern => pattern.test(text))
+}
+
 // Catch explicit studio chatter before requesting checks, including old
 // extractions. A host commenting on public affairs is still editorial.
 export function studioAside({ title, summary }) {
@@ -47,8 +62,9 @@ export async function reviewFormat(video, generate = createAI().generate) {
   const discarded = []
   for (const row of result.scarti) {
     const id = index(row?.id)
-    if (!['saluti', 'regia', 'privato', 'promozione'].includes(row?.motivo) ||
-        clean(row.titolo) !== video.parts[id]?.title || !available.delete(id)) continue
+    if (!available.has(id) || !row.motivo || clean(row.titolo) !== video.parts[id].title ||
+        !supportsAside(video.parts[id], row.motivo)) continue
+    available.delete(id)
     discarded.push(id)
   }
   const decision = { discarded }

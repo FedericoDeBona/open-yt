@@ -7,7 +7,7 @@ import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, section
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { insightWriter } from './briefing-insights.js'
-import { reviewFormat, studioAside } from './briefing-format.js'
+import { reviewFormat, studioAside, supportsAside } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
@@ -164,6 +164,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   let migrated = false
   const needsFormat = v => draft && format && v.parts?.length && !v.formatReviewed && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
+    // Restore unjustified skips from earlier reviews without re-fetching
+    // the recording or replacing its other published articles.
+    for (const part of video.parts || []) {
+      if (part.aside && !studioAside(part) && !supportsAside(part)) {
+        delete part.aside
+        state.regroup = true
+        migrated = true
+      }
+    }
     const discarded = video.parts?.flatMap((p, i) => !p.aside && studioAside(p) ? [i] : [])
     if (discarded?.length) {
       applyFormat(state, video, { discarded }, now())

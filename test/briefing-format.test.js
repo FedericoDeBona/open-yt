@@ -144,3 +144,19 @@ test('a mismatched discard or an unusable outline never silently drops a report'
   assert.deepEqual(attempts, [[0, 1, 2], [0, 1, 2]])
   assert.deepEqual(fallback, { discarded: [] })
 })
+
+test('rejects an unsupported discard even with the exact ID and title and restores cached false positives', async () => {
+  const part = { title: 'Problemi del centrosinistra', start: 2650,
+    summary: 'Eugenio analizza le difficoltà del centrosinistra a trovare un accordo sul sostegno all’Ucraina.' }
+  const live = { ...video, formatReviewed: true, parts: [part] }
+  for (const motivo of ['saluti', 'privato', 'regia', 'promozione']) {
+    const result = await reviewFormat(live, async () => ({ formato: 'notizie', scarti: [{ id: 0, titolo: part.title, motivo }] }))
+    assert.deepEqual(result.discarded, [])
+  }
+  const feed = fixture({ ...live, parts: [{ ...part, aside: true }] }, {
+    format: assert.fail, draft: async ([v]) => groups(v)
+  }, []).open()
+  await feed.refresh()
+  assert.deepEqual(feed.view().stories.map(s => s.title), [part.title])
+  assert.equal(feed.view().editing, false)
+})
