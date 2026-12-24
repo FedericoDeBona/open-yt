@@ -377,3 +377,83 @@ test('two titles backed by the same chapter receive its complete context before 
   })
   assert.equal(kept.length, 2)
 })
+
+test('an existing empty channel recovers its latest issue once, keeping the real date and the 48 hour expiry', async () => {
+  const release = video('weekly', start - 109 * 60 * minute)
+  const scans = [], analyses = []
+  const store = fixture({
+    uploads: async (_, since, pending, initial) => {
+      scans.push(initial)
+      return [video('older', release.published - minute), release, release]
+    },
+    analyze: async (_, v) => { analyses.push(v.id); return analyzed }
+  }, { revision: 1, groups: [], videos: [], channels: [{ id: a, checked: start, attempt: start, nextCheck: start + 60 * minute }] })
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().stories[0].published, release.published)
+  assert.equal(feed.view().videos[0].recoveredAt, start)
+  await feed.refresh(true)
+  store.advance(lifetime)
+  const reopened = store.open()
+  assert.equal(reopened.view().stories.length, 0)
+  await reopened.refresh()
+  await store.open().refresh(true)
+  assert.deepEqual(scans, [true, false, false, false])
+  assert.deepEqual(analyses, ['weekly'])
+})
+
+test('an older release is still eligible after a failed first scan and a provider retry', async () => {
+  const release = video('weekly', start - lifetime - minute)
+  let scans = 0, calls = 0
+  const store = fixture({
+    uploads: async (_, since, pending, initial) => {
+      if (!scans++) throw Error('unavailable')
+      return initial || pending.has(release.id) ? [release] : []
+    },
+    analyze: async () => {
+      if (!calls++) throw Error('retry')
+      return analyzed
+    }
+  })
+  const feed = store.open()
+  await feed.add(a)
+  await feed.refresh()
+  await feed.refresh(true)
+  assert.ok(feed.view().videos[0].retry)
+  const reopened = store.open()
+  await reopened.refresh(true)
+  assert.equal(reopened.view().stories.length, 1)
+  assert.equal(calls, 2)
+})
+
+test('a provider cooldown resumes a recovered issue without rescanning or sending a withdrawn video', async () => {
+  for (const visible of [true, false]) {
+    const row = video('weekly', start - lifetime - minute)
+    let scans = 0, calls = 0, checks = 0
+    const store = fixture({
+      uploads: async () => { scans++; return [row] },
+      confirm: async (channel, id) => {
+        assert.equal(channel, a)
+        assert.equal(id, row.id)
+        checks++
+        return visible
+      },
+      analyze: async () => {
+        if (!calls++) throw Object.assign(Error('quota'), { status: 429 })
+        return analyzed
+      }
+    })
+    const feed = store.open()
+    await feed.add(a)
+    await feed.refresh()
+    const reopened = store.open()
+    await reopened.refresh()
+    assert.equal(checks, 0)
+    store.advance(minute)
+    await reopened.refresh()
+    assert.equal(scans, 1)
+    assert.equal(checks, 1)
+    assert.equal(calls, visible ? 2 : 1)
+    assert.equal(reopened.view().stories.length, visible ? 1 : 0)
+  }
+})

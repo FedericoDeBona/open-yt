@@ -217,3 +217,8 @@ test('domestic ministry news stays in Politics with a descriptive index topic', 
   assert.equal(categoryFor({ section: 'Politica', title: 'Dimissioni al ministero della Cultura',
     index: { category: 'Politica', section: 'Politica', topic: 'Ministero della Cultura' } }), 'Politica')
 })
+
+test('an indexed technical AI release keeps its label even without a generic technology keyword', () => {
+  assert.equal(categoryFor({ section: 'AI News', title: 'Kling 4.5 migliora la sincronizzazione labiale',
+    index: { section: 'AI News', category: 'AI News', topic: 'Video' } }), 'AI News')
+})

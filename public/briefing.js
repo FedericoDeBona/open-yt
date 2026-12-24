@@ -224,7 +224,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   }
   choose(mode)
   const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
-  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Controllo ogni canale a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
+  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Se al primo controllo non ne trovo, recupero una sola volta l’ultima pubblicazione disponibile. Controllo ogni canale a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
   const heading = node('div', 'dialog-heading')
   const title = node('h2', '', 'Canali delle notizie')
   title.id = 'brief-channel-title'

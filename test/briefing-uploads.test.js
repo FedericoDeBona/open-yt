@@ -49,3 +49,25 @@ test('a looping or broken continuation fails the scan instead of marking partial
     await assert.rejects(listUploads(channelId, since, new Set(), read), { status: 502 })
   }
 })
+
+test('an empty initial window falls back to the latest public release, paging past unavailable uploads', async () => {
+  const dates = { live: since, hidden: since - 1, old: since - 200, latest: since - 100, simultaneous: since - 100 }
+  async function fetch(initial) {
+    const pages = [
+      { items: [item('live')], nextPageToken: 'two' },
+      { items: [item('hidden', dates.hidden)], nextPageToken: 'three' },
+      { items: ['old', 'latest', 'simultaneous'].map(id => item(id, dates[id])), nextPageToken: 'unused' }
+    ]
+    return listUploads(channelId, since, new Set(), async (resource, params) => {
+      if (resource === 'channels') return playlist
+      if (resource === 'playlistItems') return pages.shift()
+      return { items: params.id.split(',').map(id => ({
+        id, status: { privacyStatus: id === 'hidden' ? 'private' : 'public' }, contentDetails: { duration: 'PT30S' },
+        snippet: { channelId, title: id, publishedAt: new Date(dates[id]).toISOString(),
+          liveBroadcastContent: id === 'live' ? 'upcoming' : 'none' }
+      })) }
+    }, initial)
+  }
+  assert.deepEqual((await fetch(true)).map(v => v.id), ['latest', 'simultaneous'])
+  assert.deepEqual(await fetch(false), [])
+})

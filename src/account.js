@@ -243,19 +243,27 @@ export async function resolveSource(ref) {
 
 // Use the channel's uploads playlist, including Shorts and completed broadcasts.
 // Page size is a YouTube API constraint, never a limit on the number of uploads.
-export async function sourceUploads(channelId, since, pending) {
+export async function sourceUploads(channelId, since, pending, initial) {
   if (!validChannel(channelId)) throw new AppError(400, 'Identificativo del canale non valido.')
   return withAccount((_, account) => listUploads(channelId, since, pending,
-    (resource, params) => youtubeData(account, resource, params)))
+    (resource, params) => youtubeData(account, resource, params), initial))
 }
 
-export async function listUploads(channelId, since, pending, request) {
+// A short provider cooldown must not trigger another channel scan.
+export async function confirmUpload(channelId, id) {
+  const rows = await withAccount((_, account) => uploadDetails(channelId, [id],
+    (resource, params) => youtubeData(account, resource, params)))
+  return rows.length > 0
+}
+
+export async function listUploads(channelId, since, pending, request, initial = false) {
   const channels = await request('channels', {
     id: channelId, part: 'contentDetails', fields: 'items(contentDetails/relatedPlaylists/uploads)'
   })
   const playlistId = channels.items?.[0]?.contentDetails?.relatedPlaylists?.uploads
   if (!playlistId) throw new AppError(502, 'Elenco dei video non disponibile.')
   const ids = new Set(pending)
+  const olderIds = new Set()
   const pages = new Set()
   let pageToken
   do {
@@ -270,14 +278,34 @@ export async function listUploads(channelId, since, pending, request) {
     for (const { contentDetails } of page.items) {
       // Unknown dates need authoritative video metadata. A mixed page, an
       // empty page or a single out-of-order upload cannot end the scan.
-      if (Date.parse(contentDetails?.videoPublishedAt) < since) continue
+      if (Date.parse(contentDetails?.videoPublishedAt) < since) {
+        if (initial && contentDetails.videoId) olderIds.add(contentDetails.videoId)
+        continue
+      }
       older = false
       if (contentDetails?.videoId) ids.add(contentDetails.videoId)
     }
-    pageToken = !older && page.nextPageToken
-  } while (pageToken)
+    pageToken = page.nextPageToken
+    if (!older && pageToken) continue
 
-  // Revalidate visibility even on retries outside the discovery window.
+    // Validate the full window before looking back. An upcoming broadcast
+    // or a private upload at the head of the playlist is not a public issue.
+    const videos = await uploadDetails(channelId, ids, request)
+    const recent = videos.filter(v => v.published >= since || pending?.has(v.id))
+    if (recent.length || !initial) return recent
+
+    const olderVideos = await uploadDetails(channelId, olderIds, request)
+    const available = [...videos, ...olderVideos].sort((a, b) => b.published - a.published)
+    if (available.length) return available.filter(v => v.published === available[0].published)
+    // All candidates were inaccessible. Keep paging for the first public release.
+    ids.clear()
+    olderIds.clear()
+  } while (pageToken)
+  return []
+}
+
+// Revalidate visibility even on retries outside the discovery window.
+async function uploadDetails(channelId, ids, request) {
   const videos = []
   const all = [...ids]
   for (let i = 0; i < all.length; i += 50) {
@@ -288,7 +316,7 @@ export async function listUploads(channelId, since, pending, request) {
     })
     videos.push(...publicUploads(data.items, batch, channelId))
   }
-  return videos.filter(v => v.published >= since || pending?.has(v.id)).sort((a, b) => b.published - a.published)
+  return videos.sort((a, b) => b.published - a.published)
 }
 
 export function publicUploads(rows, ids, channelId) {

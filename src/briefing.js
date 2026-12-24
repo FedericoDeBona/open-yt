@@ -1,5 +1,5 @@
 import { AppError } from './state.js'
-import { activeMediaAccount, resolveSource, sourceUploads, validChannel } from './account.js'
+import { activeMediaAccount, confirmUpload, resolveSource, sourceUploads, validChannel } from './account.js'
 import { articlePhoto, publisherUrl } from './sources.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
@@ -94,6 +94,7 @@ export function stories(videos, groups, editing = false) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
+  confirm = confirmUpload,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
@@ -126,7 +127,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     delete: () => { delete state.followups }
   }, timelineReview)
   // On restart revalidate public visibility before resuming the saved queue.
+  let migrated = false
   for (const channel of state.channels) {
+    // Existing empty channels may have never had an upload in the rolling
+    // window. Migrate once without restarting active channels' schedules.
+    if (!channel.initialScanDone && channel.checked) {
+      if (state.videos.some(v => v.channelId === channel.id) || Object.keys(channel.completed || {}).length) {
+        channel.initialScanDone = true
+        migrated = true
+      } else if (!channel.error) delete channel.attempt
+    }
     if ((channel.seen && channel.checked) || state.videos.some(v => v.channelId === channel.id && (!v.parts || v.pending) && !v.retry)) {
       delete channel.attempt
     }
@@ -163,7 +173,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     persist(file, state)
   }
 
-  if (migrateTimelines) save()
+  if (migrateTimelines || migrated) save()
+  for (const v of state.videos) if (v.rateLimited) queue.set(v.id, v)
 
   // Keep the working copy only for the duration of a job or a request.
   function wake() {
@@ -226,7 +237,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const result = after === String(revision) ? status : {
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
-      channels: channels.map(({ seen, completed, ...channel }) => channel),
+      channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
       videos: videos.map(({ parts, retired, ...video }) => ({ ...video, count: parts?.length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
@@ -486,6 +497,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const phase = label => { if (state.videos.includes(video)) progress = label + ' · ' + channel.name }
     phase('Leggo il video')
     try {
+      if (video.rateLimited) {
+        const visible = await confirm(video.channelId, video.id)
+        if (!state.videos.includes(video)) return
+        delete video.rateLimited
+        if (!visible || video.unavailable) {
+          video.unavailable = true
+          save()
+          return
+        }
+      }
       const value = await analyze(user, video, { ...transcripts, onApify: () => { apify++ } }, phase)
       if (!state.videos.includes(video) || video.unavailable) return
       // A retry can replace a passage without changing its array index.
@@ -507,8 +528,17 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       delete video.failures
     } catch (error) {
       if (!state.videos.includes(video) || video.unavailable) return
-      video.failures = (video.failures || 0) + 1
-      video.retry = now() + retryDelay * Math.min(24, 2 ** (video.failures - 1))
+      if (error.status === 429) {
+        // Keep the work on the queue during the same cooldown used by
+        // editorial requests. The timer resumes it without polling YouTube.
+        video.rateLimited = true
+        video.retry = state.modelRetry = now() + 60_000
+        queue.set(video.id, video)
+      } else {
+        delete video.rateLimited
+        video.failures = (video.failures || 0) + 1
+        video.retry = now() + retryDelay * Math.min(24, 2 ** (video.failures - 1))
+      }
       video.error = error instanceof AppError ? error.message : 'Analisi non riuscita.'
     }
     save()
@@ -579,6 +609,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   async function edit(user, fresh) {
+    if (state.modelRetry > now()) return
     if (ready()) await groupEdition()
     if (state.modelRetry > now()) return
     await indexTopics()

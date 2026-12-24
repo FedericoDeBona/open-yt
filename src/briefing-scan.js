@@ -17,14 +17,16 @@ export function due(channel, now) {
 
 export async function scanChannel({ state, channel, manual, uploads, now, random, save }) {
   const start = now()
-  const queued = state.videos.filter(v => v.channelId === channel.id && (!v.parts || v.pending))
+  const knownChannel = state.videos.filter(v => v.channelId === channel.id)
+  const initial = !channel.initialScanDone && !knownChannel.length
+  const queued = knownChannel.filter(v => !v.parts || v.pending)
   const pending = new Set(queued.map(v => v.id))
   // A failed page never advances the watermark. Re-read the rolling window to
   // recover late listings, even IDs previously marked seen but never analysed.
   const since = Math.min(start - lifetime, channel.checked ?? channel.since ?? start)
   let list
   try {
-    list = await uploads(channel.id, since, pending)
+    list = await uploads(channel.id, since, pending, initial)
   } catch {
     if (!state.channels.includes(channel)) return []
     channel.error = 'Canale non raggiungibile. Riprovo al prossimo controllo.'
@@ -37,6 +39,10 @@ export async function scanChannel({ state, channel, manual, uploads, now, random
   if (!state.channels.includes(channel)) return []
   delete channel.error
   delete channel.seen
+  // Only seed an empty channel once. A manual refresh, expiry or restart
+  // must never give the same old issue another 48 hours.
+  channel.initialScanDone = true
+  const latest = initial ? list.reduce((time, v) => v.published <= start ? Math.max(time, v.published) : time, -Infinity) : undefined
   channel.checked = start
   channel.since = since
   channel.attempt = now()
@@ -48,7 +54,7 @@ export async function scanChannel({ state, channel, manual, uploads, now, random
   const listed = new Set()
   const work = []
   for (const item of list) {
-    if (channel.completed?.[item.id] === item.published || listed.has(item.id) || (item.published < since && !pending.has(item.id)) || item.published > now()) continue
+    if (channel.completed?.[item.id] === item.published || listed.has(item.id) || (item.published < since && item.published !== latest && !pending.has(item.id)) || item.published > now()) continue
     listed.add(item.id)
     let video = known.get(item.id)
     if (!video) {

@@ -96,8 +96,7 @@ export function categoryFor(article) {
     if (/\b(protest\w*|truff\w*|manifestazion\w*|lavoro|educazione|bambin\w*|antropologic\w*)\b/.test(head)) return 'Società'
     if (/\b(regolamentazione|normativa|restrizioni|legge)\b/.test(head)) return internationalNews ? category : 'Tecnologia'
     const technical = /\b(modell\w*|agent[ei]|benchmark|llm|generativ\w*|gpt\w*|chatbot|addestramento|inferenza|genera|ragionamento|strument\w*|versione|rilasci\w*|lancia|presenta|speriment\w*|testa\w*|ricerca|ricercatori)\b/.test(head)
-    if (technical || (category === 'AI News' && !index) || (technology && /^(openai|deepseek|chatgpt|gemini|claude)\b/.test(head))) return 'AI News'
-    if (category === 'AI News') return 'Tecnologia'
+    if (technical || category === 'AI News' || (technology && /^(openai|deepseek|chatgpt|gemini|claude)\b/.test(head))) return 'AI News'
   }
   const focus = international.find(([, pattern]) => pattern.test(head))?.[0] || (/\bUSA\b/.test(title) && 'Stati Uniti')
   // When the headline leads with a conflict, keep it under that conflict
