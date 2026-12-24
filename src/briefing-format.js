@@ -34,15 +34,15 @@ async function verifyDiscards(appunti, proposals, generate) {
   })
 }
 
-export async function reviewFormat(video, generate = createAI().generate) {
+export async function reviewFormat(video, generate = createAI().generate, checkpoint) {
   const appunti = video.parts.map((part, id) => ({
     id, titolo: part.title, testo: part.summary, verifica: part.check?.verdict
   }))
   if (!appunti.length) return { discarded: [] }
   // Retry malformed or oversized responses using the complete list of
   // headings. If still unusable, let the regular desk process every passage.
-  let result
-  for (const input of [appunti, appunti.map(({ id, titolo }) => ({ id, titolo }))]) {
+  let result = video.formatDraft
+  for (const input of result ? [] : [appunti, appunti.map(({ id, titolo }) => ({ id, titolo }))]) {
     try {
       result = await generate(prompt, { titolo: video.title, appunti: input }, 3200)
       if (['notizie', 'approfondimento'].includes(result?.formato) && Array.isArray(result.scarti)) break
@@ -53,7 +53,15 @@ export async function reviewFormat(video, generate = createAI().generate) {
   }
   if (!result) return { discarded: [] }
   const available = new Set(appunti.map(p => p.id))
-  const discarded = await verifyDiscards(appunti, result.scarti, generate)
+  let discarded
+  try {
+    discarded = await verifyDiscards(appunti, result.scarti, generate)
+  } catch (error) {
+    // A provider cooldown between reviews must not consume the next
+    // available request redoing the first pass.
+    if (!video.formatDraft) checkpoint?.(result)
+    throw error
+  }
   for (const id of discarded) available.delete(id)
   const decision = { discarded }
   if (result.formato !== 'approfondimento' || available.size < 2 || !Array.isArray(result.capitoli) ||

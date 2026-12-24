@@ -175,3 +175,25 @@ test('no words or named speakers can veto a positive editorial decision', async 
   await feed.refresh()
   assert.equal(feed.view().stories[0].title, part.title)
 })
+
+test('a cooldown between editorial reviews resumes only the confirmation without exposing the proposal', async () => {
+  const calls = []
+  const store = fixture(video, {
+    format: (v, _, checkpoint) => reviewFormat(v, async (_, { titolo, appunti }) => {
+      calls.push(titolo ? 'format' : 'confirm')
+      if (titolo) return { formato: 'notizie', scarti: [{ id: 1, titolo: appunti[1].titolo }] }
+      if (calls.length === 2) throw Object.assign(new Error('busy'), { status: 429 })
+      return { esclusi: [] }
+    }, checkpoint)
+  })
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 3)
+  assert.ok(!('formatDraft' in feed.view().videos[0]))
+  store.advance(60_000)
+  const reopened = store.open()
+  await reopened.refresh()
+  assert.deepEqual(calls, ['format', 'confirm', 'confirm'])
+  assert.equal(reopened.view().editing, false)
+  assert.equal(reopened.view().stories.length, 3)
+})

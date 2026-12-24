@@ -298,7 +298,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, formatReviewed, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
+      videos: videos.map(({ parts, retired, extraction, formatReviewed, formatDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -650,6 +650,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         delete state.checkedPairs
         delete video.retired
         delete video.formatReviewed
+        delete video.formatDraft
       } else if (video.parts) {
         for (const [i, p] of video.parts.entries()) if (p.aside) value.parts[i].aside = p.aside
       }
@@ -690,9 +691,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (draft) {
         for (const video of videos.filter(needsFormat)) {
           progress = 'Distinguo notizie e approfondimenti'
-          const decision = await format(video)
+          const decision = await format(video, undefined, proposal => {
+            if (state.videos.includes(video)) video.formatDraft = proposal
+          })
           if (state.groups !== previous || !state.videos.includes(video)) return false
           applyFormat(state, video, decision, now())
+          delete video.formatDraft
           video.formatReviewed = true
           previous = state.groups
           save()
