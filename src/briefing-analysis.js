@@ -369,6 +369,7 @@ const matching = [
 ].join(' ')
 
 const confirmMatch = [
+  'Se è indicato un contesto comune valuta la sequenza intera. Le fasi dello stesso spettacolo, i dettagli della stessa testimonianza o di una stessa operazione costituiscono un solo evento anche se ciascun titolo descrive un momento diverso. Uno stesso servizio può però trattare episodi indipendenti.',
   'Nello stesso episodio rientrano i dettagli dello stesso servizio, le tappe della stessa cerimonia e le conseguenze dirette. Distingui invece provvedimenti diversi nella stessa legge, fatti diversi dello stesso conflitto e sviluppi di prodotti diversi.',
   'Verifica ciascuna coppia di resoconti. Descrivi in massimo sei parole il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
   'Rispondi con {"checks":[{"id":0,"primo":"...","secondo":"...","stesso":false}]}.'
@@ -444,13 +445,13 @@ async function reviewPairs(pairs, generate, checkpoint) {
   // A rate limit partway through rechecking a saved edition must not
   // force a replay of every verified pair. Keys depend on both actual
   // reports, so edits or a change in ordering cannot reuse stale decisions.
-  const key = pair => createHash('sha256').update(JSON.stringify([pair.prima, pair.seconda])).digest('hex')
+  const key = pair => createHash('sha256').update(JSON.stringify([pair.prima, pair.seconda, ...(pair.contesto ? [pair.contesto] : [])])).digest('hex')
   const pending = pairs.filter(pair => {
     const known = checkpoint?.checked[key(pair)]
     if (known === true) edges.push(pair.edge)
     return known === undefined
   })
-  for (const batch of chunks(pending, p => p.prima.length + p.seconda.length + 1000)) {
+  for (const batch of chunks(pending, p => p.prima.length + p.seconda.length + JSON.stringify(p.contesto || {}).length + 1000)) {
     const { checks } = await generate(confirmMatch, { confronti: batch.map(({ edge, ...pair }) => pair) }, 6500)
     if (!Array.isArray(checks)) throw new Error('Invalid event review')
     for (const pair of batch) {
@@ -556,9 +557,11 @@ export async function joinEvents(videos, groups, links, generate) {
 
 // A second look across the finished edition catches duplicates within one
 // batch and across batches. Shared words nominate pairs, never decide a merge.
-export const reviewVersion = 2
+export const reviewVersion = 3
 
 export async function reconcileHeadlines(videos, articles, generate, checkpoint) {
+  const passages = new Map(notesFor(videos).map(n => [n.key, n]))
+  const recordings = articles.map(a => new Set(a.keys.map(k => passages.get(k)?.video.id).filter(Boolean)))
   const names = new Set()
   const tokens = articles.map(({ title }) => {
     const words = title.match(/[\p{L}\p{N}]+/gu) || []
@@ -570,11 +573,23 @@ export async function reconcileHeadlines(videos, articles, generate, checkpoint)
     for (let i = 0; i < j; i++) {
       const a = articles[i]
       if (a.reconciled === reviewVersion && b.reconciled === reviewVersion) continue
+      const sameRecording = [...recordings[i]].some(id => recordings[j].has(id))
+      if (a.reconciled === 2 && b.reconciled === 2 && !sameRecording) continue
       const suggested = b.related?.includes(a.eventId) || a.related?.includes(b.eventId)
       const shared = [...tokens[i]].filter(w => tokens[j].has(w))
-      if (!suggested && a.title !== b.title && shared.length < 2 && !shared.some(w => names.has(w))) continue
+      const common = []
+      if (sameRecording) {
+        const sources = new Set(a.keys.map(k => passages.get(k)?.source))
+        for (const k of b.keys) {
+          const note = passages.get(k)
+          if (note && sources.has(note.source) && !common.includes(note.part.summary)) common.push(note.part.summary)
+        }
+      }
+      if (!suggested && !common.length && a.title !== b.title && shared.length < 2 && !shared.some(w => names.has(w))) continue
       const report = row => row.title + '. ' + row.summary
-      pairs.push({ id: pairs.length, prima: report(a), seconda: report(b), edge: [i, j] })
+      const pair = { id: pairs.length, prima: report(a), seconda: report(b), edge: [i, j] }
+      if (sameRecording) pair.contesto = { stessaRegistrazione: true, passaggiComuni: common }
+      pairs.push(pair)
     }
   }
   let result = articles

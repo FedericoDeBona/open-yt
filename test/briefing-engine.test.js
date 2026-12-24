@@ -363,3 +363,17 @@ test('legacy headlines get a fresh review and a failed rewrite reuses only the s
   await run()
   assert.equal(checks, 2)
 })
+
+test('two titles backed by the same chapter receive its complete context before deciding whether to merge', async () => {
+  const { reconcileHeadlines } = await import('../src/briefing-analysis.js')
+  const summary = 'Il coro apre la cerimonia. Parte la slitta.'
+  const videos = [{ ...video('one'), parts: [{ ...part, summary }] }]
+  const groups = ['Cerimonia con i canti', 'Decolla la slitta'].map((title, i) => ({
+    ...part, title, section: 'Cultura', keys: ['one.0.' + i], tags: [], reconciled: 2
+  }))
+  const kept = await reconcileHeadlines(videos, groups, async (_, { confronti }) => {
+    assert.deepEqual(confronti[0].contesto, { stessaRegistrazione: true, passaggiComuni: [summary] })
+    return { checks: [{ id: 0, stesso: false }] }
+  })
+  assert.equal(kept.length, 2)
+})
