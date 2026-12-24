@@ -15,12 +15,16 @@ export function due(channel, now) {
   return channel.attempt == null || (channel.nextCheck ?? channel.attempt + 45 * minute) <= now
 }
 
-export async function scanChannel({ state, channel, manual, uploads, now, random, save }) {
+// Source membership is independent of the publishing channel. Older
+// checkpoints only contain channelId and represent whole-channel feeds.
+export const sourcesOf = video => video.sourceIds ?? [video.channelId]
+
+export async function scanChannel({ state, channel, manual, uploads, now, random, save, detach }) {
   const start = now()
-  const knownChannel = state.videos.filter(v => v.channelId === channel.id)
+  const knownChannel = state.videos.filter(v => sourcesOf(v).includes(channel.id))
   const initial = !channel.initialScanDone && !knownChannel.length
   const queued = knownChannel.filter(v => !v.parts || v.pending)
-  const pending = new Set(queued.map(v => v.id))
+  const pending = new Set((channel.kind === 'playlist' ? knownChannel : queued).map(v => v.id))
   // A failed page never advances the watermark. Re-read the rolling window to
   // recover late listings, even IDs previously marked seen but never analysed.
   const since = Math.min(start - lifetime, channel.checked ?? channel.since ?? start)
@@ -29,7 +33,7 @@ export async function scanChannel({ state, channel, manual, uploads, now, random
     list = await uploads(channel.id, since, pending, initial)
   } catch {
     if (!state.channels.includes(channel)) return []
-    channel.error = 'Canale non raggiungibile. Riprovo al prossimo controllo.'
+    channel.error = 'Fonte non raggiungibile. Riprovo al prossimo controllo.'
     channel.since = since
     channel.attempt = now()
     channel.nextCheck = nextCheck(state.channels, channel.attempt, random)
@@ -37,6 +41,12 @@ export async function scanChannel({ state, channel, manual, uploads, now, random
     return []
   }
   if (!state.channels.includes(channel)) return []
+  const work = acceptScan({ state, channel, manual, now, random, list, since, start, initial, pending, detach })
+  save()
+  return work
+}
+
+export function acceptScan({ state, channel, manual, now, random, list, since, start, initial, pending = new Set(), detach }) {
   delete channel.error
   delete channel.seen
   // Only seed an empty channel once. A manual refresh, expiry or restart
@@ -58,17 +68,25 @@ export async function scanChannel({ state, channel, manual, uploads, now, random
     listed.add(item.id)
     let video = known.get(item.id)
     if (!video) {
-      video = { ...item, channelId: channel.id }
+      video = { ...item, channelId: item.channelId || channel.id, sourceIds: [channel.id] }
       state.videos.push(video)
     }
-    if (video.channelId !== channel.id || (video.parts && !video.pending)) continue
+    if (!sourcesOf(video).includes(channel.id)) video.sourceIds = [...sourcesOf(video), channel.id]
+    if (item.channelName) video.channelName = item.channelName
+    if (video.parts && !video.pending) continue
     delete video.unavailable
     if (manual || !video.retry || video.retry <= now()) work.push(video)
   }
   // An unlisted recording must never be sent to a provider. Preserve its ID
   // for public metadata revalidation on the next scan.
-  for (const video of queued) if (!listed.has(video.id)) video.unavailable = true
+  if (channel.kind === 'playlist') {
+    const gone = new Set([...pending].filter(id => !listed.has(id)))
+    if (gone.size) detach(channel.id, gone)
+  } else {
+    for (const video of state.videos) {
+      if (pending.has(video.id) && !listed.has(video.id) && sourcesOf(video).length === 1) video.unavailable = true
+    }
+  }
   state.videos.sort((a, b) => b.published - a.published)
-  save()
   return work
 }

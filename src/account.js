@@ -305,14 +305,14 @@ export async function listUploads(channelId, since, pending, request, initial = 
 }
 
 // Revalidate visibility even on retries outside the discovery window.
-async function uploadDetails(channelId, ids, request) {
+export async function uploadDetails(channelId, ids, request) {
   const videos = []
   const all = [...ids]
   for (let i = 0; i < all.length; i += 50) {
     const batch = all.slice(i, i + 50)
     const data = await request('videos', {
       id: batch.join(','), part: 'snippet,contentDetails,status',
-      fields: 'items(id,status(privacyStatus),snippet(channelId,title,publishedAt,liveBroadcastContent),contentDetails(duration))'
+      fields: 'items(id,status(privacyStatus),snippet(channelId,channelTitle,title,publishedAt,liveBroadcastContent),contentDetails(duration))'
     })
     videos.push(...publicUploads(data.items, batch, channelId))
   }
@@ -322,9 +322,12 @@ async function uploadDetails(channelId, ids, request) {
 export function publicUploads(rows, ids, channelId) {
   return rows.flatMap(({ id, snippet, status, contentDetails }) => {
     const duration = isoDuration(contentDetails?.duration)
-    if (!ids.includes(id) || !duration || status?.privacyStatus !== 'public' || snippet?.channelId !== channelId ||
+    if (!ids.includes(id) || !duration || status?.privacyStatus !== 'public' ||
+        (channelId === null ? !validChannel(snippet?.channelId) : snippet?.channelId !== channelId) ||
         snippet.liveBroadcastContent !== 'none' || !Date.parse(snippet.publishedAt)) return []
-    return [{ id, title: snippet.title, duration, published: Date.parse(snippet.publishedAt) }]
+    const video = { id, title: snippet.title, duration, published: Date.parse(snippet.publishedAt) }
+    if (channelId === null) Object.assign(video, { channelId: snippet.channelId, channelName: snippet.channelTitle })
+    return [video]
   }).sort((a, b) => b.published - a.published)
 }
 

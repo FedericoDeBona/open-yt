@@ -4011,7 +4011,11 @@ function pagination(next, retry = false) {
   stopPaging = watchEnd(moreStatus, () => drawView(next), { delay })
 }
 
-const briefing = briefingView({ api, list: ui.list, node, avatar, playItem, openChannel, durationText, notify })
+const briefing = briefingView({ api, list: ui.list, node, avatar, playItem, openChannel, durationText, notify,
+  openPlaylist: row => setSection('library', row.id, {
+    id: row.id, kind: 'playlist', title: row.name, author: row.channelName, thumbnail: row.avatar, source: 'home'
+  })
+})
 
 function drawView(cursor = null, restore = false) {
   if (cursor) return renderView(cursor, restore)

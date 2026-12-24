@@ -1,5 +1,20 @@
+import { playlistId, playlists } from './briefing-playlists.js'
 import { AppError } from './state.js'
 import { resolveSource, searchYouTube, validChannel } from './account.js'
+
+function playlistReference(query) {
+  if (/^PL[\w-]{10,}$/.test(query) && playlistId(query)) return query
+  const url = URL.parse(/^(?:(?:www|m|music)\.)?youtube\.com\/|^youtu\.be\//i.test(query) ? 'https://' + query : query)
+  if (!url || url.username || url.password || !url.searchParams.has('list')) return
+  const youtube = ['https://youtube.com', 'https://www.youtube.com', 'https://music.youtube.com', 'https://m.youtube.com']
+  if ((youtube.includes(url.origin) && /^\/(?:playlist|watch|live\/[\w-]+|shorts\/[\w-]+)\/?$/.test(url.pathname)) ||
+      (url.origin === 'https://youtu.be' && /^\/[\w-]+$/.test(url.pathname))) {
+    const id = url.searchParams.get('list')
+    if (playlistId(id)) return id
+    throw new AppError(400, 'Usa il link di una playlist o di un podcast pubblico.')
+  }
+  throw new AppError(400, 'Link YouTube non valido.')
+}
 
 function reference(query) {
   const url = URL.parse(/^((www|m)\.)?youtube\.com\//i.test(query) ? 'https://' + query : query)
@@ -16,11 +31,31 @@ function reference(query) {
   }
 }
 
-export async function findChannels({ q, mode } = {}, session, search = searchYouTube, resolve = resolveSource) {
+export async function findChannels({ q, mode } = {}, session, search = searchYouTube, resolve = resolveSource, catalog = playlists) {
   const query = typeof q === 'string' ? q.trim() : ''
-  if (!query || query.length > 200 || !['topic', 'channel'].includes(mode)) throw new AppError(400, 'Inserisci un tema o un canale.')
+  if (!query || !['topic', 'channel', 'playlist', 'catalog'].includes(mode)) throw new AppError(400, 'Inserisci un tema o una fonte.')
+  if (mode === 'catalog') {
+    if (!validChannel(query)) throw new AppError(400, 'Canale non valido.')
+    return catalog({ channelId: query })
+  }
+  const id = playlistReference(query)
+  if (id) {
+    const rows = await catalog({ ids: [id] })
+    if (!rows.length) throw new AppError(404, 'Playlist o podcast pubblico non trovato.')
+    return rows
+  }
   const ref = reference(query)
-  if (ref) return [await resolve(ref)]
+  if (ref) {
+    const channel = await resolve(ref)
+    if (mode === 'playlist' || /\/(?:podcasts|playlists)\/?(?:[?#]|$)/.test(query)) return [{ ...channel, browseSeries: true }]
+    return [channel]
+  }
+  if (query.length > 200) throw new AppError(400, 'Usa una ricerca più breve.')
+  if (mode === 'playlist') {
+    const { items } = await search(query, session, null, 'playlist')
+    const ids = [...new Set(items.map(item => item.id).filter(playlistId))]
+    return ids.length ? catalog({ ids }) : []
+  }
   const { items } = await search(query, session, null, mode === 'topic' ? 'video' : 'channel')
   const candidates = new Map()
   for (const item of items) {

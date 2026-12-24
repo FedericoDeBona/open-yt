@@ -1,7 +1,8 @@
 import { profile } from './briefing-profiles.js'
 import { showActionMenu } from './action-menu.js'
 import { briefingDesk } from './briefing-desk.js'
-import { edition, sectionsFor } from './briefing-model.js'
+import { seriesPicker } from './briefing-series.js'
+import { edition, sectionsFor, videoChannel } from './briefing-model.js'
 import { glyph } from './icons.js'
 
 const date = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -10,7 +11,7 @@ const day = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' })
 const shortDate = value => (new Date(value).toDateString() === new Date().toDateString() ? clock : day).format(value)
 const verdicts = { confirmed: 'Confermata', partial: 'Conferma parziale', false: 'Smentita', unknown: 'Prove insufficienti' }
 
-export function briefingView({ api, list, node, avatar, playItem, openChannel, durationText, notify }) {
+export function briefingView({ api, list, node, avatar, playItem, openChannel, openPlaylist, durationText, notify }) {
   const box = node('section', 'briefing')
   const toolbar = node('div', 'news-toolbar')
   const status = node('p', 'brief-status')
@@ -92,8 +93,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const bookmarks = button('Salvate', () => select('', !saved), 'save', 'news-saved', true)
   bookmarks.append(node('span', '', 'Salvate'))
   const recordings = node('details', 'brief-recordings')
-  const manage = button('Canali', openChannels, 'plus', 'news-add-channel', true)
-  manage.append(node('span', '', 'Canali'))
+  const manage = button('Fonti', openChannels, 'plus', 'news-add-channel', true)
+  manage.append(node('span', '', 'Fonti'))
   manage.setAttribute('aria-haspopup', 'dialog')
   manage.setAttribute('aria-controls', panel.id)
   filters.append(manage)
@@ -200,7 +201,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const input = node('input')
   input.type = 'search'
   input.required = true
-  input.maxLength = 200
+  input.maxLength = 2048
   input.autocomplete = 'off'
   const submit = node('button', 'button accent', 'Cerca')
   submit.type = 'submit'
@@ -208,8 +209,9 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   const modes = node('div', 'brief-modes')
   const topic = button('Per tema', () => choose('topic'))
   topic.setAttribute('aria-label', 'Suggerisci per tema')
-  const direct = button('Cerca canale', () => choose('channel'))
-  modes.append(direct, topic)
+  const direct = button('Canali', () => choose('channel'))
+  const series = button('Playlist e podcast', () => choose('playlist'))
+  modes.append(direct, series, topic)
   function choose(value) {
     mode = value
     search++
@@ -219,20 +221,30 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     submit.disabled = false
     topic.setAttribute('aria-pressed', String(mode === 'topic'))
     direct.setAttribute('aria-pressed', String(mode === 'channel'))
-    input.placeholder = mode === 'topic' ? 'Es. geopolitica' : 'Nome, @handle o link'
-    input.setAttribute('aria-label', mode === 'topic' ? 'Tema da cercare su YouTube' : 'Nome, handle o link del canale')
+    series.setAttribute('aria-pressed', String(mode === 'playlist'))
+    input.placeholder = { topic: 'Es. geopolitica', channel: 'Nome, @ o link', playlist: 'Titolo o link' }[mode]
+    input.setAttribute('aria-label', mode === 'playlist' ? 'Titolo, @canale o link della playlist o del podcast' : input.placeholder)
   }
   choose(mode)
-  const intro = node('p', 'muted', 'Solo i canali che aggiungi alimentano la rassegna. Le tue iscrizioni YouTube restano invariate.')
-  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Se al primo controllo non ne trovo, recupero una sola volta l’ultima pubblicazione disponibile. Controllo ogni canale a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
+  const intro = node('p', 'muted', 'Segui un canale intero o scegli singole serie. Le iscrizioni YouTube restano invariate.')
+  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Se al primo controllo non ne trovo, recupero una sola volta l’ultima pubblicazione disponibile. Controllo ogni fonte a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
   const heading = node('div', 'dialog-heading')
-  const title = node('h2', '', 'Canali delle notizie')
+  const title = node('h2', '', 'Fonti delle notizie')
   title.id = 'brief-channel-title'
   const close = button('Chiudi', () => panel.close(), 'close', 'icon-button', true)
   heading.append(title, close)
   const activity = node('p', 'brief-status')
   activity.setAttribute('role', 'status')
   panel.append(heading, intro, modes, form, feedback, results, activity, notice, sources, recordings, privacy)
+  const picker = seriesPicker({ node, button, avatar, api, async save(channel, ids) {
+    const response = await api('/briefing/series', { method: 'POST', body: { channelId: channel.id, ids } })
+    if (!box.isConnected) return
+    matches = []
+    update(response)
+    schedule()
+    feedback.textContent = channel.name + ' · ' + (ids.length === 1 ? '1 serie seguita' : ids.length + ' serie seguite')
+    panel.scrollTop = 0
+  } })
   form.onsubmit = async event => {
     event.preventDefault()
     const token = ++search
@@ -244,7 +256,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       const result = await api('/briefing/find?' + new URLSearchParams({ q: input.value, mode }))
       if (search !== token) return
       matches = result.channels
-      feedback.textContent = matches.length ? '' : 'Nessun canale trovato. Prova un nome o un link.'
+      feedback.textContent = matches.length ? '' : 'Nessun risultato. Prova un nome o un link.'
+      if (panel.open && matches[0]?.browseSeries) picker.open(matches[0], data.channels)
       renderChannels()
     } catch (error) {
       if (search === token) feedback.textContent = error.message
@@ -255,27 +268,33 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
 
   const expandedProfiles = new Set()
   function channelRow(channel, selected) {
-    const row = node('div', 'brief-channel')
+    const playlist = channel.kind === 'playlist'
+    const owner = playlist ? { id: channel.channelId, name: channel.channelName } : channel
+    const whole = playlist && data.channels.some(c => c.id === owner.id)
+    const row = node('div', playlist ? 'brief-channel brief-series' : 'brief-channel')
     const name = button('', () => {
       panel.close()
-      openChannel(channel)
+      if (playlist) openPlaylist(channel)
+      else openChannel(channel)
     }, null, 'brief-name')
     const copy = node('span')
     copy.append(node('strong', '', channel.name))
-    const hint = selected ? channel.error || channel.handle : channel.examples?.join(' · ') || channel.handle
+    const hint = channel.error || (playlist ? (channel.podcast ? 'Podcast' : 'Playlist') + ' · ' + channel.channelName
+      : channel.examples?.join(' · ') || channel.handle)
     if (hint) copy.append(node('small', '', hint))
     name.append(avatar(channel, channel.name), copy)
     const added = data.channels.some(c => c.id === channel.id)
-    const action = button(selected ? 'Rimuovi' : added ? 'Aggiunto' : 'Aggiungi', async () => {
-      if (selected && !confirm('Rimuovere ' + channel.name + ' e i suoi contributi dalla rassegna?')) return
+    const action = button(selected ? 'Rimuovi' : added ? 'Già presente' : whole ? 'Scegli' : 'Aggiungi', async () => {
+      if (!selected && whole) return picker.open(owner, data.channels, channel)
+      if (selected && !confirm('Smettere di seguire ' + channel.name + ' nelle News?')) return
       action.disabled = true
       try {
         const response = await api('/briefing/channels' + (selected ? '/' + channel.id : ''),
-          selected ? { method: 'DELETE' } : { method: 'POST', body: { id: channel.id } })
+          selected ? { method: 'DELETE' } : { method: 'POST', body: { id: channel.id, kind: playlist ? 'playlist' : 'channel' } })
         if (box.isConnected) {
           update(response)
           schedule()
-          feedback.textContent = channel.name + (selected ? ' rimosso' : ' aggiunto')
+          feedback.textContent = (selected ? 'Fonte rimossa · ' : 'Fonte aggiunta · ') + channel.name
         }
       } catch (error) {
         action.disabled = false
@@ -285,7 +304,13 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     action.disabled = !selected && added
     action.setAttribute('aria-label', action.textContent + ' ' + channel.name)
     row.append(name, action)
-    if (selected) {
+    if (!playlist || selected || !whole) {
+      const browse = button(playlist && selected ? 'Modifica serie' : 'Scegli serie', () => picker.open(owner, data.channels), null, 'series-browse')
+      browse.setAttribute('aria-label', browse.textContent + ' di ' + owner.name)
+      browse.setAttribute('aria-haspopup', 'dialog')
+      row.append(browse)
+    }
+    if (selected && !playlist) {
       const info = profile(channel, node)
       if (info) {
         info.open = expandedProfiles.has(channel.id)
@@ -308,12 +333,16 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     const caption = 'Video monitorati · ' + data.videos.length + (failures ? ' · ' + failures + ' in attesa di un nuovo tentativo' : '')
     recordings.replaceChildren(node('summary', '', caption), ...data.videos.map(videoRow))
     sources.replaceChildren()
-    if (data.channels.length) sources.append(node('h3', '', 'I tuoi canali · ' + data.channels.length), ...data.channels.map(c => channelRow(c, true)))
+    for (const [label, rows] of [['Playlist e podcast', data.channels.filter(c => c.kind === 'playlist')],
+      ['Canali interi', data.channels.filter(c => c.kind !== 'playlist')]]) {
+      if (rows.length) sources.append(node('h3', '', label + ' · ' + rows.length), ...rows.map(c => channelRow(c, true)))
+    }
   }
 
   function player(video, start, channel) {
     const el = button('', () => {
       desk.closeReader()
+      picker.close()
       if (panel.open) panel.close()
       playItem({ id: video.id, title: video.title, duration: video.duration, author: channel.name, channel }, start ?? 0)
     }, null, 'brief-play')
@@ -361,6 +390,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
     })
     author.prepend(avatar(channel, channel.name))
     byline.append(author, node('span', '', date.format(part.published)))
+    if (video.series?.length) byline.append(node('span', '', video.series.join(' · ')))
     piece.append(player(video, part.start, channel), byline, node('p', '', step?.text || part.summary))
     if (part.provenance) piece.append(node('small', 'brief-unchecked', part.provenance))
     if (!step || part.checkKey === step.key) piece.append(evidence(part.check))
@@ -384,7 +414,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function videoRow(video) {
     const row = node('article', 'brief-recording')
     const copy = node('div')
-    const channel = data.channels.find(c => c.id === video.channelId)
+    const channel = videoChannel(video, data.channels)
     const result = video.unavailable ? 'In attesa di pubblicazione verificabile' : video.error ? video.error + ' Nuovo tentativo dalle ' + date.format(video.retry)
       : video.count == null ? 'In attesa di analisi' : video.source + ' · ' + (video.count === 1 ? '1 tema' : video.count + ' temi')
     copy.append(node('small', '', channel.name + ' · ' + date.format(video.published)), node('h3', '', video.title), node('small', '', result))
@@ -434,7 +464,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
         return
       }
       const message = data.progress || data.editing ? 'Preparo la rassegna. Puoi tornare qui anche più tardi.'
-        : data.videos.length ? 'Nessuna notizia disponibile. Apri Canali per vedere lo stato delle analisi.'
+        : data.videos.length ? 'Nessuna notizia disponibile. Apri Fonti per vedere lo stato delle analisi.'
           : 'Nessun nuovo video pubblico nelle ultime 48 ore.'
       content.append(node('p', 'brief-empty', message))
     }
@@ -458,7 +488,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
   function renderStatus() {
     const last = Math.max(0, ...data.channels.map(c => c.checked || 0))
     const warnings = []
-    if (data.channels.some(c => c.error)) warnings.push('Controlla i canali non raggiungibili')
+    if (data.channels.some(c => c.error)) warnings.push('Controlla le fonti non raggiungibili')
     if (data.unsaved) warnings.push('Salvataggio in attesa · modifiche solo in RAM')
     if (data.groupingError) warnings.push('Aggiornamento parziale · riprovo ' +
       (data.groupRetry > Date.now() ? 'dalle ' + clock.format(data.groupRetry) : 'a breve'))
@@ -500,6 +530,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, d
       observer.disconnect()
       toolbar.remove()
       if (menu.open) menu.close()
+      picker.close()
       if (panel.open) panel.close()
       desk.stop()
       clearTimeout(timer)

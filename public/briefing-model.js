@@ -2,12 +2,25 @@ export const categories = ['AI News', 'Politica', 'Israele/Palestina', 'Russia/U
   'Unione europea', 'Economia', 'Tecnologia', 'Scienza', 'Cultura', 'Società', 'Sport',
   'Afghanistan/Pakistan', 'Medio Oriente', 'Europa', 'Africa', 'Asia', 'Americhe', 'Oceania', 'Mondo']
 
+// A playlist can include other publishers. Attribute the recording to
+// its uploader even when the whole channel is not followed.
+export function videoChannel(video, channels) {
+  const match = channels.find(c => c.id === video.channelId)
+  if (match) return match
+  const owner = channels.find(c => c.channelId === video.channelId)
+  return { id: video.channelId, name: video.channelName || owner?.channelName || 'YouTube' }
+}
+
 // Keep the references needed by the reader with each story, including when
 // the reader stays open across a refresh or a bookmark leaves the live feed.
 export function edition({ stories, videos, channels }) {
-  const sources = new Map(channels.map(({ id, name, handle, avatar }) => [id, { id, name, handle, avatar }]))
-  const recordings = new Map(videos.map(({ id, title, duration, count, channelId }) =>
-    [id, { id, title, duration, count, channel: sources.get(channelId) }]))
+  const series = new Map(channels.filter(c => c.kind === 'playlist').map(c => [c.id, c.name]))
+  const recordings = new Map(videos.map(video => {
+    const { id, title, duration, count, sourceIds = [] } = video
+    const { id: channelId, name, handle, avatar } = videoChannel(video, channels)
+    return [id, { id, title, duration, count, channel: { id: channelId, name, handle, avatar },
+      series: sourceIds.map(key => series.get(key)).filter(Boolean) }]
+  }))
   const owners = new Map()
   const uses = new Map()
   for (const story of stories) {

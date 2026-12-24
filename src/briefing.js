@@ -10,7 +10,8 @@ import { insightWriter } from './briefing-insights.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
-import { due, scanChannel } from './briefing-scan.js'
+import { acceptScan, due, scanChannel, sourcesOf } from './briefing-scan.js'
+import { playlistId, playlists, playlistUploads } from './briefing-playlists.js'
 import { lifetime, newsMemory } from './briefing-memory.js'
 
 const file = 'briefing.deflate'
@@ -94,7 +95,7 @@ export function stories(videos, groups, editing = false) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  confirm = confirmUpload,
+  confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
@@ -132,12 +133,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     // Existing empty channels may have never had an upload in the rolling
     // window. Migrate once without restarting active channels' schedules.
     if (!channel.initialScanDone && channel.checked) {
-      if (state.videos.some(v => v.channelId === channel.id) || Object.keys(channel.completed || {}).length) {
+      if (state.videos.some(v => sourcesOf(v).includes(channel.id)) || Object.keys(channel.completed || {}).length) {
         channel.initialScanDone = true
         migrated = true
       } else if (!channel.error) delete channel.attempt
     }
-    if ((channel.seen && channel.checked) || state.videos.some(v => v.channelId === channel.id && (!v.parts || v.pending) && !v.retry)) {
+    if ((channel.seen && channel.checked) || state.videos.some(v => sourcesOf(v).includes(channel.id) && (!v.parts || v.pending) && !v.retry)) {
       delete channel.attempt
     }
   }
@@ -223,8 +224,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if ((v.recoveredAt ?? v.published) > cutoff || !v.parts || v.pending || keep.has(v.id) || processing.has(v.id)) return true
       // The inclusive 48-hour boundary can still be returned by a scan
       // already in progress. Keep only the ID until its watermark passes.
-      const channel = state.channels.find(c => c.id === v.channelId)
-      if (channel) (channel.completed ??= {})[v.id] = v.published
+      for (const source of state.channels) {
+        if (sourcesOf(v).includes(source.id)) (source.completed ??= {})[v.id] = v.published
+      }
       memory?.cache.delete(v.id, v.duration)
       changed = true
       return false
@@ -262,11 +264,13 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     }
   }
 
-  async function add(id) {
-    if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
+  async function add(id, kind = 'channel') {
+    const series = kind === 'playlist'
+    if (series ? !playlistId(id) : !validChannel(id)) throw new AppError(400, 'Identificativo della fonte non valido.')
     wake()
     if (state.channels.some(c => c.id === id)) return
-    const source = await resolve(id)
+    const source = series ? (await catalog({ ids: [id] }))[0] : await resolve(id)
+    if (!source || source.id !== id) throw new AppError(404, 'Fonte pubblica non trovata.')
     wake()
     if (state.channels.some(c => c.id === id)) return
     state.channels.push({ ...source, since: now() - lifetime })
@@ -274,16 +278,18 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (running) again = true
   }
 
-  function remove(id) {
-    if (!validChannel(id)) throw new AppError(400, 'Identificativo del canale non valido.')
-    wake()
-    for (const v of state.videos) {
-      if (v.channelId !== id) continue
+  function detach(id, videos) {
+    let removed = false
+    state.videos = state.videos.filter(v => {
+      if ((videos && !videos.has(v.id)) || !sourcesOf(v).includes(id)) return true
+      v.sourceIds = sourcesOf(v).filter(key => key !== id)
+      if (v.sourceIds.length) return true
+      removed = true
       queue.delete(v.id)
       memory?.cache.delete(v.id, v.duration)
-    }
-    state.channels = state.channels.filter(c => c.id !== id)
-    state.videos = state.videos.filter(v => v.channelId !== id)
+      return false
+    })
+    if (!removed) return
     updates?.prune(state.videos)
     const remaining = new Set(state.videos.map(v => v.id))
     state.groups = state.groups.filter(g => g.keys.every(k => remaining.has(k.split('.')[0])))
@@ -293,6 +299,50 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     delete state.checkedPairs
     delete state.checkedChanges
     delete state.groupRetry
+    if (running) again = true
+  }
+
+  function remove(id) {
+    if (!validChannel(id) && !playlistId(id)) throw new AppError(400, 'Identificativo della fonte non valido.')
+    wake()
+    state.channels = state.channels.filter(c => c.id !== id)
+    detach(id)
+    save()
+  }
+
+  // Resolve and read every new series before narrowing a whole channel.
+  // Never drop existing coverage on a failed page or stale selection.
+  async function selectSeries(channelId, ids) {
+    if (!validChannel(channelId) || !Array.isArray(ids) || !ids.length || !ids.every(playlistId)) {
+      throw new AppError(400, 'Scegli almeno una playlist o un podcast.')
+    }
+    const selected = new Set(ids)
+    const owned = c => c.id === channelId || c.channelId === channelId
+    wake()
+    const before = state.channels.filter(owned).map(c => c.id)
+    const sources = await catalog({ ids: [...selected] })
+    if (sources.length !== selected.size || sources.some(c => c.channelId !== channelId || !selected.has(c.id))) {
+      throw new AppError(400, 'Verifica che tutte le serie siano pubbliche e appartengano al canale.')
+    }
+    const additions = []
+    for (const channel of sources) {
+      if (before.includes(channel.id)) continue
+      const start = now(), since = start - lifetime
+      const list = await episodes(channel.id, since, new Set(), true)
+      additions.push({ channel, list, start, since })
+    }
+    wake()
+    const current = state.channels.filter(owned)
+    if (current.length !== before.length || current.some(c => !before.includes(c.id))) {
+      throw new AppError(409, 'Le fonti sono cambiate. Riapri la selezione.')
+    }
+    for (const entry of additions) {
+      state.channels.push(entry.channel)
+      const work = acceptScan({ state, ...entry, now, random, initial: true })
+      for (const v of work) if (!processing.has(v.id)) queue.set(v.id, v)
+    }
+    for (const c of current) if (!selected.has(c.id)) detach(c.id)
+    state.channels = state.channels.filter(c => !owned(c) || selected.has(c.id))
     save()
     if (running) again = true
   }
@@ -307,7 +357,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       for (const channel of channels) {
         if (!state.channels.includes(channel)) continue
         progress = 'Controllo ' + channel.name
-        const work = await scanChannel({ state, channel, manual, uploads, now, random, save })
+        const work = await scanChannel({ state, channel, manual, now, random, save, detach,
+          uploads: channel.kind === 'playlist' ? episodes : uploads })
         for (const v of work) if (!processing.has(v.id)) queue.set(v.id, v)
       }
     })().finally(() => { checking = undefined })
@@ -497,7 +548,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function processVideo(user, video, fresh) {
     if (!state.videos.includes(video) || video.unavailable) return
-    const channel = state.channels.find(c => c.id === video.channelId)
+    const channel = state.channels.find(c => sourcesOf(video).includes(c.id))
     const phase = label => { if (state.videos.includes(video)) progress = label + ' · ' + channel.name }
     phase('Leggo il video')
     try {
@@ -686,7 +737,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     })
     return running
   }
-  return { view, add, remove, refresh, setExcluded, getCover }
+  return { view, add, remove, selectSeries, refresh, setExcluded, getCover }
 }
 
 export function briefingRoutes(app, allow, transcripts) {
@@ -715,6 +766,12 @@ export function briefingRoutes(app, allow, transcripts) {
     allow('briefing-find', req.sessionId, 20, 60000)
     res.json({ channels: await findChannels(req.query, req.sessionId) })
   })
+  app.post('/api/briefing/series', async (req, res) => {
+    allow('briefing-add', req.sessionId, 20, 60000)
+    await briefing.selectSeries(req.body?.channelId, req.body?.ids)
+    void refresh()
+    res.json(briefing.view())
+  })
   app.post('/api/briefing/exclusions', (req, res) => {
     allow('briefing-exclusions', req.sessionId, 60, 60000)
     briefing.setExcluded(req.body?.topic, req.body?.excluded)
@@ -723,7 +780,7 @@ export function briefingRoutes(app, allow, transcripts) {
   })
   app.post('/api/briefing/channels', async (req, res) => {
     allow('briefing-add', req.sessionId, 20, 60000)
-    await briefing.add(req.body?.id)
+    await briefing.add(req.body?.id, req.body?.kind)
     void refresh()
     res.json(briefing.view())
   })
