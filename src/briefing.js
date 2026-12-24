@@ -7,6 +7,7 @@ import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, section
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { insightWriter } from './briefing-insights.js'
+import { reviewFormat, studioAside } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
@@ -70,6 +71,7 @@ function edition(videos, groups, editing, exclusions, updates) {
     const story = { eventId: article.eventId, cover: coverReference(article.cover), title, summary, section: categoryFor(article), topic: topicFor(article),
       tags, insights, parts, published: article.published ?? parts[0].published }
     if (background.length) story.background = background.join(' ')
+    if (article.chapters) story.chapters = article.chapters
     stories.push(story)
     for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
   }
@@ -94,9 +96,41 @@ export function stories(videos, groups, editing = false) {
   return edition(videos, groups, editing, []).stories
 }
 
+// Keep passage indices stable across retries and cached editions. Invalidate
+// the whole text of a mixed article so its surviving facts can be redrafted.
+function applyFormat(state, video, { discarded, feature }, now) {
+  if (!discarded.length && !feature) return
+  const removed = new Set(discarded.map(i => video.id + '.' + i))
+  for (const i of discarded) video.parts[i].aside = true
+  const prefix = video.id + '.'
+  const related = state.groups.filter(g => g.keys.some(k => k.startsWith(prefix)))
+  const obsolete = new Set(related.filter(g => g.keys.some(k => removed.has(k.slice(0, k.lastIndexOf('.'))))))
+  // Never pull an existing multi-source event apart to make a feature.
+  if (feature && related.every(g => g.keys.every(k => k.startsWith(prefix)))) {
+    const keys = notesFor([video]).map(n => n.key)
+    const first = related.find(g => keys.includes(g.eventId))
+    const chapters = feature.chapters.map(({ title, ids }) => ({
+      title, keys: ids.map(id => video.id + '.' + id + '.0')
+    }))
+    // Keep the original editorial window. Only previously unpublished
+    // material delayed by an outage can start its first window now.
+    const start = video.recoveredAt ?? video.published
+    const cachedAt = related.length ? Math.min(...related.map(g => g.cachedAt ?? start)) :
+      (start <= now - lifetime ? now : start)
+    state.groups.push({ ...feature, chapters, keys, insights: [], eventId: first?.eventId || keys.at(-1),
+      published: video.published, cachedAt, reconciled: reviewVersion })
+    for (const group of related) obsolete.add(group)
+  }
+  state.groups = state.groups.filter(g => !obsolete.has(g))
+  delete state.drafts
+  delete state.checkedPairs
+  delete state.checkedChanges
+  state.regroup = true
+}
+
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
-  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers,
+  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
   load, persist, now = Date.now, random = Math.random } = {}) {
@@ -127,8 +161,26 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     set: (_, data) => { state.followups = { ...data, eventScoped: compare === compareDevelopments, timelineReviewed: !!timelineReview } },
     delete: () => { delete state.followups }
   }, timelineReview)
-  // On restart revalidate public visibility before resuming the saved queue.
   let migrated = false
+  const needsFormat = v => draft && format && v.parts?.length && !v.formatReviewed && !v.retired?.length && !v.unavailable
+  for (const video of state.videos) {
+    const discarded = video.parts?.flatMap((p, i) => !p.aside && studioAside(p) ? [i] : [])
+    if (discarded?.length) {
+      applyFormat(state, video, { discarded }, now())
+      migrated = true
+    }
+    if (!needsFormat(video)) continue
+    // Revisit fragments, leaving intact articles and multi-source events alone.
+    const belongs = key => key.startsWith(video.id + '.')
+    const articles = state.groups.filter(a => a.keys.some(belongs))
+    const used = new Set(articles.flatMap(a => a.keys))
+    if (!discarded.length && notesFor([video]).every(n => used.has(n.key)) &&
+        (articles.length === 1 || articles.some(a => !a.keys.every(belongs)))) {
+      video.formatReviewed = true
+      migrated = true
+    } else state.regroup = true
+  }
+  // On restart revalidate public visibility before resuming the saved queue.
   for (const channel of state.channels) {
     // Existing empty channels may have never had an upload in the rolling
     // window. Migrate once without restarting active channels' schedules.
@@ -244,7 +296,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, ...video }) => ({ ...video, count: parts?.length })),
+      videos: videos.map(({ parts, retired, extraction, formatReviewed, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -573,11 +625,16 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       if (!state.videos.includes(video) || video.unavailable) return
       delete video.extraction
       // A retry can replace a passage without changing its array index.
-      if (video.parts?.some((p, i) => value.parts[i]?.summary !== p.summary)) {
+      if (video.parts && (value.parts.length !== video.parts.length ||
+          video.parts.some((p, i) => value.parts[i].summary !== p.summary ||
+            (p.check?.verdict !== 'false' && value.parts[i].check?.verdict === 'false')))) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         delete state.drafts
         delete state.checkedPairs
         delete video.retired
+        delete video.formatReviewed
+      } else if (video.parts) {
+        for (const [i, p] of video.parts.entries()) if (p.aside) value.parts[i].aside = true
       }
       // A lengthy outage or provider backlog must not expire an analysis the
       // instant it first succeeds. Keep the actual publication date for order.
@@ -609,12 +666,21 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   async function groupEdition() {
     progress = 'Preparo gli eventi'
-    const previous = state.groups
+    let previous = state.groups
     try {
       const videos = state.videos.filter(v => v.parts?.length)
       let groups
       if (draft) {
-        const base = needsReview() ? [] : previous
+        for (const video of videos.filter(needsFormat)) {
+          progress = 'Distinguo notizie e approfondimenti'
+          const decision = await format(video)
+          if (state.groups !== previous || !state.videos.includes(video)) return false
+          applyFormat(state, video, decision, now())
+          video.formatReviewed = true
+          previous = state.groups
+          save()
+        }
+        const base = needsReview() ? previous.filter(a => a.chapters) : previous
         const keys = new Set(notesFor(videos).map(n => n.key))
         let pending = state.drafts
         if (!pending?.length || !pending.every(a => a.keys.every(k => keys.has(k)))) {
@@ -741,7 +807,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers })
+  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
   const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.

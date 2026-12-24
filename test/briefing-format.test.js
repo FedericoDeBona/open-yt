@@ -1,0 +1,146 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createBriefing } from '../src/briefing.js'
+import { notesFor, reconcileHeadlines, reviewVersion } from '../src/briefing-analysis.js'
+import { reviewFormat, studioAside } from '../src/briefing-format.js'
+import { lifetime } from '../src/briefing-memory.js'
+import { edition } from '../public/briefing-model.js'
+
+const now = Date.UTC(2026, 11, 24)
+const channel = { id: 'UC' + 'a'.repeat(22), name: 'Redazione', attempt: now, checked: now }
+const video = { id: 'documentary', channelId: channel.id, published: now - 100, title: 'La storia del Natale', parts: [
+  { title: 'Regali', summary: 'Cresce la spesa per i regali. Si acquistano decorazioni.', start: 5,
+    check: { claim: 'Cresce la spesa', verdict: 'unknown', evidence: [] } },
+  { title: 'Il 25 dicembre', summary: 'Le origini della data sono incerte.', start: 100 },
+  { title: 'Le tradizioni', summary: 'Cambiano i festeggiamenti.', start: 200 }
+] }
+const outline = { formato: 'approfondimento', scarti: [], titolo: 'Come cambia il Natale', sintesi: 'Le origini e il mercato dei regali.',
+  categoria: 'Cultura', soggetto: 'Natale', capitoli: [{ titolo: 'Origini', ids: [1, '2'] }, { titolo: 'Economia', ids: [0] }] }
+const groups = v => v.parts.map(({ title, summary }, i) => {
+  const keys = notesFor([v]).filter(n => n.source === v.id + '.' + i).map(n => n.key)
+  return { title, summary, keys, eventId: keys[0], published: v.published, section: 'Società', tags: [], reconciled: reviewVersion }
+})
+
+function fixture(v, options, articles = groups(v)) {
+  let time = now
+  let saved = { edited: true, revision: 1, groups: articles, videos: [v], channels: [channel] }
+  const open = () => createBriefing({ load: () => structuredClone(saved), persist: (_, s) => { saved = structuredClone(s) },
+    now: () => time, account: () => ({}), uploads: async () => [], ...options })
+  return { open, advance: ms => { time += ms } }
+}
+
+test('replaces cached fragments with one feature, preserves passage checks, playback and expiry across restart', async () => {
+  let calls = 0
+  const store = fixture(video, { format: v => reviewFormat(v, async (_, input) => {
+    calls++
+    assert.equal(input.appunti.length, 3)
+    return outline
+  }) })
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().editing, false)
+  const reopened = store.open()
+  await reopened.refresh()
+  const items = edition(reopened.view())
+  assert.equal(calls, 1)
+  assert.equal(items.length, 1)
+  const [story] = items
+  assert.equal(story.section, 'Cultura')
+  assert.equal(story.title, outline.titolo)
+  assert.equal(story.keys.length, 4)
+  assert.deepEqual(story.timeline, [])
+  assert.deepEqual(story.chapters.map(c => c.keys.map(k => story.parts.find(p => p.keys.includes(k)).start)), [[100, 200], [5]])
+  assert.equal(story.parts[0].check.verdict, 'unknown')
+  store.advance(lifetime - 100)
+  assert.deepEqual(reopened.view().stories, [])
+})
+
+test('drops cached studio chatter and signoff before any model request, keeping public commentary at its own timestamp', async () => {
+  const live = { ...video, title: 'Diretta', parts: [
+    { title: 'Conduttore in diretta con febbre e disturbi alimentari', summary: 'I due scherzano sui farmaci prima di passare ai temi politici.', start: 0 },
+    { title: 'Il conduttore commenta in diretta la crisi sanitaria', summary: 'Il ministero diffonde dati sui casi di febbre.', start: 778 },
+    { title: 'Chiusura della trasmissione', summary: 'I conduttori salutano il pubblico e rimandano agli abbonati.', start: 800 }
+  ] }
+  assert.equal(studioAside(live.parts[1]), false)
+  const feed = fixture(live, { format: v => reviewFormat(v, async (_, { appunti }) => {
+    assert.deepEqual(appunti.map(a => a.id), [1])
+    return { formato: 'notizie', scarti: [] }
+  }) }).open()
+  assert.deepEqual(feed.view().stories.map(s => s.title), [live.parts[1].title])
+  await feed.refresh()
+  assert.equal(feed.view().editing, false)
+  assert.equal(feed.view().videos[0].count, 1)
+  assert.deepEqual(feed.view().stories[0].parts[0].keys, ['documentary.1.0'])
+})
+
+test('a digest keeps separate launches, removing only explicitly identified non-editorial parts', async () => {
+  const digest = { ...video, title: 'Novità IA', parts: ['Esce il modello A', 'Invito a iscriversi', 'Esce il modello B']
+    .map((title, start) => ({ title, summary: title + '.', start })) }
+  const feed = fixture(digest, { format: v => reviewFormat(v, async () => ({
+    formato: 'notizie', scarti: [{ id: '1', titolo: 'Invito a iscriversi', motivo: 'promozione' }, { id: 2, motivo: 'secondario' }, { id: 8, motivo: 'privato' }]
+  })) }).open()
+  await feed.refresh()
+  assert.deepEqual(feed.view().stories.map(s => s.title), ['Esce il modello A', 'Esce il modello B'])
+  assert.equal(feed.view().editing, false)
+})
+
+test('incomplete or overlapping chapters and disproved material do not become features', async () => {
+  for (const ids of [[], [2], [0, 1], [1, 2, 4]]) {
+    const result = await reviewFormat(video, async () => ({ ...outline, capitoli: [{ titolo: 'Prima', ids }, outline.capitoli[1]] }))
+    assert.equal(result.feature, undefined)
+  }
+  const copy = structuredClone(video)
+  copy.parts[0].check.verdict = 'false'
+  assert.equal((await reviewFormat(copy, async () => outline)).feature, undefined)
+})
+
+test('a new feature is reviewed before sentence batching and never reconciled with an adjacent event', async () => {
+  const long = { ...video, parts: Array.from({ length: 60 }, (_, i) => ({ title: 'Parte ' + i, summary: 'Passaggio ' + i + '.', start: i })) }
+  const feed = fixture(long, {
+    format: v => reviewFormat(v, async (_, { appunti }) => ({ ...outline, capitoli: appunti.map(p => ({ titolo: p.titolo, ids: [p.id] })) }))
+  }, []).open()
+  await feed.refresh()
+  const [feature] = feed.view().stories
+  assert.equal(feature.chapters.length, 60)
+  assert.equal(feature.parts.length, 60)
+  const list = [{ ...feature, keys: feature.parts.flatMap(p => p.keys) }, { title: feature.title, keys: ['other.0.0'] }]
+  const result = await reconcileHeadlines([long], list, assert.fail)
+  assert.equal(result.length, 2)
+})
+
+test('an interrupted review resumes without redrafting a completed feature or exposing unedited fragments', async () => {
+  const other = { ...video, id: 'later', parts: [{ title: 'Saluto', summary: 'Grazie a tutti.', start: 5 }] }
+  let saved = { edited: true, revision: 1, groups: [], videos: [video, other], channels: [channel] }
+  const calls = []
+  const open = () => createBriefing({
+    now: () => now, account: () => ({}), load: () => structuredClone(saved), persist: (_, s) => { saved = structuredClone(s) },
+    uploads: async () => [], format: v => reviewFormat(v, async () => {
+      calls.push(v.id)
+      if (calls.length === 2) throw Object.assign(new Error(), { status: 429 })
+      if (v.id === other.id) return { formato: 'notizie', scarti: [{ id: 0, titolo: 'Saluto', motivo: 'saluti' }] }
+      return outline
+    })
+  })
+  const feed = open()
+  await feed.refresh()
+  assert.equal(feed.view().editing, true)
+  assert.deepEqual(feed.view().stories.map(s => s.title), [outline.titolo])
+  const reopened = open()
+  await reopened.refresh(true)
+  assert.deepEqual(calls, ['documentary', 'later', 'later'])
+  assert.equal(reopened.view().editing, false)
+  assert.deepEqual(reopened.view().stories.map(s => s.title), [outline.titolo])
+})
+
+test('a mismatched discard or an unusable outline never silently drops a report', async () => {
+  const decision = await reviewFormat(video, async () => ({ formato: 'notizie',
+    scarti: [{ id: 2, titolo: video.parts[1].title, motivo: 'privato' }] }))
+  assert.deepEqual(decision.discarded, [])
+  const attempts = []
+  const fallback = await reviewFormat(video, async (_, { appunti }) => {
+    attempts.push(appunti.map(p => p.id))
+    throw Object.assign(new Error(), { code: 'model_error' })
+  })
+  assert.deepEqual(attempts, [[0, 1, 2], [0, 1, 2]])
+  assert.deepEqual(fallback, { discarded: [] })
+})

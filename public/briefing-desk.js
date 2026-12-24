@@ -47,6 +47,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   function meta(item, full = false, change) {
     const line = node('div', 'edition-meta')
     if (full || item.section !== category) line.append(node('b', '', item.section))
+    if (item.chapters) line.append(node('span', 'edition-format', 'Approfondimento'))
     const published = item.timeline[0]?.published ?? item.published
     const time = node('time', '', full ? date.format(published) : age(published))
     time.dateTime = new Date(published).toISOString()
@@ -126,7 +127,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   }, { rootMargin: '400px' })
 
   function article(item) {
-    const change = changes(item, read)
+    const change = item.chapters ? undefined : changes(item, read)
     const card = node('article', 'edition-item')
     cards.set(item, card)
     if (!change && matching(read, item)) card.classList.add('was-read')
@@ -147,7 +148,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
 
   function open(item) {
     selected = item
-    const change = changes(item, read)
+    const change = item.chapters ? undefined : changes(item, read)
     const body = node('article', 'edition-reader')
     const section = node('section', 'edition-part')
     const hero = node('div', 'edition-hero')
@@ -192,7 +193,8 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const details = node('details', 'edition-insight reading-topic')
     const toggle = node('summary')
     toggle.append(glyph('menu'), node('span', '', title), glyph('down'))
-    details.append(toggle, node('p', 'topic-summary', text))
+    details.append(toggle)
+    if (text) details.append(node('p', 'topic-summary', text))
     return details
   }
 
@@ -231,12 +233,19 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       paragraph.append(changed ? node('mark', '', sentence) : sentence)
     }
     section.append(paragraph)
-    section.append(references(item.parts, change?.source))
+    if (!item.chapters) section.append(references(item.parts, change?.source))
     comparisons(section, item, change)
     const topics = node('div', 'reading-body edition-topics')
     topics.setAttribute('aria-label', 'Approfondimenti IA')
     if (item.background) topics.append(disclosure('Antefatti', item.background))
-    if (change?.earlier) topics.append(disclosure('Versione precedente', change.earlier))
+    if (item.chapters) {
+      const passages = new Map(item.parts.flatMap(p => p.keys.map(key => [key, p])))
+      for (const chapter of item.chapters) {
+        const details = disclosure(chapter.title)
+        for (const key of chapter.keys) details.append(sourceRow(passages.get(key), null, true))
+        topics.append(details)
+      }
+    } else if (change?.earlier) topics.append(disclosure('Versione precedente', change.earlier))
     for (const { title, text } of item.insights) topics.append(disclosure(title, text))
     if (topics.childElementCount) section.append(topics)
   }

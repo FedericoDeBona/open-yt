@@ -339,13 +339,19 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     }
   }
 
-  function player(video, start, channel) {
+  function player(video, start, channel, compact = false) {
     const el = button('', () => {
       desk.closeReader()
       picker.close()
       if (panel.open) panel.close()
       playItem({ id: video.id, title: video.title, duration: video.duration, author: channel.name, channel }, start ?? 0)
-    }, null, 'brief-play')
+    }, null, compact ? 'chapter-play' : 'brief-play')
+    el.title = 'Riproduci ' + video.title + (start != null ? ' da ' + durationText(start) : '')
+    el.setAttribute('aria-label', el.title)
+    if (compact) {
+      el.append(glyph('play'), channel.name + ' · ' + durationText(start))
+      return el
+    }
     const image = node('img')
     image.alt = ''
     image.onerror = () => image.remove()
@@ -353,8 +359,6 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     image.src = 'https://i.ytimg.com/vi/' + video.id + '/mqdefault.jpg'
     const time = node('span', '', durationText(start ?? video.duration))
     time.prepend(glyph('play'))
-    el.title = 'Riproduci ' + video.title + (start != null ? ' da ' + durationText(start) : '')
-    el.setAttribute('aria-label', el.title)
     el.append(image, time)
     return el
   }
@@ -379,9 +383,14 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     return detail
   }
 
-  function sourceRow(part, step) {
+  function sourceRow(part, step, chapter = false) {
     const { video } = part
     const { channel } = video
+    if (chapter) {
+      const passage = node('div', 'edition-passage')
+      passage.append(node('p', 'topic-summary', part.summary), player(video, part.start, channel, true), evidence(part.check))
+      return passage
+    }
     const piece = node('section', 'brief-piece')
     const byline = node('div', 'brief-byline')
     const author = button(channel.name, () => {

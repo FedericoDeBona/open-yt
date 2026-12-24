@@ -5,12 +5,14 @@ import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
 import { reportingOrigin } from './briefing-origins.js'
+import { studioAside } from './briefing-format.js'
 import { reportLookup } from './sources.js'
 import { prepareClaims, verify } from './verification.js'
 import { AppError } from './state.js'
 
 const extraction = [
   'Prepara una rassegna in italiano dal contenuto del video. Le righe sono [secondo, testo]. Usa il titolo solo per orientarti.',
+  'Separa il contenuto editoriale dalla conduzione. Ignora chiacchiere tra conduttori, salute e pasti personali, battute, prove audio, gestione della diretta, abbonamenti e chiusure musicali. Se nello stesso passaggio inizia una notizia, riporta solo il fatto pubblico. Un titolo ironico non rende la vita privata del narratore una notizia.',
   'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso evento. Orari, reazioni, precedenti e dettagli di un servizio fanno parte del suo evento. Non creare titoli di capitoli o voci su sigle e audio. Per le rassegne di tecnologia separa i lanci di modelli, gli strumenti e i risultati di ricerca distinti, indicando il nome e la versione quando presenti. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
   'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim scegli un solo fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
@@ -74,7 +76,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   if (retry && video.source === source) {
     for (const part of structuredClone(video.parts)) {
       parts.push(part)
-      if (part.retryCheck) candidates.push({ part, candidate: part.retryCheck })
+      if (part.retryCheck && !part.aside) candidates.push({ part, candidate: part.retryCheck })
     }
   } else {
     progress('Estraggo i temi')
@@ -109,6 +111,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
         const { start } = row
         if (parts.some(part => part.start === start && part.summary === summary)) continue
         const part = { start, title, summary }
+        if (studioAside(part)) continue
         const origin = reportingOrigin(row, batch)
         if (origin) part.origin = origin
         parts.push(part)
@@ -260,6 +263,7 @@ async function organise(articles, generate) {
 // own editorial reference while retaining the timestamp of the original note.
 export function notesFor(videos) {
   return videos.flatMap(video => (video.parts || []).flatMap((part, i) => {
+    if (part.aside) return []
     const sentences = part.summary.replace(/, mentre (?=[A-ZÀ-Ú])/gu, '. ').split(/(?<=[.!?]) (?=[A-ZÀ-Ú])/u)
     const claim = part.check?.claim.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []
     const overlap = sentences.map(text => claim.filter(word => text.toLowerCase().includes(word)).length)
@@ -352,7 +356,7 @@ export async function nextDraft(videos, previous, generate = generator()) {
   let batch = editorialBatch(rows)
   while (true) {
     try {
-      return await draftBatch(batch, previous, generate)
+      return await draftBatch(batch, previous.filter(a => !a.chapters), generate)
     } catch (error) {
       if (batch.length === 1 || !['Invalid sections', 'No matching notes'].includes(error.message) &&
           error.code !== 'model_error') throw error
@@ -597,6 +601,7 @@ export async function reconcileHeadlines(videos, articles, generate, checkpoint)
   for (const [j, b] of articles.entries()) {
     for (let i = 0; i < j; i++) {
       const a = articles[i]
+      if (a.chapters || b.chapters) continue
       if (a.reconciled === reviewVersion && b.reconciled === reviewVersion) continue
       const sameRecording = [...recordings[i]].some(id => recordings[j].has(id))
       if (a.reconciled === 2 && b.reconciled === 2 && !sameRecording) continue
