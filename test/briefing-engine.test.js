@@ -502,3 +502,23 @@ test('a resumed YouTube guide keeps all original topics without asking again', a
   assert.equal(requests, 1)
   assert.deepEqual(result.parts.map(p => p.start), [1, 2, 3])
 })
+
+test('temporary model unavailability resumes independently of channel scans, including saved busy responses', async () => {
+  const row = { ...video('weekly', start - lifetime - minute), channelId: a,
+    error: 'Il modello NVIDIA è occupato. Riprova tra poco.', retry: start + 30 * minute }
+  let calls = 0
+  const store = fixture({
+    uploads: async () => { throw Error('unexpected scan') }, confirm: async () => true,
+    analyze: async () => {
+      if (!calls++) throw Object.assign(Error('busy'), { status: 503, code: 'model_busy' })
+      return analyzed
+    }
+  }, { revision: 1, groups: [], videos: [row], channels: [{ id: a, checked: start, attempt: start }] })
+  const feed = store.open()
+  await feed.refresh()
+  assert.equal(feed.view().videos[0].retry, start + minute)
+  store.advance(minute)
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 1)
+  assert.equal(calls, 2)
+})

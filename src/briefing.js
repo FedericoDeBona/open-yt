@@ -174,7 +174,11 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   if (migrateTimelines || migrated) save()
-  for (const v of state.videos) if (v.rateLimited) queue.set(v.id, v)
+  for (const v of state.videos) {
+    // Older checkpoints saved the message but no code for a busy model.
+    if (!v.parts && v.retry && v.error === 'Il modello NVIDIA è occupato. Riprova tra poco.') v.rateLimited = true
+    if (v.rateLimited && !v.unavailable) queue.set(v.id, v)
+  }
 
   // Keep the working copy only for the duration of a job or a request.
   function wake() {
@@ -536,9 +540,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       delete video.failures
     } catch (error) {
       if (!state.videos.includes(video) || video.unavailable) return
-      if (error.status === 429) {
-        // Keep the work on the queue during the same cooldown used by
-        // editorial requests. The timer resumes it without polling YouTube.
+      if (error.status === 429 || error.code === 'model_busy' || error.code === 'model_error') {
+        // A temporary model outage is independent of the upload schedule.
+        // On the next attempt only the affected video needs revalidation.
         video.rateLimited = true
         video.retry = state.modelRetry = now() + 60_000
         queue.set(video.id, video)
