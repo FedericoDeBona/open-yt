@@ -12,11 +12,12 @@ const groups = ['La Camera approva la riforma', 'Al via il torneo', 'Arretrano i
 const indices = [
   { category: 'Politica', section: 'Politica', topic: 'Italia', subjects: ['Riforma fiscale'] },
   { category: 'Sport', section: 'Cronaca', topic: 'Calcio', subjects: ['Campionato'] },
-  { category: 'Scienza', section: 'Ambiente', topic: 'Glaciologia', subjects: ['Riscaldamento globale'] }
+  { category: 'Scienza', section: 'Ambiente', topic: 'Glaciologia', subjects: ['Clima', 'Riscaldamento globale'] }
 ]
 
 function fixture(options = {}) {
-  let saved = { edited: true, revision: 1, channels: [channel], videos: [video], groups }
+  let saved = { edited: true, revision: 1, channels: [channel], videos: [video], groups,
+    exclusions: ['Sport', 'Clima', 'Sponsor', 'Pubblicità'] }
   return () => createBriefing({
     now: () => 10, account: () => ({}), load: () => structuredClone(saved),
     persist: (_, data) => { saved = structuredClone(data) }, uploads: assert.fail,
@@ -28,19 +29,19 @@ test('small editions share political topics across sections without disclosing v
   const batch = ['Esteri', 'Politica', 'Politica estera', 'Economia', 'Politica'].map(section => ({ ...groups[0], section }))
   const result = await classifyTopics(batch, ['Energia'], async (_, { articles, known }) => {
     assert.equal(articles.length, 5)
-    assert.equal(articles[0].section, 'Politica')
+    assert.equal(articles[0].section, 'Esteri')
     assert.deepEqual(known, ['Energia'])
     assert.ok(!JSON.stringify(articles).includes(video.id))
     const topics = ['Gaza', 'Politica italiana', 'Ucraina – Russia', 'energia', 'Palestina/Israele']
-    return { items: topics.map((topic, id) => ({ id, topic, subjects: ['Tema', 'Tema', 1, 'https://fake'] })).reverse() }
+    return { items: topics.map((topic, id) => ({ id, topic, category: 'Politica', subjects: ['Tema', 'Tema', 1, 'https://fake'] })).reverse() }
   })
-  assert.deepEqual(result.map(r => r.topic), ['Israele/Palestina', 'Italia', 'Russia/Ucraina', 'Energia', 'Israele/Palestina'])
+  assert.deepEqual(result.map(r => r.topic), ['Gaza', 'Politica italiana', 'Ucraina – Russia', 'Energia', 'Palestina/Israele'])
   assert.deepEqual(result[0].subjects, ['Tema'])
 })
 
 test('incomplete or ambiguous AI output leaves the affected articles eligible for a retry', async () => {
-  const row = { topic: 'Italia', subjects: [], id: 0 }
-  const index = await classifyTopics(groups, [], async () => ({ items: [row, row, { ...row, id: 1, topic: 'Cronaca' }] }))
+  const row = { category: 'Politica', topic: 'Italia', subjects: [], id: 0 }
+  const index = await classifyTopics(groups, [], async () => ({ items: [row, row, { ...row, id: 1, category: 'Unrecognized' }] }))
   assert.deepEqual(index, [undefined, undefined, undefined])
   await assert.rejects(classifyTopics(groups, [], async () => ({})))
 })
@@ -84,10 +85,13 @@ test('exclusion names are bounded and deduplicated independently of case, punctu
 
 test('filters cover ads, unedited news and canonical conflict names without substring matches', () => {
   const hidden = exclusionFilter(['Pubblicita', 'Sponsor', 'Ucraina/Russia', 'ONU', 'Clima'])
-  for (const title of ['Il codice sconto', 'La sponsorizzazione', 'Il Consiglio ONU', 'Attacco a Kiev']) {
+  for (const title of ['Pubblicità online', 'Lo sponsor', 'Il Consiglio ONU']) {
     assert.equal(hidden({ ...groups[0], title }), true)
   }
   assert.equal(hidden({ ...groups[0], title: 'Bonus e detrazioni' }), false)
+  assert.equal(hidden({ ...groups[0], title: 'Attacco a Kiev' }), false)
+  assert.equal(hidden({ ...groups[0], title: 'Attacco a Kiev', index: { ...indices[0], category: 'Russia/Ucraina' } }), true)
+  assert.equal(hidden({ ...groups[0], title: 'Il codice sconto', index: { ...indices[0], subjects: ['Pubblicità'] } }), true)
   assert.equal(hidden({ ...groups[0], title: 'Il clima politico', index: indices[0] }), false)
 })
 
@@ -96,7 +100,7 @@ test('changing preferences during grouping keeps the new edition and defers only
   const started = Promise.withResolvers()
   const written = []
   const feed = createBriefing({
-    load: () => ({ revision: 1, channels: [channel], videos: [video], groups: [] }),
+    load: () => ({ revision: 1, channels: [channel], videos: [video], groups: [], exclusions: ['Sport', 'Clima'] }),
     account: () => ({}), now: () => 10, uploads: assert.fail, persist: () => {},
     group: async () => { started.resolve(); return gate.promise },
     classify: async () => indices,
@@ -126,7 +130,7 @@ test('only missing subtopics are retried and valid topics can be reused', async 
   assert.equal(open().view().hiddenCount, 2)
 })
 
-test('indexed international topics become flat labels even with an inconsistent preliminary section', async () => {
+test('only recognised model labels are used, without overriding them by a specific subject', async () => {
   const batch = Array(4).fill(groups[0])
   const index = await classifyTopics(batch, [], async () => ({ items: [
     { id: 0, category: 'Politica', topic: 'ONU', subjects: [] },
@@ -134,7 +138,7 @@ test('indexed international topics become flat labels even with an inconsistent 
     { id: 2, category: 'tecnologia', topic: 'Robotica', subjects: [] },
     { id: 3, category: 'Altre notizie', topic: 'Gaza', subjects: [] }
   ] }))
-  assert.deepEqual(index.map(row => row.category), ['ONU', 'Politica', 'Tecnologia', 'Israele/Palestina'])
+  assert.deepEqual(index.map(row => row?.category), ['Politica', 'Mondo', 'Tecnologia', undefined])
 })
 
 test('unassigned passages get a cached category using only the remaining sentences and respect exclusions', async () => {
@@ -159,58 +163,41 @@ test('unassigned passages get a cached category using only the remaining sentenc
   assert.deepEqual(feed.view().stories.map(s => s.section), ['Politica'])
   saved.groups.push({ ...groups[1], index: indices[1] })
   assert.equal(feed.view().stories.at(-1).parts[0].summary, 'Si sciolgono i ghiacciai.')
-  assert.equal(feed.view().stories.at(-1).section, 'Società')
+  assert.equal(feed.view().stories.at(-1).section, 'In classificazione')
 })
 
-test('existing articles and those awaiting the model have immediate topic labels', () => {
-  const abroad = (title, topic) => ({ title, section: 'Esteri', tags: [],
-    index: topic && { section: 'Politica', category: 'Mondo', topic } })
-  for (const [title, topic, label] of [
-    ['Aiuti a Gaza', undefined, 'Israele/Palestina'],
-    ['Colloqui a Kiev', undefined, 'Russia/Ucraina'],
-    ['Israele e Stati Uniti attaccano l’Iran', undefined, 'Iran'],
-    ['Guterres lascia le Nazioni Unite', undefined, 'ONU'],
-    ['Conflitti spingono russi e ucraini in Armenia', 'Armenia', 'Asia'],
-    ['La diplomazia riprende i colloqui', 'Gaza', 'Israele/Palestina'],
-    ['La Camera vota gli aiuti per Kiev', 'Italia', 'Politica']
-  ]) assert.equal(categoryFor(abroad(title, topic)), label)
-  assert.ok(exclusionFilter(['Mondo'])(abroad('Guterres lascia le Nazioni Unite', 'ONU')))
-})
-
-test('AI News is content based, covers model releases, and avoids matching the Italian preposition', () => {
-  const tech = title => ({ title, summary: title, tags: [], section: 'Tecnologia' })
-  for (const title of ['Nuovi agenti IA', 'OpenAI, arriva GPT-6', 'Nuova versione di Claude', 'Kling genera video', 'DeepSeek apre il modello']) {
-    assert.equal(categoryFor(tech(title)), 'AI News')
+test('uncategorised headlines keep the provisional label until a contextual index arrives', () => {
+  for (const title of ['Aiuti a Gaza', 'Colloqui a Kiev', 'Guterres lascia le Nazioni Unite', 'Notizie su OpenAI']) {
+    assert.equal(categoryFor({ title, section: 'Esteri' }), 'In classificazione')
+    assert.equal(categoryFor({ title, section: 'Mondo' }), 'Mondo')
+    assert.equal(categoryFor({ title, section: 'Tecnologia' }), 'Tecnologia')
   }
-  assert.equal(categoryFor(tech('Aggiornamento ai dispositivi mobili')), 'Tecnologia')
-  assert.equal(categoryFor({ ...tech('Un modello più veloce'), index: {
-    section: 'Tecnologia', category: 'Tecnologia', topic: 'Intelligenza artificiale'
-  } }), 'AI News')
-  assert.ok(exclusionFilter(['Intelligenza artificiale'])(tech('DeepSeek apre il modello')))
 })
 
-test('conflicts stay identifiable when indexed by economic impact or a broad region', () => {
-  const index = { section: 'Politica', category: 'Economia', topic: 'Energia' }
+test('an unfamiliar product and a well-known brand can each have technical or financial coverage', () => {
+  for (const title of ['Esce il modello ZYX-12', 'Anthropic cala al debutto nel Nasdaq 100', 'Nuovi agenti IA', 'Dadaismo e AI slop']) {
+    for (const category of ['Economia', 'AI News', 'Società', 'Cultura']) {
+      const article = { title, section: 'Tecnologia', index: { section: 'Tecnologia', category, topic: 'Imprese' } }
+      assert.equal(categoryFor(article), category)
+    }
+  }
+})
+
+test('the category can change when the same place is mentioned and an unrelated stale index is ignored', () => {
   const title = 'Tensioni tra Stati Uniti, Israele e Iran spingono il greggio oltre 93 dollari'
-  assert.equal(categoryFor({ section: 'Esteri', title, index }), 'Iran')
-  assert.equal(categoryFor({ section: 'Esteri', title: 'Riaperti i valichi a Gaza',
-    index: { ...index, category: 'Mondo', topic: 'Medio Oriente' } }), 'Israele/Palestina')
-  assert.equal(categoryFor({ section: 'Esteri', title: 'La delegazione usa il veto' }), 'Mondo')
+  const index = { section: 'Economia', category: 'Iran', topic: 'Energia' }
+  assert.equal(categoryFor({ section: 'Economia', title, index }), 'Iran')
+  assert.equal(categoryFor({ section: 'Economia', title, index: { ...index, category: 'Economia' } }), 'Economia')
+  assert.equal(categoryFor({ section: 'Scienza', title, index }), 'Scienza')
 })
 
-test('international tabs are stable and incidental AI references stay in the appropriate sector', () => {
-  const indexed = (category, topic, title) => categoryFor({ section: 'Esteri', title, tags: [],
-    index: { section: 'Politica', category, topic } })
-  for (const topic of ['Afghanistan Pakistan', 'Pakistan / Afghanistan']) {
-    assert.equal(indexed('Mondo', topic, 'Raid aerei al confine'), 'Afghanistan/Pakistan')
-  }
-  assert.equal(indexed('Mondo', 'Energia', 'Rincara il gas'), 'Economia')
-  assert.equal(indexed('Mondo', 'Al Salam', 'Accordo sul cessate il fuoco'), 'Mondo')
-  for (const [title, expected] of [['Anthropic cala al debutto nel Nasdaq 100', 'Economia'],
-    ['Protesta contro l’IA a Londra', 'Società'], ['IA e truffe online', 'Società'],
-    ['Dadaismo e AI slop', 'Cultura'], ['Agenti di OpenAI testano Hugging Face', 'AI News']]) {
-    assert.equal(indexed('AI News', 'Intelligenza artificiale', title), expected)
-  }
+test('new feeds have no default exclusions and arbitrary semantic subjects use identical matching', async () => {
+  const feed = createBriefing({ load: () => undefined, persist: () => {} })
+  assert.deepEqual(feed.view().exclusions, [])
+  const article = { ...groups[0], index: { ...indices[0], subjects: ['Caffè', 'Reti/Trasporti'] } }
+  assert.ok(exclusionFilter(['caffe'])(article))
+  assert.ok(exclusionFilter(['Trasporti/Reti'])(article))
+  assert.ok(!exclusionFilter(['Rete'])(article))
 })
 
 test('domestic ministry news stays in Politics with a descriptive index topic', () => {
@@ -221,4 +208,33 @@ test('domestic ministry news stays in Politics with a descriptive index topic', 
 test('an indexed technical AI release keeps its label even without a generic technology keyword', () => {
   assert.equal(categoryFor({ section: 'AI News', title: 'Kling 4.5 migliora la sincronizzazione labiale',
     index: { section: 'AI News', category: 'AI News', topic: 'Video' } }), 'AI News')
+})
+
+test('automatic index retries retain the visible edition and resume after provider cooldown without an upload', async () => {
+  let time = 10, calls = 0
+  const open = fixture({ now: () => time, classify: async () => {
+    if (!calls++) throw Object.assign(new Error('busy'), { status: 429 })
+    return indices
+  } })
+  const feed = open()
+  await feed.refresh()
+  assert.equal(feed.view().stories.length, 3)
+  await feed.refresh()
+  assert.equal(calls, 1)
+  time += 60_000
+  await feed.refresh()
+  assert.equal(calls, 2)
+  assert.deepEqual(feed.view().stories.map(s => s.title), [groups[0].title])
+})
+
+test('truncated classification is retried in smaller batches without losing articles', async () => {
+  const batches = []
+  const feed = fixture({ classify: async articles => {
+    batches.push(articles.length)
+    if (articles.length > 1) throw Object.assign(new Error(), { code: 'model_error' })
+    return articles.map(a => indices[groups.findIndex(g => a.title === g.title)])
+  } })()
+  await feed.refresh()
+  assert.deepEqual(batches, [3, 2, 1, 1, 1])
+  assert.equal(feed.view().hiddenCount, 2)
 })

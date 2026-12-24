@@ -73,6 +73,7 @@ export function acceptScan({ state, channel, manual, now, random, list, since, s
     }
     if (!sourcesOf(video).includes(channel.id)) video.sourceIds = [...sourcesOf(video), channel.id]
     if (item.channelName) video.channelName = item.channelName
+    else if (video.channelId === channel.id && channel.name) video.channelName = channel.name
     if (video.parts && !video.pending) continue
     delete video.unavailable
     if (manual || !video.retry || video.retry <= now()) work.push(video)

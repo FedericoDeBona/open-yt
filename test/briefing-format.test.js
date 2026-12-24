@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBriefing } from '../src/briefing.js'
 import { notesFor, reconcileHeadlines, reviewVersion } from '../src/briefing-analysis.js'
-import { reviewFormat, studioAside } from '../src/briefing-format.js'
+import { reviewFormat } from '../src/briefing-format.js'
 import { lifetime } from '../src/briefing-memory.js'
 import { edition } from '../public/briefing-model.js'
 
@@ -55,18 +55,18 @@ test('replaces cached fragments with one feature, preserves passage checks, play
   assert.deepEqual(reopened.view().stories, [])
 })
 
-test('drops cached studio chatter and signoff before any model request, keeping public commentary at its own timestamp', async () => {
+test('reviews cached studio chatter and signoff in context, keeping public commentary at its own timestamp', async () => {
   const live = { ...video, title: 'Diretta', parts: [
     { title: 'Conduttore in diretta con febbre e disturbi alimentari', summary: 'I due scherzano sui farmaci prima di passare ai temi politici.', start: 0 },
     { title: 'Il conduttore commenta in diretta la crisi sanitaria', summary: 'Il ministero diffonde dati sui casi di febbre.', start: 778 },
     { title: 'Chiusura della trasmissione', summary: 'I conduttori salutano il pubblico e rimandano agli abbonati.', start: 800 }
   ] }
-  assert.equal(studioAside(live.parts[1]), false)
-  const feed = fixture(live, { format: v => reviewFormat(v, async (_, { appunti }) => {
-    assert.deepEqual(appunti.map(a => a.id), [1])
-    return { formato: 'notizie', scarti: [] }
+  const feed = fixture(live, { format: v => reviewFormat(v, async (_, { titolo, appunti }) => {
+    assert.deepEqual(appunti.map(a => a.id), [0, 1, 2])
+    if (titolo) return { formato: 'notizie', scarti: appunti.map(({ id, titolo }) => ({ id, titolo })) }
+    return { esclusi: [0, 2].map(id => ({ id, prova: appunti[id].testo })) }
   }) }).open()
-  assert.deepEqual(feed.view().stories.map(s => s.title), [live.parts[1].title])
+  assert.equal(feed.view().stories.length, 3)
   await feed.refresh()
   assert.equal(feed.view().editing, false)
   assert.equal(feed.view().videos[0].count, 1)
@@ -76,9 +76,9 @@ test('drops cached studio chatter and signoff before any model request, keeping 
 test('a digest keeps separate launches, removing only explicitly identified non-editorial parts', async () => {
   const digest = { ...video, title: 'Novità IA', parts: ['Esce il modello A', 'Invito a iscriversi', 'Esce il modello B']
     .map((title, start) => ({ title, summary: title + '.', start })) }
-  const feed = fixture(digest, { format: v => reviewFormat(v, async () => ({
-    formato: 'notizie', scarti: [{ id: '1', titolo: 'Invito a iscriversi', motivo: 'promozione' }, { id: 2, motivo: 'secondario' }, { id: 8, motivo: 'privato' }]
-  })) }).open()
+  const feed = fixture(digest, { format: v => reviewFormat(v, async (_, { titolo }) => titolo ? {
+    formato: 'notizie', scarti: [{ id: '1', titolo: 'Invito a iscriversi' }, { id: 2 }, { id: 8 }]
+  } : { esclusi: [{ id: 1, prova: 'Invito a iscriversi.' }] }) }).open()
   await feed.refresh()
   assert.deepEqual(feed.view().stories.map(s => s.title), ['Esce il modello A', 'Esce il modello B'])
   assert.equal(feed.view().editing, false)
@@ -114,7 +114,8 @@ test('an interrupted review resumes without redrafting a completed feature or ex
   const calls = []
   const open = () => createBriefing({
     now: () => now, account: () => ({}), load: () => structuredClone(saved), persist: (_, s) => { saved = structuredClone(s) },
-    uploads: async () => [], format: v => reviewFormat(v, async () => {
+    uploads: async () => [], format: v => reviewFormat(v, async (_, { titolo }) => {
+      if (!titolo) return { esclusi: [{ id: 0, prova: 'Grazie a tutti.' }] }
       calls.push(v.id)
       if (calls.length === 2) throw Object.assign(new Error(), { status: 429 })
       if (v.id === other.id) return { formato: 'notizie', scarti: [{ id: 0, titolo: 'Saluto', motivo: 'saluti' }] }
@@ -149,14 +150,28 @@ test('rejects an unsupported discard even with the exact ID and title and restor
   const part = { title: 'Problemi del centrosinistra', start: 2650,
     summary: 'Eugenio analizza le difficoltà del centrosinistra a trovare un accordo sul sostegno all’Ucraina.' }
   const live = { ...video, formatReviewed: true, parts: [part] }
-  for (const motivo of ['saluti', 'privato', 'regia', 'promozione']) {
-    const result = await reviewFormat(live, async () => ({ formato: 'notizie', scarti: [{ id: 0, titolo: part.title, motivo }] }))
+  const proposal = { formato: 'notizie', scarti: [{ id: 0, titolo: part.title }] }
+  for (const esclusi of [[], [{ id: 0, prova: 'Inventato' }], [{ id: 1, prova: part.summary }]]) {
+    const result = await reviewFormat(live, async (_, { titolo }) => titolo ? proposal : { esclusi })
     assert.deepEqual(result.discarded, [])
   }
   const feed = fixture({ ...live, parts: [{ ...part, aside: true }] }, {
-    format: assert.fail, draft: async ([v]) => groups(v)
+    format: v => reviewFormat(v, async () => ({ formato: 'notizie', scarti: [] })),
+    draft: async ([v]) => groups(v)
   }, []).open()
   await feed.refresh()
   assert.deepEqual(feed.view().stories.map(s => s.title), [part.title])
   assert.equal(feed.view().editing, false)
+})
+
+test('no words or named speakers can veto a positive editorial decision', async () => {
+  const part = { title: 'Conduttore con febbre in diretta', start: 5,
+    summary: 'I due scherzano, poi discutono il rapporto del ministero sulla febbre.' }
+  const live = { ...video, parts: [part] }
+  const feed = fixture(live, {
+    format: v => reviewFormat(v, async () => ({ formato: 'notizie', scarti: [] })),
+    draft: async ([v]) => groups(v)
+  }, []).open()
+  await feed.refresh()
+  assert.equal(feed.view().stories[0].title, part.title)
 })

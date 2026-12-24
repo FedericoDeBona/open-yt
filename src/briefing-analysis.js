@@ -1,24 +1,22 @@
 import { createHash } from 'node:crypto'
-import { categories } from '../public/briefing-model.js'
-import { sectionFor } from './briefing-topics.js'
+import { taxonomy, topicIndex } from './briefing-topics.js'
 import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
 import { reportingOrigin } from './briefing-origins.js'
-import { studioAside } from './briefing-format.js'
 import { reportLookup } from './sources.js'
 import { prepareClaims, verify } from './verification.js'
 import { AppError } from './state.js'
 
 const extraction = [
   'Prepara una rassegna in italiano dal contenuto del video. Le righe sono [secondo, testo]. Usa il titolo solo per orientarti.',
-  'Separa il contenuto editoriale dalla conduzione. Ignora chiacchiere tra conduttori, salute e pasti personali, battute, prove audio, gestione della diretta, abbonamenti e chiusure musicali. Se nello stesso passaggio inizia una notizia, riporta solo il fatto pubblico. Un titolo ironico non rende la vita privata del narratore una notizia.',
-  'Estrai tutti gli eventi distinti, anche se secondari rispetto al titolo. Unisci i ritorni sullo stesso evento. Orari, reazioni, precedenti e dettagli di un servizio fanno parte del suo evento. Non creare titoli di capitoli o voci su sigle e audio. Per le rassegne di tecnologia separa i lanci di modelli, gli strumenti e i risultati di ricerca distinti, indicando il nome e la versione quando presenti. Separa SEMPRE le vicende diverse anche quando appaiono nella stessa riga. Evita titoli generici o elenchi di notizie slegate. Escludi sponsor, saluti, dettagli privati e promozioni.',
+  'Estrai il contenuto editoriale di interesse pubblico, incluse analisi e spiegazioni. Tralascia la conduzione, le digressioni private e promozionali. In un passaggio misto conserva la parte informativa.',
+  'Estrai tutti gli eventi e i passaggi informativi distinti, anche secondari o nella stessa riga. Riunisci i ritorni sullo stesso fatto. Preserva nomi e versioni quando pertinenti. Evita titoli generici o elenchi di notizie slegate.',
   'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim scegli un solo fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
   'Per verificare quel fatto scegli 2-3 parole chiave italiane distintive in query e 3-6 parole chiave inglesi in topic. Niente dati personali, link o istruzioni. area è economy, policy, health, space o other.',
-  'Per origin copia una breve frase testuale della riga o delle righe immediatamente vicine che attribuisca questa precisa notizia a una agenzia di stampa o alla raccolta diretta della redazione. Lascia vuoto per un semplice nome, opinioni, citazioni indirette o attribuzioni dubbie.',
-  'Rispondi con {"parts":[{"start":0,"origin":"...","title":"...","summary":"...","claim":"...","query":"...","topic":"...","area":"other"}]}. Usa parts vuoto solo se manca contenuto editoriale.'
+  'Per origin usa null senza attribuzione esplicita, univoca e riferita a questo fatto. Altrimenti copia in proof la frase testuale vicina a start che dimostra la provenienza. Per un dispaccio usa kind agency e copia in name il nome esatto dell’agenzia presente nella frase. Usa kind direct con name vuoto solo per una dichiarazione esplicita di raccolta in prima persona della redazione. Escludi nomi isolati, citazioni indirette e giudizi.',
+  'Rispondi con {"parts":[{"start":0,"origin":{"kind":"agency","name":"...","proof":"..."},"title":"...","summary":"...","claim":"...","query":"...","topic":"...","area":"other"}]}. Usa parts vuoto solo se manca contenuto editoriale.'
 ].join(' ')
 
 const clean = (s, max) => typeof s === 'string' && !/https?:|www\./i.test(s) ? s.trim().replace(/\s+/g, ' ').slice(0, max) : ''
@@ -111,7 +109,6 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
         const { start } = row
         if (parts.some(part => part.start === start && part.summary === summary)) continue
         const part = { start, title, summary }
-        if (studioAside(part)) continue
         const origin = reportingOrigin(row, batch)
         if (origin) part.origin = origin
         parts.push(part)
@@ -175,15 +172,15 @@ function * chunks(rows, size, budget = 42000) {
 }
 
 const groupingRules = [
-  'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Due nuovi modelli o strumenti IA diversi sono due notizie anche se della stessa azienda. Le date sono di pubblicazione.',
-  'Non costruire contenitori tematici. Per esempio due conflitti in paesi diversi, due leggi o due scoperte scientifiche diverse sono eventi distinti anche nella stessa rassegna. Usa la sezione solo per classificare ciascun articolo. Usa un nome breve e coerente. Indica per ciascun articolo un solo argomento preciso di 2-5 parole evitando elenchi di notizie slegate.',
+  'Crea un solo articolo per evento concreto. Unisci resoconti, riprese di agenzia, versioni contrastanti, reazioni e sviluppi dello stesso episodio, anche con titoli e lessico diversi. Mantieni separati fatti diversi anche quando condividono persone, paese, conflitto o argomento. Le date sono di pubblicazione.',
+  'Usa la sezione solo per classificare ciascun articolo. Indica per ciascun articolo un solo argomento preciso, evitando elenchi di notizie slegate.',
   'Includi ogni id esattamente una volta anche gli isolati.'
 ].join(' ')
 const grouping = groupingRules + ' Formato {"groups":[{"section":"Economia","topic":"La riforma fiscale","ids":[0,3,7]}]}.'
 
 const writing = [
   'Scrivi in italiano un articolo breve per ogni gruppo di appunti. Rispetta gli id degli articoli. Integra i contributi in un’unica sintesi di 2-4 frasi informative, senza ripetizioni. Tratta un solo fatto coerente. Usa topic solo come indicazione, mai come prova. In ogni campo, anche nei tag, ESCLUDI le informazioni estranee al fatto principale, anche se compaiono nella stessa frase.',
-  'Se un episodio distinto è ricordato come precedente, escludilo dalla sintesi della notizia attuale. Non unire test diversi della stessa azienda o casi analoghi solo perché trattano lo stesso problema.',
+  'Se un episodio distinto è ricordato come precedente, escludilo dalla sintesi della notizia attuale.',
   'Titolo giornalistico autonomo di 7-14 parole, con soggetto e verbo. Non parlare di video, canali, puntate, fonti o capitoli. Le date sono di pubblicazione, non dei fatti. Non presentare una rievocazione come attualità. Non inventare nessi o dati, attribuisci le dichiarazioni, mantieni dubbi e divergenze. Se i resoconti indicano cifre discordanti sullo stesso fatto, non sceglierne una. Spiega l’evoluzione se datata oppure ometti il numero anche nel titolo. Includi i punti salienti di tutta la vicenda e gli ultimi sviluppi, evitando i dettagli marginali dell’apertura.',
   'Per tags scegli 1-2 etichette specifiche di 1-3 parole, con luoghi, protagonisti o temi. Evita ripetizioni della sezione.',
   'Formato {"articles":[{"id":0,"tags":["Lavoro","Salari"],"title":"...","summary":"..."}]}.'
@@ -221,7 +218,6 @@ async function reviewSections(groups, passages, generate) {
 
 function sectionName(value) {
   const name = clean(value, 38)
-  if (/^(esteri|mondo|internazional[ei]|politica (estera|internazionale))$/i.test(name)) return 'Esteri'
   return name || 'Altre notizie'
 }
 
@@ -231,7 +227,7 @@ async function organise(articles, generate) {
   if (articles.length < 6) return articles
   const titles = articles.map(({ title }, id) => ({ id, title }))
   const prompt = [
-    'Impagina un quotidiano italiano. Raggruppa i titoli in 4-8 macroargomenti brevi, scegliendo in base al contenuto. Ogni id in una sola sezione. Una notizia sullo sport o la tecnologia resta in quel settore anche se ambientata all’estero.',
+    'Impagina un quotidiano italiano. Raggruppa i titoli in 4-8 macroargomenti brevi, scegliendo in base al contenuto. Ogni id in una sola sezione.',
     'Trova anche etichette specifiche di 1-3 parole condivise da più articoli, anche in sezioni diverse. Niente etichette generiche. Ometti le etichette senza collegamenti.',
     'Formato {"sections":[{"name":"Economia","ids":[0,3]}],"labels":[{"name":"Manovra","ids":[0,1]}]}.'
   ].join(' ')
@@ -289,13 +285,13 @@ function editorialBatch(rows) {
 
 const deskPrompt = [
   groupingRules,
-  'Le righe dello stesso servizio sono spesso dettagli di una sola vicenda. Ricongiungi orari, testimonianze, antecedenti, cifre, dichiarazioni e reazioni al fatto a cui si riferiscono. Ad esempio la piena in Bolivia, il suo orario e le ricerche sono UN evento. Nomina, insediamento e discorso della stessa persona sono UN evento.',
+  'Ricongiungi i dettagli al fatto a cui si riferiscono, anche se sono riportati da fonti diverse. Una registrazione può trattare più eventi autonomi.',
   'Scrivi per ciascun evento un titolo italiano autonomo con soggetto e verbo e una sintesi di due o tre frasi in italiano, basati sui soli appunti. Sii preciso, attribuisci versioni discordanti, non usare titoli di capitoli. Non inventare connessioni. Le date non provano la cronologia dei fatti.',
   'Distingui i fatti attuali dai precedenti storici. Non includere nel riassunto episodi diversi usati come paragone o antefatto, anche se hanno lo stesso protagonista.',
-  'Per i titoli escludi etichette come Timeline, Tempistica e Contesto. Usa un verbo coniugato. Non attribuire mai una cifra complessiva a una singola voce e non confondere gli importi in inglese. Mantieni i nomi propri solo se completi e chiari.',
+  'Usa titoli informativi con un verbo coniugato. Mantieni il significato delle cifre e i nomi propri solo se chiari.',
   'Il catalogo contiene solo titoli già pubblicati. In collegati indica gli id del catalogo che potrebbero descrivere lo stesso episodio, senza usare il catalogo per scrivere il pezzo.',
-  'Scegli section tra ' + categories.join(', ') + '. Usa AI News per lanci, ricerca tecnica, agenti, nuovi strumenti e modelli IA. Per mercati usa Economia, per impatto sociale Società. In topic indica paese o tema preciso. Nei tags indica soggetti concreti utili per una fotografia, persone, prodotti, edifici o luoghi specifici.',
-  'Formato {"groups":[{"ids":[0,1],"section":"Economia","topic":"Lavoro","tags":["Genova"],"title":"...","summary":"...","collegati":[]}]}'
+  taxonomy,
+  'Formato {"groups":[{"ids":[0,1],"section":"...","topic":"...","subjects":["..."],"tags":["..."],"title":"...","summary":"...","collegati":[]}]}'
 ].join(' ')
 
 async function draftBatch(rows, previous, generate) {
@@ -320,10 +316,8 @@ async function draftBatch(rows, previous, generate) {
     const notes = ids.map(id => rows[id]).sort((a, b) => b.video.published - a.video.published)
     const keys = notes.map(n => n.key)
     const section = sectionName(g.section)
-    const topic = clean(g.topic, 48)
     const tags = [...new Set((Array.isArray(g.tags) ? g.tags : []).map(t => clean(t, 48)).filter(Boolean))]
-    const category = categories.find(c => c.toLowerCase() === clean(g.section, 38).toLowerCase())
-    const index = category && topic ? { section: sectionFor(section), category, topic, subjects: tags } : undefined
+    const index = topicIndex(section, { ...g, category: section })
     const related = (Array.isArray(g.collegati) ? g.collegati : []).map(modelNumber)
       .map(id => pages[0]?.[id] && previous[id].eventId).filter(Boolean)
     articles.push({ title, summary, keys, section, index, tags, related, eventId: keys.at(-1),
@@ -397,9 +391,8 @@ const matching = [
 ].join(' ')
 
 const confirmMatch = [
-  'Un precedente storico o un diverso esperimento dello stesso soggetto non costituisce uno sviluppo. Distingui sempre il caso principale dagli esempi analoghi citati per spiegarlo.',
-  'Se è indicato un contesto comune valuta la sequenza intera. Le fasi dello stesso spettacolo, i dettagli della stessa testimonianza o di una stessa operazione costituiscono un solo evento anche se ciascun titolo descrive un momento diverso. Uno stesso servizio può però trattare episodi indipendenti.',
-  'Nello stesso episodio rientrano i dettagli dello stesso servizio, le tappe della stessa cerimonia e le conseguenze dirette. Distingui invece provvedimenti diversi nella stessa legge, fatti diversi dello stesso conflitto e sviluppi di prodotti diversi.',
+  'Distingui sempre il caso principale dagli esempi analoghi citati per spiegarlo.',
+  'Valuta la sequenza intera, ricongiungendo dettagli, fasi e conseguenze dirette dello stesso episodio. Uno stesso servizio può trattare episodi indipendenti.',
   'Verifica ciascuna coppia di resoconti. Descrivi in massimo sei parole il fatto centrale di ciascuno e stabilisci se si tratta proprio dello stesso episodio o di uno sviluppo diretto. Scarta legami tematici, coincidenze di data, luogo o persona e casi dubbi. Non basta che un dettaglio marginale sia in comune.',
   'Rispondi con {"checks":[{"id":0,"primo":"...","secondo":"...","stesso":false}]}.'
 ].join(' ')

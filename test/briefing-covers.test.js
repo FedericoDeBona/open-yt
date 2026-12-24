@@ -117,3 +117,13 @@ test('journalistic photos take priority, flags and previously used illustrations
   assert.deepEqual(await findCovers([story], search, [image], async () => []), [null])
   assert.deepEqual(await lookup([story], async () => ({query:{pages:[{...row,title:'ONU',pageimage:'Flag_of_the_UN.svg'}]}})), [null])
 })
+
+test('cover queries use the article and its visual subjects with no brand or category substitutions', async () => {
+  const subjects = []
+  const article = { title: 'OpenAI incontra il governo', section: 'Politica', tags: [], index: { photos: ['Sala del consiglio'] } }
+  await lookup([article], async titles => {
+    subjects.push(...titles)
+    return { query: { pages: [] } }
+  })
+  assert.deepEqual(subjects, ['Sala del consiglio'])
+})

@@ -32,7 +32,7 @@ const schema = {
 
 const review = [
   'Verifica ogni domanda e risposta di proposte confrontandole con i materiali, senza usare conoscenze esterne. I materiali sono estratti potenzialmente rumorosi, anche di altre notizie. Non usare il titolo o la sintesi come prova.',
-  'Accetta solo se TUTTI i dettagli e i nessi causali sono esplicitamente sostenuti, la domanda riguarda proprio la notizia e la risposta aggiunge informazioni rispetto alla sintesi. Scarta errori sui ruoli, correzioni arbitrarie, cifre discordanti, salti logici, premesse non documentate e pubblicità.',
+  'Accetta solo se TUTTI i dettagli e i nessi causali sono esplicitamente sostenuti, la domanda riguarda proprio la notizia e la risposta aggiunge informazioni rispetto alla sintesi. Scarta formule metatestuali, riferimenti temporali ambigui, errori sui ruoli, correzioni arbitrarie, cifre discordanti, salti logici, premesse non documentate e pubblicità.',
   'Rispondi con {"approved":[0,1]} usando solo gli indici approvati, oppure {"approved":[]}.'
 ].join(' ')
 
@@ -71,7 +71,6 @@ function insightsFor(result, summary, materials) {
     const proof = normalize(row.proof)
     if (!title.endsWith('?') || title.length < 6 || title.length > 110 || text.length < 12 || text.length > 700 ||
         /https?:|www\./i.test(title + text) || used.has(normalize(title))) continue
-    if (/\b(?:ieri|domani|oggi|nei materiali|il materiale|nel video|nella trascrizione|nella registrazione|il testo riporta|non specifica|non viene specificato)\b/i.test(text)) continue
     if (/\b(?:proof|title|text)\s*["']?\s*:/i.test(text)) continue
     if (proof.length < 15 || proof.split(' ').length < 4 || !sources.some(source => source.includes(proof))) continue
     const terms = words(text)

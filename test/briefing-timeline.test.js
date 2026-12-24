@@ -19,7 +19,7 @@ const rows = text.map((text, i) => ({ key: i + '.0.0', text, videoId: String(i),
 const group = { title: 'OpenAI interrompe un esperimento sui chip', summary: text[2] + ' ' + text[1],
   keys: rows.map(n => n.key), eventId: 'event', tags: [], section: 'AI News', published: now - 5 * hour }
 const links = [[0, 1], [0, 2], [1, 3], [2, 4]].map(([i, j]) => ({ before: rows[i].key, after: rows[j].key }))
-const supplied = passi => async () => ({ notizie: [{ id: 0, antefatti: [], passi }] })
+const supplied = (passi, contesto = [], antefatti = []) => async () => ({ notizie: [{ id: 0, antefatti, contesto, passi }] })
 const transition = (prima, dopo, da, a) => ({ prima, dopo, da, a, tipo: 'esito' })
 
 test('the whole story is reviewed without publication timestamps, including reports not in a proposed pair', async () => {
@@ -31,7 +31,7 @@ test('the whole story is reviewed without publication timestamps, including repo
       transition(0, 2, 'avevano svolto', 'interrompe un esperimento'),
       transition(1, 3, 'hanno completato un test', 'spiega i rischi'),
       transition(2, 4, 'interrompe', 'matrimonio virtuale')
-    ])()
+    ], [0, 1, 3], [1])()
   })
   assert.deepEqual(result, [{ links: [], context: [text[1]] }])
 })
@@ -48,14 +48,15 @@ test('old suggestions are never displayed or counted until adjudicated, even on 
     now: () => time, account: () => ({}), compare: () => assert.fail(), uploads: async () => [],
     timelineReview: async events => {
       if (!calls++) throw Object.assign(Error('busy'), { status: 429 })
-      return reviewTimelines(events, supplied([]))
+      return reviewTimelines(events, supplied([], [0, 1, 3], [1]))
     } })
   let feed = open()
   assert.equal(feed.view().stories[0].timeline, undefined)
   await feed.refresh()
   assert.equal(saved.followups.links.filter(l => l.pending).length, 4)
   assert.equal(feed.view().stories[0].comparisons.length, 1)
-  assert.equal(feed.view().stories[0].background, text[1])
+  assert.equal(feed.view().stories[0].background, undefined)
+  assert.equal(feed.view().stories[0].summary, group.summary)
   feed = open()
   assert.equal(feed.view().stories[0].timeline, undefined)
   time = saved.compareRetry
@@ -83,7 +84,7 @@ test('only a connected, sourced progression survives, not repeated actions or in
   const same = ['I governi estendono la tregua di sei mesi.', 'I governi estendono la tregua fino a luglio.']
     .map((text, i) => ({...rows[i], text}))
   const [retold] = await reviewTimelines([timelineInput(group, same)], supplied([
-    transition(0, 1, 'estendono la tregua di sei mesi', 'estendono la tregua fino a luglio')
+    transition(0, 1, 'estendono la tregua', 'estendono la tregua')
   ]))
   assert.deepEqual(retold.links, [])
 })
@@ -116,4 +117,10 @@ test('updated counts require advancing observation times, not newer publication 
     ]))
     assert.equal(result.links.length, expected)
   }
+})
+
+test('a retrospective phrase alone cannot veto a grounded change or rewrite the summary', async () => {
+  const reports = ['Il porto chiude.', 'Il porto riapre, come annunciato mesi fa.'].map((text, i) => ({ ...rows[i], text }))
+  const [result] = await reviewTimelines([timelineInput(group, reports)], supplied([transition(0, 1, 'chiude', 'riapre')]))
+  assert.deepEqual(result, { links: [links[0]], context: [] })
 })

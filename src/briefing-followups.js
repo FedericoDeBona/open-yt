@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
 import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
-import { agencyOf } from './briefing-origins.js'
+import { agencyLookup } from './briefing-origins.js'
 import { timelineInput } from './briefing-timeline.js'
 import { lifetime } from './briefing-memory.js'
 
@@ -215,10 +215,14 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const time = now()
     const retained = new Set()
     const eligible = []
-    for (const { key, text, video, part, check } of notesFor(videos)) {
+    const reports = notesFor(videos)
+    const byEvent = Map.groupBy(reports, n => keys.get(n.key))
+    const sources = new Map()
+    for (const [id, rows] of byEvent) sources.set(id, agencyLookup(rows.map(n => n.part)))
+    for (const { key, text, video, part, check } of reports) {
       if (!keys.has(key) || check?.verdict === 'false' || video.published > time) continue
       const prior = old.get(key)
-      const agency = agencyOf(part, video.channelId)
+      const agency = sources.get(keys.get(key))(part, video)
       const same = !prior?.review && prior?.agency === agency && prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
       if ((video.recoveredAt ?? video.published) + lifetime <= time && !(same && until.get(key) > time)) continue
       if (same) retained.add(key)
@@ -267,19 +271,12 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const byEvent = Map.groupBy(notes, n => n.eventId)
     const pending = new Set(links.filter(l => l.pending).map(l => byKey.get(l.after)?.eventId))
     const events = groups.filter(g => pending.has(g.eventId)).map(g => timelineInput(g, byEvent.get(g.eventId)))
-      .sort((a, b) => Number(b.retrospective) - Number(a.retrospective))
     const active = new Set(groups.map(g => g.eventId))
     const retained = links.filter(l => !l.pending || active.has(byKey.get(l.after)?.eventId))
-    if (retained.length !== links.length) store(notes, retained)
-    // An explicitly identified precedent stays separate even when
-    // the provider is unavailable during the review.
-    let changed = retained.length !== links.length
-    for (const { group, context } of events) {
-      if (!context.length || group.background?.length) continue
-      group.background = context
-      changed = true
+    if (retained.length !== links.length) {
+      store(notes, retained)
+      save()
     }
-    if (changed) save()
     const nominated = new Set(links.filter(l => !l.kind).map(l => l.after))
     let batch = [], size = 0
     async function publish() {

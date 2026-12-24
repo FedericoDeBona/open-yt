@@ -141,12 +141,13 @@ test('all extracted events are retained, including later transcript batches', as
 
 test('a wire requires a matching attribution and two outlets using it do not claim independent reporting', () => {
   const proof = 'According to Reuters the port is open'
-  const origin = reportingOrigin({ start: 5, origin: proof }, [[5, proof]])
+  const attribution = { kind: 'agency', name: 'Reuters', proof }
+  const origin = reportingOrigin({ start: 5, origin: attribution }, [[5, proof]])
   assert.equal(origin, 'Reuters')
-  assert.equal(reportingOrigin({ start: 5, origin: proof }, [[5, 'The port is open']]), undefined)
-  assert.equal(reportingOrigin({ start: 5, origin: 'Reuters' }, [[5, proof]]), undefined)
+  assert.equal(reportingOrigin({ start: 5, origin: attribution }, [[5, 'The port is open']]), undefined)
+  assert.equal(reportingOrigin({ start: 5, origin: { ...attribution, proof: 'Reuters' } }, [[5, proof]]), undefined)
   const own = 'Our correspondent witnessed the reopening'
-  assert.equal(reportingOrigin({ start: 5, origin: own }, [[5, own]]), 'direct')
+  assert.equal(reportingOrigin({ start: 5, origin: { kind: 'direct', proof: own } }, [[5, own]]), 'direct')
   const videos = [a, b].map((channelId, i) => ({ ...video(i), channelId, parts: [{ ...part, origin }] }))
   const [story] = stories(videos, [{ ...part, keys: ['0.0.0', '1.0.0'], tags: [], section: 'Cronaca' }])
   assert.ok(story.parts.every(p => p.provenance === 'Agenzia in comune · Reuters'))
@@ -521,4 +522,15 @@ test('temporary model unavailability resumes independently of channel scans, inc
   await feed.refresh()
   assert.equal(feed.view().stories.length, 1)
   assert.equal(calls, 2)
+})
+
+test('any explicitly credited wire can match its own publication without a channel override', () => {
+  const proof = 'Lo riferisce Agenzia Porto, citando il bollettino.'
+  const source = name => reportingOrigin({ start: 5, origin: { kind: 'agency', name, proof } }, [[5, proof]])
+  assert.equal(source('Agenzia Porto'), 'Agenzia Porto')
+  assert.equal(source('Fonte diversa'), undefined)
+  const videos = [a, b].map((channelId, i) => ({ ...video(i), channelId, channelName: i ? 'Giornale' : 'Agenzia Porto',
+    parts: [{ ...part, origin: i ? source('Agenzia Porto') : undefined }] }))
+  const [story] = stories(videos, [{ ...part, keys: ['0.0.0', '1.0.0'], tags: [], section: 'Cronaca' }])
+  assert.ok(story.parts.every(p => p.provenance === 'Agenzia in comune · Agenzia Porto'))
 })

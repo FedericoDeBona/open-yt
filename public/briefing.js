@@ -167,7 +167,6 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
       blocked.append(chip)
     }
     const names = new Set(data.stories.flatMap(s => [s.section, s.topic]))
-    for (const name of ['Sport', 'Clima', 'Sponsor', 'Pubblicità']) if (!data.exclusions.includes(name)) names.add(name)
     suggestions.replaceChildren()
     for (const name of names) {
       if (!name || name === 'Altri temi' || name === 'Altre notizie') continue

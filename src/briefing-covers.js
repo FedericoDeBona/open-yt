@@ -1,44 +1,18 @@
 import { createHash } from 'node:crypto'
-import { categoryFor } from './briefing-topics.js'
 import { commonsThumbnail, pageImages, publisherCovers } from './sources.js'
 
 // Only search for illustration subjects from the selected channels' articles.
 // These pages never enter the evidence pool or the editorial model.
-const context = new Map([
-  ['AI News', ['Centro elaborazione dati', 'Processore grafico']],
-  ['Israele/Palestina', ['Gerusalemme', 'Striscia di Gaza']],
-  ['Russia/Ucraina', ['Kiev', 'Cremlino di Mosca']],
-  ['ONU', ['Palazzo di vetro delle Nazioni Unite', 'Consiglio di sicurezza delle Nazioni Unite']],
-  ['Iran', ['Teheran', 'Stretto di Hormuz']],
-  ['Stati Uniti', ['Campidoglio (Washington)', 'Casa Bianca']],
-  ['Unione europea', ['Parlamento europeo', 'Bruxelles']],
-  ['Politica', ['Palazzo Montecitorio', 'Palazzo Chigi']],
-  ['Economia', ['Borsa Italiana', 'Banca centrale europea']],
-  ['Tecnologia', ['Microprocessore', 'Computer']]
-])
 const key = s => s.replace(/_/g, ' ').trim().toLowerCase()
 
-const related = [
-  [/\b(openai|gpt|chatgpt)\b/i, ['ChatGPT', 'Sam Altman']],
-  [/\b(anthropic|claude)\b/i, ['Dario Amodei']],
-  [/\b(criptovalut\w*|binance|bitcoin|stablecoin|crypto)\b/i, ['Bitcoin', 'Blockchain']],
-  [/\b(lunar\w*|superluna|artemis)\b/i, ['Luna']],
-  [/\b(iran|teheran|hormuz)\b/i, ['Stretto di Hormuz', 'Iran']],
-  [/\b(ucrain\w*|kiev|kyiv)\b/i, ['Kiev', 'Cremlino di Mosca']]
-]
-
 function subjects(article) {
-  const title = article.title
+  const { title, tags = [], index } = article
+  const visual = [...(index?.photos || []), ...tags]
   const names = title.match(/\b[A-ZÀ-Ú][\p{L}’-]+(?: [A-ZÀ-Ú][\p{L}’-]+)+|\b[A-Z]{2,}\b/gu) || []
-  const labels = [...(article.tags || []), article.index?.topic, ...(article.index?.subjects || [])]
-    .filter(s => typeof s === 'string' && /^[\p{L}\p{N} ()'’.-]+$/u.test(s))
-  const mentioned = labels.filter(s => key(title).includes(key(s)))
-
-  const section = categoryFor(article)
-  const specific = related.flatMap(([pattern, terms]) => pattern.test(title) ? terms : [])
-  const primary = [...names, ...mentioned].filter(s => !['AI', 'IA', 'Santo Stefano'].includes(s))
-  const subjects = [...new Set([...primary, ...specific])]
-  return { primary: subjects, fallback: [...new Set([...labels, ...(context.get(section) || [])])].filter(s => !subjects.includes(s)) }
+  const primary = [...new Set([...visual, ...names])].filter(s => /^[\p{L}\p{N} ()'’.-]+$/u.test(s))
+  const fallback = [...new Set([index?.topic, ...(index?.subjects || [])])]
+    .filter(s => s && !primary.includes(s) && key(title).includes(key(s)))
+  return { primary, fallback }
 }
 
 async function lookup(titles, search, english = false) {

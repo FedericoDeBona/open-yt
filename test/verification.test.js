@@ -283,3 +283,13 @@ test('a transcript guide cannot turn narration into public search terms by label
   const claims = lines.map(([start, claim]) => ({ ...plan, start, claim, kind: 'fact' }))
   assert.deepEqual(prepareClaims(claims, lines).map(item => item.start), [50, 70])
 })
+
+test('the evidence review accepts country translations outside the original examples', async () => {
+  const claim = 'Il Portogallo ha pubblicato il rapporto nel 2024.'
+  const complete = async (_, data) => data.claims ?
+    { reviews: [{ id: 0, presente: true, verdict: 'confirmed', riscontro: 'Pubblicazione nel 2024.' }] } :
+    { checks: [{ id: 0, verdict: 'confirmed', reason: 'Il rapporto risale al 2024.', evidence: ['F0'] }] }
+  const [item] = await verify([[0, 'In Portogallo. ' + claim]], { candidates: [{ claim, start: 0, search: plan }] },
+    complete, async () => [{ ...source, text: 'Portugal published its annual report in 2024.' }])
+  assert.equal(item.verdict, 'confirmed')
+})

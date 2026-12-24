@@ -153,11 +153,21 @@ async function clarify(results, sourcesByUrl, video, complete) {
 
 // A repeated country name in the Italian transcript may be translated in
 // international coverage. Keep the literal check for people's names.
-const countries = new Map([
-  ['Ucraina', /\bukrain(?:e|ians?)\b/], ['Germania', /\bgerman(?:y|s)?\b/], ['Francia', /\bfrance\b/],
-  ['Spagna', /\bspain\b/], ['Italia', /\bitaly\b/], ['Cina', /\bchina\b/],
-  ['Giappone', /\bjapan\b/], ['Polonia', /\bpoland\b/]
-])
+const countries = new Map()
+const regionNames = language => new Intl.DisplayNames(language, { type: 'region', fallback: 'none' })
+const italian = regionNames('it'), english = regionNames('en')
+const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'
+for (const a of letters) for (const b of letters) {
+  const name = italian.of(a + b), translation = english.of(a + b)
+  if (name && translation) countries.set(name, translation.toLowerCase())
+}
+
+function translatedCountry(name, cited) {
+  const translation = countries.get(name)
+  if (!translation) return false
+  const words = text => ' ' + text.replace(/[^\p{L}]+/gu, ' ').trim() + ' '
+  return words(cited).includes(words(translation))
+}
 
 async function review(checks, lines, complete, context) {
   const names = namesInSpeech(lines)
@@ -166,7 +176,7 @@ async function review(checks, lines, complete, context) {
     if (check.verdict === 'opinion' || !check.evidence.length) continue
     const cited = check.evidence.map(e => e.quote).join(' ').toLowerCase()
     const unsupported = names.some(name => check.claim.includes(name) && !cited.includes(name.toLowerCase()) &&
-      !countries.get(name)?.test(cited))
+      !translatedCountry(name, cited))
     const figures = new Set(numbers(cited))
     const asserted = check.verdict === 'confirmed' ? check.claim + ' ' + check.reason : check.reason
     const causal = check.verdict === 'confirmed' && causation.test(check.claim) && !causation.test(cited)
