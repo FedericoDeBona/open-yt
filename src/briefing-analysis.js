@@ -61,7 +61,7 @@ function generator() {
   }
 }
 
-const evidenceVersion = 1
+const evidenceVersion = 2
 const waiting = claim => ({
   claim, verdict: 'unknown', status: 'pending', reason: 'Verifica in coda. Il controllo riprenderà automaticamente.', evidence: []
 })
@@ -72,8 +72,16 @@ export function queueEvidence(video) {
   if (video.unavailable) return false
   let queued = false
   for (const { part, check } of notesFor([video])) {
-    if (check?.verdict !== 'unknown' || !check.claim || part.evidenceVersion === evidenceVersion || check.status === 'pending') continue
-    part.retryCheck ??= { claim: check.claim, start: part.start }
+    if (!check?.claim || check.status === 'pending') continue
+    if (check.verdict === 'false' && part.evidenceVersion !== evidenceVersion && check.evidence?.length) {
+      // Recheck older refutations for comparable scope using the exact
+      // citations. Incorrect refutations may have prevented a feature.
+      part.retryCheck = { claim: check.claim, start: part.start, pendingReview: [{ ...check, start: part.start }] }
+      delete video.formatReviewed
+      delete video.formatDraft
+    } else if (check.verdict === 'unknown' && !part.evidenceVersion) {
+      part.retryCheck ??= { claim: check.claim, start: part.start }
+    } else continue
     part.check = { ...waiting(check.claim), evidence: check.evidence }
     queued = true
   }
@@ -82,7 +90,7 @@ export function queueEvidence(video) {
 }
 
 async function restoreSearches(candidates, generate) {
-  const missing = candidates.filter(({ candidate }) => !candidate.search)
+  const missing = candidates.filter(({ candidate }) => !candidate.search && !candidate.pendingReview)
   for (const batch of chunks(missing, c => c.candidate.claim.length + c.part.title.length + 100, 4000)) {
     const fatti = batch.map(({ candidate, part }, id) => ({ id, claim: candidate.claim, titolo: part.title }))
     const { items } = await generate([
@@ -166,10 +174,10 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   const lookup = reportLookup(video.published, (page, image) => pictures.set(page, image), () => videoDetails(video.id))
   if (retry) await restoreSearches(candidates, generate)
   // Never mix saved first-pass evidence with items that still need a search.
-  const batches = [true, false].flatMap(resume => [...chunks(
-    candidates.filter(c => !!c.candidate.pendingReview === resume && c.candidate.search), () => 1, 3
-  )])
-  let pending = candidates.some(c => !c.candidate.search)
+  const reviews = candidates.filter(c => c.candidate.pendingReview)
+  const searches = candidates.filter(c => !c.candidate.pendingReview && c.candidate.search)
+  const batches = [...chunks(reviews, () => 1, 3), ...chunks(searches, () => 1, 3)]
+  let pending = reviews.length + searches.length !== candidates.length
   for (const batch of batches) {
     const context = { news: true, candidates: batch.map(entry => entry.candidate), video: { published }, notes }
     let checks

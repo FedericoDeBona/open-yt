@@ -115,3 +115,27 @@ test('backfill keeps articles and results, resumes incomplete checks, never re-e
   assert.equal(queueEvidence({ ...video, ...done }), false)
   assert.deepEqual(done.parts.map(p => p.summary), video.parts.map(p => p.summary))
 })
+
+test('a different figure cannot refute a claim unless both the scope and the contradiction are verified', async () => {
+  const fact = 'Il porto ha movimentato 12 milioni di tonnellate.'
+  const citation = { title: page.title, url: page.url, quote: 'Il porto ha movimentato 8 milioni di tonnellate di merci sfuse.' }
+  for (const [ambito, incompatibili, expected] of [
+    ['sottoinsieme', true, 'unknown'], ['identico', false, 'unknown'], [undefined, undefined, 'unknown'], ['identico', true, 'false']
+  ]) {
+    const quote = expected === 'false' ? citation.quote.replace('di merci sfuse', 'in totale') : citation.quote
+    const check = { claim: fact, verdict: 'false', reason: quote, evidence: [{ ...citation, quote }] }
+    const video = { id: 'test', published, source: 'Sottotitoli YouTube', formatReviewed: true,
+      parts: [{ title: 'Porto', summary: fact, start: 0, evidenceVersion: 1, check }] }
+    assert.ok(queueEvidence(video))
+    assert.equal(video.parts[0].check.status, 'pending')
+    assert.equal(video.parts[0].check.verdict, 'unknown')
+    const result = await analyzeVideo({ transcript: async () => ({ cues: [{ start: 0, text: fact }] }) },
+      video, {}, () => {}, async (_, data) => {
+        assert.equal(data.claims[0].evidence[0].context, quote)
+        return { reviews: [{ id: 0, presente: true, verdict: 'false', riscontro: quote, ambito, incompatibili }] }
+      })
+    assert.equal(result.parts[0].check.verdict, expected)
+    assert.equal(result.parts[0].check.evidence[0].quote, quote)
+    assert.equal(queueEvidence({ ...video, ...result }), false)
+  }
+})
