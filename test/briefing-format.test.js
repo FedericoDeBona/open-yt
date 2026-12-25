@@ -323,3 +323,21 @@ test('an unrelated cached feature is replaced only once the independent articles
   assert.equal(checks, 1)
   assert.equal(resumed.view().stories.length, 3)
 })
+
+test('revisits a previously flat analysis without turning a short news report into a feature', async () => {
+  const copy = { ...video, formatReviewed: 2 }
+  const flat = [{ ...groups(copy)[0], keys: groups(copy).flatMap(g => g.keys) }]
+  for (const cronaca of [true, false]) {
+    let calls = 0
+    const store = fixture(copy, {
+      format: v => reviewFormat(v, async () => { calls++; return outline }),
+      coherence: (v, discarded) => coherentFeature(v, discarded, async () => ({ soggetto: 'Tradizioni', cronaca, estranei: [] }))
+    }, flat)
+    await store.open().refresh()
+    const reopened = store.open()
+    await reopened.refresh()
+    assert.equal(calls, 1)
+    assert.equal(reopened.view().stories[0].chapters?.length, cronaca ? undefined : 2)
+    assert.equal(reopened.view().stories[0].eventId, flat[0].eventId)
+  }
+})

@@ -215,7 +215,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const time = now()
     const retained = new Set()
     const eligible = []
-    const reports = notesFor(videos)
+    const reports = notesFor(videos).filter(n => !n.recapOf || keys.get(n.key) !== keys.get(n.recapOf))
     const byEvent = Map.groupBy(reports, n => keys.get(n.key))
     const sources = new Map()
     for (const [id, rows] of byEvent) sources.set(id, agencyLookup(rows.map(n => n.part)))

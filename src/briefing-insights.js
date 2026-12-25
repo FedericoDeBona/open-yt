@@ -94,6 +94,7 @@ export function insightWriter(videos, cache, generate = createAI().generate) {
     for (const key of article.keys) {
       const note = notes.get(key)
       if (!note) throw new Error('Missing passage')
+      if (note.recapOf && article.keys.includes(note.recapOf)) continue
       const { video, part, check, text } = note
       if (check) verifiche.push(editorialCheck(check))
       if (check?.verdict === 'false') continue

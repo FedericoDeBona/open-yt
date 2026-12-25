@@ -10,6 +10,7 @@ import { reviewTimelines } from './briefing-timeline.js'
 import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
 import { insightWriter } from './briefing-insights.js'
 import { coherentFeature, formatVersion, reviewFormat } from './briefing-format.js'
+import { reviewRecaps } from './briefing-recaps.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
 import { describeOrigins } from './briefing-origins.js'
@@ -135,7 +136,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   consistency, disclosures, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
-  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
+  analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format, recaps,
   coherence = format === reviewFormat ? coherentFeature : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
@@ -169,6 +170,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }, timelineReview)
   let migrated = false
   const needsFormat = v => draft && format && v.parts?.length && v.formatReviewed !== formatVersion && !v.retired?.length && !v.unavailable
+  const needsRecaps = v => draft && recaps && v.parts?.length && !v.recaps && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
     video.channelName ??= state.channels.find(c => c.id === video.channelId)?.name
     if (memory && analyze === analyzeVideo && queueEvidence(video)) {
@@ -186,6 +188,17 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const belongs = key => key.startsWith(video.id + '.')
     const articles = state.groups.filter(a => a.keys.some(belongs))
     const used = new Set(articles.flatMap(a => a.keys))
+    // The previous migration skipped intact but flat analyses. Offer a
+    // chapter outline only for those, leaving existing digests untouched.
+    if (video.formatReviewed === 2) {
+      if (articles.length === 1 && !articles[0].chapters && articles[0].keys.every(belongs) &&
+          video.parts.filter(p => !p.aside).length > 1) state.regroup = true
+      else {
+        video.formatReviewed = formatVersion
+        migrated = true
+      }
+      continue
+    }
     if (!legacy && notesFor([video]).every(n => used.has(n.key)) &&
         (articles.length === 1 || articles.some(a => !a.keys.every(belongs)))) {
       video.formatReviewed = formatVersion
@@ -210,7 +223,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // editorial layer once, keeping the video analyses and completed checks.
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
   const needsReconciliation = () => memory && state.groups.some(article => article.reconciled !== reviewVersion)
-  if (needsReconciliation() || (coherence && state.groups.some(g => g.chapters && !g.coherent))) state.regroup = true
+  if (needsReconciliation() || state.videos.some(needsRecaps) || (coherence && state.groups.some(g => g.chapters && !g.coherent))) state.regroup = true
   // Resume from the last published events, including editions left with
   // unassigned chapters by the earlier all-or-nothing grouping job.
   function pendingNotes() {
@@ -309,7 +322,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, chapterReviewed, chapterRetry, formatReviewed, formatDraft, featureDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
+      videos: videos.map(({ parts, retired, extraction, chapterReviewed, chapterRetry, formatReviewed, formatDraft, featureDraft, recaps, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -721,6 +734,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         delete state.drafts
         delete state.checkedPairs
         delete video.retired
+        delete video.recaps
         delete video.formatReviewed
         delete video.formatDraft
         delete video.featureDraft
@@ -787,6 +801,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
             else delete decision.feature
           }
           applyFormat(state, video, decision, now())
+          delete video.recaps
           delete video.featureDraft
           delete video.formatDraft
           video.formatReviewed = formatVersion
@@ -808,6 +823,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         }
         const review = needsReview()
         const base = previous.filter(a => a.coherent !== false && (!review || a.chapters))
+        for (const video of videos.filter(needsRecaps)) {
+          const notes = notesFor([video])
+          const intact = base.some(a => notes.every(n => a.keys.includes(n.key)))
+          progress = 'Collego le anticipazioni alle notizie'
+          const links = intact || notes.length < 2 ? {} : await recaps(notes)
+          if (state.groups !== previous || !state.videos.includes(video)) return false
+          video.recaps = links
+          save()
+        }
         const keys = new Set(notesFor(videos).map(n => n.key))
         let pending = state.drafts
         if (!pending?.length || !pending.every(a => a.keys.every(k => keys.has(k)))) {
@@ -990,7 +1014,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
 export function briefingRoutes(app, allow, transcripts) {
   const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, consistency: consistencyTask, disclosures: checkDisclosures,
-    writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
+    writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat, recaps: reviewRecaps })
   const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.

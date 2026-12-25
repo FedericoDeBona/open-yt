@@ -330,7 +330,7 @@ async function organise(articles, generate) {
 // A chapter can contain several unrelated events. Give each sentence its
 // own editorial reference while retaining the timestamp of the original note.
 export function notesFor(videos) {
-  return videos.flatMap(video => (video.parts || []).flatMap((part, i) => {
+  const notes = videos.flatMap(video => (video.parts || []).flatMap((part, i) => {
     if (part.aside) return []
     const sentences = sentencesOf(part.summary)
     const claim = part.check?.claim.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) || []
@@ -341,6 +341,12 @@ export function notesFor(videos) {
       key: source + '.' + j, source, video, part, text, check: j === checked ? part.check : undefined
     })).filter(note => !video.retired?.includes(note.key))
   }))
+  const live = new Set(notes.map(n => n.key))
+  for (const n of notes) {
+    const target = n.video.recaps?.[n.key]
+    if (target?.startsWith(n.video.id + '.') && live.has(target) && !n.video.recaps[target]) n.recapOf = target
+  }
+  return notes
 }
 
 // A live batch is also its own restart point. Keep consecutive sentences
@@ -419,7 +425,7 @@ async function draftBatch(rows, previous, generate) {
 
 export async function nextDraft(videos, previous, generate = generator()) {
   const taken = new Set(previous.flatMap(a => a.keys))
-  const rows = notesFor(videos).filter(n => !taken.has(n.key))
+  const rows = notesFor(videos).filter(n => !n.recapOf && !taken.has(n.key))
   if (!rows.length) return []
   let batch = editorialBatch(rows)
   while (true) {
@@ -478,7 +484,7 @@ function describe(entry, id) {
 
 // Coalesce connected events once, even when a new report bridges two earlier
 // headings. Preserve the earliest existing identity through a rewrite.
-function combine(entries, edges) {
+function combine(entries, edges, separate = []) {
   const parent = entries.map((_, i) => i)
   function find(i) {
     while (parent[i] !== i) {
@@ -490,6 +496,10 @@ function combine(entries, edges) {
   for (const [a, b] of edges) {
     if (!entries[a] || !entries[b]) continue
     const x = find(a), y = find(b)
+    if (x === y) continue
+    // A broad report can match two distinct events. Never let a chain
+    // of positive matches override a direct decision to keep them apart.
+    if (separate.some(([i, j]) => (find(i) === x && find(j) === y) || (find(i) === y && find(j) === x))) continue
     parent[Math.max(x, y)] = Math.min(x, y)
   }
   const sets = new Map()
@@ -533,7 +543,8 @@ async function reconcile(open, next, generate) {
   const pairs = [...candidates.values()].map(({ first, second }, id) => ({
     id, prima: first.text, seconda: second.text, edge: [existing.indexOf(first), open.length + fresh.indexOf(second)]
   }))
-  return combine(open.concat(next), await reviewPairs(pairs, generate))
+  const { edges, separate } = await reviewPairs(pairs, generate)
+  return combine(open.concat(next), edges, separate)
 }
 
 async function reviewPairs(pairs, generate, checkpoint) {
@@ -558,7 +569,8 @@ async function reviewPairs(pairs, generate, checkpoint) {
     }
     checkpoint?.save()
   }
-  return edges
+  const accepted = new Set(edges)
+  return { edges, separate: pairs.map(p => p.edge).filter(edge => !accepted.has(edge)) }
 }
 
 async function writeEvents(entries, generate) {
@@ -572,7 +584,8 @@ async function writeEvents(entries, generate) {
     const batch = pending.slice(i, i + 8)
     const input = []
     for (const [id, { section, topic, notes }] of batch.entries()) {
-      const reports = notes.map(({ video, text, check }) => ({ verifica: editorialCheck(check), day: new Date(video.published).toISOString().slice(0, 10), text }))
+      const keys = new Set(notes.map(n => n.key))
+      const reports = notes.filter(n => !keys.has(n.recapOf)).map(({ video, text, check }) => ({ verifica: editorialCheck(check), day: new Date(video.published).toISOString().slice(0, 10), text }))
       let context
       for (const lines of chunks(reports.reverse(), row => row.text.length + 40)) {
         if (context) {
@@ -655,8 +668,39 @@ export async function joinEvents(videos, groups, links, generate) {
 // batch and across batches. Shared words nominate pairs, never decide a merge.
 export const reviewVersion = 3
 
+// Attach previews only after their detailed report has actually been
+// drafted. This also repairs saved editions without reanalysing a video.
+async function attachRecaps(articles, passages, generate) {
+  const owners = new Map()
+  for (const a of articles) for (const key of a.keys) owners.set(key, a)
+  const moves = new Map()
+  for (const { key, recapOf, video } of passages.values()) {
+    if (!recapOf) continue
+    const from = owners.get(key), to = owners.get(recapOf)
+    if (!to || to.chapters || from?.chapters) continue
+    if (from && from !== to && from.keys.some(k => !k.startsWith(video.id + '.'))) continue
+    moves.set(key, to)
+  }
+  if (!moves.size) return articles
+  const tails = Map.groupBy([...moves.keys()], key => moves.get(key))
+  const ready = [], rewrite = []
+  for (const a of articles) {
+    const keys = a.keys.filter(k => !moves.has(k)).concat(tails.get(a) || [])
+    if (!keys.length) continue
+    if (a.keys.some(k => moves.has(k) && moves.get(k) !== a)) {
+      // Some unrelated material left this story. Rebuild only this copy,
+      // keeping its identity and original editorial window.
+      rewrite.push({ section: a.section, notes: keys.map(k => passages.get(k)),
+        eventId: a.eventId, published: a.published, cachedAt: a.cachedAt })
+    } else ready.push({ ...a, keys })
+  }
+  if (rewrite.length) ready.push(...await writeEvents(rewrite, generate ?? generator()))
+  return ready
+}
+
 export async function reconcileHeadlines(videos, articles, generate, checkpoint) {
   const passages = new Map(notesFor(videos).map(n => [n.key, n]))
+  articles = await attachRecaps(articles, passages, generate)
   const recordings = articles.map(a => new Set(a.keys.map(k => passages.get(k)?.video.id).filter(Boolean)))
   const names = new Set()
   const tokens = articles.map(({ title }) => {
@@ -676,10 +720,10 @@ export async function reconcileHeadlines(videos, articles, generate, checkpoint)
       const shared = [...tokens[i]].filter(w => tokens[j].has(w))
       const common = []
       if (sameRecording) {
-        const sources = new Set(a.keys.map(k => passages.get(k)?.source))
+        const sources = new Set(a.keys.map(k => passages.get(k)).filter(n => n && !n.recapOf).map(n => n.source))
         for (const k of b.keys) {
           const note = passages.get(k)
-          if (note && sources.has(note.source) && !common.includes(note.part.summary)) common.push(note.part.summary)
+          if (note && !note.recapOf && sources.has(note.source) && !common.includes(note.part.summary)) common.push(note.part.summary)
         }
       }
       if (!suggested && !common.length && a.title !== b.title && shared.length < 2 && !shared.some(w => names.has(w))) continue
@@ -692,11 +736,11 @@ export async function reconcileHeadlines(videos, articles, generate, checkpoint)
   let result = articles
   if (pairs.length) {
     generate ??= generator()
-    const edges = await reviewPairs(pairs, generate, checkpoint)
+    const { edges, separate } = await reviewPairs(pairs, generate, checkpoint)
     if (edges.length) {
       const entries = previousEvents(articles, new Map(notesFor(videos).map(n => [n.key, n])))
       if (entries.length !== articles.length) throw new Error('Missing event references')
-      result = await writeEvents(combine(entries, edges), generate)
+      result = await writeEvents(combine(entries, edges, separate), generate)
     }
   }
   return result.map(({ related, ...article }) => ({ ...article, reconciled: reviewVersion }))
