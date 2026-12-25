@@ -700,9 +700,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         ...transcripts, onApify: () => { apify++ },
         saveChecks(parts) {
           if (!state.videos.includes(video) || video.unavailable) return
-          // A refutation must invalidate the affected articles atomically
-          // with the final update below. Other checks can appear as they finish.
-          if (parts.some((p, i) => p.check?.verdict === 'false' && video.parts[i].check?.verdict !== 'false')) return
+          // Evidence updates keep their sentence IDs. Publish the warning
+          // immediately while the editor prepares any necessary correction.
           video.parts = structuredClone(parts)
           save()
         },
@@ -716,8 +715,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       delete video.extraction
       // A retry can replace a passage without changing its array index.
       const changed = !video.parts || value.parts.length !== video.parts.length ||
-          video.parts.some((p, i) => value.parts[i].summary !== p.summary ||
-            (p.check?.verdict !== 'false' && value.parts[i].check?.verdict === 'false'))
+          video.parts.some((p, i) => value.parts[i].summary !== p.summary)
       if (video.parts && changed) {
         state.groups = state.groups.filter(g => !g.keys.some(k => k.startsWith(video.id + '.')))
         delete state.drafts

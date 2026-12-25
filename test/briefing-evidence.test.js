@@ -228,3 +228,44 @@ test('previous confirmations are independently reviewed once without fetching th
   assert.equal(done.parts[0].check.verdict, 'confirmed')
   assert.equal(queueEvidence({ ...video, ...done }), false)
 })
+
+test('inconclusive sources, missing reviews and disputed attribution produce distinct explanations', async () => {
+  const fact = { start: 0, claim, verdict: 'unknown', reason: 'Esito non conclusivo',
+    evidence: [{ title: page.title, url: page.url, quote: page.text }] }
+  for (const [result, reason] of [
+    [{ presente: true, verdict: 'unknown', riscontro: 'Non è indicata la data.' }, /Non è indicata la data/],
+    [null, /riscontro completo/],
+    [{ presente: false, verdict: 'reject', riscontro: 'Assente' }, /attribuire/],
+    [{ presente: true, verdict: 'confirmed', riscontro: 'Nel 2088' }, /dettagli/]
+  ]) {
+    const [review] = await verify([[0, claim]], { news: true, candidates: [{ claim, pendingReview: [fact] }] },
+      async () => ({ reviews: result ? [{ id: 0, ...result }] : [] }), assert.fail)
+    assert.equal(review.verdict, 'unknown')
+    assert.match(review.reason, reason)
+    assert.doesNotMatch(review.reason, /non concordano/)
+  }
+})
+
+test('reassessing unresolved citations in cache reuses only the original documents and still requires two checks', async () => {
+  const quote = { title: page.title, url: page.url, quote: page.text }
+  const part = { title: 'Porto', summary: claim, start: 0, evidenceVersion: 3, check: { claim, verdict: 'unknown', evidence: [quote] } }
+  const video = { id: 'id', title: 'Porto', source: 'Sottotitoli YouTube', published, duration: 150,
+    parts: [part, { ...part, start: 1, check: { ...part.check, evidence: [] } }, { ...part, start: 2, check: { ...part.check, verdict: 'partial' } }] }
+  assert.ok(queueEvidence(video))
+  assert.deepEqual(video.parts.map(p => !!p.retryCheck), [true, false, false])
+  let calls = 0
+  const result = await analyzeVideo({ transcript: async () => ({ cues: [{ start: 0, text: claim }] }) }, video,
+    { details: assert.fail }, () => {}, async (_, data) => {
+      calls++
+      if (data.search_web) {
+        assert.deepEqual(data.search_web.map(e => e.text), [page.text])
+        return { checks: [{ id: 0, verdict: 'confirmed', reason: page.text, evidence: ['F0'] }] }
+      }
+      assert.equal(data.claims[0].explanation, undefined)
+      return { reviews: [{ id: 0, presente: true, verdict: 'unknown', riscontro: 'Data incerta' }] }
+    })
+  assert.equal(calls, 2)
+  assert.equal(result.parts[0].check.verdict, 'unknown')
+  assert.deepEqual(result.parts[0].check.evidence, [quote])
+  assert.equal(queueEvidence({ ...video, ...result }), false)
+})

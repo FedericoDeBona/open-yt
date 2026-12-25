@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createBriefing } from '../src/briefing.js'
 import { consistencyTask } from '../src/briefing-consistency.js'
 import { nextDraft } from '../src/briefing-analysis.js'
 
@@ -51,4 +52,41 @@ test('unverified edits cannot add figures, URLs or make changes to unrelated IDs
     await assert.rejects(consistencyTask(item, notes)(async () => ({ modifiche: [edit], esiti: [] })))
     assert.deepEqual(item, article())
   }
+})
+
+test('one new refutation keeps the rest of the digest published, even during checkpoints', async () => {
+  const now = Date.now()
+  const parts = [0, 1, 2].map(start => ({ start, title: 'Evento ' + start, summary: 'Testo ' + start + '.' }))
+  const video = { id: 'v', channelId: 'c', published: now, title: 'Rassegna', parts, rateLimited: true, retry: now, pending: true }
+  const groups = parts.map(({ start, title, summary }) => ({
+    eventId: 'event-' + start, keys: ['v.' + start + '.0'], title, summary, section: 'Italia',
+    published: now, cachedAt: now - 100, tags: []
+  }))
+  const state = { revision: 1, edited: true, videos: [video], groups,
+    channels: [{ id: 'c', name: 'Channel', initialScanDone: true, attempt: now }] }
+  const feed = createBriefing({
+    now: () => now, load: () => state, persist: () => {}, account: () => ({}), confirm: async () => true,
+    uploads: assert.fail, group: assert.fail,
+    analyze: async (_, v, { saveChecks }) => {
+      const updated = structuredClone(v.parts)
+      updated[1].check = { ...check, verdict: 'false' }
+      saveChecks(updated)
+      const current = feed.view().stories
+      assert.equal(current.length, 3)
+      assert.equal(current.find(g => g.eventId === 'event-1').parts[0].check.verdict, 'false')
+      return { parts: updated, pending: false }
+    },
+    consistency: (article, notes) => {
+      const run = consistencyTask(article, notes)
+      if (!run) return
+      assert.equal(article.eventId, 'event-1')
+      return () => run(async (_, data) => data.modifiche ? { esiti: [{ id: 0, valida: true }] } :
+        { modifiche: [{ id: 1, testo: 'Il ponte resta chiuso.' }] })
+    }
+  })
+  await feed.refresh()
+  assert.equal(state.videos[0].error, undefined)
+  assert.equal(feed.view().stories.length, 3)
+  assert.deepEqual(state.groups.map(g => g.summary), ['Testo 0.', 'Il ponte resta chiuso.', 'Testo 2.'])
+  assert.deepEqual(state.groups.map(g => g.cachedAt), Array(3).fill(now - 100))
 })

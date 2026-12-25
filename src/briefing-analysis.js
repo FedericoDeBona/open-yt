@@ -65,7 +65,7 @@ function generator() {
   }
 }
 
-const evidenceVersion = 3
+const evidenceVersion = 4
 const waiting = claim => ({
   claim, verdict: 'unknown', status: 'pending', reason: 'Verifica in coda. Il controllo riprenderà automaticamente.', evidence: []
 })
@@ -79,7 +79,11 @@ export function queueEvidence(video) {
   for (const { part, check } of notesFor([video])) {
     if (!check?.claim || check.status === 'pending') continue
     if (part.evidenceVersion === evidenceVersion) continue
-    if (['confirmed', 'partial', 'false'].includes(check.verdict) && check.evidence?.length) {
+    if (part.evidenceVersion === 3) {
+      // Only unresolved cached citations need the more specific review.
+      if (check.verdict !== 'unknown' || !check.evidence?.length) continue
+      part.retryCheck = { claim: check.claim, start: part.start, savedEvidence: check.evidence }
+    } else if (['confirmed', 'partial', 'false'].includes(check.verdict) && check.evidence?.length) {
       part.retryCheck = { claim: check.claim, start: part.start, pendingReview: [{ ...check, start: part.start }] }
     } else if (check.verdict === 'unknown') {
       part.retryCheck ??= { claim: check.claim, start: part.start }
@@ -92,7 +96,7 @@ export function queueEvidence(video) {
 }
 
 async function restoreSearches(candidates, generate, save) {
-  const missing = candidates.filter(({ candidate }) => !candidate.search && !candidate.pendingReview)
+  const missing = candidates.filter(({ candidate }) => !candidate.search && !candidate.pendingReview && !candidate.savedEvidence)
   for (const batch of chunks(missing, c => c.candidate.claim.length + c.part.title.length + 100, 4000)) {
     const fatti = batch.map(({ candidate, part }, id) => ({ id, claim: candidate.claim, titolo: part.title, capitolo: part.chapter?.title }))
     const { items } = await generate([
@@ -191,7 +195,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
   }
   // Never mix saved first-pass evidence with items that still need a search.
   const reviews = candidates.filter(c => c.candidate.pendingReview)
-  const searches = candidates.filter(c => !c.candidate.pendingReview && c.candidate.search)
+  const searches = candidates.filter(c => !c.candidate.pendingReview && (c.candidate.search || c.candidate.savedEvidence))
   const batches = [...chunks(reviews, () => 1, 3), ...chunks(searches, () => 1, 3)]
   let pending = reviews.length + searches.length !== candidates.length
   for (const batch of batches) {

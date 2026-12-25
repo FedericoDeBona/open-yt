@@ -193,13 +193,23 @@ const newsReview = [
 function reviewedNews(check, row, evidence) {
   const unknown = reason => ({ ...check, verdict: 'unknown', reason })
   const disagree = 'I due controlli sulle fonti non concordano.'
-  if (row?.presente !== true || !clean(row.riscontro) || row.verdict === 'reject') return unknown(disagree)
+  const incomplete = 'Il secondo controllo non ha restituito un riscontro completo per questa tesi.'
+  if (row?.presente === false || row?.verdict === 'reject') {
+    return unknown('Il passaggio originale non permette di attribuire con sicurezza questa formulazione alla fonte.')
+  }
+  if (row?.presente !== true || !clean(row.riscontro)) return unknown(incomplete)
   const cited = check.evidence.map(e => e.quote).join(' ')
   const figures = new Set(numbers(cited))
   const limit = clean(row.limite)
   const fact = clean(row.riscontro)
   const reason = [fact, limit].filter(Boolean).join(' ')
-  if (numbers(reason).some(n => !figures.has(n)) || /https?:|www\./i.test(reason)) return unknown(disagree)
+  if (numbers(reason).some(n => !figures.has(n)) || /https?:|www\./i.test(reason)) {
+    return unknown('La spiegazione proposta include dettagli che non si possono ricavare dagli estratti.')
+  }
+  if (row.verdict === 'unknown') {
+    if (limit || check.verdict === 'unknown') return unknown(reason)
+    return unknown(disagree + ' ' + fact)
+  }
   if (check.verdict === 'false') {
     if (row.verdict === 'false' && row.ambito === 'identico' && row.incompatibili === true) return { ...check, reason }
     return unknown('Gli estratti non dimostrano una contraddizione riferita allo stesso ambito e periodo.')
@@ -210,14 +220,15 @@ function reviewedNews(check, row, evidence) {
   const backed = points.filter(p => {
     return words(p?.testo) && words(check.claim).includes(words(p.testo)) && evidence.some(e => e.codice === p.prova)
   })
-  if (!backed.length || !['confirmed', 'partial'].includes(row.verdict)) {
-    if (row.verdict === 'unknown' && limit) return unknown(reason)
-    return unknown(disagree)
+  if (!['confirmed', 'partial'].includes(row.verdict)) return unknown(disagree)
+  if (!backed.length) return unknown('Manca un collegamento verificabile tra la tesi e i passaggi citati.')
+  if (row.verdict === 'confirmed' && (!full || backed.length !== points.length)) {
+    return unknown('Gli estratti selezionati non coprono tutte le parti dell’affermazione.')
   }
-  if (full && check.verdict === 'confirmed' && row.verdict === 'confirmed' && row.ambito === 'identico' &&
-      row.incompatibili === false && row.limite === '' && backed.length === points.length) return { ...check, reason }
+  if (check.verdict === 'confirmed' && row.verdict === 'confirmed' && row.ambito === 'identico' &&
+      row.incompatibili === false && row.limite === '') return { ...check, reason }
   if (check.verdict === 'partial' && row.verdict === 'confirmed' && row.ambito === 'identico' &&
-      row.incompatibili === false && full && backed.length === points.length &&
+      row.incompatibili === false &&
       !numbers(check.reason).some(n => !figures.has(n))) return check
   // Accept only the common, documented portion when a broad first pass
   // overlooked a restriction. An unresolved first pass is never promoted.
@@ -225,7 +236,8 @@ function reviewedNews(check, row, evidence) {
       ['identico', 'sottoinsieme'].includes(row.ambito) && row.incompatibili === false) {
     return { ...check, verdict: 'partial', reason }
   }
-  return unknown(disagree)
+  if (check.verdict !== row.verdict) return unknown(disagree)
+  return unknown(limit || 'I riscontri non permettono di stabilire se i dati si riferiscono allo stesso ambito e periodo.')
 }
 
 async function review(checks, lines, complete, context, news = false) {
@@ -503,12 +515,21 @@ async function verifyPrepared(lines, { candidates, news, ...context }, complete,
   // Fetch only on demand. Reserve space for each search so the first claim
   // cannot use the entire evidence budget.
   const searches = new Map()
-  for (const { search, claim } of candidates) {
-    const key = JSON.stringify(search)
-    if (!searches.has(key)) searches.set(key, { search, facts: [] })
-    searches.get(key).facts.push(claim)
-  }
+  const plans = candidates.map(({ search, claim, savedEvidence }) => {
+    // Reassess ambiguous cached results using just their own original
+    // quotations. Never carry a publisher's conclusion across claims.
+    const reuse = news && savedEvidence?.length
+    const key = reuse ? Symbol() : JSON.stringify(search)
+    if (!searches.has(key)) searches.set(key, { search, facts: [], saved: reuse && savedEvidence })
+    const plan = searches.get(key)
+    plan.facts.push(claim)
+    return plan
+  })
   const batches = await Promise.allSettled([...searches.values()].map(async plan => {
+    if (plan.saved) {
+      plan.passages = plan.saved.map(({ title, url, quote }) => ({ title, url, text: quote, kind: 'pagina' }))
+      return plan.passages
+    }
     const sources = await lookup(plan.search, lines, plan.facts.join(' '))
     plan.passages = relevantPassages(sources, plan)
     return plan.passages
@@ -525,7 +546,6 @@ async function verifyPrepared(lines, { candidates, news, ...context }, complete,
   }
   const sources = [...unique.values()].slice(0, 36)
   const ids = sources.map((_, i) => 'F' + i)
-  const plans = candidates.map(c => searches.get(JSON.stringify(c.search)))
   const claims = candidates.map(({ claim, start }, id) => {
     const own = new Set(plans[id].passages?.map(keyOf))
     const fonti = ids.filter((_, i) => own.has(keyOf(sources[i])))
@@ -560,7 +580,7 @@ async function verifyPrepared(lines, { candidates, news, ...context }, complete,
     // Supplement a real citation before the normal numeric and independent
     // checks. Never turn a missing citation or an unknown into a confirmation.
     const { passages } = plans[id]
-    const passage = datedPassage(candidates[id], passages, checked.evidence)
+    const passage = candidates[id].search && datedPassage(candidates[id], passages, checked.evidence)
     references.push({ passages, passage })
     if (checked.verdict === 'confirmed' && passage && !checked.evidence.includes(passage)) {
       checked.evidence = [passage, ...checked.evidence.slice(0, 2)]
