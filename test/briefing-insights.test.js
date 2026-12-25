@@ -163,21 +163,76 @@ test('an editorial copy expires when a verdict changes and cannot renew the unde
 })
 
 test('only remove a duplicate after a second review of an earlier quote from the same story', async () => {
-  const fact = { ...insight, text: summary }
+  const fact = { title: 'Che cosa è successo a Genova?', text: 'Il porto è di nuovo aperto.' }
   const dated = { ...insight, text: 'I lavori sono durati 12 giorni.' }
   const first = { ...article, reading: { ...lead, organized: true, insights: [fact, dated, insight] } }
   const second = { ...article, reading: { ...lead, insights: [insight] } }
+  const rounds = []
   const generate = async (_, data) => {
     if (data.testi) return { modifiche: [] }
-    if (data.righe) return { esiti: [
-      { id: '2', prova: summary }, { id: 3, prova: summary }, { id: 4, prova: summary }, { id: 7, prova: detail }
-    ], modifiche: [] }
+    if (data.righe) {
+      rounds.push(data.righe.map(q => q.id))
+      if (rounds.length === 1) {
+        assert.deepEqual(data.righe[0], { id: 2, domanda: fact.title, testo: [lead.title, summary] })
+        assert.deepEqual(data.righe.at(-1).testo, [lead.title, summary])
+      }
+      return { esiti: [
+        { id: '2', prova: 'ha riaperto' }, { id: 3, prova: summary }, { id: 4, prova: summary }, { id: 7, prova: detail }
+      ] }
+    }
     assert.deepEqual(data.candidati.map(item => item.id), [2, 4])
+    assert.equal(data.candidati[1].testo.includes(fact.text), false)
     return { esiti: [{ id: '2', ripetuta: true }, { id: 4, ripetuta: false }] }
   }
   for await (const apply of proofread([first, second], new Map(), generate)) apply()
+  assert.deepEqual(rounds, [[2, 7], [3], [4]])
   assert.deepEqual(first.reading.insights, [dated, insight])
   assert.deepEqual(second.reading.insights, [insight])
+})
+
+test('collapse adjacent copies of the opening without touching source text, later corrections or a date in a question', async () => {
+  const passage = summary + ' ' + detail
+  const correction = 'Il costo è stato di 30 milioni.'
+  const original = [passage, passage, correction].join(' ')
+  const dated = { title: 'Cosa è avvenuto nel 2024?', text: summary }
+  const story = { ...article, summary: original, reading: { ...lead, summary: original, insights: [dated] } }
+  const generate = async (_, data) => {
+    if (data.testi) return { modifiche: [] }
+    assert.deepEqual(data.righe[0].testo, [lead.title, summary, detail, correction])
+    return { esiti: [{ id: 2, prova: summary }] }
+  }
+  for await (const apply of proofread([story], new Map(), generate)) apply()
+  assert.equal(story.reading.summary, passage + ' ' + correction)
+  assert.deepEqual(story.reading.insights, [dated])
+  assert.equal(story.summary, original)
+})
+
+test('a short answer embedded in a longer sentence needs confirmation against the actual wording', async () => {
+  const opening = 'Le operazioni sono durate circa due ore senza ritardi.'
+  const duration = { title: 'Quanto sono durate le operazioni?', text: 'Circa due ore.' }
+  const story = { ...article, reading: { ...lead, summary: opening, insights: [duration] } }
+  const generate = async (_, data) => {
+    if (data.testi) return { modifiche: [] }
+    if (data.righe) return { esiti: [{ id: 2, prova: 'Due ore di operazioni.' }] }
+    assert.equal(data.candidati[0].estratto, opening)
+    return { esiti: [{ id: 2, ripetuta: true }] }
+  }
+  for await (const apply of proofread([story], new Map(), generate)) apply()
+  assert.deepEqual(story.reading.insights, [])
+})
+
+test('do not discard an answer based on pre-edit wording or conflicting votes', async () => {
+  const other = { title: 'Chi è intervenuto?', text: 'I tecnici del porto.' }
+  const story = { ...article, reading: { ...lead, organized: true, insights: [insight, other] } }
+  const generate = async (_, data) => {
+    if (data.testi) return { modifiche: [{ id: 1, testo: 'I traghetti possono attraccare.' }] }
+    if (data.modifiche) return { approvate: [1] }
+    if (data.righe) return { esiti: [{ id: 2, prova: summary }, { id: 3, prova: 'I tecnici' }] }
+    assert.deepEqual(data.candidati.map(c => c.id), [3])
+    return { esiti: [{ id: 3, ripetuta: true }, { id: 3, ripetuta: false }] }
+  }
+  for await (const apply of proofread([story], new Map(), generate)) apply()
+  assert.deepEqual(story.reading.insights, [insight, other])
 })
 
 test('chapter editing is scoped to the article, retains figures and requires approval before publishing', async () => {
@@ -238,7 +293,7 @@ test('after changing the lead, remove literal sentences while retaining added de
   const short = { title: 'Che cosa si è sostituito?', text: 'Le paratoie.' }
   const story = { ...article, reading: { ...lead, organized: true, insights: [insight, extra, short] } }
   const generate = async (_, data) => data.testi ? { modifiche: [{ id: 1, testo: summary + ' ' + detail }] } :
-    data.righe ? { esiti: [] } : { approvate: [1] }
+    data.righe || data.candidati ? { esiti: [] } : { approvate: [1] }
   for await (const apply of proofread([story], new Map(), generate)) apply()
   assert.deepEqual(story.reading.insights, [extra, short])
 })
