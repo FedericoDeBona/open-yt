@@ -1,6 +1,7 @@
 import { AppError } from './state.js'
-import { activeMediaAccount, confirmUpload, resolveSource, sourceUploads, validChannel } from './account.js'
+import { activeMediaAccount, confirmUpload, resolveSource, sourceUploads, validChannel, videoDetails } from './account.js'
 import { articlePhoto, publisherUrl } from './sources.js'
+import { applySpellings, chapterSpellings, newsChapters } from './briefing-chapters.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFor } from './briefing-topics.js'
@@ -132,7 +133,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
+  spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
   coherence = format === reviewFormat ? coherentFeature : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
@@ -307,7 +308,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, formatReviewed, formatDraft, featureDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
+      videos: videos.map(({ parts, retired, extraction, chapterReviewed, chapterRetry, formatReviewed, formatDraft, featureDraft, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -569,6 +570,53 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     await Promise.all([worker(), worker()])
   }
 
+  // Backfill only existing notes. A correction is not a new publication
+  // or development and must not extend an event's lifetime.
+  const needsChapters = v => transcripts?.details && v.parts?.length && !v.pending && !v.unavailable &&
+    !v.chapterReviewed && !(v.chapterRetry > now()) && !v.retired?.length
+
+  async function restoreChapters() {
+    for (const video of state.videos.filter(needsChapters)) {
+      if (again || checking || queue.size) return
+      progress = 'Controllo i capitoli YouTube'
+      try {
+        const visible = await confirm(video.channelId, video.id)
+        if (!state.videos.includes(video) || !needsChapters(video)) continue
+        if (!visible) {
+          video.unavailable = true
+          save()
+          continue
+        }
+        const details = await transcripts.details(video.id)
+        const chapters = newsChapters(details, video.duration)
+        if (!state.videos.includes(video) || !needsChapters(video)) continue
+        const changes = chapters.length ? await spelling(video, chapters, details) : []
+        if (!state.videos.includes(video) || !needsChapters(video)) continue
+        for (const part of video.parts) {
+          const chapter = chapters.find(c => c.start <= part.start && part.start < c.end)
+          if (chapter) part.chapter = chapter
+        }
+        applySpellings(video, state.groups, changes)
+        if (changes.length && queueEvidence(video)) {
+          video.retry = now()
+          video.rateLimited = true
+          queue.set(video.id, video)
+        }
+        video.chapterReviewed = true
+        delete video.chapterRetry
+      } catch (error) {
+        if (!state.videos.includes(video)) continue
+        video.chapterRetry = now() + retryDelay
+        if (error.status === 429 || error.code === 'model_busy') {
+          video.chapterRetry = state.modelRetry = now() + 60_000
+          save()
+          return
+        }
+      }
+      save()
+    }
+  }
+
   async function run() {
     const fresh = new Set()
     apify = 0
@@ -593,6 +641,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         await groupEdition()
         await illustrate()
       }
+      if (state.modelRetry > now()) return
+      if (!queue.size) await restoreChapters()
       if (state.modelRetry > now()) return
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
@@ -876,7 +926,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (running) return running
     const compareDue = state.compareRetry ? state.compareRetry <= now() : updates?.awaitingReview()
     const indexDue = classify && state.indexRetry <= now()
-    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue) {
+    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !state.videos.some(needsChapters)) {
       idle()
       return Promise.resolve()
     }
@@ -891,7 +941,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
+  const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
   const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.
