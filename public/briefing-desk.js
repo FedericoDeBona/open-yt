@@ -1,6 +1,7 @@
 import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
-import { mirrorCover, showPicture } from './briefing-pictures.js'
+import { keepPlace } from './briefing-position.js'
+import { mirrorCover, pictureChoices, preparePicture } from './briefing-pictures.js'
 import { matching, changes, contributors, version } from './briefing-model.js'
 
 const comparisonLabels = { conflicts: 'Versioni discordanti', opinions: 'Letture diverse' }
@@ -16,7 +17,7 @@ function stored(key) {
   try { return new Map(JSON.parse(localStorage.getItem(key))) } catch { return new Map() }
 }
 
-export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, date }) {
+export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, scrolling, date }) {
   const root = node('section', 'news-desk')
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
@@ -40,9 +41,11 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     read.delete(matching(read, item))
     if (on) read.set(item.id, record)
     persist(read)
-    const card = cards.get(item)
-    card.classList.toggle('was-read', on)
-    card.querySelector('.edition-meta').replaceWith(meta(item))
+    const row = cards.get(item.id)
+    row.card.classList.toggle('was-read', on)
+    const line = meta(item)
+    row.line.replaceWith(line)
+    row.line = line
   }
 
   function meta(item, full = false, change) {
@@ -93,14 +96,14 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     if (saved) {
       closeReader()
       resumeFeed(true)
-    } else cards.get(item).querySelector('.tool').replaceWith(bookmark(item))
+    } else updateBookmark(cards.get(item.id))
   }
 
-  function bookmark(item) {
+  function updateBookmark({ item, action }) {
     const active = !!matching(stars, item)
-    const action = button(active ? 'Rimuovi dalle salvate' : 'Salva notizia', () => toggleSaved(item), 'save', 'tool', true)
+    if (action.getAttribute('aria-pressed') === String(active)) return
+    action.setAttribute('aria-label', action.title = active ? 'Rimuovi dalle salvate' : 'Salva notizia')
     action.setAttribute('aria-pressed', String(active))
-    return action
   }
 
   function readerActions(item) {
@@ -127,6 +130,21 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     return top
   }
 
+  // Resolve pictures independently but commit those ready in the same frame
+  // together. A delayed image must never paint over a newer source.
+  const pictures = new Map()
+  function flushPictures() {
+    if (!pictures.size || scrolling()) return
+    keepPlace(root, () => {
+      for (const [slot, show] of pictures) {
+        if (!root.contains(slot)) continue
+        if (show) show()
+        slot.classList.remove('pending')
+      }
+      pictures.clear()
+    })
+  }
+
   const loaders = new WeakMap()
   const observer = new IntersectionObserver(entries => {
     for (const { target, isIntersecting } of entries) if (isIntersecting) {
@@ -136,23 +154,61 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   }, { rootMargin: '400px' })
 
   function article(item) {
-    const change = item.chapters ? undefined : changes(item, read)
     const card = node('article', 'edition-item')
-    cards.set(item, card)
-    if (!change && matching(read, item)) card.classList.add('was-read')
-    const slot = node('div', 'edition-media')
-    const picture = node('div', 'edition-picture pending')
-    picture.setAttribute('aria-hidden', 'true')
-    slot.append(picture)
-    loaders.set(slot, () => showPicture(picture, item).catch(() => {}).finally(() => picture.classList.remove('pending')))
-    observer.observe(slot)
+    const row = { card, item }
     const copy = node('div', 'edition-copy')
     const heading = node('h3')
-    heading.append(button(item.title, () => open(item), null, 'edition-title'))
-    copy.append(heading, meta(item, false, change))
-    if (item.summary && item.summary !== item.title) copy.append(node('p', 'edition-deck', item.summary))
-    card.append(slot, copy, bookmark(item))
-    return card
+    const title = button(item.title, () => open(row.item), null, 'edition-title')
+    const action = button('Salva notizia', () => toggleSaved(row.item), 'save', 'tool', true)
+    const deck = node('p', 'edition-deck')
+    heading.append(title)
+    copy.append(heading, deck)
+    card.append(copy, action)
+    return Object.assign(row, { copy, title, action, deck })
+  }
+
+  function updateCard(row, item) {
+    const { card, title, deck, copy } = row
+    row.item = item
+    const change = item.chapters ? undefined : changes(item, read)
+    card.classList.toggle('was-read', !change && !!matching(read, item))
+    if (title.textContent !== item.title) title.textContent = item.title
+    const line = meta(item, false, change)
+    if (!row.line?.isEqualNode(line)) {
+      row.line?.remove()
+      copy.insertBefore(line, deck)
+      row.line = line
+    }
+    const summary = item.summary === item.title ? '' : item.summary || ''
+    if (deck.textContent !== summary) deck.textContent = summary
+    deck.toggleAttribute('hidden', !summary)
+    updateBookmark(row)
+    const key = JSON.stringify(pictureChoices(item))
+    if (key !== row.pictureKey) {
+      if (row.slot) {
+        observer.unobserve(row.slot)
+        row.slot.remove()
+      }
+      const slot = row.slot = node('div', 'edition-media')
+      row.pictureKey = key
+      const picture = node('div', 'edition-picture pending')
+      picture.setAttribute('aria-hidden', 'true')
+      slot.append(picture)
+      card.prepend(slot)
+      loaders.set(slot, async () => {
+        loaders.delete(slot)
+        const paint = await preparePicture(picture, item).catch(() => undefined)
+        if (slot !== row.slot) return
+        if (!picture.isConnected && !paint) {
+          // Leaving the feed cancels pending requests. Re-arm on return.
+          row.pictureKey = undefined
+          return
+        }
+        if (!pictures.size) requestAnimationFrame(flushPictures)
+        pictures.set(picture, paint)
+      })
+    }
+    if (loaders.has(row.slot)) observer.observe(row.slot)
   }
 
   function open(item) {
@@ -172,7 +228,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       credit.rel = 'noopener noreferrer'
       credit.dataset.cover = url
     }
-    disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero, credit, item)
+    disconnectCover = mirrorCover(cards.get(item.id).card.querySelector('.edition-picture'), hero, credit, item)
     const heading = node('h2')
     heading.append(node('span', '', item.title))
     section.append(hero, meta(item, true, change), heading)
@@ -188,7 +244,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
 
   function closeReader() {
     if (!selected) return
-    const card = cards.get(selected)
+    const card = cards.get(selected.id).card
     selected = null
     disconnectCover()
     if (menu.open) menu.close()
@@ -299,15 +355,32 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const stories = saved ? [...stars.values()].reverse().map(story =>
       entries.find(entry => entry.keys.some(key => story.keys.includes(key))) || story)
       : entries.filter(item => !tab || item.section === tab)
-    observer.disconnect()
-    cards.clear()
-    root.replaceChildren(...[...new Set(stories)].map(article))
-    if (saved && !stories.length) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
+    const next = new Map(stories.map(item => [item.id, item]))
+    for (const [id, row] of cards) {
+      if (next.has(id)) continue
+      observer.unobserve(row.slot)
+      row.card.remove()
+      cards.delete(id)
+    }
+    if (!next.size && saved) {
+      if (!root.firstChild) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
+      return
+    }
+    root.querySelector('.empty')?.remove()
+    let cursor = root.firstChild
+    for (const [id, item] of next) {
+      const row = cards.get(id) || article(item)
+      cards.set(id, row)
+      updateCard(row, item)
+      if (row.card !== cursor) root.insertBefore(row.card, cursor)
+      cursor = row.card.nextSibling
+    }
   }
 
   function stop() {
     closeReader()
     observer.disconnect()
+    flushPictures()
   }
-  return { root, render, stop, closeReader, busy: () => dialog.open }
+  return { root, render, stop, closeReader, flushPictures, busy: () => dialog.open }
 }

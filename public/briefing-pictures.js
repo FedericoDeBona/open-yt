@@ -174,7 +174,7 @@ export function mirrorCover(cover, hero, credit, story) {
   return () => observer.disconnect()
 }
 
-export async function showPicture(slot, story) {
+export async function preparePicture(slot, story) {
   if (!slot.isConnected) return
   const choices = pictureChoices(story)
   // Prefer the researched photo, then the lightweight timestamp grid.
@@ -183,8 +183,7 @@ export async function showPicture(slot, story) {
     if (!slot.isConnected) return false
     const source = await loadPicture(choice, slot)
     if (source && slot.isConnected) {
-      paint(slot, source)
-      return true
+      return () => paint(slot, source)
     }
   }
   return false

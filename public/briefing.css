@@ -1,4 +1,24 @@
 [data-section=briefing] #list { container-type: inline-size; }
+/* Keep the mobile dock out of the scrolling surface, including during
+   momentum scrolling and changes in the height of Safari's toolbars. */
+#app:has(> .news-scroll) { padding-bottom: 0; }
+#app > #browse-page.news-scroll {
+  display: block; height: 100dvh; overflow-y: auto; overscroll-behavior-y: contain;
+  padding-bottom: calc(82px + var(--bottom));
+  scroll-padding-block: calc(70px + var(--top)) calc(128px + var(--bottom));
+}
+#app.has-mini > #browse-page.news-scroll { padding-bottom: calc(178px + var(--bottom)); scroll-padding-bottom: calc(170px + var(--bottom)); }
+#app > .news-scroll ~ footer { position: absolute; }
+/* The floating arrow otherwise intercepts taps on bookmarks. */
+.news-scroll ~ footer .back-top { display: none; }
+.news-top { font: inherit; gap: 5px; }
+.news-top .glyph { width: 18px; height: 18px; color: var(--muted); }
+.toolbar:not(.scrolled) .news-top .glyph { visibility: hidden; }
+@media (max-width: 370px) {
+  .news-scroll .top .news-update { max-width: 66px; }
+}
+[data-upright] #app > #browse-page.news-scroll { height: 100dvw; }
+body:is(.expanded,:has(dialog[open]:not(.contextual))) #app > #browse-page.news-scroll { overflow: hidden; }
 [data-section=briefing] :is(#desktop-refresh, #refresh) { display: none; }
 #desktop-heading:has(.news-toolbar) { margin-bottom: 12px; }
 #desktop-heading .news-menu { min-height: 34px; color: var(--muted); }

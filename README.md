@@ -175,6 +175,8 @@ Research records image URLs from cited publishers. The server also matches press
 
 Cards show text while waiting for a picture and when loading fails. Where no suitable external image is available, the browser shares YouTube preview sheets among passages from the same video. It checks the passage boundary and rejects blank frames. The server keeps signed sheet URLs in compressed memory only and serves sheets for visible stories. A higher-resolution frame can be requested for the open reader or when a preview is unavailable. These seeks skip playback history and respect the browser’s data saver. A video thumbnail is eligible only for a single-topic source.
 
+During scrolling, News keeps checking for updates and applies the latest edition when movement stops. Cards and pictures are reused across revisions. The reader keeps the visible story in place or anchors a neighbouring story if the current one expires or moves to the top. On a phone, tap the **News** heading to return to the top.
+
 **Salvate** and reading history use local browser storage. The browser retains up to 80 bookmarked articles with their references and 500 reading records to highlight changes. Saved copies remain accessible after a story leaves the feed. The live timeline is separate.
 
 **News → Temi esclusi** hides matching stories across all channels. Sport, Clima, Sponsor and Pubblicità are initially excluded. Add a custom topic or choose a suggested section or subtopic. The server matches the saved filters against the article index, labels and headline, with text matching for unindexed passages. Preferences stay on the server. Filtering leaves the underlying video and its other stories available. Removing a filter restores matching stories that are still in the archive.

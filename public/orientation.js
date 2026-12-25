@@ -20,7 +20,8 @@ export function uiRect(element) {
 }
 
 export function browseScroll() {
-  return turn ? document.querySelector('main') : document.scrollingElement
+  const news = document.querySelector('#browse-page.news-scroll')
+  return news || (turn ? document.querySelector('main') : document.scrollingElement)
 }
 
 export function phoneOrientation() {

@@ -1,6 +1,8 @@
 import { profile } from './briefing-profiles.js'
 import { showActionMenu } from './action-menu.js'
 import { briefingDesk } from './briefing-desk.js'
+import { keepPlace } from './briefing-position.js'
+import { browseScroll } from './orientation.js'
 import { seriesPicker } from './briefing-series.js'
 import { edition, sectionsFor, videoChannel } from './briefing-model.js'
 import { glyph } from './icons.js'
@@ -38,7 +40,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
   }
 
   const desk = briefingDesk({
-    node, button, notify, references, sourceRow, date,
+    node, button, notify, references, sourceRow, date, scrolling: inMotion,
     resumeFeed: force => { if (deferred || force) renderFeed() }
   })
   const topics = node('nav', 'news-topics')
@@ -449,34 +451,79 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     saved = bookmarksOnly
     showExclusions(false)
     renderStatus()
-    renderFeed()
+    renderFeed(true)
     topics.scrollIntoView({ block: 'nearest' })
   }
 
-  function renderFeed() {
-    if (!data) return
-    if (desk.busy() || panel.open || menu.open) {
+  // Keep polling during a swipe. Apply only the latest edition once the
+  // scroll settles, including on browsers with no scrollend event.
+  let scrolling, touching = false
+  function inMotion() {
+    return touching || !!scrolling
+  }
+  function settled() {
+    clearTimeout(scrolling)
+    scrolling = undefined
+    if (touching) return
+    if (deferred) renderFeed()
+    desk.flushPictures()
+  }
+  function afterMotion() {
+    clearTimeout(scrolling)
+    // On a busy page WebKit can deliver successive scroll events further
+    // apart than the idle delay. Wait for a quiet frame as well.
+    const timer = setTimeout(() => requestAnimationFrame(() => {
+      if (scrolling === timer) requestAnimationFrame(() => {
+        if (scrolling === timer) settled()
+      })
+    }), 180)
+    scrolling = timer
+  }
+  box.addEventListener('touchstart', () => { touching = true }, { passive: true })
+  for (const type of ['touchend', 'touchcancel']) box.addEventListener(type, event => {
+    if (event.touches.length) return
+    touching = false
+    afterMotion()
+  }, { passive: true })
+  function moving(event) {
+    if ((event.target === document ? document.scrollingElement : event.target) !== browseScroll()) return
+    afterMotion()
+  }
+
+  function renderFeed(reset = false) {
+    if (!data || !box.isConnected) return
+    if (desk.busy() || panel.open || menu.open || (inMotion() && !reset)) {
       deferred = true
       return
     }
     deferred = false
+    if (reset) drawFeed()
+    else keepPlace(desk.root, drawFeed)
+  }
+
+  function drawFeed() {
     const sections = sectionsFor(data.stories)
     if (!sections.includes(category)) category = ''
     manage.disabled = bookmarks.disabled = false
     bookmarks.setAttribute('aria-pressed', String(saved))
     const counts = new Map()
     for (const { section } of data.stories) counts.set(section, (counts.get(section) || 0) + 1)
-    filters.querySelectorAll('.news-tab').forEach(tab => tab.remove())
+    const tabs = new Map([...filters.querySelectorAll('.news-tab')].map(tab => [tab.dataset.section, tab]))
+    let cursor = filters.firstChild
     for (const section of ['', ...sections]) {
-      const tab = button(section || 'Tutte', () => select(section), null, 'news-tab')
+      const tab = tabs.get(section) || button(section || 'Tutte', () => select(section), null, 'news-tab')
+      tabs.delete(section)
       tab.dataset.section = section
       tab.dataset.count = section ? counts.get(section) : data.stories.length
       tab.setAttribute('aria-pressed', String(!saved && section === category))
-      filters.insertBefore(tab, manage)
+      if (tab !== cursor) filters.insertBefore(tab, cursor)
+      cursor = tab.nextSibling
     }
+    for (const tab of tabs.values()) tab.remove()
     checkTopics()
-    content.replaceChildren()
     if (!saved && !data.stories.length) {
+      desk.render([], category, false)
+      content.replaceChildren()
       if (!data.channels.length) {
         content.append(button('Aggiungi il primo canale', openChannels, 'plus', 'text-button'))
         return
@@ -491,7 +538,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
       content.append(node('p', 'brief-empty', message))
     }
     desk.render(edition(data), category, saved)
-    content.append(desk.root)
+    if (desk.root.parentElement !== content) content.replaceChildren(desk.root)
   }
 
   function update(response) {
@@ -544,11 +591,23 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
       list.append(box)
       placeToolbar()
       observer.observe(topics)
-      if (data) renderFeed()
-      if (!data) status.textContent = 'Carico la rassegna…'
+      document.addEventListener('scroll', moving, { capture: true, passive: true })
+      if (data) {
+        // Navigation can restore the saved position immediately. A late
+        // response must never replay it after the reader has moved.
+        renderFeed(true)
+        void load()
+        return
+      }
+      status.textContent = 'Carico la rassegna…'
       return load()
     },
     leave() {
+      document.removeEventListener('scroll', moving, true)
+      clearTimeout(scrolling)
+      scrolling = undefined
+      touching = false
+      deferred = false
       observer.disconnect()
       toolbar.remove()
       if (menu.open) menu.close()

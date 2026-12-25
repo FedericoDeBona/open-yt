@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { phoneOrientation, uiPoint, uiRect } from '../public/orientation.js'
+import { browseScroll, phoneOrientation, uiPoint, uiRect } from '../public/orientation.js'
 
 function device(t, phone) {
   const browser = Object.assign(new EventTarget(), { orientation: 0 })
@@ -14,7 +14,8 @@ function device(t, phone) {
     unlock() { locks.push('auto') }
   }
   const main = { scrollTop: 0 }
-  const page = { body: { dataset: {} }, scrollingElement: { scrollTop: 350 }, querySelector: () => main }
+  const page = { body: { dataset: {} }, scrollingElement: { scrollTop: 350 },
+    querySelector: selector => selector === 'main' ? main : page.news }
   const globals = {
     window: browser, document: page, innerWidth: 844, innerHeight: 390,
     screen: { width: 844, height: 390, orientation },
@@ -79,4 +80,16 @@ test('desktop windows never change the screen orientation', t => {
   const { locks } = device(t, false)
   assert.equal(phoneOrientation(), undefined)
   assert.deepEqual(locks, [])
+})
+
+test('news keeps the same mobile scroll container across portrait fallback and releases it on exit', t => {
+  const { rotate, page } = device(t, true)
+  page.news = { scrollTop: 2300 }
+  phoneOrientation()
+  rotate(90)
+  assert.equal(browseScroll(), page.news)
+  rotate(0)
+  assert.equal(browseScroll().scrollTop, 2300)
+  delete page.news
+  assert.equal(browseScroll(), page.scrollingElement)
 })

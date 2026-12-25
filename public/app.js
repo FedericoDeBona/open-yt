@@ -2713,6 +2713,7 @@ function saveBackPreview() {
   const rows = document.createDocumentFragment()
   rows.append(...ui.list.childNodes)
   copy.append(ui.browse.cloneNode(true))
+  copy.querySelector('#browse-page').classList.remove('news-scroll')
   copy.querySelector('#list').append(rows)
   return { copy, scroll, rails, tabScroll }
 }
@@ -2866,6 +2867,7 @@ async function showPage(direction = 0, restoring = false) {
   ui.query.value = page.draft ?? page.query ?? ''
   ui.app.dataset.section = section
   ui.app.dataset.tab = state.tab
+  ui.browse.classList.toggle('news-scroll', section === 'briefing' && !desktop.matches)
   $$('.tabs [data-tab]').forEach(button => {
     if (button.dataset.tab === state.tab) button.setAttribute('aria-current', 'page')
     else button.removeAttribute('aria-current')
@@ -2873,6 +2875,14 @@ async function showPage(direction = 0, restoring = false) {
   const title = $('#page-title')
   if (direction && !restoring) animate(title, [{ opacity: 0, transform: 'translateX(' + direction * 14 + 'px)' }, { opacity: 1, transform: 'none' }])
   title.textContent = mobileTitles[page.source || section] || ''
+  if (section === 'briefing') {
+    const top = node('button', 'news-top', title.textContent)
+    top.type = 'button'
+    top.setAttribute('aria-label', 'News, torna in cima')
+    top.append(glyph('first'))
+    top.onclick = () => browseScroll().scrollTo({ top: 0, behavior: reducedMotion.matches ? 'instant' : 'smooth' })
+    title.replaceChildren(top)
+  }
   ui.refresh.hidden = !['history', 'library'].includes(section)
   desktopRefresh.hidden = section === 'briefing'
   ui.accountSettings.hidden = section !== 'account'
@@ -2888,6 +2898,7 @@ async function showPage(direction = 0, restoring = false) {
   if (section === 'search' && page.draft && page.draft !== page.query) updateSuggestions()
   if (page.scroll) browseScroll().scrollTo({ top: page.scroll })
   updateToolbar()
+  updateBrowseTop()
   $$('#library-view .rail').forEach((rail, index) => { rail.scrollLeft = page.rails?.[index] || 0 })
 }
 
@@ -2949,9 +2960,17 @@ const toolbar = $('.toolbar')
 function updateToolbar() {
   toolbar.classList.toggle('scrolled', !desktop.matches && browseScroll().scrollTop > 8)
 }
-desktop.addEventListener('change', updateToolbar)
+desktop.addEventListener('change', () => {
+  if (state.section === 'briefing') {
+    const scroll = browseScroll().scrollTop
+    ui.browse.classList.toggle('news-scroll', !desktop.matches)
+    browseScroll().scrollTop = scroll
+  }
+  updateToolbar()
+})
 window.addEventListener('scroll', updateToolbar, { passive: true })
 $('main').addEventListener('scroll', updateToolbar, { passive: true })
+ui.browse.addEventListener('scroll', updateToolbar, { passive: true })
 
 function backToTop(container, ...views) {
   const button = node('button', 'back-top glass icon-button')
@@ -2969,9 +2988,10 @@ function backToTop(container, ...views) {
   for (const view of views) view.addEventListener('scroll', update, { passive: true })
   update()
   container.append(button)
+  return update
 }
 
-backToTop($('footer'), window, $('main'))
+const updateBrowseTop = backToTop($('footer'), window, $('main'), ui.browse)
 backToTop(ui.player, ui.player, $('#watch-rail'))
 for (const sheet of $$('.watch-sheet')) backToTop(sheet, sheet)
 
