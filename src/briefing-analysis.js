@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { taxonomy, topicIndex } from './briefing-topics.js'
 import { videoDetails } from './account.js'
-import { chapterContext, newsChapters } from './briefing-chapters.js'
+import { chapterContext, chapterFor, chapterVersion, newsChapters } from './briefing-chapters.js'
 import { chunks, sentencesOf } from './briefing-text.js'
 import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
@@ -133,7 +133,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
     // captions. Bound each request, never the number of passages processed.
     const info = !partial?.chapters && transcripts?.details && await getDetails()
     const chapters = partial?.chapters ?? newsChapters(info, video.duration)
-    if (info || chapters.length) metadata.chapterReviewed = true
+    if (info || chapters.length) metadata.chapterReviewed = chapterVersion
     const signature = createHash('sha256').update(JSON.stringify([extraction, published, video.title, source, lines, chapters])).digest('hex')
     let cursor = 0
     if (signature === partial?.signature) {
@@ -165,7 +165,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
         const { start } = row
         if (parts.some(part => part.start === start && part.summary === summary)) continue
         const part = { start, title, summary }
-        const chapter = chapters.find(c => c.start <= start && start < c.end)
+        const chapter = chapterFor(chapters, part)
         if (chapter) part.chapter = chapter
         const origin = reportingOrigin(row, batch)
         if (origin) part.origin = origin

@@ -1,7 +1,7 @@
 import { AppError } from './state.js'
 import { activeMediaAccount, confirmUpload, resolveSource, sourceUploads, validChannel, videoDetails } from './account.js'
 import { articlePhoto, publisherUrl } from './sources.js'
-import { applySpellings, chapterSpellings, newsChapters } from './briefing-chapters.js'
+import { applySpellings, chapterFor, chapterSpellings, chapterVersion, newsChapters } from './briefing-chapters.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFor } from './briefing-topics.js'
@@ -573,7 +573,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // Backfill only existing notes. A correction is not a new publication
   // or development and must not extend an event's lifetime.
   const needsChapters = v => transcripts?.details && v.parts?.length && !v.pending && !v.unavailable &&
-    !v.chapterReviewed && !(v.chapterRetry > now()) && !v.retired?.length
+    v.chapterReviewed !== chapterVersion && !(v.chapterRetry > now()) && !v.retired?.length
 
   async function restoreChapters() {
     for (const video of state.videos.filter(needsChapters)) {
@@ -592,17 +592,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         if (!state.videos.includes(video) || !needsChapters(video)) continue
         const changes = chapters.length ? await spelling(video, chapters, details) : []
         if (!state.videos.includes(video) || !needsChapters(video)) continue
-        for (const part of video.parts) {
-          const chapter = chapters.find(c => c.start <= part.start && part.start < c.end)
-          if (chapter) part.chapter = chapter
-        }
         applySpellings(video, state.groups, changes)
+        for (const part of video.parts) part.chapter = chapterFor(chapters, part)
         if (changes.length && queueEvidence(video)) {
           video.retry = now()
           video.rateLimited = true
           queue.set(video.id, video)
         }
-        video.chapterReviewed = true
+        video.chapterReviewed = chapterVersion
         delete video.chapterRetry
       } catch (error) {
         if (!state.videos.includes(video)) continue

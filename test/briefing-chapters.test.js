@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { analyzeVideo } from '../src/briefing-analysis.js'
-import { chapterContext, newsChapters, chapterSpellings, applySpellings } from '../src/briefing-chapters.js'
+import { chapterContext, chapterFor, chapterVersion, newsChapters, chapterSpellings, applySpellings } from '../src/briefing-chapters.js'
 import { createBriefing } from '../src/briefing.js'
 
 const published = Date.UTC(2026, 11, 5)
@@ -41,7 +41,7 @@ test('guide and captions receive chapter context, but no chapter-only timestamp 
       return { parts: [{ ...note, start: 10 }, { ...note, check: { verdict: 'confirmed' } }] }
     }, assert.fail)
     assert.equal(reads, 1)
-    assert.equal(result.chapterReviewed, true)
+    assert.equal(result.chapterReviewed, chapterVersion)
     assert.deepEqual(result.parts, [{ ...note, chapter: chapters[1] }])
   }
 })
@@ -70,8 +70,8 @@ test('resume the same YouTube guide with its chapter snapshot, tolerate unavaila
 test('only replace intact, scoped names, keeping timestamps, claims under review and event IDs', async () => {
   const record = { ...video, parts: [{ ...note, evidenceVersion: 2, check: { verdict: 'unknown', claim: note.summary } },
     { ...note, check: { verdict: 'confirmed', claim: note.summary } }, { ...note, aside: true }] }
-  const link = { href: 'https://example.com/velokit/' }
-  const changes = await chapterSpellings(record, chapters, { descriptionLinks: [link] }, async (_, data) => {
+  const link = { start: 8, href: 'https://example.com/velokit/' }
+  const changes = await chapterSpellings(record, chapters, { description: 'VeloKit https://example.com/velokit/', descriptionLinks: [link] }, async (_, data) => {
     assert.equal(data.proposte.length, 1)
     assert.ok(data.proposte[0].nomeAncheNelLinkDelProgetto)
     assert.ok(!JSON.stringify(data).includes('example.com'))
@@ -116,7 +116,28 @@ test('idle recovery retries busy models and persists corrections once without ch
   await engine.refresh()
   assert.equal(attempts, 2)
   assert.equal(state.groups[0].cachedAt, published)
-  assert.equal(state.videos[0].chapterReviewed, true)
+  assert.equal(state.videos[0].chapterReviewed, chapterVersion)
   assert.equal(engine.view().videos[0].chapterReviewed, undefined)
   assert.equal(engine.view().stories[0].title, 'VeloKit apre il codice')
+})
+
+test('resolve a leading cue by literal heading without moving it or matching substrings', () => {
+  const cue = { ...note, start: 9, title: 'VeloKit apre il codice' }
+  assert.equal(chapterFor(chapters, cue), chapters[1])
+  assert.equal(cue.start, 9)
+  assert.equal(chapterFor(chapters, { ...cue, title: 'VeloKitPro apre il codice' }), chapters[0])
+  assert.equal(chapterFor(chapters, { ...cue, title: 'Apertura di VeloKit' }), chapters[0])
+})
+
+test('vowel corrections need an active chapter and matching resource label and path', async () => {
+  const href = 'https://example.org/velokit'
+  const info = { description: 'VeloKit ' + href, descriptionLinks: [{ start: 8, href }] }
+  const cue = { start: 11, title: 'VilaKit annuncia', summary: 'VilaKit annuncia il rilascio.' }
+  const model = async () => ({ decisioni: [] })
+  const record = { parts: [cue] }
+  const changes = await chapterSpellings(record, chapters, info, assert.fail)
+  assert.equal(changes[0].to, 'VeloKit')
+  assert.deepEqual(await chapterSpellings(record, chapters, { ...info, description: 'Risorsa ' + href }, model), [])
+  assert.deepEqual(await chapterSpellings(record, chapters, { ...info, descriptionLinks: [] }, model), [])
+  assert.deepEqual(await chapterSpellings({ parts: [{ ...cue, start: 9 }] }, chapters, info, model), [])
 })
