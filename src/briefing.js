@@ -9,7 +9,7 @@ import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
 import { insightWriter } from './briefing-insights.js'
-import { coherentFeature, formatVersion, reviewFormat } from './briefing-format.js'
+import { coherentFeature, formatVersion, isBulletin, reviewFormat } from './briefing-format.js'
 import { reviewRecaps } from './briefing-recaps.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
@@ -138,6 +138,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   consistency, disclosures, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format, recaps,
   coherence = format === reviewFormat ? coherentFeature : undefined,
+  bulletin = format === reviewFormat ? isBulletin : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
   load, persist, now = Date.now, random = Math.random } = {}) {
@@ -223,7 +224,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // editorial layer once, keeping the video analyses and completed checks.
   const needsReview = () => memory && !state.reviewedEvents && state.groups.length
   const needsReconciliation = () => memory && state.groups.some(article => article.reconciled !== reviewVersion)
-  if (needsReconciliation() || state.videos.some(needsRecaps) || (coherence && state.groups.some(g => g.chapters && !g.coherent))) state.regroup = true
+  const needsBulletin = g => bulletin && g.chapters && !g.formatChecked && g.coherent !== false
+  if (needsReconciliation() || state.videos.some(needsRecaps) || state.groups.some(needsBulletin) ||
+      (coherence && state.groups.some(g => g.chapters && !g.coherent))) state.regroup = true
   // Resume from the last published events, including editions left with
   // unassigned chapters by the earlier all-or-nothing grouping job.
   function pendingNotes() {
@@ -819,6 +822,21 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           const accepted = await coherence(video, discarded)
           if (state.groups !== previous || !state.videos.includes(video)) return false
           article.coherent = accepted
+          save()
+        }
+        for (const article of previous.filter(needsBulletin)) {
+          const video = videos.find(v => article.keys.every(k => k.startsWith(v.id + '.')))
+          if (!video || video.unavailable) continue
+          const brief = await bulletin(article, video)
+          if (state.groups !== previous || !state.videos.includes(video)) return false
+          if (brief) {
+            // Return the intact article to ordinary event matching, with
+            // its original references, identity and expiry.
+            delete article.chapters
+            delete article.coherent
+            delete article.reconciled
+            if (!article.insights?.length) delete article.insights
+          } else article.formatChecked = true
           save()
         }
         const review = needsReview()

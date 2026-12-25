@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBriefing } from '../src/briefing.js'
 import { notesFor, reconcileHeadlines, reviewVersion } from '../src/briefing-analysis.js'
-import { coherentFeature, reviewFormat } from '../src/briefing-format.js'
+import { coherentFeature, isBulletin, reviewFormat } from '../src/briefing-format.js'
 import { lifetime } from '../src/briefing-memory.js'
 import { edition } from '../public/briefing-model.js'
 
@@ -340,4 +340,25 @@ test('revisits a previously flat analysis without turning a short news report in
     assert.equal(reopened.view().stories[0].chapters?.length, cronaca ? undefined : 2)
     assert.equal(reopened.view().stories[0].eventId, flat[0].eventId)
   }
+})
+
+test('only a single headline action accounting for every passage can return a feature to regular matching', async () => {
+  const copy = { ...video, formatReviewed: 3 }
+  const feature = { ...groups(copy)[0], title: 'Riapre la strada', keys: groups(copy).flatMap(g => g.keys),
+    coherent: true, chapters: [{ title: 'Prima', keys: ['documentary.0.0'] }, { title: 'Ora', keys: ['documentary.1.0'] }] }
+  const verdict = { breve: true, novita: 'Riapre la strada', cronaca: [0], contesto: [1, 2], altro: [] }
+  for (const extra of [{ novita: 'Altra vicenda' }, { contesto: [1] }, { altro: [2] }, { contesto: [0, 1, 2] }]) {
+    assert.equal(await isBulletin(feature, copy, async () => ({ ...verdict, ...extra })), false)
+  }
+  let calls = 0
+  const store = fixture(copy, { bulletin: (article, v) => isBulletin(article, v, async () => { calls++; return verdict }) }, [feature])
+  await store.open().refresh()
+  const reopened = store.open()
+  await reopened.refresh()
+  assert.equal(calls, 1)
+  const [story] = reopened.view().stories
+  assert.equal(story.eventId, feature.eventId)
+  assert.equal(story.chapters, undefined)
+  assert.equal(story.published, feature.published)
+  assert.deepEqual(story.parts.flatMap(p => p.keys), feature.keys)
 })
