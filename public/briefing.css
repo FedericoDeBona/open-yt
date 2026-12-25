@@ -175,6 +175,7 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
 .edition-item .edition-copy { pointer-events: none; }
 .edition-item .edition-picture { position: relative; overflow: hidden; pointer-events: none; }
 .edition-picture > * { display: block; width: 100%; height: 100%; object-fit: cover; }
+.edition-picture > .portrait, .edition-hero > .portrait { object-position: center 24%; }
 .edition-item > .tool { position: absolute; top: 8px; right: 8px; }
 .edition-item .edition-title { pointer-events: auto; }
 .edition-deck { display: none; }

@@ -24,7 +24,7 @@ import { lifetime, newsMemory } from './briefing-memory.js'
 import { awaitingChange, eventStart, pinWindows, restoreUntracked } from './briefing-freshness.js'
 
 const file = 'briefing.deflate'
-const coverVersion = 4
+const coverVersion = 5
 const retryDelay = 30 * 60_000
 const latest = (a, b) => b.published - a.published
 

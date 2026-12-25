@@ -60,6 +60,18 @@ function usable(image) {
   return max - min > 12
 }
 
+// The first grid cell can still show the previous item or a fade. Prefer
+// the next sample inside the passage, retaining narrow chapters.
+export function passageTile(board, time, end = Infinity) {
+  const { interval, count } = board
+  const stop = Math.min(end, count * interval)
+  const inside = time + Math.min(interval / 2, (stop - time) / 4)
+  const preferred = Math.ceil(inside / interval)
+  const index = preferred * interval < stop ? preferred : Math.ceil(time / interval)
+  if (index * interval >= stop) return
+  return previewTile(board, (index + 0.5) * interval)
+}
+
 const boards = new Map()
 async function preview(id, time, connected, end) {
   const now = Date.now()
@@ -71,11 +83,9 @@ async function preview(id, time, connected, end) {
   }
   const board = await boards.get(id).job
   if (!board || !connected() || board.url !== '/api/briefing/sheet/' + id + '/$M') return
-  const { width, height, interval } = board
-  // Prefer a sample just inside this passage over the previous chapter.
-  const at = Math.ceil(time / interval) * interval
-  if (at >= end || at >= board.count * interval) return
-  const tile = previewTile(board, at)
+  const { width, height } = board
+  const tile = passageTile(board, time, end)
+  if (!tile) return
   const sheet = await photo(tile.url, true)
   if (!connected() || !sheet || tile.x + width > sheet.naturalWidth || tile.y + height > sheet.naturalHeight) return
   const canvas = document.createElement('canvas')
@@ -138,6 +148,7 @@ function paint(slot, source) {
   const image = source.cloneNode()
   if (source.tagName === 'CANVAS') image.getContext('2d').drawImage(source, 0, 0)
   else image.alt = ''
+  if ((source.naturalHeight || source.height) > (source.naturalWidth || source.width)) image.classList.add('portrait')
   slot.replaceChildren(image)
 }
 

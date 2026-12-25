@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { citedPictures, coverReference, findCovers, selectPictures } from '../src/briefing-covers.js'
 import { createBriefing } from '../src/briefing.js'
 import { articlePhoto, commonsThumbnail } from '../src/sources.js'
-import { pictureChoices } from '../public/briefing-pictures.js'
+import { passageTile, pictureChoices } from '../public/briefing-pictures.js'
 import { sectionsFor } from '../public/briefing-model.js'
 
 const lookup = (articles, search) => findCovers(articles, search, [], async () => [])
@@ -167,4 +167,29 @@ test('a passage boundary prevents a preview from drifting into the next story', 
   const [item] = (createBriefing({ load: () => ({ revision: 1, edited: true, videos: [video], channels: [],
     groups: [{ ...story, keys: [video.id + '.0.0'] }] }), now: () => 10, persist: () => {} })).view().stories
   assert.deepEqual(pictureChoices(item)[0], { id: video.id, time: 17, end: 19 })
+})
+
+test('previews avoid chapter transitions without crossing the next passage or clamping to an earlier one', () => {
+  const board = { interval: 10, count: 10, url: 'sheet/$M', width: 160, height: 90, columns: 5, rows: 1 }
+  assert.deepEqual(passageTile(board, 39, 78), { url: 'sheet/1', x: 0, y: 0 })
+  assert.deepEqual(passageTile(board, 39, 45), { url: 'sheet/0', x: 640, y: 0 })
+  assert.equal(passageTile(board, 39, 40), undefined)
+  assert.equal(passageTile(board, 91, 100), undefined)
+  assert.equal(passageTile(board, 89).x, 640)
+})
+
+test('sparse picture choices use contiguous request ids and keep the original story and file', async () => {
+  const cited = { image: 'https://www.ansa.it/file.jpg', page: 'https://www.ansa.it/articolo', headline: 'Un vertice alle Nazioni Unite' }
+  const stories = [story, story, story, { title: 'Nuovo vertice alle Nazioni Unite' }]
+  const picks = await selectPictures(stories, [[], [cited], [], [cover]], async (_, { articoli }) => {
+    assert.deepEqual(articoli.map(r => r.id), [0, 1])
+    return { scelte: [
+      { id: 1, indice: 0, tipo: 'luogo', raffigura: 'Nazioni Unite' },
+      { id: 0, indice: 0, tipo: 'evento' }
+    ] }
+  })
+  assert.equal(picks[0], undefined)
+  assert.equal(picks[1], cited)
+  assert.equal(picks[2], undefined)
+  assert.equal(picks[3], cover)
 })
