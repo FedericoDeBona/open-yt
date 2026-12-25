@@ -1,7 +1,7 @@
 import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 import { mirrorCover, showPicture } from './briefing-pictures.js'
-import { matching, changes, version } from './briefing-model.js'
+import { matching, changes, contributors, version } from './briefing-model.js'
 
 const comparisonLabels = { conflicts: 'Versioni discordanti', opinions: 'Letture diverse' }
 
@@ -36,8 +36,9 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
   }
 
   function mark(item, on) {
+    const record = on && version(item, read)
     read.delete(matching(read, item))
-    if (on) read.set(item.id, version(item))
+    if (on) read.set(item.id, record)
     persist(read)
     const card = cards.get(item)
     card.classList.toggle('was-read', on)
@@ -55,16 +56,22 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     time.dateTime = new Date(published).toISOString()
     time.title = recovered ? 'Pubblicata il ' + date.format(published) + ' · Recuperata il ' + date.format(item.recoveredAt) : date.format(published)
     line.append(time)
-    const channels = [...new Set(item.parts.map(p => p.video?.channel?.name).filter(Boolean))]
-    if (channels.length) {
-      const label = channels.length === 1 ? channels[0] : channels.length + ' canali'
-      const sources = node('span', 'edition-byline', label)
-      sources.title = channels.join(' · ')
+    const channels = contributors(item)
+    if (channels.size) {
+      const names = [...channels.values()].map(c => c.name)
+      const added = !full && change?.newChannels
+      let label = channels.size === 1 ? names[0] : channels.size + ' canali'
+      if (added?.length) {
+        const channel = channels.get(added[0])
+        label = added.length > 1 ? added.length + ' nuovi canali' : 'Ora anche ' + (channel.handle || channel.name)
+      }
+      const sources = node('span', added?.length ? 'edition-byline changed' : 'edition-byline', label)
+      sources.title = names.join(' · ')
       line.append(sources)
     }
     const count = change?.added.length
     if (count) line.append(node('span', 'development-badge', count === 1 ? '1 nuovo sviluppo' : count + ' nuovi sviluppi'))
-    else if (change && !change.compared.length) line.append(node('span', 'changed', change.source ? 'Nuova fonte' : 'Aggiornata'))
+    else if (change && !change.source && !change.compared.length) line.append(node('span', 'changed', 'Aggiornata'))
     else if (!full && item.timeline.length > 1) {
       const n = item.timeline.length - 1
       const badge = node('span', 'development-count', n === 1 ? '1 sviluppo' : n + ' sviluppi')
@@ -235,7 +242,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       paragraph.append(changed ? node('mark', '', sentence) : sentence)
     }
     section.append(paragraph)
-    if (!item.chapters) section.append(references(item.parts, change?.source))
+    if (!item.chapters) section.append(references(item.parts, change?.newChannels))
     comparisons(section, item, change)
     const topics = node('div', 'reading-body edition-topics')
     topics.setAttribute('aria-label', 'Approfondimenti IA')

@@ -173,7 +173,9 @@ Sotto la sintesi, **Approfondimenti IA** propone fino a tre domande sulla notizi
 
 In **Fonti e verifiche** puoi confrontare i contributi originali e riprodurre ciascun video dal minuto indicato sulla miniatura. La verifica riguarda la singola frase indicata sotto la sintesi. Tocca la frase per leggere la motivazione e, se disponibili, gli estratti e i collegamenti alle fonti. La ricerca considera articoli datati entro sette giorni dalla pubblicazione del video. **Prove insufficienti** indica che i riscontri disponibili non permettono di concludere. Sintesi e valutazioni sono automatiche e possono contenere errori.
 
-Con **Canali → Rimuovi** interrompi il monitoraggio e cancelli dalla rassegna i contributi di quel canale.
+**Ora anche** indica un canale che si è aggiunto alla copertura della notizia dopo la tua lettura. In **Fonti e verifiche** trovi il nuovo canale evidenziato. Altri video dello stesso canale e documenti aggiunti durante la verifica lasciano invariato il conteggio. Canali diversi possono riprendere la stessa agenzia.
+
+Con **Fonti → Rimuovi** interrompi il monitoraggio e cancelli dalla rassegna i contributi di quel canale.
 
 ## Punti chiave e verifica
 

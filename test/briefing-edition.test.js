@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { edition, sectionsFor, matching, changes, version } from '../public/briefing-model.js'
+import { contributors, edition, sectionsFor, matching, changes, version } from '../public/briefing-model.js'
 import { pictureChoices } from '../public/briefing-pictures.js'
 import { articlePhotoUrl } from '../src/sources.js'
 import { stories } from '../src/briefing.js'
@@ -42,16 +42,80 @@ test('a follow-up keeps its own source and counts only steps since the last read
   assert.equal(changes({ ...latest, timeline: [] }, read), undefined)
 })
 
-test('a new source or edited text is recognised even after regrouping', () => {
+test('regrouping another video by the same uploader only highlights edited text', () => {
   const [a] = render(first)
   const read = new Map([[a.id, version(a)]])
   const [revised] = render({ ...first, summary: 'Il ponte è aperto.', parts: [
     part, { ...part, keys: ['new.0.0'], videoId: 'new' }
   ] })
   const diff = changes(revised, read)
-  assert.equal(diff.source, true)
+  assert.equal(diff.source, false)
+  assert.deepEqual(diff.newChannels, [])
   assert.equal(diff.earlier, first.summary)
   assert.deepEqual(diff.added, [])
+})
+
+test('additional claims, timestamps, verification URLs and recordings never add an uploader', () => {
+  const [before] = render(first)
+  const read = new Map([[before.id, version(before)]])
+  const check = { evidence: [{ url: 'https://example.org/report' }] }
+  const [updated] = render({ ...first, parts: [{ ...part, check },
+    { ...part, keys: [videoId + '.1.0'], start: 130 },
+    { ...part, videoId: 'new', keys: ['new.0.0'] }] })
+  assert.deepEqual(version(updated).channelIds, ['abc'])
+  assert.ok(!JSON.stringify(version(updated)).includes('example.org'))
+  assert.equal(changes(updated, read), undefined)
+})
+
+const guest = { ...part, videoId: 'guest', keys: ['guest.0.0'] }
+const expanded = (...articles) => edition({
+  videos: [...videos, { id: 'guest', channelId: 'def', sourceIds: ['series'], channelName: 'Google' }],
+  channels: [...channels, { kind: 'playlist', id: 'series', name: 'Rassegna', channelId: 'abc' }],
+  stories: articles
+})
+
+test('a guest publisher in a playlist is announced once by ID even under the same display name', () => {
+  const [before, after] = expanded(first, { ...first, parts: [part, guest, { ...guest, start: 33, keys: ['guest.1.0'] }] })
+  const read = new Map([[before.id, version(before)]])
+  assert.equal(contributors(after).size, 2)
+  const diff = changes(after, read)
+  assert.equal(diff.source, true)
+  assert.deepEqual(diff.newChannels, ['def'])
+  read.set(after.id, version(after, read))
+  assert.equal(changes(after, read), undefined)
+  assert.equal(changes(before, read), undefined)
+  const reread = new Map([[before.id, version(before, read)]])
+  assert.equal(changes(after, reread), undefined)
+})
+
+test('combining already read fragments does not announce a channel from either fragment', () => {
+  const [a, b, joined] = expanded(first, { ...other, parts: [guest] }, { ...first, eventId: part.keys[0], parts: [part, guest] })
+  const read = new Map([a, b].map(story => [story.id, version(story)]))
+  assert.equal(changes(joined, read), undefined)
+  assert.equal(changes({ ...joined, id: b.id }, read).source, false)
+  assert.deepEqual(version(joined, read).channelIds, ['abc', 'def'])
+  // Reading another story from this publisher alone does not count.
+  const [unrelated] = expanded({ ...other, parts: [{ ...guest, keys: ['guest.1.0'] }] })
+  const elsewhere = new Map([a, unrelated].map(story => [story.id, version(story)]))
+  assert.deepEqual(changes(joined, elsewhere).newChannels, ['def'])
+})
+
+test('legacy history resolves known recordings, ignores documents and stays silent when uncertain', () => {
+  const [before, after] = expanded(first, { ...first, parts: [part, guest] })
+  const legacy = { title: before.title, summary: before.summary, keys: before.keys, sources: [videoId, 'https://example.org/old'] }
+  const read = new Map([[before.id, legacy]])
+  assert.equal(changes(before, read), undefined)
+  assert.deepEqual(changes(after, read).newChannels, ['def'])
+  legacy.sources.push('gone')
+  assert.equal(changes(after, read), undefined)
+  const saved = version(after, read)
+  assert.deepEqual(saved.channelIds, ['abc', 'def'])
+  assert.equal(saved.sources, undefined)
+})
+
+test('withdrawal or replacement alone does not announce an extra contributor', () => {
+  const [before, swapped] = expanded(first, { ...first, eventId: part.keys[0], parts: [guest] })
+  assert.equal(changes(swapped, new Map([[before.id, version(before)]])), undefined)
 })
 
 test('multi-topic covers use the timestamp and only the checked sentence can provide an article photo', () => {

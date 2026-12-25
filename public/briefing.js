@@ -383,7 +383,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     return detail
   }
 
-  function sourceRow(part, step, chapter = false) {
+  function sourceRow(part, step, chapter = false, newChannel = false) {
     const { video } = part
     const { channel } = video
     if (chapter) {
@@ -399,6 +399,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     })
     author.prepend(avatar(channel, channel.name))
     byline.append(author, node('span', '', date.format(part.published)))
+    if (newChannel) byline.append(node('span', 'changed', 'Nuovo canale'))
     if (video.series?.length) byline.append(node('span', '', video.series.join(' · ')))
     piece.append(player(video, part.start, channel), byline, node('p', '', step?.text || part.summary))
     if (part.provenance) piece.append(node('small', 'brief-unchecked', part.provenance))
@@ -408,14 +409,17 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     return piece
   }
 
-  function references(parts, changed) {
+  function references(parts, newChannels = []) {
     const details = node('details', 'news-citations')
-    const heading = node('summary', changed ? 'changed' : '', 'Fonti e verifiche' + (changed ? ' · Nuova fonte' : ''))
+    const count = newChannels.length
+    const label = count === 1 ? ' · 1 nuovo canale' : count ? ' · ' + count + ' nuovi canali' : ''
+    const heading = node('summary', count ? 'changed' : '', 'Fonti e verifiche' + label)
     heading.append(glyph('down'))
     details.append(heading)
     details.ontoggle = () => {
       if (!details.open || !details.isConnected || details.childElementCount > 1) return
-      for (const part of parts) details.append(sourceRow(part))
+      const unseen = new Set(newChannels)
+      for (const part of parts) details.append(sourceRow(part, null, false, unseen.delete(part.video.channel.id)))
     }
     return details
   }

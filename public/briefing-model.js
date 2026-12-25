@@ -57,10 +57,51 @@ export function sectionsFor(stories) {
   return ordered.concat(extra, available.has('Mondo') ? ['Mondo'] : [])
 }
 
-export function version(story) {
+// Playlist membership, channel names and evidence URLs can all change
+// without a new publisher contributing to the event.
+export function contributors(story) {
+  const channels = new Map()
+  for (const { video } of story.parts) {
+    const channel = video?.channel
+    if (channel?.id) channels.set(channel.id, channel)
+  }
+  return channels
+}
+
+// An event can absorb several previously read headlines. Keep all known
+// uploaders even when a temporary split or withdrawal hides one of them.
+function knownChannels(story, read) {
+  const keys = new Set([...story.keys, ...story.timeline.map(step => step.key)])
+  const ids = new Set()
+  let complete = true, uploads
+  for (const [id, saved] of read) {
+    if (id !== story.id && !saved.keys.some(key => keys.has(key))) continue
+    if (Array.isArray(saved.channelIds)) {
+      for (const channel of saved.channelIds) ids.add(channel)
+      continue
+    }
+    // Older reading records mixed video IDs and verification links. Only
+    // infer an uploader from a recording that can still be resolved.
+    uploads ??= new Map(story.parts.map(p => [p.videoId, p.video?.channel?.id]))
+    const videos = new Set(saved.keys.map(k => k.split('.')[0]))
+    for (const source of saved.sources || []) {
+      if (typeof source === 'string' && !source.includes('/')) videos.add(source)
+    }
+    for (const video of videos) {
+      const channel = uploads.get(video)
+      if (channel) ids.add(channel)
+      else complete = false
+    }
+  }
+  return { ids, complete }
+}
+
+export function version(story, read) {
+  const ids = read ? knownChannels(story, read).ids : new Set()
+  for (const id of contributors(story).keys()) ids.add(id)
   return {
     keys: story.keys, title: story.title, summary: story.summary,
-    sources: [...new Set(story.parts.flatMap(p => [p.videoId, ...(p.check?.evidence || []).map(e => e.url)]))],
+    channelIds: [...ids],
     steps: story.timeline.map(step => step.key), comparisons: (story.comparisons || []).map(pair => pair.id)
   }
 }
@@ -84,16 +125,19 @@ export function changes(story, read) {
     }
   }
   if (!previous) return
-  const seen = new Set([...previous.steps, ...previous.keys])
+  const seen = new Set([...(previous.steps || []), ...previous.keys])
   const latest = current.steps.findIndex(key => seen.has(key))
   const added = current.steps.slice(0, Math.max(0, latest))
-  const source = current.sources.some(key => !previous.sources.includes(key))
+  const known = knownChannels(story, read)
+  const newChannels = known.complete && current.channelIds.some(id => known.ids.has(id))
+    ? current.channelIds.filter(id => !known.ids.has(id)) : []
+  const source = newChannels.length > 0
   // Moving an existing sentence to Antefatti is not a new edition.
   const prior = story.background ? previous.summary.split(/(?<=[.!?])\s+/u)
     .filter(sentence => !story.background.includes(sentence)).join(' ') : previous.summary
   const earlier = current.summary !== prior ? previous.summary : ''
   const compared = current.comparisons.filter(id => !previous.comparisons?.includes(id))
   if (added.length || source || earlier || compared.length || current.title !== previous.title) {
-    return { added, source, earlier, compared }
+    return { added, source, newChannels, earlier, compared }
   }
 }
