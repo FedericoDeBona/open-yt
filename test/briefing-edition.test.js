@@ -118,7 +118,7 @@ test('withdrawal or replacement alone does not announce an extra contributor', (
   assert.equal(changes(swapped, new Map([[before.id, version(before)]])), undefined)
 })
 
-test('multi-topic covers use the timestamp and only the checked sentence can provide an article photo', () => {
+test('multi-topic covers use the timestamp and cannot bypass photo review through a citation', () => {
   const [single] = render(first)
   assert.ok(pictureChoices(single).some(choice => choice.url?.includes('ytimg.com')))
   const [shared] = render(first, other)
@@ -127,7 +127,9 @@ test('multi-topic covers use the timestamp and only the checked sentence can pro
   const groups = [first, other].map(s => ({ ...s, tags: [], keys: s.parts[0].keys }))
   const items = stories([{ ...videos[0], published: 10, parts: [{ start: 17, summary: 'Apre il ponte. Apre il porto.', check }] }], groups)
   const [bridge, port] = render(...items)
-  assert.equal(pictureChoices(bridge)[0].url, '/api/briefing/photo/' + videoId + '.0.0')
+  assert.deepEqual(pictureChoices(bridge), [{ id: videoId, time: 17 }])
+  assert.equal(bridge.parts[0].check.claim, check.claim)
+  assert.equal(port.parts[0].check, undefined)
   assert.equal(port.parts[0].photo, undefined)
 })
 

@@ -172,7 +172,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       credit.rel = 'noopener noreferrer'
       credit.dataset.cover = url
     }
-    disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero, credit)
+    disconnectCover = mirrorCover(cards.get(item).querySelector('.edition-picture'), hero, credit, item)
     const heading = node('h2')
     heading.append(node('span', '', item.title))
     section.append(hero, meta(item, true, change), heading)

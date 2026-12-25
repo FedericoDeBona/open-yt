@@ -1010,6 +1010,11 @@ export function activeMediaAccount() {
       if (account.version !== currentAccount()?.version) throw authError()
       return result
     },
+    async previewBoard(id) {
+      const { info } = await streamInfo(account, id)
+      if (account.version !== currentAccount()?.version) throw authError()
+      return storyboard(info)
+    },
     async getStream(id, mode, profile, height) {
       const { client, info } = await streamInfo(account, id)
       const { format, qualities } = streamSelection(info, mode, profile, height)

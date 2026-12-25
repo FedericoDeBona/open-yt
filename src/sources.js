@@ -424,11 +424,11 @@ export async function publisherCovers(articles, used) {
   async function worker() {
     while (jobs.length) {
       const { i, matches } = jobs.shift()
-      for (const { row: { url, image } } of matches) {
+      for (const { row: { url, image, title } } of matches) {
         if (!image && !pages.has(url)) pages.set(url, request(url).then(html => articlePhotoUrl(url, html)).catch(() => undefined))
         const src = image || await pages.get(url)
         if (!src || used.has(src)) continue
-        results[i] = { page: url, image: src, context: true }
+        results[i] = { page: url, image: src, context: true, headline: title }
         used.add(src)
         break
       }

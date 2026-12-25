@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto'
 import { AppError } from './state.js'
 import { activeMediaAccount, confirmUpload, resolveSource, sourceUploads, validChannel, videoDetails } from './account.js'
-import { articlePhoto, publisherUrl } from './sources.js'
+import { pipeline } from 'node:stream/promises'
+import { newsPreviews } from './briefing-previews.js'
+import { articlePhoto } from './sources.js'
 import { applySpellings, chapterFor, chapterSpellings, chapterVersion, newsChapters } from './briefing-chapters.js'
 import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
@@ -13,7 +16,7 @@ import { insightWriter } from './briefing-insights.js'
 import { coherentFeature, formatVersion, isBulletin, reviewFormat } from './briefing-format.js'
 import { reviewRecaps } from './briefing-recaps.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
-import { coverReference, findCovers } from './briefing-covers.js'
+import { citedPictures, coverReference, findCovers, pictureKey, selectPictures } from './briefing-covers.js'
 import { describeOrigins, reviewOrigins } from './briefing-origins.js'
 import { acceptScan, due, scanChannel, sourcesOf } from './briefing-scan.js'
 import { playlistId, playlists, playlistUploads } from './briefing-playlists.js'
@@ -21,8 +24,20 @@ import { lifetime, newsMemory } from './briefing-memory.js'
 import { awaitingChange, eventStart, pinWindows, restoreUntracked } from './briefing-freshness.js'
 
 const file = 'briefing.deflate'
+const coverVersion = 4
 const retryDelay = 30 * 60_000
 const latest = (a, b) => b.published - a.published
+
+// Build the boundaries once per recording, including discarded passages
+// so a preview cannot drift into an unrelated segment of a long roundup.
+const boundaries = new WeakMap()
+function nextPassage(video, start) {
+  if (!boundaries.has(video.parts)) {
+    const times = [...new Set(video.parts.map(p => p.start))].sort((a, b) => a - b)
+    boundaries.set(video.parts, new Map(times.map((time, i) => [time, times[i + 1]])))
+  }
+  return boundaries.get(video.parts).get(start) ?? video.duration
+}
 
 // Keep sentences from the same timestamp together in the source drawer.
 // A check follows its own claim, never the entire article or recording.
@@ -30,7 +45,9 @@ function references(notes) {
   const sources = new Map()
   for (const { key, source, video, part, text, check, origin, originKind } of notes) {
     if (!sources.has(source)) {
-      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '', keys: [] })
+      const end = nextPassage(video, part.start)
+      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start,
+        ...(Number.isFinite(end) && { end }), summary: '', keys: [] })
     }
     const row = sources.get(source)
     row.keys.push(key)
@@ -44,7 +61,6 @@ function references(notes) {
     if (check) {
       row.checkKey = key
       row.check = check
-      if (check.evidence?.some(e => publisherUrl(e.url))) row.photo = '/api/briefing/photo/' + key
     }
   }
   return [...sources.values()].sort(latest)
@@ -58,7 +74,7 @@ function remainingArticles(notes) {
     const signature = part.keys.join(',')
     const saved = source.fallback?.signature === signature ? source.fallback : {}
     const article = { title: part.title, summary: part.summary, section: 'Altre notizie', tags: [],
-      index: saved.index, cover: saved.cover, coverChecked: saved.coverChecked, coverVersion: saved.coverVersion }
+      index: saved.index, cover: saved.cover, coverChecked: saved.coverChecked, coverVersion: saved.coverVersion, coverKey: saved.coverKey }
     return { article, part, source, signature }
   })
 }
@@ -79,7 +95,8 @@ function edition(videos, groups, editing, exclusions, updates) {
     const summary = background.length ? article.summary.split(/(?<=[.!?])\s+/u)
       .filter(sentence => !background.includes(sentence)).join(' ') : article.summary
     describeOrigins(parts, recordings)
-    const story = { eventId: article.eventId, cover: coverReference(article.cover), title, summary, section: categoryFor(article), topic: topicFor(article),
+    const cover = article.coverVersion === coverVersion ? coverReference(article.cover) : undefined
+    const story = { eventId: article.eventId, cover, title, summary, section: categoryFor(article), topic: topicFor(article),
       tags, insights, parts, published: article.published ?? parts[0].published }
     if (background.length) story.background = background.join(' ')
     if (article.chapters) story.chapters = article.chapters
@@ -128,6 +145,7 @@ function edition(videos, groups, editing, exclusions, updates) {
       const newest = extra.find(n => n.key === latestStep.key)
       if (newest) {
         if (story.summary !== newest.text) story.background = [story.summary, story.background].filter(Boolean).join(' ')
+        delete story.cover
         story.title = newest.part.title
         story.summary = newest.text
         story.insights = []
@@ -310,7 +328,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     return state.groups.map(article => ({ article })).concat(editing() ? [] : remainingArticles(remaining))
   }
   let backfill = (!!updates && state.groups.length > 0) || (!!writer && state.groups.some(article => !article.insights)) ||
-    ((!!covers || !!classify) && articles().some(({ article }) => (covers && !article.cover) || (classify && needsIndex(article))))
+    ((!!covers || !!classify) && articles().some(({ article }) => (covers && (!article.cover || article.coverVersion !== coverVersion)) || (classify && needsIndex(article))))
   let running, checking, progress, again = false
   const queue = new Map()
   const processing = new Set()
@@ -535,7 +553,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   function getCover(id) {
     wake()
     const hidden = exclusionFilter(state.exclusions)
-    const matches = g => !g.awaitingExpiryReview && g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
+    const matches = g => !g.awaitingExpiryReview && g.coverVersion === coverVersion && g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
     const group = state.groups.find(matches) || (!editing()
       && articles().find(({ article }) => matches(article))?.article)
     idle()
@@ -549,38 +567,36 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const groups = state.groups
     const pending = []
     const used = new Set()
+    const taken = new Set()
     let changed = false
-    function assign({ article, source, signature }, cover) {
+    function assign({ article, source, signature, coverKey }, cover) {
       const target = source ? (source.fallback = { signature, index: article.index }) : article
       target.cover = cover
       target.coverChecked = now()
-      target.coverVersion = 3
+      target.coverVersion = coverVersion
+      target.coverKey = coverKey
       changed = true
     }
     for (const entry of articles(rows)) {
       const { article, part } = entry
       if (part && editing()) continue
-      const cited = (part || article).keys.map(k => notes.get(k)).find(n => n?.part.cover && !used.has(n.part.cover.image) &&
-        n.check?.evidence?.some(e => e.url === n.part.cover.page))
-      if (cited) {
-        used.add(cited.part.cover.image)
-        if (article.cover?.image === cited.part.cover.image && article.cover.page === cited.part.cover.page) continue
-        assign(entry, cited.part.cover)
-      } else {
-        if (article.coverVersion === 3 || covers !== findCovers) {
-          if (article.cover && (article.cover.subject || article.cover.context) && !used.has(article.cover.image)) {
-            used.add(article.cover.image)
-            continue
-          }
-          if (!article.cover && article.coverChecked + lifetime > now()) continue
+      const citations = citedPictures((part || article).keys.map(k => notes.get(k)).filter(Boolean))
+      const coverKey = createHash('sha256').update(JSON.stringify([article.title, article.summary, citations])).digest('hex')
+      if (article.coverVersion === coverVersion && article.coverKey === coverKey) {
+        if (article.cover && !taken.has(pictureKey(article.cover.image))) {
+          used.add(article.cover.image)
+          taken.add(pictureKey(article.cover.image))
+          continue
         }
-        pending.push(entry)
+        if (!article.cover && article.coverChecked + lifetime > now()) continue
       }
+      pending.push({ ...entry, citations, coverKey })
     }
     if (pending.length) {
       progress = 'Cerco le copertine'
       try {
-        const results = await covers(pending.map(entry => entry.article), undefined, used)
+        const proposals = pending.map(({ article, citations }) => ({ ...article, citations }))
+        const results = await covers(proposals, undefined, used, undefined, selectPictures)
         if (state.groups !== groups) return
         for (const [i, entry] of pending.entries()) {
           if (results[i] !== undefined) assign(entry, results[i])
@@ -631,7 +647,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           else {
             article.index = index
             if (!article.cover) delete article.coverChecked
-            if (article.cover?.subject) delete article.coverVersion
+            delete article.coverVersion
           }
           changed = true
         } else if (!retried.has(entry)) {
@@ -1192,15 +1208,19 @@ export function briefingRoutes(app, allow, transcripts) {
     if (!photo) return res.status(404).end()
     res.set('Cache-Control', 'private, max-age=86400').type(photo.type).send(photo.bytes)
   })
-  // Only serve photos from citations on currently visible stories.
-  app.get('/api/briefing/photo/:key', async (req, res) => {
-    allow('briefing-photo', req.sessionId, 40, 60000)
-    const parts = briefing.view().stories.flatMap(story => story.parts)
-    const part = parts.find(p => p.photo === '/api/briefing/photo/' + req.params.key)
-    const article = part?.check.evidence.find(e => publisherUrl(e.url))
-    const photo = article && await articlePhoto(article.url).catch(() => null)
-    if (!photo) return res.status(404).end()
-    res.set('Cache-Control', 'private, max-age=900').type(photo.type).send(photo.bytes)
+  const previews = newsPreviews(id => briefing.view().stories.some(s => s.parts.some(p => p.videoId === id)), activeMediaAccount)
+  app.get('/api/briefing/preview/:id', async (req, res) => {
+    allow('briefing-preview', req.sessionId, 120, 60000)
+    const grid = await previews.metadata(req.params.id).catch(() => null)
+    if (!grid) return res.status(404).end()
+    res.set('Cache-Control', 'private, max-age=600').json(grid)
+  })
+  app.get('/api/briefing/sheet/:id/:page', async (req, res) => {
+    allow('briefing-sheet', req.sessionId, 120, 60000)
+    const stream = await previews.sheet(req.params.id, req.params.page).catch(() => null)
+    if (!stream) return res.status(404).end()
+    res.set('Cache-Control', 'private, max-age=86400').type('image/jpeg')
+    await pipeline(stream, res)
   })
   app.get('/api/briefing/find', async (req, res) => {
     allow('briefing-find', req.sessionId, 20, 60000)

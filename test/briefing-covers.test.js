@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { coverReference, findCovers } from '../src/briefing-covers.js'
+import { citedPictures, coverReference, findCovers, selectPictures } from '../src/briefing-covers.js'
 import { createBriefing } from '../src/briefing.js'
 import { articlePhoto, commonsThumbnail } from '../src/sources.js'
 import { pictureChoices } from '../public/briefing-pictures.js'
@@ -126,4 +126,45 @@ test('cover queries use the article and its visual subjects with no brand or cat
     return { query: { pages: [] } }
   })
   assert.deepEqual(subjects, ['Sala del consiglio'])
+})
+
+test('only the checked sentence nominates a photo and a citation alone cannot bypass visual review', async () => {
+  const part = { cover: { page: 'https://www.ansa.it/articolo', image: 'https://www.ansa.it/foto.jpg' } }
+  const check = { evidence: [{ url: part.cover.page, title: 'Un altro fatto' }], verdict: 'unknown' }
+  assert.deepEqual(citedPictures([{ part }]), [])
+  assert.deepEqual(citedPictures([{ part, check: { ...check, verdict: 'false' } }]), [])
+  const citations = citedPictures([{ part, check }])
+  assert.deepEqual(citations, [{ ...part.cover, headline: 'Un altro fatto', context: true }])
+  const run = vote => findCovers([{ ...story, citations }], async () => ({ query: { pages: [] } }), [], async () => [],
+    (articles, choices) => selectPictures(articles, choices, async (_, { articoli }) => {
+      assert.equal(articoli[0].opzioni[0].pagina, check.evidence[0].title)
+      assert.ok(!JSON.stringify(articoli).includes('https:'))
+      return { scelte: [{ id: 0, ...vote }] }
+    }))
+  assert.deepEqual(await run({ indice: null }), [null])
+  assert.deepEqual(await run({ indice: 0, tipo: 'altro' }), [null])
+  assert.deepEqual(await run({ indice: 0, tipo: 'evento', image: 'https://example.org' }), [{ ...part.cover, context: true }])
+  assert.deepEqual(await run({ indice: 1, tipo: 'evento' }), [undefined])
+})
+
+test('the actual Commons file must depict the subject, and tracking parameters cannot create duplicate covers', async () => {
+  const article = { ...story, title: 'Amalia Rossi presenta il software Orizzonte', tags: ['Amalia Rossi', 'Un altro soggetto'] }
+  const person = { ...row, title: 'Amalia Rossi', pageimage: 'Amalia_Rossi.jpg' }
+  const run = (raffigura, tipo, used = []) => findCovers([article], async () => ({ query: { pages: [
+    person, { ...row, title: 'Un altro soggetto', thumbnail: { ...row.thumbnail, source: image.replaceAll('Palazzo', 'Altro') } }
+  ] } }), used, async () => [], (a, c) => selectPictures(a, c, async (_, { articoli }) => {
+    assert.equal(articoli[0].opzioni.length, 1)
+    assert.equal(articoli[0].opzioni[0].file, 'File:Amalia_Rossi.jpg')
+    return { scelte: [{ id: 0, indice: 0, tipo, raffigura }] }
+  }))
+  assert.equal((await run('Amàlia Rossi', 'persona'))[0].subject, 'Amalia Rossi')
+  assert.deepEqual(await run('Palazzo delle imprese', 'luogo'), [null])
+  assert.deepEqual(await run('Amalia Rossi', 'persona', [image + '?utm_source=other']), [null])
+})
+
+test('a passage boundary prevents a preview from drifting into the next story', () => {
+  const video = { id: '01234567890', published: 10, duration: 60, parts: [{ start: 17, summary: 'Uno.' }, { start: 19, summary: 'Due.' }] }
+  const [item] = (createBriefing({ load: () => ({ revision: 1, edited: true, videos: [video], channels: [],
+    groups: [{ ...story, keys: [video.id + '.0.0'] }] }), now: () => 10, persist: () => {} })).view().stories
+  assert.deepEqual(pictureChoices(item)[0], { id: video.id, time: 17, end: 19 })
 })
