@@ -864,19 +864,27 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     save()
   }
 
-  function retryCopy(error) {
+  function retryCopy(error, article) {
     const busy = error.status === 429 || error.code === 'model_busy'
-    state.copyRetry = now() + (busy ? 60_000 : retryDelay)
-    if (busy) state.modelRetry = state.copyRetry
+    const when = now() + (busy ? 60_000 : retryDelay)
+    state.copyRetry = Math.min(state.copyRetry || Infinity, when)
+    if (busy) state.modelRetry = when
+    else if (article) article.copyRetry = when
     save()
     return busy
   }
 
   async function alignCopy() {
-    if (!consistency || state.copyRetry > now()) return
+    if (!consistency) return
     const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
+    const retry = state.copyRetry
     delete state.copyRetry
     for (const article of state.groups) {
+      if (article.copyRetry > now()) {
+        state.copyRetry = Math.min(state.copyRetry || Infinity, article.copyRetry)
+        continue
+      }
+      delete article.copyRetry
       const revise = consistency(article, notes)
       if (!revise) continue
       progress = 'Controllo le sintesi con le fonti'
@@ -886,9 +894,10 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         apply()
         save()
       } catch (error) {
-        if (retryCopy(error)) return
+        if (retryCopy(error, article)) return
       }
     }
+    if (retry && !state.copyRetry) save()
     if (!disclosures) return
     const groups = state.groups
     try {

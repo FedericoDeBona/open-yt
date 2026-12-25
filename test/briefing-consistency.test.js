@@ -105,6 +105,7 @@ test('review internal verdict annotations separately from uncertainty about a fa
       { id: '0.1', testo: '' }, { id: '1.1', testo: '' }, { id: '2.0', testo: 'Un numero di corsie non noto.' },
       { id: '3.1', testo: 'Il gestore ha previsto 3 corsie.' }
     ] }
+    if (data.frasi) return { estratti: [{ id: 0, testo: 'Numero non presente.' }] }
     assert.equal(data.proposte.length, 3)
     return { esiti: [{ id: 0, approva: true }, { id: 1, approva: false }, { id: 2, approva: true }] }
   }
@@ -114,4 +115,18 @@ test('review internal verdict annotations separately from uncertainty about a fa
   assert.equal(groups[2].summary, 'Il progetto prevede 3 corsie.')
   assert.equal(groups[3].summary, 'Il ponte riapre domani. Il gestore ha previsto 3 corsie.')
   for await (const apply of checkDisclosures(groups, assert.fail)) apply()
+})
+
+test('a mixed editorial note can only yield a literal, reviewed passage with every original figure', async () => {
+  for (const [part, approved] of [['il ponte avrà 3 corsie', true], ['il ponte avrà 2 corsie', true],
+    ['il ponte avrà 3 corsie', false], ['il nuovo ponte avrà 3 corsie', true]]) {
+    const original = 'La verifica è incerta, ma il ponte avrà 3 corsie.'
+    const item = { summary: original }
+    for await (const apply of checkDisclosures([item], async (_, data) => {
+      if (data.testi) return { interventi: [{ id: '0.0', testo: '' }] }
+      if (data.frasi) return { estratti: [{ id: 0, testo: part }] }
+      return { esiti: [{ id: 0, approva: approved }] }
+    })) apply()
+    assert.equal(item.summary, approved && part === 'il ponte avrà 3 corsie' ? 'Il ponte avrà 3 corsie.' : original)
+  }
 })
