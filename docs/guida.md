@@ -153,15 +153,17 @@ L’autoplay segue la radio, salta i doppioni riconoscibili e al termine cerca u
 
 ## News
 
-Apri **News → Canali**. Con **Suggerisci per tema** inserisci un argomento e guarda i video che motivano ciascuna proposta. Con **Cerca canale** puoi inserire un nome, un @handle o un link al canale YouTube. Premi **Aggiungi** per includere i suoi video nella rassegna. Le tue iscrizioni YouTube restano invariate.
+Apri **News → + Fonti** per seguire un canale, una playlist pubblica o un podcast. Puoi cercare un canale per nome, indirizzo o @handle e chiedere suggerimenti per tema. Con **Scegli serie** puoi seguire solo le raccolte che ti interessano. Le iscrizioni a YouTube restano invariate.
 
-Il primo controllo include fino a tre video pubblici degli ultimi sette giorni per canale. Poi il server controlla la scheda Video ogni 30 minuti anche con l’app chiusa. Puoi usare il pulsante di aggiornamento per anticipare il controllo. In **Canali → Video monitorati** trovi le pubblicazioni, l’origine del testo e gli eventuali tentativi da ripetere. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
+Il primo controllo include tutti i video pubblici delle ultime 48 ore. Se la fonte non ne ha pubblicati, il server recupera una sola volta l’ultima uscita disponibile. I controlli successivi sono automatici e scaglionati ogni 45–75 minuti, anche con l’app chiusa. Se un controllo fallisce, il successivo riparte dall’ultimo controllo riuscito. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
 
-La prima pagina mostra titoli ed etichette per macroargomento. Se una sezione ha un solo sottotema, trovi entrambi sulla stessa riga. Tocca un sottotema per aprirlo o chiuderlo. Quando è chiuso, il numero accanto al nome indica quante notizie contiene. In **Politica**, per esempio, l’IA raggruppa le vicende per paese o conflitto, come **Italia**, **Israele/Palestina** o **Russia/Ucraina**. Compaiono solo i sottotemi con notizie visibili. Tocca una sezione nella barra in alto per esplorarla o **Tutte** per tornare alla panoramica. Tocca un’etichetta sotto un titolo per trovare le notizie collegate, anche in sezioni diverse. Premi la × sull’etichetta selezionata per togliere il filtro.
+In **Tutte** trovi le notizie in colonna. Tocca una categoria nella barra superiore per filtrare la rassegna. Gli approfondimenti raccolgono in capitoli i diversi aspetti della stessa vicenda.
 
 In **News → Temi esclusi** trovi già **Sport**, **Clima**, **Sponsor** e **Pubblicità**. Tocca **+** su un suggerimento o scrivi un tema e premi **Escludi**. Il filtro vale per le notizie attuali e future di tutti i canali e lascia visibili le altre notizie dello stesso video. Tocca **×** sul tema per rimuovere il filtro. Le preferenze si sincronizzano tra i dispositivi.
 
-Le notizie con nuovi sviluppi tornano in cima alla rassegna con la dicitura **Aggiornata**. Apri il titolo e tocca **Cosa è cambiato** per leggere la cronologia, dalla tappa più recente. Gli orari indicano la pubblicazione delle fonti. L’IA confronta i passaggi delle ultime 48 ore e può perdere o collegare per errore alcuni sviluppi. Alla scadenza la notizia resta nella rassegna secondo le normali regole di archivio.
+Una notizia resta nella rassegna per 48 ore dalla pubblicazione. Se la prima analisi arriva dopo la scadenza, la dicitura **Recuperata** affianca la data originale e le 48 ore partono dal recupero. Una riscrittura o una fonte che ripete il fatto lascia invariata la scadenza.
+
+Uno sviluppo significativo verificato riporta la notizia in cima e rinnova le 48 ore dalla pubblicazione dello sviluppo. Apri **Sviluppi** per leggere la cronologia a partire dalla tappa più recente. Gli orari indicano la pubblicazione delle fonti. I confronti in attesa di verifica non prolungano la visibilità. L’IA può perdere o collegare per errore alcuni sviluppi.
 
 Apri un titolo per leggere la sintesi, la data con l’orario e tutte le etichette, comprese quelle già presenti nell’intestazione. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 

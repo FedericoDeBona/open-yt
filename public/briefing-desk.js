@@ -49,9 +49,11 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     if (full || item.section !== category) line.append(node('b', '', item.section))
     if (item.chapters) line.append(node('span', 'edition-format', 'Approfondimento'))
     const published = item.timeline[0]?.published ?? item.published
-    const time = node('time', '', full ? date.format(published) : age(published))
+    const recovered = item.recoveredAt && !item.timeline.length
+    const label = full ? date.format(published) : age(published)
+    const time = node('time', '', recovered ? 'Recuperata · ' + label : label)
     time.dateTime = new Date(published).toISOString()
-    time.title = date.format(published)
+    time.title = recovered ? 'Pubblicata il ' + date.format(published) + ' · Recuperata il ' + date.format(item.recoveredAt) : date.format(published)
     line.append(time)
     const channels = [...new Set(item.parts.map(p => p.video?.channel?.name).filter(Boolean))]
     if (channels.length) {

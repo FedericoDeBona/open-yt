@@ -17,6 +17,7 @@ import { describeOrigins } from './briefing-origins.js'
 import { acceptScan, due, scanChannel, sourcesOf } from './briefing-scan.js'
 import { playlistId, playlists, playlistUploads } from './briefing-playlists.js'
 import { lifetime, newsMemory } from './briefing-memory.js'
+import { awaitingChange, eventStart, pinWindows, restoreUntracked } from './briefing-freshness.js'
 
 const file = 'briefing.deflate'
 const retryDelay = 30 * 60_000
@@ -75,6 +76,8 @@ function edition(videos, groups, editing, exclusions, updates) {
       tags, insights, parts, published: article.published ?? parts[0].published }
     if (background.length) story.background = background.join(' ')
     if (article.chapters) story.chapters = article.chapters
+    const start = article.cachedAt ?? recordings.get(parts[0].videoId)?.recoveredAt
+    if (start >= story.published + lifetime) story.recoveredAt = start
     stories.push(story)
     for (const key of article.keys || []) owners.set(key, { story, text: notes.get(key).text })
   }
@@ -83,7 +86,7 @@ function edition(videos, groups, editing, exclusions, updates) {
     // Drop the whole article if any reference expires.
     if (!section || !keys.length || !keys.every(key => notes.has(key))) continue
     // Consume the references even when hidden, or they reappear as unedited stories.
-    publish(article, references(keys.map(key => notes.get(key))))
+    if (!article.awaitingExpiryReview) publish(article, references(keys.map(key => notes.get(key))))
     keys.forEach(key => notes.delete(key))
   }
   // Do not fill the front page with temporary chapter headings mid-update.
@@ -169,11 +172,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     set: (_, data) => { state.followups = { ...data, eventScoped: compare === compareDevelopments, timelineReviewed: !!timelineReview } },
     delete: () => { delete state.followups }
   }, timelineReview)
-  let migrated = false
+  let migrated = pinWindows(state.videos, state.groups)
   const needsFormat = v => draft && format && v.parts?.length && v.formatReviewed !== formatVersion && !v.retired?.length && !v.unavailable
   const needsRecaps = v => draft && recaps && v.parts?.length && !v.recaps && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
     video.channelName ??= state.channels.find(c => c.id === video.channelId)?.name
+    if (draft && restoreUntracked(video, now())) {
+      state.regroup = true
+      migrated = true
+    }
     if (memory && analyze === analyzeVideo && queueEvidence(video)) {
       // Reuse the restart queue and its public visibility check without
       // changing the scheduled channel scan or the article's expiry.
@@ -270,19 +277,28 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (memory && !running && !checking && !queue.size && state && memory.size()) state = undefined
   }
 
-  function expire() {
-    memory?.prune()
-    let changed = updates?.prune()
-    const active = new Set(updates?.links().flatMap(l => l.kind ? [] : [l.before, l.after]))
+  function expire(visibilityOnly = false) {
+    if (!visibilityOnly) memory?.prune()
+    let changed = !visibilityOnly && updates?.prune()
     const time = now()
+    const active = updates?.renewedKeys(state.videos, time)
     const cutoff = time - lifetime
     const records = new Map(state.videos.map(v => [v.id, v]))
     const keep = new Set()
     const groups = []
     for (const group of state.groups) {
       const ids = group.keys.map(k => k.split('.')[0])
-      const start = group.cachedAt ?? group.published ?? Math.min(...ids.map(id => records.get(id)?.recoveredAt ?? records.get(id)?.published ?? 0))
-      if (start > cutoff || group.keys.some(k => active.has(k))) {
+      const live = eventStart(group, records) > cutoff || group.keys.some(k => active?.has(k))
+      // A stalled comparison is private work. Hide the expired article,
+      // but retain its context until the recent report has been reviewed.
+      const comparing = updates && (state.compareRetry || group.needsComparison)
+      const waiting = !live && (visibilityOnly || (comparing && awaitingChange(group, records, time)))
+      if (live || waiting) {
+        if (!!waiting !== !!group.awaitingExpiryReview) {
+          if (waiting) group.awaitingExpiryReview = true
+          else delete group.awaitingExpiryReview
+          changed = true
+        }
         groups.push(group)
         ids.forEach(id => keep.add(id))
       } else if (group.eventId) {
@@ -293,6 +309,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           if (video) (video.retired ??= []).push(key)
         }
       }
+    }
+    // A long-running request may still hold references to this edition.
+    // Change visibility immediately, defer destructive cleanup to the worker.
+    if (visibilityOnly) {
+      if (changed) save()
+      return
     }
     if (groups.length !== state.groups.length) {
       state.groups = groups
@@ -317,7 +339,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 
   function view(after) {
     wake()
-    if (!running) expire()
+    expire(!!running)
     const { revision, channels, videos, groups, groupingError } = state
     const status = { revision, progress, apify, unsaved: memory?.unsaved() }
     if (progress && queue.size) status.progress += ' · ' + queue.size + ' in coda'
@@ -325,7 +347,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       ...status, groupingError: !!groupingError, groupRetry: state.groupRetry,
       editing: editing(),
       channels: channels.map(({ seen, completed, initialScanDone, ...channel }) => channel),
-      videos: videos.map(({ parts, retired, extraction, chapterReviewed, chapterRetry, formatReviewed, formatDraft, featureDraft, recaps, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
+      videos: videos.map(({ parts, retired, windows, extraction, chapterReviewed, chapterRetry, formatReviewed, formatDraft, featureDraft, recaps, ...video }) => ({ ...video, count: parts?.filter(p => !p.aside).length })),
       exclusions: state.exclusions,
       ...edition(videos, groups, editing(), state.exclusions, updates)
     }
@@ -448,7 +470,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   function getCover(id) {
     wake()
     const hidden = exclusionFilter(state.exclusions)
-    const matches = g => g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
+    const matches = g => !g.awaitingExpiryReview && g.cover && coverReference(g.cover)?.url === '/api/briefing/cover/' + id && !hidden(g)
     const group = state.groups.find(matches) || (!editing()
       && articles().find(({ article }) => matches(article))?.article)
     idle()
@@ -869,17 +891,20 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         const covered = new Set(groups.flatMap(g => g.keys))
         if ([...base, ...pending].some(a => a.keys.some(k => !covered.has(k))) ||
             (!pending.length && covered.size < keys.size)) throw new Error('Incomplete edition')
-        // Old material recovered after a provider outage gets its first
-        // editorial window on publication. Repeats never renew older events.
-        const existing = new Set(base.map(a => a.eventId))
-        for (const g of groups) {
-          if (!existing.has(g.eventId) && g.cachedAt <= now() - lifetime) g.cachedAt = now()
-        }
         delete state.drafts
         delete state.checkedPairs
       } else {
         groups = await group(videos, needsReview() ? [] : previous)
         if (state.groups !== previous) return false
+      }
+      pinWindows(videos, groups, now())
+      if (updates) {
+        const records = new Map(videos.map(v => [v.id, v]))
+        const assigned = new Map(previous.flatMap(g => g.keys.map(k => [k, g.eventId])))
+        for (const g of groups) {
+          if (g.keys.some(k => !assigned.has(k) || assigned.get(k) !== g.eventId) &&
+              awaitingChange(g, records, now())) g.needsComparison = true
+        }
       }
       state.edited = true
       state.reviewedEvents = true
@@ -972,17 +997,20 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         })
         if (groups !== state.groups) return
         delete state.checkedChanges
-        if (changed || state.compareRetry) {
-          delete state.compareRetry
-          save()
-        }
+        if (changed) save()
         await updates.review(groups, () => groups === state.groups, save)
         if (groups !== state.groups) return
         // Production comparisons run inside an already reconciled event.
         const merged = compare === compareDevelopments ? groups : await join(state.videos, groups, updates.links())
         if (groups !== state.groups) return
+        if (state.compareRetry || groups.some(g => g.needsComparison)) {
+          delete state.compareRetry
+          for (const g of merged) delete g.needsComparison
+          if (merged === groups) save()
+        }
         if (merged !== groups) {
           state.groups = merged
+          pinWindows(state.videos, merged)
           updates.regroup(merged)
           save()
           await alignCopy()
@@ -1013,7 +1041,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     }
     discover(manual && !running)
     if (running) return running
-    const compareDue = state.compareRetry ? state.compareRetry <= now() : updates?.awaitingReview()
+    const compareDue = state.compareRetry ? state.compareRetry <= now() : updates && (updates.awaitingReview() || state.groups.some(g => g.needsComparison))
     const copyDue = consistency && state.copyRetry <= now()
     const indexDue = classify && state.indexRetry <= now()
     if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters)) {
