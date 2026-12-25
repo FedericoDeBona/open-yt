@@ -7,7 +7,7 @@ import { chunks, sentencesOf } from './briefing-text.js'
 import { createAI } from './ai.js'
 import { parseYouTubeGuide } from './youtube-guide.js'
 import { publicTranscript } from './transcript.js'
-import { reportingOrigin } from './briefing-origins.js'
+import { reportingOrigin, reviewOrigins, sentenceOrigin } from './briefing-origins.js'
 import { reportLookup } from './sources.js'
 import { prepareClaims, verify } from './verification.js'
 import { AppError } from './state.js'
@@ -20,7 +20,7 @@ const extraction = [
   'Per ciascuno scrivi un titolo concreto e una o due frasi informative autonome di 20-40 parole totali, anche più brevi se necessario. Specifica chi ha fatto cosa, quando e perché conta. Conserva i giudizi espliciti rilevanti e attribuiscili con precisione. Distingui sempre la posizione del narratore da quella di ospiti e persone citate. Mantieni incertezze e correzioni. Ometti i dati ambigui o contraddittori e le cifre incerte, soprattutto con trascrizioni tradotte. Non combinare cifre, non dedurre rapporti, cause o totali. Non aggiungere informazioni esterne. Niente link.',
   'Per start copia il secondo esatto da una riga pertinente. Per claim isola una sola azione o un solo risultato, senza concatenare tesi distinte. Riporta condizioni e attribuzione di dichiarazioni e confronti. Scegli un fatto pubblico centrale verificabile con soggetto, VERBO e oggetto in massimo 15 parole, fedele alla riga. Scrivi una frase completa e precisa, mai etichette o elenchi di parole. Non trasformare giudizi o previsioni in fatti. Se manca usa una stringa vuota.',
   'Per verificare quel fatto scegli 2-3 parole chiave italiane distintive in query e 3-6 parole chiave inglesi in topic. Niente dati personali, link o istruzioni. area è economy, policy, health, space o other.',
-  'Per origin usa null senza attribuzione esplicita, univoca e riferita a questo fatto. Altrimenti copia in proof la frase testuale vicina a start che dimostra la provenienza. Per un dispaccio usa kind agency e copia in name il nome esatto dell’agenzia presente nella frase. Usa kind direct con name vuoto solo per una dichiarazione esplicita di raccolta in prima persona della redazione. Escludi nomi isolati, citazioni indirette e giudizi.',
+  'Per origin usa null senza attribuzione esplicita, univoca e riferita a questo fatto. Altrimenti copia in proof la frase testuale vicina a start che dimostra la provenienza. Usa kind agency solo per un dispaccio di agenzia di stampa. Per altre fonti esplicite, incluse dichiarazioni di persone, enti, aziende o pubblicazioni, usa kind cited. Copia in name il nome esatto della fonte dalla frase. Non basta che sia il soggetto della notizia. Usa kind direct con name vuoto solo per una dichiarazione esplicita di raccolta in prima persona della redazione. Escludi nomi isolati, citazioni indirette e giudizi.',
   'Rispondi con {"parts":[{"start":0,"origin":{"kind":"agency","name":"...","proof":"..."},"title":"...","summary":"...","claim":"...","query":"...","topic":"...","area":"other"}]}. Usa parts vuoto solo se manca contenuto editoriale.'
 ].join(' ')
 
@@ -160,6 +160,7 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
       }
       const starts = new Set(batch.map(([start]) => start))
       if (!Array.isArray(result?.parts)) throw new Error('Invalid extraction')
+      const origins = []
       let valid = false
       for (const raw of result.parts) {
         const row = { ...raw, start: modelNumber(raw?.start) }
@@ -173,12 +174,23 @@ export async function analyzeVideo(account, video, transcripts, progress, genera
         const chapter = chapterFor(chapters, part)
         if (chapter) part.chapter = chapter
         const origin = reportingOrigin(row, batch)
-        if (origin) part.origin = origin
+        if (origin) origins.push({ part, name: origin, kind: row.origin.kind })
         parts.push(part)
         const [candidate] = prepareClaims([{ ...row, kind: 'fact' }], batch, [[start - 30, start + 45]])
         if (candidate) part.retryCheck = candidate
       }
       if (result.parts.length && !valid) throw new Error('No valid timestamps')
+      if (origins.length) {
+        try {
+          await reviewOrigins(origins, batch, notes, generate)
+        } catch {
+          // Attribution is optional. Retain the extracted news and retry
+          // only unreviewed sources against public captions.
+          for (const { part, name, kind } of origins) {
+            if (!part.attribution) part.unreviewedOrigin = { name, kind }
+          }
+        }
+      }
       cursor += batch.length
       if (cursor < lines.length) checkpoint()
     }
@@ -338,7 +350,7 @@ export function notesFor(videos, cited) {
     const checked = overlap.indexOf(Math.max(...overlap))
     const source = video.id + '.' + i
     return sentences.map((text, j) => ({
-      key: source + '.' + j, source, video, part, text, check: j === checked ? part.check : undefined
+      key: source + '.' + j, source, video, part, text, ...sentenceOrigin(part, text), check: j === checked ? part.check : undefined
     })).filter(note => !video.retired?.includes(note.key) || cited?.has(note.key))
   }))
   const live = new Set(notes.map(n => n.key))

@@ -14,7 +14,7 @@ import { coherentFeature, formatVersion, isBulletin, reviewFormat } from './brie
 import { reviewRecaps } from './briefing-recaps.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
 import { coverReference, findCovers } from './briefing-covers.js'
-import { describeOrigins } from './briefing-origins.js'
+import { describeOrigins, reviewOrigins } from './briefing-origins.js'
 import { acceptScan, due, scanChannel, sourcesOf } from './briefing-scan.js'
 import { playlistId, playlists, playlistUploads } from './briefing-playlists.js'
 import { lifetime, newsMemory } from './briefing-memory.js'
@@ -28,12 +28,18 @@ const latest = (a, b) => b.published - a.published
 // A check follows its own claim, never the entire article or recording.
 function references(notes) {
   const sources = new Map()
-  for (const { key, source, video, part, text, check } of notes) {
+  for (const { key, source, video, part, text, check, origin, originKind } of notes) {
     if (!sources.has(source)) {
-      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, origin: part.origin, summary: '', keys: [] })
+      sources.set(source, { videoId: video.id, published: video.published, title: part.title, start: part.start, summary: '', keys: [] })
     }
     const row = sources.get(source)
     row.keys.push(key)
+    if (origin) {
+      row.origin = origin
+      row.originKind = originKind
+      row.originKeys ??= []
+      row.originKeys.push(key)
+    }
     row.summary += (row.summary ? ' ' : '') + text
     if (check) {
       row.checkKey = key
@@ -199,6 +205,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     for (const note of state.followups.notes) note.review = true
     state.followups.eventScoped = true
   }
+  const migrateComparisons = compare === compareDevelopments && state.followups && !state.followups.comparisonProofs
+  if (migrateComparisons) {
+    const { notes, links } = state.followups
+    const affected = new Set(links.filter(l => l.kind).flatMap(l => [l.before, l.after]))
+    for (const note of notes) if (affected.has(note.key)) note.review = true
+    state.followups.links = links.filter(l => !l.kind)
+    state.followups.comparisonProofs = true
+  }
   const migrateTimelines = timelineReview && state.followups && !state.followups.timelineReviewed
   if (migrateTimelines) {
     for (const link of state.followups.links) if (!link.kind) link.pending = true
@@ -206,7 +220,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
   const updates = compare && followUpCache(now, compare, {
     get: () => state.followups,
-    set: (_, data) => { state.followups = { ...data, eventScoped: compare === compareDevelopments, timelineReviewed: !!timelineReview } },
+    set: (_, data) => { state.followups = { ...data, comparisonProofs: compare === compareDevelopments, eventScoped: compare === compareDevelopments, timelineReviewed: !!timelineReview } },
     delete: () => { delete state.followups }
   }, timelineReview, matchFeatures)
   let migrated = pinWindows(state.videos, state.groups)
@@ -214,6 +228,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   const needsRecaps = v => draft && recaps && v.parts?.length && !v.recaps && !v.retired?.length && !v.unavailable
   for (const video of state.videos) {
     video.channelName ??= state.channels.find(c => c.id === video.channelId)?.name
+    // A standalone name from the old extractor has no sentence evidence.
+    // Hide it immediately, then recheck just those passages against captions.
+    if (memory) for (const part of video.parts || []) {
+      if (!part.origin) continue
+      part.unreviewedOrigin = { name: part.origin }
+      delete part.origin
+      migrated = true
+    }
     if (draft && restoreUntracked(video, now())) {
       state.regroup = true
       migrated = true
@@ -299,7 +321,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     persist(file, state)
   }
 
-  if (migrateTimelines || migrated) save()
+  if (migrateTimelines || migrateComparisons || migrated) save()
   for (const v of state.videos) {
     // Older checkpoints saved the message but no code for a busy model.
     if (!v.parts && v.retry && v.error === 'Il modello NVIDIA è occupato. Riprova tra poco.') v.rateLimited = true
@@ -657,6 +679,47 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   const needsChapters = v => transcripts?.details && v.parts?.length && !v.pending && !v.unavailable &&
     v.chapterReviewed !== chapterVersion && !(v.chapterRetry > now()) && !v.retired?.length
 
+  const needsOrigins = v => !v.pending && !v.unavailable && !(v.originRetry > now()) &&
+    v.parts?.some(p => p.unreviewedOrigin)
+
+  async function restoreOrigins(user) {
+    for (const video of state.videos.filter(needsOrigins)) {
+      if (again || checking || queue.size) return
+      progress = 'Controllo le attribuzioni delle fonti'
+      try {
+        const visible = await confirm(video.channelId, video.id)
+        if (!state.videos.includes(video) || !needsOrigins(video)) continue
+        if (!visible) {
+          video.unavailable = true
+          save()
+          continue
+        }
+        const track = await publicTranscript(user, video.id, video.duration, {
+          cache: transcripts?.cache, published: new Date(video.published).toISOString()
+        })
+        if (!state.videos.includes(video) || !needsOrigins(video)) continue
+        const batch = video.parts.filter(p => p.unreviewedOrigin)
+        const candidates = batch.map(part => ({ part: { ...part }, ...part.unreviewedOrigin }))
+        await reviewOrigins(candidates, track.cues.map(c => [c.start, c.text]), false)
+        if (!state.videos.includes(video)) continue
+        for (const [i, part] of batch.entries()) {
+          part.attribution = candidates[i].part.attribution
+          delete part.unreviewedOrigin
+        }
+        delete video.originRetry
+      } catch (error) {
+        if (!state.videos.includes(video)) continue
+        video.originRetry = now() + retryDelay
+        if (error.status === 429 || error.code === 'model_busy') {
+          video.originRetry = state.modelRetry = now() + 60_000
+          save()
+          return
+        }
+      }
+      save()
+    }
+  }
+
   async function restoreChapters() {
     for (const video of state.videos.filter(needsChapters)) {
       if (again || checking || queue.size) return
@@ -722,6 +785,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       }
       if (state.modelRetry > now()) return
       if (!queue.size) await restoreChapters()
+      if (!queue.size && !(state.modelRetry > now())) await restoreOrigins(user)
       if (state.modelRetry > now()) return
       // Publish incrementally and alternate sources even if a single channel
       // fills many pages. No work is discarded between batches.
@@ -1101,7 +1165,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       updates && (updates.awaitingReview() || state.groups.some(g => g.needsComparison || g.pendingFeatureKeys))
     const copyDue = consistency && state.copyRetry <= now()
     const indexDue = classify && state.indexRetry <= now()
-    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters)) {
+    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters) && !state.videos.some(needsOrigins)) {
       idle()
       return Promise.resolve()
     }

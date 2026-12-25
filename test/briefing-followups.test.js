@@ -177,7 +177,7 @@ test('only different outlets can disagree, including at the same time, with blin
       assert.equal(pairs.length, 1)
       assert.ok(!JSON.stringify(pairs).includes(channel))
       assert.equal(pairs[0].motivo, undefined)
-      return { pairs: (calls++ ? second : first).map(tipo => ({ id: 0, tipo, motivo: 'Private draft' })) }
+      return { pairs: (calls++ ? second : first).map(tipo => ({ id: 0, tipo, provaPrima: pairs[0].prima, provaDopo: pairs[0].dopo, motivo: 'Private draft' })) }
     })
   }
   assert.deepEqual(await classify(['discordanza']), [{ ...link(a, b), kind: 'conflicts' }])

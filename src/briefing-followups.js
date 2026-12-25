@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { createAI } from './ai.js'
 import { modelNumber, notesFor } from './briefing-analysis.js'
 import { compressedMemory } from './compressed-memory.js'
-import { agencyLookup } from './briefing-origins.js'
+import { agencyLookup, citedSource } from './briefing-origins.js'
 import { timelineInput } from './briefing-timeline.js'
 import { lifetime } from './briefing-memory.js'
 import { routeFeatures } from './briefing-feature-updates.js'
@@ -16,12 +16,18 @@ const criteria = [
   'Una classe per OGNI coppia, anche se irrilevante. Scarta casi dubbi, fatti separati con protagonisti comuni, ripetizioni e riassunti storici. Non usare conoscenze esterne.',
   'Per ogni id indica prima il punto preciso di cambiamento o contrasto (massimo 10 parole), quindi classifica: sviluppo, discordanza, interpretazioni oppure scarta.',
   'Per uno sviluppo indica anche cambiamento copiando da dopo le esatte parole che provano un nuovo stato del medesimo fatto. Niente richiami storici o semplice contesto. Due prodotti diversi o due dichiarazioni simili non sono sviluppi.',
-  'Rispondi con {"pairs":[{"id":0,"motivo":"...","tipo":"...","cambiamento":"..."}]}. Mantieni gli id ricevuti.'
+  'Per discordanza o interpretazioni copia in provaPrima e provaDopo le esatte parole dei rispettivi testi che esprimono le due posizioni incompatibili sul medesimo punto. Includi il soggetto e la negazione se presente. Se entrambi riportano la stessa dichiarazione scarta. Ometti le prove non pertinenti al tipo scelto.',
+  'Rispondi con {"pairs":[{"id":0,"motivo":"...","tipo":"...","cambiamento":"...","provaPrima":"...","provaDopo":"..."}]}. Mantieni gli id ricevuti.'
 ].join(' ')
 const prompt = 'Sei caporedattore di una rassegna quotidiana. ' + criteria
 const review = 'Verifica ogni coppia in modo indipendente. Valuta anche spiegazioni alternative prima di classificare. ' + criteria
 
 const normalize = text => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+function sharedSource(a, b) {
+  const name = n => n.citedSource || n.agency?.toLowerCase()
+  return !!name(a) && name(a) === name(b)
+}
 
 function candidatesFor(rows) {
   const texts = rows.map(n => normalize(n.text))
@@ -46,7 +52,7 @@ function candidatesFor(rows) {
       if (a.videoId && a.videoId === b.videoId) continue
       if (a.agency && a.agency === b.agency) continue
       if (!(a.fresh || b.fresh) || texts[i] === texts[j]) continue
-      const distinct = a.channelId && b.channelId && a.channelId !== b.channelId
+      const distinct = a.channelId && b.channelId && a.channelId !== b.channelId && !sharedSource(a, b)
       if (repeated && !distinct) continue
       if (a.published > b.published || (a.published === b.published && !distinct)) continue
       const common = [...words[i]].filter(w => words[j].has(w))
@@ -68,12 +74,16 @@ function decisions(result, pairs, candidates) {
   for (const { id } of pairs) {
     const matches = result.pairs.filter(p => modelNumber(p?.id) === id)
     if (matches.length !== 1) continue
-    const { tipo, cambiamento } = matches[0]
+    const { tipo, cambiamento, provaPrima, provaDopo } = matches[0]
     const { a, b } = candidates[id]
     if (tipo === 'sviluppo' && b.eventId) {
       if (typeof cambiamento !== 'string') continue
       const proof = normalize(cambiamento)
       if (!proof || !normalize(b.text).includes(proof) || normalize(a.text).includes(proof)) continue
+    }
+    if (tipo === 'discordanza' || tipo === 'interpretazioni') {
+      if (![provaPrima, provaDopo].every(p => typeof p === 'string' && normalize(p))) continue
+      if (!a.text.includes(provaPrima) || !b.text.includes(provaDopo) || normalize(provaPrima) === normalize(provaDopo)) continue
     }
     labels.set(id, tipo)
   }
@@ -154,7 +164,7 @@ function validLinks(notes, links) {
     // A one-off backfill can supply background, never a new change at
     // the time it was downloaded.
     if (!kind) return a.published < b.published && !(b.recoveredAt >= b.published + lifetime)
-    return ['conflicts', 'opinions'].includes(kind) && a.channelId && b.channelId && a.channelId !== b.channelId
+    return ['conflicts', 'opinions'].includes(kind) && a.channelId && b.channelId && a.channelId !== b.channelId && !sharedSource(a, b)
   })
 }
 
@@ -269,18 +279,20 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const reports = notesFor(videos, cited).filter(n => !n.recapOf || keys.get(n.key) !== keys.get(n.recapOf))
     const byEvent = Map.groupBy(reports, n => keys.get(n.key))
     const sources = new Map()
-    for (const [id, rows] of byEvent) sources.set(id, agencyLookup(rows.map(n => n.part)))
-    for (const { key, text, video, part, check } of reports) {
+    for (const [id, rows] of byEvent) sources.set(id, agencyLookup(rows))
+    for (const note of reports) {
+      const { key, text, video, check } = note
       if (!keys.has(key) || check?.verdict === 'false' || video.published > time) continue
       const prior = old.get(key)
-      const agency = sources.get(keys.get(key))(part, video)
-      const same = !prior?.review && (prior?.agency === agency || cited.has(key)) &&
+      const agency = sources.get(keys.get(key))(note, video)
+      const citedName = citedSource(note)
+      const same = !prior?.review && prior?.citedSource === citedName && (prior?.agency === agency || cited.has(key)) &&
         prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
       if ((video.recoveredAt ?? video.published) + lifetime <= time && !(same && until.get(key) > time) && !queued.has(key)) continue
       if (same) retained.add(key)
       const eventId = keys.get(key)
       const feature = matchFeatures && (features.has(eventId) || cited.get(key)?.feature === eventId)
-      eligible.push({ key, text, agency, recoveredAt: video.recoveredAt, eventId, ...(feature && { feature: eventId }),
+      eligible.push({ key, text, agency, citedSource: citedName, recoveredAt: video.recoveredAt, eventId, ...(feature && { feature: eventId }),
         published: video.published, videoId: video.id, channelId: video.channelId })
     }
     const notes = eligible.sort((a, b) => a.published - b.published)
@@ -292,10 +304,10 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       const raw = new Map(reports.map(n => [n.key, n]))
       for (const rows of Map.groupBy(notes, n => n.eventId).values()) {
         if (!rows.some(n => n.feature && n.eventId !== n.feature)) continue
-        const lookup = agencyLookup(rows.map(n => raw.get(n.key).part))
+        const lookup = agencyLookup(rows.map(n => raw.get(n.key)))
         for (const row of rows) {
-          const { part, video } = raw.get(row.key)
-          row.agency = lookup(part, video)
+          const report = raw.get(row.key)
+          row.agency = lookup(report, report.video)
           if (row.agency !== old.get(row.key)?.agency) retained.delete(row.key)
         }
       }

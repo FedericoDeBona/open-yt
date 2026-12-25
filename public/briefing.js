@@ -386,9 +386,18 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
   function sourceRow(part, step, chapter = false, newChannel = false) {
     const { video } = part
     const { channel } = video
+    const provenance = () => {
+      if (!part.provenance || (step && part.originKeys && !part.originKeys.includes(step.key))) return
+      const indices = part.originKeys?.map(k => part.keys.indexOf(k) + 1)
+      const scope = !step && indices?.length < part.keys.length
+        ? (indices.length > 1 ? 'Frasi ' : 'Frase ') + indices.join(', ') + ' · ' : ''
+      return node('small', 'brief-unchecked', scope + part.provenance)
+    }
+    const attribution = provenance()
     if (chapter) {
       const passage = node('div', 'edition-passage')
       passage.append(node('p', 'topic-summary', part.summary), player(video, part.start, channel, true), evidence(part.check))
+      if (attribution) passage.append(attribution)
       return passage
     }
     const piece = node('section', 'brief-piece')
@@ -402,7 +411,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     if (newChannel) byline.append(node('span', 'changed', 'Nuovo canale'))
     if (video.series?.length) byline.append(node('span', '', video.series.join(' · ')))
     piece.append(player(video, part.start, channel), byline, node('p', '', step?.text || part.summary))
-    if (part.provenance) piece.append(node('small', 'brief-unchecked', part.provenance))
+    if (attribution) piece.append(attribution)
     if (!step || part.checkKey === step.key) piece.append(evidence(part.check))
     const info = profile(channel, node)
     if (info) piece.append(info)
