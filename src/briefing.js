@@ -6,6 +6,7 @@ import { findChannels } from './channel-finder.js'
 import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
+import { featureMatches } from './briefing-feature-updates.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
 import { insightWriter } from './briefing-insights.js'
@@ -93,7 +94,42 @@ function edition(videos, groups, editing, exclusions, updates) {
   if (!editing) {
     for (const { article, part } of remainingArticles(notes)) publish(article, [part])
   }
-  updates?.apply(owners)
+  const cited = updates?.citations()
+  if (cited?.size) {
+    // A chapter remains readable in its own feature. Expose just the
+    // reviewed sentence to the event, never the surrounding passages.
+    const targets = new Map(stories.map(s => [s.eventId, s]))
+    const hiddenFeatures = new Set(groups.filter(g => g.chapters && hidden(g)).map(g => g.eventId))
+    const direct = new Map(notesFor(videos, cited).map(n => [n.key, n]))
+    for (const [key, saved] of cited) {
+      owners.delete(key)
+      const story = targets.get(saved.eventId), note = direct.get(key)
+      if (!story || story.chapters || !note || note.check?.verdict === 'false' || hiddenFeatures.has(saved.feature)) continue
+      owners.set(key, { story, text: note.text })
+    }
+    updates.apply(owners)
+    for (const story of stories) {
+      const extra = []
+      for (const step of story.timeline || []) {
+        if (!cited.has(step.key)) continue
+        const note = direct.get(step.key)
+        // Distinct reader keys keep bookmarks and read state separate.
+        step.key += '~' + story.eventId
+        extra.push({ ...note, key: step.key })
+      }
+      if (!extra.length) continue
+      const [latestStep] = story.timeline
+      const newest = extra.find(n => n.key === latestStep.key)
+      if (newest) {
+        if (story.summary !== newest.text) story.background = [story.summary, story.background].filter(Boolean).join(' ')
+        story.title = newest.part.title
+        story.summary = newest.text
+        story.insights = []
+      }
+      story.parts = references(extra).concat(story.parts).sort(latest)
+      describeOrigins(story.parts, recordings)
+    }
+  } else updates?.apply(owners)
   stories.sort((a, b) => (b.timeline?.[0].published || 0) - (a.timeline?.[0].published || 0) || latest(a, b))
   return { stories, hiddenCount }
 }
@@ -143,6 +179,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   coherence = format === reviewFormat ? coherentFeature : undefined,
   bulletin = format === reviewFormat ? isBulletin : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
+  matchFeatures = compare === compareDevelopments ? featureMatches : undefined,
   draft = group === groupStories ? nextDraft : undefined, reconcile = reconcileHeadlines,
   load, persist, now = Date.now, random = Math.random } = {}) {
   const memory = load ? undefined : newsMemory({ now })
@@ -171,7 +208,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     get: () => state.followups,
     set: (_, data) => { state.followups = { ...data, eventScoped: compare === compareDevelopments, timelineReviewed: !!timelineReview } },
     delete: () => { delete state.followups }
-  }, timelineReview)
+  }, timelineReview, matchFeatures)
   let migrated = pinWindows(state.videos, state.groups)
   const needsFormat = v => draft && format && v.parts?.length && v.formatReviewed !== formatVersion && !v.retired?.length && !v.unavailable
   const needsRecaps = v => draft && recaps && v.parts?.length && !v.recaps && !v.retired?.length && !v.unavailable
@@ -291,7 +328,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       const live = eventStart(group, records) > cutoff || group.keys.some(k => active?.has(k))
       // A stalled comparison is private work. Hide the expired article,
       // but retain its context until the recent report has been reviewed.
-      const comparing = updates && (state.compareRetry || group.needsComparison)
+      const comparing = updates && (state.compareRetry || group.needsComparison || group.pendingFeatureKeys)
       const waiting = !live && (visibilityOnly || (comparing && awaitingChange(group, records, time)))
       if (live || waiting) {
         if (!!waiting !== !!group.awaitingExpiryReview) {
@@ -319,6 +356,12 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (groups.length !== state.groups.length) {
       state.groups = groups
       changed = true
+    }
+    // The feature itself expires on schedule. Keep the referenced source
+    // available only while its independently renewed event is active.
+    const events = new Set(groups.map(g => g.eventId))
+    if (updates) for (const n of updates.citations(true).values()) {
+      if (events.has(n.eventId)) keep.add(n.videoId)
     }
     // Already analysed material waiting for the editor must survive long
     // provider outages just like videos awaiting transcription.
@@ -990,9 +1033,19 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (updates && !again && (!state.compareRetry || state.compareRetry <= now()) && (!state.regroup || draft)) {
       progress = 'Confronto le fonti e controllo gli sviluppi'
       const groups = state.groups
+      const indexed = new Map(groups.map(g => [g.eventId, g]))
       try {
         const changed = await updates.update(state.videos, groups, () => groups === state.groups, {
           checked: state.checkedChanges ??= {},
+          pendingFeature(feature, key, event) {
+            if (groups !== state.groups) return
+            // Only keep the pair in the retry queue. Do not mix the
+            // articles or grant either one a public extension.
+            const from = indexed.get(feature), to = indexed.get(event)
+            if (!from || !to) return
+            from.pendingFeatureKeys = [...new Set([...(from.pendingFeatureKeys || []), ...to.keys])]
+            to.pendingFeatureKeys = [...new Set([...(to.pendingFeatureKeys || []), key])]
+          },
           save: () => { if (state.groups === groups) save() }
         })
         if (groups !== state.groups) return
@@ -1001,11 +1054,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         await updates.review(groups, () => groups === state.groups, save)
         if (groups !== state.groups) return
         // Production comparisons run inside an already reconciled event.
-        const merged = compare === compareDevelopments ? groups : await join(state.videos, groups, updates.links())
+        const merged = compare === compareDevelopments || matchFeatures ? groups : await join(state.videos, groups, updates.links())
         if (groups !== state.groups) return
-        if (state.compareRetry || groups.some(g => g.needsComparison)) {
+        if (state.compareRetry || groups.some(g => g.needsComparison || g.pendingFeatureKeys)) {
           delete state.compareRetry
-          for (const g of merged) delete g.needsComparison
+          for (const g of merged) {
+            delete g.needsComparison
+            delete g.pendingFeatureKeys
+          }
           if (merged === groups) save()
         }
         if (merged !== groups) {
@@ -1041,7 +1097,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     }
     discover(manual && !running)
     if (running) return running
-    const compareDue = state.compareRetry ? state.compareRetry <= now() : updates && (updates.awaitingReview() || state.groups.some(g => g.needsComparison))
+    const compareDue = state.compareRetry ? state.compareRetry <= now() :
+      updates && (updates.awaitingReview() || state.groups.some(g => g.needsComparison || g.pendingFeatureKeys))
     const copyDue = consistency && state.copyRetry <= now()
     const indexDue = classify && state.indexRetry <= now()
     if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters)) {

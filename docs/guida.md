@@ -165,6 +165,8 @@ Una notizia resta nella rassegna per 48 ore dalla pubblicazione. Se la prima ana
 
 Uno sviluppo significativo verificato riporta la notizia in cima e rinnova le 48 ore dalla pubblicazione dello sviluppo. Apri **Sviluppi** per leggere la cronologia a partire dalla tappa più recente. Gli orari indicano la pubblicazione delle fonti. I confronti in attesa di verifica non prolungano la visibilità. L’IA può perdere o collegare per errore alcuni sviluppi.
 
+Un passaggio di un approfondimento può aggiornare una notizia o documentarne una tappa precedente. In **Sviluppi** trovi il passaggio pertinente e il minuto della fonte. Gli altri capitoli rimangono nell’approfondimento, che mantiene la propria scadenza. Se il passaggio ripete un fatto noto, la cronologia rimane invariata.
+
 Apri un titolo per leggere la sintesi, la data con l’orario e tutte le etichette, comprese quelle già presenti nell’intestazione. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 
 Sotto la sintesi, **Approfondimenti IA** propone fino a tre domande sulla notizia. Toccale per capire, ad esempio, perché è stata presa una decisione, come funziona una misura o quali conseguenze sono già documentate. Puoi tenere aperte più risposte insieme. Le domande arrivano dopo la sintesi e compaiono solo quando il materiale permette di aggiungere informazioni.

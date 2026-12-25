@@ -5,6 +5,7 @@ import { compressedMemory } from './compressed-memory.js'
 import { agencyLookup } from './briefing-origins.js'
 import { timelineInput } from './briefing-timeline.js'
 import { lifetime } from './briefing-memory.js'
+import { routeFeatures } from './briefing-feature-updates.js'
 
 const criteria = [
   'Confronta separatamente le coppie di appunti. Devono riguardare ESATTAMENTE lo stesso episodio. Le date indicano la pubblicazione, non provano la sequenza dei fatti.',
@@ -113,7 +114,7 @@ export async function compareDevelopments(rows, generate = createAI().generate, 
       const kind = result.get(id)
       const { a, b, distinct, repeated } = candidates[id]
       if (kind === 'sviluppo') return !repeated && a.published < b.published
-      return distinct && (kind === 'discordanza' || kind === 'interpretazioni')
+      return !a.feature && !b.feature && distinct && (kind === 'discordanza' || kind === 'interpretazioni')
     })
     if (!proposed.length) continue
     const checked = await classify(review, proposed)
@@ -148,6 +149,8 @@ function validLinks(notes, links) {
     const a = index.get(before), b = index.get(after)
     if (!a || !b || normalize(a.text) === normalize(b.text)) return false
     if (a.agency && a.agency === b.agency) return false
+    if ((a.feature || b.feature) && (kind || a.eventId !== b.eventId || a.videoId === b.videoId ||
+        a.eventId === a.feature || b.eventId === b.feature)) return false
     // A one-off backfill can supply background, never a new change at
     // the time it was downloaded.
     if (!kind) return a.published < b.published && !(b.recoveredAt >= b.published + lifetime)
@@ -176,9 +179,12 @@ function deadlines(notes, links) {
   return until
 }
 
-export function followUpCache(now, compare, cache = compressedMemory(now, Infinity), reviewTimeline) {
+export function followUpCache(now, compare, cache = compressedMemory(now, Infinity), reviewTimeline, matchFeatures) {
   let expiry = 0
   function store(notes, links) {
+    // Drop unsuccessful proposals. The feature keeps ownership of its text.
+    const linked = new Set(links.flatMap(l => [l.before, l.after]))
+    for (const n of notes) if (n.feature && !linked.has(n.key)) n.eventId = n.feature
     const until = deadlines(notes, links)
     expiry = Math.min(...until.values())
     if (!notes.length) return cache.delete('recent')
@@ -210,6 +216,13 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     return cache.get('recent')?.links.filter(l => !l.pending) || []
   }
 
+  function citations(includePending = false) {
+    const data = cache.get('recent')
+    if (!data?.links.length) return new Map()
+    const used = new Set(data.links.flatMap(l => l.kind || (!includePending && l.pending) ? [] : [l.before, l.after]))
+    return new Map(data.notes.filter(n => n.feature && used.has(n.key) && n.feature !== n.eventId).map(n => [n.key, n]))
+  }
+
   // Timers and requests can run before the next comparison pass. A link
   // to a replaced or disproved sentence cannot keep an old event alive.
   function renewedKeys(videos, time) {
@@ -217,7 +230,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const active = new Set()
     if (!data?.links.length) return active
     const notes = new Map(data.notes.map(n => [n.key, n]))
-    const current = new Map(notesFor(videos).map(n => [n.key, n]))
+    const current = new Map(notesFor(videos, citations()).map(n => [n.key, n]))
     const matches = key => {
       const row = current.get(key), saved = notes.get(key)
       return row && saved && row.check?.verdict !== 'false' && row.text === saved.text && row.video.published === saved.published
@@ -226,8 +239,14 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       if (kind || pending || !matches(before) || !matches(after)) continue
       const end = notes.get(after).published
       if (end > time || end + lifetime <= time) continue
-      active.add(before)
-      active.add(after)
+      // Only the specific news event is renewed. Its donor feature
+      // retains its own independent deadline.
+      for (const key of [before, after]) {
+        const n = notes.get(key)
+        if (n.feature) {
+          for (const row of data.notes) if (!row.feature && row.eventId === n.eventId) active.add(row.key)
+        } else active.add(key)
+      }
     }
     return active
   }
@@ -237,11 +256,17 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     const old = new Map(previous.notes.map(n => [n.key, n]))
     const until = deadlines(previous.notes, previous.links)
     const keys = new Map(groups.flatMap(g => g.keys.map(k => [k, g.eventId || g.keys.at(-1)])))
+    const features = new Set(groups.filter(g => g.chapters).map(g => g.eventId))
+    const targets = new Set(groups.filter(g => !g.chapters).map(g => g.eventId))
+    const cited = citations(true)
+    for (const [key, n] of cited) {
+      if (!keys.has(key) && targets.has(n.eventId)) keys.set(key, n.feature)
+    }
     const time = now()
     const retained = new Set()
-    const queued = new Set(groups.filter(g => g.needsComparison || g.awaitingExpiryReview).flatMap(g => g.keys))
+    const queued = new Set(groups.filter(g => g.needsComparison || g.awaitingExpiryReview || g.pendingFeatureKeys).flatMap(g => g.keys))
     const eligible = []
-    const reports = notesFor(videos).filter(n => !n.recapOf || keys.get(n.key) !== keys.get(n.recapOf))
+    const reports = notesFor(videos, cited).filter(n => !n.recapOf || keys.get(n.key) !== keys.get(n.recapOf))
     const byEvent = Map.groupBy(reports, n => keys.get(n.key))
     const sources = new Map()
     for (const [id, rows] of byEvent) sources.set(id, agencyLookup(rows.map(n => n.part)))
@@ -249,13 +274,33 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       if (!keys.has(key) || check?.verdict === 'false' || video.published > time) continue
       const prior = old.get(key)
       const agency = sources.get(keys.get(key))(part, video)
-      const same = !prior?.review && prior?.agency === agency && prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
+      const same = !prior?.review && (prior?.agency === agency || cited.has(key)) &&
+        prior?.text === text && prior.published === video.published && prior.channelId === video.channelId
       if ((video.recoveredAt ?? video.published) + lifetime <= time && !(same && until.get(key) > time) && !queued.has(key)) continue
       if (same) retained.add(key)
-      eligible.push({ key, text, agency, recoveredAt: video.recoveredAt, eventId: keys.get(key), published: video.published, videoId: video.id, channelId: video.channelId })
+      const eventId = keys.get(key)
+      const feature = matchFeatures && (features.has(eventId) || cited.get(key)?.feature === eventId)
+      eligible.push({ key, text, agency, recoveredAt: video.recoveredAt, eventId, ...(feature && { feature: eventId }),
+        published: video.published, videoId: video.id, channelId: video.channelId })
     }
     const notes = eligible.sort((a, b) => a.published - b.published)
-    if (notes.length === old.size && notes.every(n => retained.has(n.key) && n.eventId === old.get(n.key).eventId)) return false
+    if (matchFeatures && reviewTimeline && notes.some(n => n.feature)) {
+      await routeFeatures(notes, groups, old, retained, cited, reports, matchFeatures, checkpoint)
+      if (!current()) return false
+      for (const n of notes) keys.set(n.key, n.eventId)
+      // Recompute declared agency origins for just the projected episode.
+      const raw = new Map(reports.map(n => [n.key, n]))
+      for (const rows of Map.groupBy(notes, n => n.eventId).values()) {
+        if (!rows.some(n => n.feature && n.eventId !== n.feature)) continue
+        const lookup = agencyLookup(rows.map(n => raw.get(n.key).part))
+        for (const row of rows) {
+          const { part, video } = raw.get(row.key)
+          row.agency = lookup(part, video)
+          if (row.agency !== old.get(row.key)?.agency) retained.delete(row.key)
+        }
+      }
+    }
+    if (notes.length === old.size && notes.every(n => retained.has(n.key) && n.eventId === old.get(n.key).eventId && n.feature === old.get(n.key).feature)) return false
     const links = previous.links.filter(l => retained.has(l.before) && retained.has(l.after) &&
       (!reviewTimeline || keys.get(l.before) === keys.get(l.after)))
     if (reviewTimeline) {
@@ -268,7 +313,7 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     }
     if (notes.length > 1) {
       const rows = notes.map(n => ({ ...n, fresh: !retained.has(n.key) ||
-        (compare === compareDevelopments && n.eventId !== old.get(n.key)?.eventId), article: keys.get(n.key) }))
+        ((compare === compareDevelopments || !!n.feature) && n.eventId !== old.get(n.key)?.eventId), article: keys.get(n.key) }))
       if (rows.some(n => n.fresh)) {
         const proposed = await compare(rows, undefined, checkpoint)
         for (const link of proposed) {
@@ -314,10 +359,14 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
       const remaining = cache.get('recent').links.filter(l => l.kind || !reviewed.has(byKey.get(l.after)?.eventId))
       for (const [i, { group }] of batch.entries()) {
         const accepted = results[i].links
+        const hasBulletin = accepted.some(l => [l.before, l.after].some(key => !byKey.get(key)?.feature))
         // Both the independent pair checks and the whole-event review
         // must identify the same new evidence. Stop at any broken link.
         for (const link of accepted) {
           if (!nominated.has(link.after)) break
+          if (byKey.get(link.before)?.feature || byKey.get(link.after)?.feature) {
+            if (!hasBulletin || !links.some(l => !l.kind && l.before === link.before && l.after === link.after)) break
+          }
           remaining.push(link)
         }
         group.background = results[i].context
@@ -378,5 +427,5 @@ export function followUpCache(now, compare, cache = compressedMemory(now, Infini
     }
   }
 
-  return { update, apply, prune, links, renewedKeys, regroup, awaitingReview, review }
+  return { update, apply, prune, links, renewedKeys, citations, regroup, awaitingReview, review }
 }

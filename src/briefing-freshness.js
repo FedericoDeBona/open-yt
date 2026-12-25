@@ -57,6 +57,6 @@ export function restoreUntracked(video, time) {
 // Only the later source of a possible development can justify keeping a
 // comparison in the retry queue. Never grant a new window to a replay.
 export function awaitingChange(group, records, time) {
-  const ids = new Set(group.keys.map(owner))
+  const ids = new Set(group.keys.concat(group.pendingFeatureKeys || []).map(owner))
   return ids.size > 1 && [...ids].some(id => records.get(id)?.published > time - lifetime)
 }

@@ -329,7 +329,7 @@ async function organise(articles, generate) {
 
 // A chapter can contain several unrelated events. Give each sentence its
 // own editorial reference while retaining the timestamp of the original note.
-export function notesFor(videos) {
+export function notesFor(videos, cited) {
   const notes = videos.flatMap(video => (video.parts || []).flatMap((part, i) => {
     if (part.aside) return []
     const sentences = sentencesOf(part.summary)
@@ -339,7 +339,7 @@ export function notesFor(videos) {
     const source = video.id + '.' + i
     return sentences.map((text, j) => ({
       key: source + '.' + j, source, video, part, text, check: j === checked ? part.check : undefined
-    })).filter(note => !video.retired?.includes(note.key))
+    })).filter(note => !video.retired?.includes(note.key) || cited?.has(note.key))
   }))
   const live = new Set(notes.map(n => n.key))
   for (const n of notes) {
