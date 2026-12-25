@@ -1,3 +1,4 @@
+import { editorialCheck, editorialRule } from './briefing-consistency.js'
 import { createAI } from './ai.js'
 import { notesFor } from './briefing-analysis.js'
 
@@ -88,11 +89,13 @@ export function insightWriter(videos, cache, generate = createAI().generate) {
   const tracks = new Map()
   return async article => {
     const passages = new Map()
+    const verifiche = []
     const materials = new Set()
     for (const key of article.keys) {
       const note = notes.get(key)
       if (!note) throw new Error('Missing passage')
       const { video, part, check, text } = note
+      if (check) verifiche.push(editorialCheck(check))
       if (check?.verdict === 'false') continue
       materials.add(text)
       if (check?.verdict === 'confirmed' || check?.verdict === 'partial') {
@@ -110,13 +113,13 @@ export function insightWriter(videos, cache, generate = createAI().generate) {
       if (context) materials.add(context)
     }
     if (!materials.size) return []
-    const input = { title: article.title, summary: article.summary, materials: [...materials] }
+    const input = { title: article.title, summary: article.summary, materials: [...materials], ...(verifiche.length && { verifiche }) }
     for (const task of [prompt, focus]) {
-      const result = await generate(task, input, 1500, { schema })
+      const result = await generate(editorialRule + ' ' + task, input, 1500, { schema })
       const items = insightsFor(result, article.summary, input.materials)
       if (!items.length) continue
       const proposte = items.map((item, id) => ({ id, ...item }))
-      const { approved } = await generate(review, { ...input, proposte }, 300)
+      const { approved } = await generate(editorialRule + ' ' + review, { ...input, proposte }, 300)
       if (!Array.isArray(approved)) throw new Error('Invalid insight review')
       const accepted = items.filter((_, id) => approved.includes(id))
       if (accepted.length) return accepted

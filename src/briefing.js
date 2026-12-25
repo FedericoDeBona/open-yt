@@ -7,6 +7,7 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
+import { consistencyTask } from './briefing-consistency.js'
 import { insightWriter } from './briefing-insights.js'
 import { coherentFeature, formatVersion, reviewFormat } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
@@ -133,7 +134,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
+  consistency, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
   coherence = format === reviewFormat ? coherentFeature : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
@@ -865,9 +866,36 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     save()
   }
 
+  async function alignCopy() {
+    if (!consistency || state.copyRetry > now()) return
+    const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
+    delete state.copyRetry
+    for (const article of state.groups) {
+      const revise = consistency(article, notes)
+      if (!revise) continue
+      progress = 'Controllo le sintesi con le fonti'
+      try {
+        const apply = await revise()
+        if (!state.groups.includes(article)) return
+        apply()
+        save()
+      } catch (error) {
+        state.copyRetry = now() + retryDelay
+        if (error.status === 429 || error.code === 'model_busy') {
+          state.copyRetry = state.modelRetry = now() + 60_000
+          save()
+          return
+        }
+        save()
+      }
+    }
+  }
+
   async function edit(user, fresh) {
     if (state.modelRetry > now()) return
     if (ready()) await groupEdition()
+    if (state.modelRetry > now()) return
+    await alignCopy()
     if (state.modelRetry > now()) return
     await indexTopics()
     await illustrate()
@@ -895,6 +923,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
           state.groups = merged
           updates.regroup(merged)
           save()
+          await alignCopy()
+          if (state.modelRetry > now()) return
           await indexTopics()
           await illustrate()
         }
@@ -922,8 +952,9 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     discover(manual && !running)
     if (running) return running
     const compareDue = state.compareRetry ? state.compareRetry <= now() : updates?.awaitingReview()
+    const copyDue = consistency && state.copyRetry <= now()
     const indexDue = classify && state.indexRetry <= now()
-    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !state.videos.some(needsChapters)) {
+    if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters)) {
       idle()
       return Promise.resolve()
     }
@@ -938,7 +969,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
+  const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, consistency: consistencyTask, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
   const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.

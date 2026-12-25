@@ -141,9 +141,9 @@ export function parseResults(html) {
   return results
 }
 
-async function web(query) {
+async function web(query, accept = publisherUrl) {
   const html = await request(href('https://html.duckduckgo.com/html/', { q: query }))
-  return parseResults(html).flatMap(item => publisherUrl(item.url) || [])
+  return parseResults(html).flatMap(item => accept(item.url) || [])
 }
 
 // Use encyclopedias as indexes to original material, never as the only evidence.
@@ -334,7 +334,9 @@ async function readPage(url, words, record, html) {
   const title = text(byTag(doc, 'title')[0])
   const articles = byTag(doc, 'article')
   const main = articles.find(a => a.attribs.class === 'detail-article') || articles[0] || byTag(doc, 'main')[0] || doc
-  const paragraphs = [...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
+  const abstracts = new URL(url).hostname === 'arxiv.org'
+    ? byTag(doc, 'blockquote').filter(el => el.attribs.class?.split(/\s+/).includes('abstract')) : []
+  const paragraphs = [...abstracts, ...byTag(main, 'p'), ...byTag(main, 'li').filter(li => !byTag(li, 'p').length && !byTag(li, 'ul').length)]
     .map(text).filter(p => p.length >= 50 && !/cookie|newsletter|javascript/i.test(p))
   const phrases = record?.[2].toLowerCase().split('|') || []
   const best = paragraphs.map((p, index) => ({
@@ -448,7 +450,18 @@ const referencesOnly = new Set((
   'www.theverge.com techcrunch.com arstechnica.com www.technologyreview.com'
 ).split(' '))
 
+// Project sites often link a PDF. Fetch only arXiv's canonical HTML
+// abstract, never a PDF, arbitrary outbound link or redirect.
+function abstractUrl(value) {
+  const url = URL.parse(value)
+  if (url?.origin !== 'https://arxiv.org' || url.username || url.password) return
+  const match = url.pathname.match(/^\/(?:pdf|abs|html)\/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?$/)
+  if (match) return 'https://arxiv.org/abs/' + match[1]
+}
+
 function referenceUrl(value) {
+  const abstract = abstractUrl(value)
+  if (abstract) return abstract
   const url = URL.parse(value)
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port ||
       /\.(pdf|jpe?g|png|mp4|zip)$/i.test(url.pathname)) return
@@ -488,24 +501,25 @@ async function newsSearch(query, language) {
 
 function documentDate(html) {
   const meta = byTag(parseDocument(html), 'meta').find(({ attribs }) =>
-    ['article:published_time', 'datePublished', 'date'].includes(attribs.property || attribs.itemprop || attribs.name))
+    ['article:published_time', 'datePublished', 'date', 'citation_date'].includes(attribs.property || attribs.itemprop || attribs.name))
   return Date.parse(meta?.attribs.content)
 }
 
 export function reportLookup(published, onImage, description) {
   const pages = new Map()
   let declared
-  return async ({ query, topic }, lines, claim) => {
+  return async ({ query, topic, chapter }, lines, claim) => {
     const bulletin = currentBulletin()
     const keys = keywords(terms(query))
     const english = keywords(terms(topic))
-    const words = [...new Set([...keys, ...keywords(claim), ...english])]
+    const name = chapter && clean(claim).toLowerCase().includes(chapter.toLowerCase()) ? chapter : ''
+    const words = [...new Set([...keys, ...keywords(claim), ...english, ...keywords(name)])]
     declared ??= description ? Promise.resolve().then(description).then(declaredLinks).catch(() => []) : []
     const results = await Promise.allSettled([
-      bulletin.result, archive(keys.slice(0, 2)), web(terms(query)),
-      newsSearch(terms(query), 'it'), newsSearch(terms(topic), 'en'), declared
+      bulletin.result, archive(keys.slice(0, 2)), web(terms(query), referenceUrl),
+      newsSearch(terms(query), 'it'), newsSearch(terms(topic), 'en'), declared, web(terms(topic), referenceUrl)
     ])
-    const [feed, articles, links, domestic, abroad, direct] = results.map(r => r.status === 'fulfilled' ? r.value : [])
+    const [feed, articles, links, domestic, abroad, direct, international] = results.map(r => r.status === 'fulfilled' ? r.value : [])
     const ranked = new Map()
     function add(row, score, day) {
       const current = ranked.get(row.url)
@@ -523,36 +537,50 @@ export function reportLookup(published, onImage, description) {
       const weight = score(row.title + ' ' + new URL(row.url).pathname)
       if (day && weight >= 3) add(row, weight, day)
     }
-    for (const row of [...domestic, ...abroad, ...links.map(url => ({ url, title: '' })), ...direct]) {
+    const named = row => !!name && clean(row.title).toLowerCase() === name.toLowerCase()
+    const matches = links.concat(international).map(url => ({ url, title: '' }))
+    for (const row of [...domestic, ...abroad, ...matches, ...direct]) {
       const weight = score(row.title + ' ' + new URL(row.url).pathname)
-      if (row.date > Date.now() || weight < 3) continue
+      if (row.date > Date.now() || (!named(row) && weight < 3)) continue
       add(row, weight, reportDate(row.url, row.date, published))
     }
     const declaredUrls = new Set(direct.map(row => row.url))
-    const best = [...ranked.values()].sort((a, b) => b.score - a.score ||
-      Number(declaredUrls.has(b.url)) - Number(declaredUrls.has(a.url)))
-    const read = async ({ url, day, date }) => {
+    const best = [...ranked.values()].sort((a, b) => Number(named(b)) - Number(named(a)) ||
+      b.score - a.score || Number(declaredUrls.has(b.url)) - Number(declaredUrls.has(a.url)))
+    const studies = new Set()
+    const read = async ({ url, day, date }, follow) => {
       if (!pages.has(url)) pages.set(url, request(url).then(html => deflateRawSync(html, { level: 1 })).catch(() => null))
       const packed = await pages.get(url)
       if (!packed) return []
       const html = inflateRawSync(packed).toString()
-      const [source] = await readPage(url, words, undefined, html)
-      if (!source || relevance(source.text, words) < 2) return []
       const path = new URL(url).pathname.match(/\/(20\d\d)\/(\d\d)\/(\d\d)(?:\/|$)/)
       const time = path ? Date.parse(path.slice(1).join('-')) : Number.isFinite(date) ? date : documentDate(html)
       if (time > Date.now()) return []
+      if (follow && declaredUrls.has(url) && new URL(url).hostname !== 'arxiv.org') {
+        for (const link of byTag(parseDocument(html), 'a')) {
+          const article = abstractUrl(link.attribs.href)
+          if (article) studies.add(article)
+        }
+      }
+      const [source] = await readPage(url, words, undefined, html)
+      if (!source || relevance(source.text, words) < 2) return []
       if (onImage && day && publisherUrl(url)) {
         const image = articlePhotoUrl(url, html)
         if (image) onImage(url, image)
       }
       const when = Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : 'Data non indicata'
-      const origin = declaredUrls.has(url) ? 'Fonte indicata dal canale · ' : ''
+      const origin = declaredUrls.has(url) ? 'Fonte indicata dal canale · ' : studies.has(url) ? 'Studio citato dal progetto · ' : ''
       return [{ ...source, title: origin + when + ' · ' + source.title }]
     }
     // A paywall or empty page should not consume a document slot.
     const documents = []
     while (best.length && documents.length < 5) {
-      const found = await Promise.all(best.splice(0, 5 - documents.length).map(read))
+      const found = await Promise.all(best.splice(0, 5 - documents.length).map(row => read(row, true)))
+      documents.push(...found.flat())
+    }
+    const abstracts = [...studies].filter(url => !documents.some(doc => doc.url === url))
+    while (abstracts.length) {
+      const found = await Promise.all(abstracts.splice(0, 5).map(url => read({ url }, false)))
       documents.push(...found.flat())
     }
     return documents

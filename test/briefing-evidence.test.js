@@ -59,7 +59,8 @@ test('News cannot borrow a citation from another search in the same request', as
   const complete = async (_, data) => {
     if (data.claims) {
       assert.deepEqual(data.claims.map(c => c.id), [0])
-      return { reviews: [{ id: '0', presente: true, verdict: 'confirmed', riscontro: page.text }] }
+      return { reviews: [{ id: '0', presente: true, verdict: 'confirmed', riscontro: page.text,
+        ambito: 'identico', limite: '', incompatibili: false, punti: [{ testo: claim, prova: 'E0.0' }] }] }
     }
     assert.deepEqual(data.daVerificare.map(c => c.fonti), [['F0'], ['F1']])
     return { checks: ['0', '1', '2'].map(id => ({ id, verdict: 'confirmed', reason: page.text, evidence: ['F0'] })) }
@@ -81,7 +82,8 @@ test('NVIDIA cooldown saves only grounded citations and still requires the secon
   const [result] = await verify(lines, structuredClone(context), async (_, data) => {
     assert.deepEqual(data.parlato, lines)
     assert.equal(data.claims[0].verdict, undefined)
-    assert.deepEqual(data.claims[0].evidence, [{ title: page.title, context: page.text }])
+    assert.equal(data.claims[0].explanation, undefined)
+    assert.deepEqual(data.claims[0].evidence, [{ codice: 'E0.0', publisher: 'www.ansa.it', context: page.text }])
     return { reviews: [{ id: 0, presente: true, riscontro: 'Data incerta', verdict: 'unknown' }] }
   }, assert.fail)
   assert.equal(result.verdict, 'unknown')
@@ -156,4 +158,73 @@ test('long backfills keep completed searches if the next planning request hits t
     () => {}, plan, assert.fail), { status: 429 })
   assert.ok(saved.some(p => p.retryCheck.search))
   assert.ok(saved.some(p => !p.retryCheck.search))
+})
+
+test('News follows only canonical arXiv abstracts from the relevant project and never trusts a headline', async t => {
+  const calls = []
+  const project = 'https://project.github.io/velokit/'
+  const paper = 'https://arxiv.org/abs/2502.12345'
+  const abstract = 'VeloKit measures port traffic in Genoa by detecting individual vessels in panoramic images.'
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    if (url === project) return new Response('<title>VeloKit</title>' +
+      '<a href="https://arxiv.org/pdf/2502.12345.pdf">paper</a><a href="https://arxiv.org/abs/2502.12345">duplicate</a>' +
+      '<a href="https://arxiv.org.fake/abs/2502.12345">fake</a><a href="https://arxiv.org/abs/2502.12345/extra">extra</a>')
+    if (url === paper) return new Response('<blockquote class="abstract mathjax">' + abstract +
+      '</blockquote><a href="https://arxiv.org/abs/2501.12345">not recursive</a>')
+    return new Response('')
+  })
+  const lookup = reportLookup(published, null, async () => ({ description: 'VeloKit ' + project }))
+  const results = await lookup({ ...search, chapter: 'VeloKit' }, [], 'VeloKit rileva le navi in porto')
+  assert.equal(results.length, 1)
+  assert.equal(results[0].url, paper)
+  assert.equal(results[0].text, abstract)
+  assert.deepEqual(calls.filter(u => u.includes('arxiv.org')), [paper])
+})
+
+test('News requires complete, scoped evidence across all actions, with no first-pass explanation to copy', async () => {
+  const first = 'Il porto riapre'
+  const second = 'e raddoppia i traffici'
+  const fact = first + ' ' + second
+  const proof = { title: fact, url: page.url, quote: page.text }
+  const check = { start: 0, claim: fact, reason: 'Una spiegazione precedente', verdict: 'confirmed', evidence: [proof] }
+  const run = async overrides => {
+    const [result] = await verify([[0, fact]], { news: true, candidates: [{ claim: fact, start: 0, pendingReview: [check] }] },
+      async (_, data) => {
+        assert.equal(data.claims[0].explanation, undefined)
+        assert.equal(data.claims[0].evidence[0].title, undefined)
+        return { reviews: [{ id: 0, presente: true, verdict: 'confirmed', riscontro: 'Il porto ha riaperto.',
+          ambito: 'identico', incompatibili: false, limite: '',
+          punti: [{ testo: first, prova: 'E0.0' }, { testo: second, prova: '' }], ...overrides }] }
+      }, assert.fail)
+    return result
+  }
+  for (const overrides of [{}, { punti: [{ testo: first, prova: 'E0.0' }] },
+    { punti: [{ testo: fact, prova: 'E1.0' }] },
+    { punti: [{ testo: fact, prova: 'E0.0' }], ambito: 'sottoinsieme' },
+    { punti: [{ testo: fact, prova: 'E0.0' }], riscontro: 'I traffici salgono del 100%.' },
+    { punti: [{ testo: fact, prova: 'E0.0' }], limite: 'Mancano i dati.' }]) {
+    assert.equal((await run(overrides)).verdict, 'unknown')
+  }
+  const limited = await run({ verdict: 'partial', ambito: 'sottoinsieme', limite: 'I traffici non sono documentati.' })
+  assert.equal(limited.verdict, 'partial')
+  assert.match(limited.reason, /traffici non sono documentati/)
+  assert.deepEqual(limited.evidence, [proof])
+  assert.equal((await run({ verdict: 'partial', limite: 'Dati incerti.', punti: [] })).verdict, 'unknown')
+})
+
+test('previous confirmations are independently reviewed once without fetching the same pages again', async () => {
+  const check = { verdict: 'confirmed', reason: page.text, claim, evidence: [{ title: page.title, url: page.url, quote: page.text }] }
+  const video = { id: 'id', title: 'Rassegna', source: 'Sottotitoli YouTube', published, duration: 150,
+    parts: [{ start: 0, title: 'Porto', summary: claim, check, evidenceVersion: 2 }] }
+  assert.equal(queueEvidence(video), true)
+  assert.equal(video.parts[0].check.status, 'pending')
+  const done = await analyzeVideo({ transcript: async () => ({ cues: [{ start: 0, text: claim }] }) },
+    video, { details: assert.fail }, () => {}, async (_, { claims }) => {
+      assert.equal(claims[0].claim, claim)
+      return { reviews: [{ id: 0, presente: true, verdict: 'confirmed', ambito: 'identico', limite: '',
+        incompatibili: false, riscontro: page.text, punti: [{ testo: claim, prova: 'E0.0' }] }] }
+    })
+  assert.equal(done.parts[0].check.verdict, 'confirmed')
+  assert.equal(queueEvidence({ ...video, ...done }), false)
 })
