@@ -1106,12 +1106,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     save()
   }
 
-  function retryCopy(error, article) {
+  function retryCopy(error, article, signature) {
     const busy = error.status === 429 || error.code === 'model_busy'
     const when = now() + (busy ? 60_000 : retryDelay)
     state.copyRetry = Math.min(state.copyRetry || Infinity, when)
     if (busy) state.modelRetry = when
-    else if (article) article.copyRetry = when
+    else if (article) {
+      article.copyRetry = when
+      article.copyAttempt = signature
+    }
     save()
     return busy
   }
@@ -1122,12 +1125,15 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     const retry = state.copyRetry
     delete state.copyRetry
     for (const article of state.groups) {
-      if (article.copyRetry > now()) {
+      const revise = consistency(article, notes)
+      // Only delay the same failed review. New evidence or an old retry
+      // without a scoped input signature should be checked immediately.
+      if (revise && article.copyRetry > now() && article.copyAttempt === revise.signature) {
         state.copyRetry = Math.min(state.copyRetry || Infinity, article.copyRetry)
         continue
       }
       delete article.copyRetry
-      const revise = consistency(article, notes)
+      delete article.copyAttempt
       if (!revise) continue
       progress = 'Controllo le sintesi con le fonti'
       try {
@@ -1136,7 +1142,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         apply()
         save()
       } catch (error) {
-        if (retryCopy(error, article)) return
+        if (retryCopy(error, article, revise.signature)) return
       }
     }
     if (retry && !state.copyRetry) save()
