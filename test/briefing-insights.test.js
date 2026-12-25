@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { proofread } from '../src/briefing-proofread.js'
+import { arrange, proofread } from '../src/briefing-proofread.js'
 import { insightWriter } from '../src/briefing-insights.js'
 import { createBriefing } from '../src/briefing.js'
 
@@ -165,7 +165,7 @@ test('an editorial copy expires when a verdict changes and cannot renew the unde
 test('only remove a duplicate after a second review of an earlier quote from the same story', async () => {
   const fact = { ...insight, text: summary }
   const dated = { ...insight, text: 'I lavori sono durati 12 giorni.' }
-  const first = { ...article, reading: { ...lead, insights: [fact, dated, insight] } }
+  const first = { ...article, reading: { ...lead, organized: true, insights: [fact, dated, insight] } }
   const second = { ...article, reading: { ...lead, insights: [insight] } }
   const generate = async (_, data) => {
     if (data.articoli) return { elimina: [
@@ -196,4 +196,38 @@ test('chapter editing is scoped to the article, retains figures and requires app
   for await (const apply of proofread([chapter], notes, generate)) apply()
   assert.deepEqual(chapter.reading, { ...lead, insights: [], proofread: true, passages: { [key]: 'Sostituite le paratoie della diga.' } })
   assert.equal(notes.get(key).text, detail)
+})
+
+test('combine related fragments only after review, restoring the scope of a narrowed article', async () => {
+  const opening = { title: 'Riapre un molo', summary: 'Passano i traghetti.' }
+  const dated = { title: 'Quanto tempo è servito?', text: 'I lavori hanno richiesto 14 giorni.' }
+  const side = { title: 'Chi era in studio?', text: 'Un ospite.' }
+  const story = { ...article, reading: { ...opening, insights: [insight, dated, side] } }
+  const combined = { title: insight.title, text: detail + ' ' + dated.text }
+  const verdict = { ripristina: true, approvate: [0], scartiConfermati: [2] }
+  const ask = (data, review = verdict) => arrange(story, async (_, input) =>
+    input.proposta ? review : { sezioni: [{ ids: [0, 1], ...data }], scarti: [{ id: 2, motivo: 'Fuori tema' }] })
+  const copy = await ask(combined)
+  assert.deepEqual(copy, { ...lead, insights: [combined], organized: true })
+  assert.deepEqual((await ask(insight)).insights, [insight, dated])
+  assert.deepEqual((await ask({ ...combined, ids: [0, 0] })).insights, story.reading.insights)
+  assert.deepEqual((await ask(combined, { ...verdict, approvate: [], scartiConfermati: [] })).insights, story.reading.insights)
+  assert.equal(story.reading.title, opening.title)
+})
+
+test('organization is a restart point and a stale result cannot replace a new reading', async () => {
+  const old = { ...lead, insights: [insight, insight] }
+  const story = { ...article, reading: old }
+  const generator = async (_, data) => data.proposta ? { approvate: [0], scartiConfermati: [] } :
+    { sezioni: [{ ...insight, ids: [0, 1] }], scarti: [] }
+  const take = () => proofread([story], new Map(), generator).next()
+  const first = await take()
+  story.reading = { ...old }
+  first.value()
+  assert.equal(story.reading.organized, undefined)
+  const second = await take()
+  second.value()
+  assert.equal(story.reading.organized, true)
+  assert.equal(story.reading.proofread, false)
+  assert.deepEqual(story.reading.insights, [insight])
 })
