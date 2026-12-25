@@ -171,3 +171,16 @@ test('separating an existing historical note does not mark a read story as updat
   const [after] = render({ ...first, background })
   assert.equal(changes(after, read), undefined)
 })
+
+test('a revised reading of the same draft stays read while a changed event still notifies', async () => {
+  const { draftId } = await import('../public/briefing-model.js')
+  const [before] = render(first)
+  const read = new Map([[before.id, version(before)]])
+  const after = { ...before, title: 'A Genova riapre il ponte', summary: 'Si torna a circolare.',
+    draftId: draftId(before.title, before.summary) }
+  assert.equal(changes(after, read), undefined)
+  read.set(after.id, version(after))
+  assert.equal(changes(before, read), undefined)
+  const newer = { ...after, draftId: draftId('Il ponte richiude', 'Nuova chiusura.'), summary: 'Nuova chiusura.' }
+  assert.equal(changes(newer, read).earlier, after.summary)
+})

@@ -12,7 +12,9 @@ import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { featureMatches } from './briefing-feature-updates.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
-import { insightWriter } from './briefing-insights.js'
+import { proofread } from './briefing-proofread.js'
+import { draftId } from '../public/briefing-model.js'
+import { insightWriter, leadOf, readingStamp } from './briefing-insights.js'
 import { coherentFeature, formatVersion, isBulletin, reviewFormat } from './briefing-format.js'
 import { reviewRecaps } from './briefing-recaps.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
@@ -91,15 +93,24 @@ function edition(videos, groups, editing, exclusions, updates) {
       hiddenCount++
       return
     }
-    const { title, tags, insights = [], background = [] } = article
-    const summary = background.length ? article.summary.split(/(?<=[.!?])\s+/u)
-      .filter(sentence => !background.includes(sentence)).join(' ') : article.summary
+    const { tags, background = [] } = article
+    const reading = article.reading && article.reading.stamp === readingStamp(article, notes) ? article.reading : undefined
+    const title = reading?.title ?? article.title
+    const summary = reading?.summary ?? leadOf(article)
+    const insights = reading?.insights ?? article.insights ?? []
     describeOrigins(parts, recordings)
     const cover = article.coverVersion === coverVersion ? coverReference(article.cover) : undefined
     const story = { eventId: article.eventId, cover, title, summary, section: categoryFor(article), topic: topicFor(article),
       tags, insights, parts, published: article.published ?? parts[0].published }
+    if (reading) story.draftId = draftId(article.title, leadOf(article))
     if (background.length) story.background = background.join(' ')
-    if (article.chapters) story.chapters = article.chapters
+    if (article.chapters) {
+      story.chapters = article.chapters
+      if (reading?.passages) for (const part of parts) {
+        const text = reading.passages[part.keys[0]]
+        if (text) part.reading = text
+      }
+    }
     const start = article.cachedAt ?? recordings.get(parts[0].videoId)?.recoveredAt
     if (start >= story.published + lifetime) story.recoveredAt = start
     stories.push(story)
@@ -146,6 +157,7 @@ function edition(videos, groups, editing, exclusions, updates) {
       if (newest) {
         if (story.summary !== newest.text) story.background = [story.summary, story.background].filter(Boolean).join(' ')
         delete story.cover
+        delete story.draftId
         story.title = newest.part.title
         story.summary = newest.text
         story.insights = []
@@ -200,6 +212,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
   consistency, disclosures, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format, recaps,
+  polish = writer === insightWriter ? proofread : undefined,
   coherence = format === reviewFormat ? coherentFeature : undefined,
   bulletin = format === reviewFormat ? isBulletin : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
@@ -327,7 +340,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     for (const article of state.groups) for (const key of article.keys) remaining.delete(key)
     return state.groups.map(article => ({ article })).concat(editing() ? [] : remainingArticles(remaining))
   }
-  let backfill = (!!updates && state.groups.length > 0) || (!!writer && state.groups.some(article => !article.insights)) ||
+  let backfill = (!!updates && state.groups.length > 0) || (!!writer && state.groups.some(article => !article.reading)) ||
     ((!!covers || !!classify) && articles().some(({ article }) => (covers && (!article.cover || article.coverVersion !== coverVersion)) || (classify && needsIndex(article))))
   let running, checking, progress, again = false
   const queue = new Map()
@@ -444,7 +457,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     if (next.length === state.exclusions.length) return
     state.exclusions = next
     save()
-    if (!excluded && writer && state.groups.some(article => !article.insights)) {
+    if (!excluded && writer) {
       backfill = true
       if (running) again = true
     }
@@ -660,34 +673,73 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   }
 
   async function enrich(user, fresh) {
-    const articles = state.groups.filter(article => !article.insights)
-    if (!writer || !articles.length) return
+    if (!writer || state.readingRetry > now()) return
+    const notes = new Map(notesFor(state.videos).map(n => [n.key, n]))
+    const hidden = exclusionFilter(state.exclusions)
+    const articles = state.groups.filter(g => !g.awaitingExpiryReview && !hidden(g) &&
+      g.reading?.stamp !== readingStamp(g, notes))
+    if (state.readingRetry) {
+      delete state.readingRetry
+      save()
+    }
+    const pending = () => state.groups.filter(g => !g.awaitingExpiryReview && !hidden(g) && g.reading &&
+      !g.reading.proofread && g.reading.stamp === readingStamp(g, notes))
+    if (!articles.length && (!polish || !pending().length)) return
+    const articlesWithLegacyCopy = new Set(articles.filter(g => !g.reading && g.insights)
+      .flatMap(g => g.keys.map(k => notes.get(k)?.video.id)))
     progress = 'Preparo gli approfondimenti'
     const writeArticle = writer(state.videos, {
       async get(id, duration) {
-        // Only newly scanned public recordings can trigger a caption request.
-        // For archived articles reuse local material without any new downloads.
-        if (!fresh.has(id)) return transcripts?.cache?.get(id, duration)
+        const cached = await transcripts?.cache?.get(id, duration)
+        if (cached) return cached
+        // Previously accepted questions do not retain their source quotes.
+        // Recheck the public captions once, without paid fallback providers.
+        const video = state.videos.find(v => v.id === id)
+        if (!video || video.unavailable) return
+        if (!fresh.has(id)) {
+          if (!articlesWithLegacyCopy.has(id) || !await confirm(video.channelId, id).catch(() => false)) return
+          if (!state.videos.includes(video)) return
+        }
         return publicTranscript(user, id, duration, { cache: transcripts?.cache }).catch(() => undefined)
       }
     })
+    function retry(error) {
+      state.readingRetry = now() + 60_000
+      if (error.status === 429 || error.code === 'model_busy') state.modelRetry = state.readingRetry
+      save()
+    }
     async function worker() {
-      while (articles.length && !again && !queue.size && !checking) {
+      while (articles.length && !again && !queue.size && !checking && !(state.modelRetry > now())) {
         const article = articles.shift()
-        if (exclusionFilter(state.exclusions)(article)) continue
-        let insights
+        if (!state.groups.includes(article) || exclusionFilter(state.exclusions)(article)) continue
+        const stamp = readingStamp(article, notes)
+        let result
         try {
-          insights = await writeArticle(article)
-        } catch {
-          // The headline and sources are already readable. Retry next scan.
+          result = await writeArticle(article)
+        } catch (error) {
+          retry(error)
           continue
         }
-        if (!state.groups.includes(article)) continue
-        article.insights = insights
+        if (!state.groups.includes(article) || stamp !== readingStamp(article, notes)) continue
+        article.reading = { stamp, ...(Array.isArray(result) ? { insights: result } : result) }
+        delete article.insights
         save()
       }
     }
     await Promise.all([worker(), worker()])
+    if (!polish || again || checking || queue.size || state.modelRetry > now()) return
+    const groups = state.groups
+    progress = 'Rileggo le notizie'
+    try {
+      for await (const apply of polish(pending(), notes)) {
+        if (groups !== state.groups) return
+        apply()
+        save()
+        if (again || checking || queue.size) return
+      }
+    } catch (error) {
+      retry(error)
+    }
   }
 
   // Backfill only existing notes. A correction is not a new publication
@@ -1173,13 +1225,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       delete state.groupRetry
       delete state.compareRetry
       delete state.indexRetry
+      delete state.readingRetry
       delete state.modelRetry
     }
     discover(manual && !running)
     if (running) return running
     const compareDue = state.compareRetry ? state.compareRetry <= now() :
       updates && (updates.awaitingReview() || state.groups.some(g => g.needsComparison || g.pendingFeatureKeys))
-    const copyDue = consistency && state.copyRetry <= now()
+    const copyDue = (consistency && state.copyRetry <= now()) || (writer && state.readingRetry <= now())
     const indexDue = classify && state.indexRetry <= now()
     if (!checking && !queue.size && !backfill && !ready() && !compareDue && !indexDue && !copyDue && !state.videos.some(needsChapters) && !state.videos.some(needsOrigins)) {
       idle()

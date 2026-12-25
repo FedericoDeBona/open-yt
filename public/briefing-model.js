@@ -96,11 +96,19 @@ function knownChannels(story, read) {
   return { ids, complete }
 }
 
+// Cosmetic editing must not look like a new development, including for
+// reading records saved before the editor was added.
+export function draftId(title, summary) {
+  let hash = 0
+  for (const c of title + '\n' + summary) hash = Math.imul(hash, 31) + c.codePointAt(0) | 0
+  return hash.toString(36)
+}
+
 export function version(story, read) {
   const ids = read ? knownChannels(story, read).ids : new Set()
   for (const id of contributors(story).keys()) ids.add(id)
   return {
-    keys: story.keys, title: story.title, summary: story.summary,
+    keys: story.keys, title: story.title, summary: story.summary, draftId: story.draftId,
     channelIds: [...ids],
     steps: story.timeline.map(step => step.key), comparisons: (story.comparisons || []).map(pair => pair.id)
   }
@@ -135,9 +143,11 @@ export function changes(story, read) {
   // Moving an existing sentence to Antefatti is not a new edition.
   const prior = story.background ? previous.summary.split(/(?<=[.!?])\s+/u)
     .filter(sentence => !story.background.includes(sentence)).join(' ') : previous.summary
-  const earlier = current.summary !== prior ? previous.summary : ''
+  const sameDraft = (current.draftId ?? draftId(current.title, current.summary)) ===
+    (previous.draftId ?? draftId(previous.title, prior))
+  const earlier = !sameDraft && current.summary !== prior ? previous.summary : ''
   const compared = current.comparisons.filter(id => !previous.comparisons?.includes(id))
-  if (added.length || source || earlier || compared.length || current.title !== previous.title) {
+  if (added.length || source || earlier || compared.length || (!sameDraft && current.title !== previous.title)) {
     return { added, source, newChannels, earlier, compared }
   }
 }

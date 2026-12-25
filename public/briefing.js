@@ -396,7 +396,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     const attribution = provenance()
     if (chapter) {
       const passage = node('div', 'edition-passage')
-      passage.append(node('p', 'topic-summary', part.summary), player(video, part.start, channel, true), evidence(part.check))
+      passage.append(node('p', 'topic-summary', part.reading || part.summary), player(video, part.start, channel, true), evidence(part.check))
       if (attribution) passage.append(attribution)
       return passage
     }

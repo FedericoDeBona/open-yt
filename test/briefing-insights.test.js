@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { proofread } from '../src/briefing-proofread.js'
 import { insightWriter } from '../src/briefing-insights.js'
 import { createBriefing } from '../src/briefing.js'
 
@@ -12,16 +13,19 @@ const video = { id, channelId, published: 1, duration: 150, parts: [source, { ..
 const article = { title: 'Riapre il porto', section: 'Cronaca', tags: ['Genova'], summary, keys: [id + '.0.0'] }
 const insight = { title: 'Come si è intervenuti?', text: detail }
 const row = { ...insight, proof: 'hanno sostituito le paratoie della diga' }
+const lead = { title: article.title, summary }
+const reviewed = (...ids) => ({ title: true, summary: true, esiti: ids.map(id => ({ id, approva: true })) })
 const track = { cues: [{ start: 10, text: detail }, { start: 85, text: 'Notizia diversa.' }] }
 
 test('AI disclosures use the matching chapter, require a real excerpt and retain only reviewed answers', async () => {
   let reads = 0
   const get = async () => { reads++; return track }
   const writer = insightWriter([video], { get }, async (_, data) => {
+    if (!data.materials) return lead
     assert.deepEqual(data.materials, [summary, detail])
     if (data.proposte) {
       assert.deepEqual(data.proposte.map(p => p.title), [insight.title, 'Quando sono iniziati i lavori?'])
-      return { approved: [0, 55] }
+      return reviewed(0, 55)
     }
     return { insights: [
       { ...row, proof: 'Un frammento che non esiste nel testo' },
@@ -30,8 +34,8 @@ test('AI disclosures use the matching chapter, require a real excerpt and retain
       row, row, { ...row, title: 'Quando sono iniziati i lavori?', text: 'I lavori sono iniziati a novembre.' }
     ] }
   })
-  assert.deepEqual(await writer(article), [insight])
-  assert.deepEqual(await writer(article), [insight])
+  assert.deepEqual(await writer(article), { ...lead, insights: [insight] })
+  assert.deepEqual(await writer(article), { ...lead, insights: [insight] })
   assert.equal(reads, 1)
   await assert.rejects(writer({ ...article, keys: ['unknown'] }), /Missing passage/)
 })
@@ -40,20 +44,21 @@ test('verified excerpts can supply a detail when captions are incomplete, withou
   const part = { ...source, check: { verdict: 'confirmed', claim: summary, evidence: [{ quote: detail, url: 'https://example.org' }] } }
   let calls = 0
   const writer = insightWriter([{ ...video, parts: [part] }], { get: async () => ({ ...track, captionsUntil: 100 }) }, async (_, data) => {
-    assert.deepEqual(data.materials, [summary, detail])
-    if (data.proposte) return { approved: [0] }
+    if (!data.materials) return lead
+    if (data.proposte) return reviewed(0)
+    assert.deepEqual(data.materials, calls ? [detail] : [summary, detail])
     return { insights: ++calls === 1 ? [] : [row] }
   })
-  assert.deepEqual(await writer(article), [insight])
+  assert.deepEqual(await writer(article), { ...lead, insights: [insight] })
   assert.equal(calls, 2)
 })
 
 test('insufficient and refuted material does not produce invented disclosures', async () => {
-  const writer = insightWriter([video], { get: async () => track }, async (_, data) => data.proposte ? { approved: [] } : { insights: [row] })
-  assert.deepEqual(await writer(article), [])
+  const writer = insightWriter([video], { get: async () => track }, async (_, data) => !data.materials ? lead : data.proposte ? reviewed() : { insights: [row] })
+  assert.deepEqual(await writer(article), { ...lead, insights: [] })
   const part = { ...source, check: { claim: summary, verdict: 'false' } }
   const disputed = insightWriter([{ ...video, parts: [part] }], null, assert.fail)
-  assert.deepEqual(await disputed(article), [])
+  assert.deepEqual(await disputed(article), { ...lead, insights: [] })
 })
 
 function savedFeed(writer) {
@@ -96,4 +101,99 @@ test('an unsuccessful model call can retry, and removing the source discards a p
   gate.resolve([insight])
   await retry
   assert.deepEqual(open().view().stories, [])
+})
+
+test('caption evidence cannot cross the previous topic, a close new timestamp or a chapter boundary', async () => {
+  const part = { ...source, start: 5, chapter: { start: 7, end: 15 } }
+  const short = { ...video, parts: [part, { start: 13, summary: 'Altro tema.' }] }
+  const cues = [4, 6, 8, 13, 16].map(start => ({ start, text: start === 8 ? detail : 'Dettaglio di un’altra notizia.' }))
+  for (const recording of [short, { ...short, parts: [part] }]) {
+    const writer = insightWriter([recording], { get: () => ({ cues: cues.filter(c => recording === short || c.start !== 13) }) },
+      async (_, data) => {
+        if (!data.materials) return lead
+        assert.deepEqual(data.materials, [summary, detail])
+        return data.proposte ? reviewed(0) : { insights: [row] }
+      })
+    assert.deepEqual((await writer(article)).insights, [insight])
+  }
+})
+
+test('the opening and previous answers must leave a specific detail in the quoted source', async () => {
+  const other = { ...row, title: 'Che cosa è cambiato?', text: 'Sono state sostituite le paratoie della diga.' }
+  const repeated = { title: 'Che cosa ha riaperto?', text: 'Il porto di Genova avrebbe riaperto.', proof: summary }
+  const writer = insightWriter([video], { get: () => track }, async (_, data) => {
+    if (!data.materials) return lead
+    if (data.proposte) return reviewed(0, 1, 2)
+    return { insights: [repeated, row, other] }
+  })
+  assert.deepEqual((await writer(article)).insights, [insight])
+})
+
+test('omitted quantities survive a rejected section and new numbers cannot enter the headline', async () => {
+  const original = { ...article, summary: 'Il porto riapre dopo 12 giorni di lavori.' }
+  const writer = insightWriter([video], { get: () => track }, async (_, data) => {
+    if (!data.materials) return { title: 'Il porto riapre dopo 18 giorni', summary }
+    if (data.proposte) return { title: true, summary: true, esiti: [] }
+    return { insights: [row] }
+  })
+  assert.deepEqual(await writer(original), { title: article.title, summary: original.summary, insights: [] })
+})
+
+test('feature editing protects the scope, headline and quantities and never regenerates the source passages', async () => {
+  const feature = { ...article, summary: 'Gli appunti descrivono 2 fasi.', chapters: [{ title: 'Prima fase', keys: article.keys }] }
+  const write = (summary, approva) => insightWriter([video], { get: assert.fail }, async (_, data) =>
+    data.originale ? { approva } : { summary })(feature)
+  assert.equal((await write('Ci sono 3 fasi.', true)).summary, feature.summary)
+  assert.equal((await write('Ci sono 2 fasi.', false)).summary, feature.summary)
+  assert.deepEqual(await write('Ci sono 2 fasi.', true), { title: article.title, summary: 'Ci sono 2 fasi.', insights: [] })
+})
+
+test('an editorial copy expires when a verdict changes and cannot renew the underlying story', async () => {
+  let saved = { edited: true, revision: 1, channels: [{ id: channelId, attempt: 1 }], videos: [structuredClone(video)],
+    groups: [{ ...article, cachedAt: 1, published: 1, insights: [insight] }] }
+  const open = () => createBriefing({ writer: () => async () => ({ title: 'Il porto riapre', summary: 'Ora entrano le navi.', insights: [] }),
+    now: () => 10, account: () => ({}), load: () => structuredClone(saved), persist: (_, data) => { saved = structuredClone(data) } })
+  const feed = open()
+  await feed.refresh()
+  assert.equal(feed.view().stories[0].summary, 'Ora entrano le navi.')
+  assert.equal(saved.groups[0].cachedAt, 1)
+  assert.equal(saved.groups[0].title, article.title)
+  saved.videos[0].parts[0].check = { verdict: 'false', claim: summary }
+  assert.equal(open().view().stories[0].summary, article.summary)
+})
+
+test('only remove a duplicate after a second review of an earlier quote from the same story', async () => {
+  const fact = { ...insight, text: summary }
+  const dated = { ...insight, text: 'I lavori sono durati 12 giorni.' }
+  const first = { ...article, reading: { ...lead, insights: [fact, dated, insight] } }
+  const second = { ...article, reading: { ...lead, insights: [insight] } }
+  const generate = async (_, data) => {
+    if (data.articoli) return { elimina: [
+      { id: '2', prova: summary }, { id: 3, prova: summary }, { id: 4, prova: summary }, { id: 7, prova: detail }
+    ], modifiche: [] }
+    assert.deepEqual(data.modifiche.map(item => item.id), [2, 4])
+    return { approvate: ['2'] }
+  }
+  for await (const apply of proofread([first, second], new Map(), generate)) apply()
+  assert.deepEqual(first.reading.insights, [dated, insight])
+  assert.deepEqual(second.reading.insights, [insight])
+})
+
+test('chapter editing is scoped to the article, retains figures and requires approval before publishing', async () => {
+  const key = article.keys[0]
+  const chapter = { ...article, chapters: [{ title: 'Porto', keys: [key] }], reading: { ...lead, insights: [] } }
+  const notes = new Map([[key, { source: id, text: detail, part: { summary: detail + ' Altro.' } }]])
+  const generate = async (_, data) => {
+    if (data.articoli) {
+      assert.equal(data.articoli[0][2].testo, detail)
+      return { elimina: [], modifiche: [
+        { id: 0, testo: 'Si riapre' }, { id: 1, testo: 'Sono passati 30 giorni.' }, { id: '2', testo: 'Sostituite le paratoie della diga.' }
+      ] }
+    }
+    assert.deepEqual(data.modifiche.map(m => m.id), [0, 2])
+    return { approvate: [2] }
+  }
+  for await (const apply of proofread([chapter], notes, generate)) apply()
+  assert.deepEqual(chapter.reading, { ...lead, insights: [], proofread: true, passages: { [key]: 'Sostituite le paratoie della diga.' } })
+  assert.equal(notes.get(key).text, detail)
 })
