@@ -7,7 +7,7 @@ import { publicTranscript } from './transcript.js'
 import { categoryFor, changeExclusions, classifyTopics, exclusionFilter, topicFor } from './briefing-topics.js'
 import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { reviewTimelines } from './briefing-timeline.js'
-import { consistencyTask } from './briefing-consistency.js'
+import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
 import { insightWriter } from './briefing-insights.js'
 import { coherentFeature, formatVersion, reviewFormat } from './briefing-format.js'
 import { analyzeVideo, groupStories, joinEvents, nextDraft, notesFor, queueEvidence, reconcileHeadlines, reviewVersion } from './briefing-analysis.js'
@@ -134,7 +134,7 @@ function applyFormat(state, video, { discarded, feature }, now) {
 }
 
 export function createBriefing({ transcripts, account = activeMediaAccount, uploads = sourceUploads, resolve = resolveSource,
-  consistency, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
+  consistency, disclosures, spelling = chapterSpellings, confirm = confirmUpload, catalog = playlists, episodes = playlistUploads,
   analyze = analyzeVideo, group = groupStories, join = joinEvents, writer, classify, compare, covers, format,
   coherence = format === reviewFormat ? coherentFeature : undefined,
   timelineReview = compare === compareDevelopments ? reviewTimelines : undefined,
@@ -864,6 +864,14 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     save()
   }
 
+  function retryCopy(error) {
+    const busy = error.status === 429 || error.code === 'model_busy'
+    state.copyRetry = now() + (busy ? 60_000 : retryDelay)
+    if (busy) state.modelRetry = state.copyRetry
+    save()
+    return busy
+  }
+
   async function alignCopy() {
     if (!consistency || state.copyRetry > now()) return
     const notes = new Map(notesFor(state.videos).map(note => [note.key, note]))
@@ -878,14 +886,19 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
         apply()
         save()
       } catch (error) {
-        state.copyRetry = now() + retryDelay
-        if (error.status === 429 || error.code === 'model_busy') {
-          state.copyRetry = state.modelRetry = now() + 60_000
-          save()
-          return
-        }
+        if (retryCopy(error)) return
+      }
+    }
+    if (!disclosures) return
+    const groups = state.groups
+    try {
+      for await (const apply of disclosures(groups)) {
+        if (state.groups !== groups) return
+        apply()
         save()
       }
+    } catch (error) {
+      retryCopy(error)
     }
   }
 
@@ -967,7 +980,8 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
 }
 
 export function briefingRoutes(app, allow, transcripts) {
-  const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, consistency: consistencyTask, writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
+  const briefing = createBriefing({ transcripts: { ...transcripts, details: videoDetails }, consistency: consistencyTask, disclosures: checkDisclosures,
+    writer: insightWriter, classify: classifyTopics, compare: compareDevelopments, covers: findCovers, format: reviewFormat })
   const refresh = () => briefing.refresh().catch(() => console.error('Rassegna: aggiornamento non riuscito'))
   app.get('/api/briefing', (req, res) => res.json(briefing.view(req.query.after)))
   // The client supplies an opaque key, never a remote URL.

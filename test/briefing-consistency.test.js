@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createBriefing } from '../src/briefing.js'
-import { consistencyTask } from '../src/briefing-consistency.js'
+import { checkDisclosures, consistencyTask } from '../src/briefing-consistency.js'
 import { nextDraft } from '../src/briefing-analysis.js'
 
 const check = { verdict: 'partial', claim: 'Il ponte apre al traffico.', reason: 'L’apertura è prevista dopo il collaudo.',
@@ -14,7 +14,9 @@ const article = () => ({ eventId: 'v.0.0', keys: ['v.0.0'], cachedAt: 123, publi
 test('pass limitations to the editor on first publication', async () => {
   const record = { id: 'v', published: 123, parts: [{ title: 'Ponte', summary: check.claim, start: 10, check }] }
   await nextDraft([record], [], async (_, { passages }) => {
-    assert.deepEqual(passages[0].verifica, { esito: 'partial', tesi: check.claim, riscontro: check.reason })
+    assert.equal(passages[0].verifica.riscontro, check.reason)
+    assert.match(passages[0].verifica.indicazione, /Limita/)
+    assert.equal(passages[0].verifica.esito, undefined)
     return { groups: [{ ids: [0], title: 'Il ponte attende il collaudo', summary: check.reason, section: 'Italia' }] }
   })
 })
@@ -89,4 +91,27 @@ test('one new refutation keeps the rest of the digest published, even during che
   assert.equal(feed.view().stories.length, 3)
   assert.deepEqual(state.groups.map(g => g.summary), ['Testo 0.', 'Il ponte resta chiuso.', 'Testo 2.'])
   assert.deepEqual(state.groups.map(g => g.cachedAt), Array(3).fill(now - 100))
+})
+
+test('review internal verdict annotations separately from uncertainty about a fact and preserve figures', async () => {
+  const groups = [
+    { summary: 'Il ponte riapre. Il sistema ha confermato la tesi.' },
+    { summary: 'Si attende il collaudo. Il gestore non ha confermato la data.' },
+    { summary: 'Il progetto prevede 3 corsie.' },
+    { summary: 'Il ponte riapre domani. La verifica risulta conclusa, il gestore ha previsto 3 corsie.' }
+  ]
+  const generate = async (_, data) => {
+    if (data.testi) return { interventi: [
+      { id: '0.1', testo: '' }, { id: '1.1', testo: '' }, { id: '2.0', testo: 'Un numero di corsie non noto.' },
+      { id: '3.1', testo: 'Il gestore ha previsto 3 corsie.' }
+    ] }
+    assert.equal(data.proposte.length, 3)
+    return { esiti: [{ id: 0, approva: true }, { id: 1, approva: false }, { id: 2, approva: true }] }
+  }
+  for await (const apply of checkDisclosures(groups, generate)) apply()
+  assert.equal(groups[0].summary, 'Il ponte riapre.')
+  assert.equal(groups[1].summary, 'Si attende il collaudo. Il gestore non ha confermato la data.')
+  assert.equal(groups[2].summary, 'Il progetto prevede 3 corsie.')
+  assert.equal(groups[3].summary, 'Il ponte riapre domani. Il gestore ha previsto 3 corsie.')
+  for await (const apply of checkDisclosures(groups, assert.fail)) apply()
 })
