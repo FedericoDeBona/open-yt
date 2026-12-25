@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { arrange, proofread } from '../src/briefing-proofread.js'
+import { arrange, proofread, proofVersion } from '../src/briefing-proofread.js'
 import { insightWriter } from '../src/briefing-insights.js'
 import { createBriefing } from '../src/briefing.js'
 
@@ -168,11 +168,12 @@ test('only remove a duplicate after a second review of an earlier quote from the
   const first = { ...article, reading: { ...lead, organized: true, insights: [fact, dated, insight] } }
   const second = { ...article, reading: { ...lead, insights: [insight] } }
   const generate = async (_, data) => {
-    if (data.articoli) return { elimina: [
+    if (data.testi) return { modifiche: [] }
+    if (data.righe) return { esiti: [
       { id: '2', prova: summary }, { id: 3, prova: summary }, { id: 4, prova: summary }, { id: 7, prova: detail }
     ], modifiche: [] }
-    assert.deepEqual(data.modifiche.map(item => item.id), [2, 4])
-    return { approvate: ['2'] }
+    assert.deepEqual(data.candidati.map(item => item.id), [2, 4])
+    return { esiti: [{ id: '2', ripetuta: true }, { id: 4, ripetuta: false }] }
   }
   for await (const apply of proofread([first, second], new Map(), generate)) apply()
   assert.deepEqual(first.reading.insights, [dated, insight])
@@ -184,8 +185,8 @@ test('chapter editing is scoped to the article, retains figures and requires app
   const chapter = { ...article, chapters: [{ title: 'Porto', keys: [key] }], reading: { ...lead, insights: [] } }
   const notes = new Map([[key, { source: id, text: detail, part: { summary: detail + ' Altro.' } }]])
   const generate = async (_, data) => {
-    if (data.articoli) {
-      assert.equal(data.articoli[0][2].testo, detail)
+    if (data.testi) {
+      assert.equal(data.testi[2].testo, detail)
       return { elimina: [], modifiche: [
         { id: 0, testo: 'Si riapre' }, { id: 1, testo: 'Sono passati 30 giorni.' }, { id: '2', testo: 'Sostituite le paratoie della diga.' }
       ] }
@@ -194,7 +195,7 @@ test('chapter editing is scoped to the article, retains figures and requires app
     return { approvate: [2] }
   }
   for await (const apply of proofread([chapter], notes, generate)) apply()
-  assert.deepEqual(chapter.reading, { ...lead, insights: [], proofread: true, passages: { [key]: 'Sostituite le paratoie della diga.' } })
+  assert.deepEqual(chapter.reading, { ...lead, insights: [], proofread: proofVersion, passages: { [key]: 'Sostituite le paratoie della diga.' } })
   assert.equal(notes.get(key).text, detail)
 })
 
@@ -230,4 +231,14 @@ test('organization is a restart point and a stale result cannot replace a new re
   assert.equal(story.reading.organized, true)
   assert.equal(story.reading.proofread, false)
   assert.deepEqual(story.reading.insights, [insight])
+})
+
+test('after changing the lead, remove literal sentences while retaining added details', async () => {
+  const extra = { ...insight, text: detail + ' Seguono lavori in banchina.' }
+  const short = { title: 'Che cosa si è sostituito?', text: 'Le paratoie.' }
+  const story = { ...article, reading: { ...lead, organized: true, insights: [insight, extra, short] } }
+  const generate = async (_, data) => data.testi ? { modifiche: [{ id: 1, testo: summary + ' ' + detail }] } :
+    data.righe ? { esiti: [] } : { approvate: [1] }
+  for await (const apply of proofread([story], new Map(), generate)) apply()
+  assert.deepEqual(story.reading.insights, [extra, short])
 })

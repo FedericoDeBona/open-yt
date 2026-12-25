@@ -12,7 +12,7 @@ import { compareDevelopments, followUpCache } from './briefing-followups.js'
 import { featureMatches } from './briefing-feature-updates.js'
 import { reviewTimelines } from './briefing-timeline.js'
 import { checkDisclosures, consistencyTask } from './briefing-consistency.js'
-import { needsOrganization, proofread } from './briefing-proofread.js'
+import { needsOrganization, proofread, proofVersion } from './briefing-proofread.js'
 import { draftId } from '../public/briefing-model.js'
 import { insightWriter, leadOf, readingStamp } from './briefing-insights.js'
 import { coherentFeature, formatVersion, isBulletin, reviewFormat } from './briefing-format.js'
@@ -683,7 +683,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
       save()
     }
     const pending = () => state.groups.filter(g => !g.awaitingExpiryReview && !hidden(g) && g.reading &&
-      (!g.reading.proofread || needsOrganization(g)) && g.reading.stamp === readingStamp(g, notes))
+      (g.reading.proofread !== proofVersion || needsOrganization(g)) && g.reading.stamp === readingStamp(g, notes))
     if (!articles.length && (!polish || !pending().length)) return
     const articlesWithLegacyCopy = new Set(articles.filter(g => !g.reading && g.insights)
       .flatMap(g => g.keys.map(k => notes.get(k)?.video.id)))
