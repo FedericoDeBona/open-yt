@@ -1,8 +1,7 @@
 import { glyph } from './icons.js'
 
-export function nextCountdown(panel, advance) {
-  const seconds = panel.querySelector('span')
-  const title = panel.querySelector('strong')
+export function nextCountdown(panel, advance, renderPreview) {
+  const seconds = panel.querySelector('[role=timer] span')
   let timer
 
   function cancel() {
@@ -17,9 +16,9 @@ export function nextCountdown(panel, advance) {
     advance()
   }
 
-  function start(label) {
+  function start(item) {
     clearTimeout(timer)
-    title.textContent = label
+    renderPreview(item)
     panel.hidden = false
     const deadline = Date.now() + 5000
     // A background tab may skip ticks. Keep the original deadline.
@@ -41,9 +40,9 @@ export function nextCountdown(panel, advance) {
   return {
     start, cancel,
     get active() { return !panel.hidden },
-    update(label) {
-      if (!label) cancel()
-      else title.textContent = label
+    update(item) {
+      if (!item) cancel()
+      else renderPreview(item)
     }
   }
 }

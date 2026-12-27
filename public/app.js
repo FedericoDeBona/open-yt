@@ -1194,22 +1194,32 @@ function suggestNext(now) {
   return now.relatedRequest
 }
 
-const countdown = nextCountdown($('#up-next'), () => advanceQueue(true))
+const countdown = nextCountdown($('#up-next'), () => advanceQueue(true), showNextPreview)
+const nextImage = $('#up-next img')
+nextImage.onerror = () => { nextImage.parentElement.hidden = true }
+
+function showNextPreview(item) {
+  $('#up-next strong').textContent = item.title || 'Prossimo video'
+  $('#up-next .next-author').textContent = item.author || ''
+  $('#up-next .duration').textContent = item.duration ? durationText(item.duration) : ''
+  nextImage.parentElement.hidden = !item.id
+  if (item.id) artwork(nextImage, item.id, 'hqdefault')
+}
 
 // Preview only. queue.next() records history and may rebuild a repeat cycle.
-function nextVideoTitle(now) {
+function nextVideo(now) {
   if (now.item.fromMusic || queue.repeat === 'one') return
   const next = queue.items[0] || (canContinue(now) && now.related)
-  if (next) return next.title || 'Prossimo video'
+  if (next) return next
   if (queue.repeat === 'all' && queue.history.length) {
-    return (!queue.shuffle && queue.history[0].title) || 'Ripeti coda'
+    return queue.shuffle ? { title: 'Ripeti coda in ordine casuale' } : queue.history[0]
   }
 }
 
 function renderNext() {
   const now = state.now
   const related = canContinue(now) && now.related
-  if (countdown.active) countdown.update(nextVideoTitle(now))
+  if (countdown.active) countdown.update(nextVideo(now))
   ui.next.disabled = !queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
@@ -1287,10 +1297,10 @@ async function showQueueNext(automatic = false) {
     await suggestNext(now)
     if (!canContinue(now) || (automatic && !now.finished)) return
   }
-  const title = automatic && nextVideoTitle(now)
-  if (title) {
+  const preview = automatic && nextVideo(now)
+  if (preview) {
     controls.closeSettings()
-    return countdown.start(title)
+    return countdown.start(preview)
   }
   advanceQueue(automatic)
 }

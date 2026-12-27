@@ -315,18 +315,20 @@ function setupCountdown(t) {
     return parts.get(selector)
   }
   const advance = t.mock.fn()
-  const countdown = nextCountdown(panel, advance)
-  countdown.start('Secondo video')
-  return { countdown, advance, get: panel.querySelector }
+  const render = t.mock.fn()
+  const countdown = nextCountdown(panel, advance, render)
+  countdown.start({ title: 'Secondo video' })
+  return { countdown, advance, render, get: panel.querySelector }
 }
 
 test('the next video starts once after five seconds even if the tab skips ticks', t => {
-  const { countdown, advance, get } = setupCountdown(t)
-  assert.equal(get('span').textContent, 5)
+  const { countdown, advance, render, get } = setupCountdown(t)
+  assert.equal(get('[role=timer] span').textContent, 5)
   t.mock.timers.tick(3100)
-  assert.equal(get('span').textContent, 2)
-  countdown.update('Nuovo prossimo')
-  assert.equal(get('strong').textContent, 'Nuovo prossimo')
+  assert.equal(get('[role=timer] span').textContent, 2)
+  const replacement = { id: 'b', title: 'Nuovo prossimo', author: 'Canale B' }
+  countdown.update(replacement)
+  assert.equal(render.mock.calls.at(-1).arguments[0], replacement)
   t.mock.timers.tick(1899)
   assert.equal(advance.mock.callCount(), 0)
   t.mock.timers.tick(1)
@@ -341,7 +343,7 @@ test('staying cancels just this transition and immediate play never advances twi
   assert.equal(countdown.active, false)
   t.mock.timers.tick(6000)
   assert.equal(advance.mock.callCount(), 0)
-  countdown.start('Secondo video')
+  countdown.start({ title: 'Secondo video' })
   get('#play-next').dispatchEvent(new Event('click'))
   assert.equal(countdown.active, false)
   assert.equal(advance.mock.callCount(), 1)
@@ -354,7 +356,7 @@ test('losing the next item or leaving the finished video cancels the pending adv
   countdown.update(null)
   assert.equal(countdown.active, false)
   t.mock.timers.tick(5000)
-  countdown.start('Altro video')
+  countdown.start({ title: 'Altro video' })
   countdown.cancel()
   t.mock.timers.tick(5000)
   assert.equal(advance.mock.callCount(), 0)

@@ -246,11 +246,26 @@
               <button class="icon-button" id="song-stop" data-icon="close" aria-label="Chiudi lettore e svuota la coda" title="Chiudi lettore e svuota la coda"></button>
             </div>
             <div id="up-next" role="group" aria-label="Prossimo video" hidden>
-              <div role="timer">Prossimo tra <span>5</span> s</div>
-              <strong role="status"></strong>
-              <div class="next-actions">
-                <button class="button" id="stay-here">Resta qui</button>
-                <button class="button" id="play-next" data-icon="next">Vai subito</button>
+              <div class="next-preview">
+                <div role="timer">
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"/>
+                    <circle cx="12" cy="12" r="10" pathLength="100"/>
+                  </svg>
+                  Prossimo tra <span>5</span> s
+                </div>
+                <div class="poster" aria-hidden="true">
+                  <img class="thumb" alt="">
+                  <span class="duration"></span>
+                </div>
+                <div class="next-info" role="status">
+                  <strong></strong>
+                  <span class="next-author"></span>
+                </div>
+                <div class="next-actions">
+                  <button class="button" id="stay-here">Resta qui</button>
+                  <button class="button" id="play-next" data-icon="play">Vai subito</button>
+                </div>
               </div>
             </div>
             <span id="skip-feedback" hidden></span>

@@ -585,40 +585,87 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage:not(:has(#video)):has(#pip[aria-pressed=true]) #surface::after {
   content: 'Video in Picture in Picture'; font-size: 15px; font-weight: 580;
 }
+/* End screen. Size the preview against the picture, including in the floating player. */
 #up-next {
-  position: absolute; z-index: 3; left: 50%; top: 47%; translate: -50% -50%;
-  width: min(390px, 94%); padding: 18px; border-radius: 22px;
-  color: white; text-align: center; background: #141416ed;
-  box-shadow: inset 0 0 0 1px #ffffff21, 0 8px 28px #0005;
+  position: absolute; inset: 0; z-index: 3; container: upcoming / size;
+  display: grid; place-items: center; color: white; overflow: hidden;
+  background: linear-gradient(115deg, #0a0a11b8, #09090eed);
+  -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
 }
-#up-next [role=timer] { font-size: 14px; font-weight: 630; color: #ff9188; font-variant-numeric: tabular-nums; }
-#up-next strong {
-  display: block; margin-top: 5px; font-size: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+.next-preview {
+  width: min(86%, 830px); display: grid; align-items: center;
+  grid-template-columns: 44% minmax(0, 1fr);
+  grid-template-areas: 'poster timer' 'poster info' 'poster actions';
+  gap: clamp(12px, 2cqw, 20px) clamp(20px, 4cqw, 42px);
 }
-.next-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
-#stay-here { background: #ffffff20; }
-#play-next { background: white; color: #141416; }
-#stage #play-next .glyph { width: 16px; height: 16px; filter: none; }
-#up-next button:hover { box-shadow: inset 0 0 0 2px #ff9188; }
-@media (max-width: 799px), (max-width: 999px) and (pointer: coarse) {
-  #stage:not(.audio):has(#up-next:not([hidden])) .transport { visibility: hidden; }
+#up-next [role=timer] {
+  grid-area: timer; display: flex; align-items: center; gap: .28em; align-self: end;
+  font-size: clamp(14px, 1.8cqw, 17px); font-weight: 580; color: #f0eff4; font-variant-numeric: tabular-nums;
 }
-@media (max-width: 540px), (max-height: 420px) {
-  #up-next {
-    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
-    gap: 6px 10px; padding: 8px 12px; border-radius: 16px;
+#up-next svg:not(.glyph) {
+  width: 1.4em; height: 1.4em; margin-right: .25em; rotate: -90deg;
+  fill: none; stroke: #ffffff40; stroke-width: 2.7;
+}
+#up-next circle + circle { stroke: #ff6257; stroke-linecap: round; stroke-dasharray: 100; }
+#up-next .poster {
+  grid-area: poster; width: 100%; border-radius: clamp(10px, 2cqw, 18px); background: #ffffff12;
+  box-shadow: 0 10px 32px #0004;
+}
+#up-next .duration { right: 6%; bottom: 8%; font-size: clamp(10px, 1.6cqw, 14px); border-radius: 6px; }
+.next-info { grid-area: info; min-width: 0; }
+.next-info strong {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere;
+  font-size: clamp(18px, 3cqw, 28px); font-weight: 700; line-height: 1.16; letter-spacing: -.035em;
+}
+.next-author {
+  display: block; margin-top: .45em; font-size: clamp(14px, 1.9cqw, 17px);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #ffffffb8;
+}
+#up-next :is(.duration,.next-author):empty { display: none; }
+.next-actions { grid-area: actions; align-self: start; display: flex; gap: 10px; }
+#up-next button { font-size: clamp(14px, 1.9cqw, 16px); padding: 10px clamp(14px, 2.6cqw, 26px); white-space: nowrap; }
+#stay-here { background: #ffffff24; }
+#play-next { background: white; color: #101013; }
+#stage #play-next .glyph { width: 1em; height: 1em; filter: none; }
+#up-next button:hover { box-shadow: inset 0 0 0 2px #ffffff80; }
+#play-next:hover { background: #eee; }
+@media (prefers-reduced-motion: no-preference) {
+  #up-next circle + circle { animation: next-ring 5s linear forwards; }
+  @keyframes next-ring { to { stroke-dashoffset: 100; } }
+  .next-preview { animation: next-in .2s ease-out; }
+  @keyframes next-in { from { opacity: 0; translate: 0 5px; } }
+}
+@container upcoming (width < 590px) or (height < 270px) {
+  .next-preview {
+    width: min(90%, 386px); grid-template-columns: 38% minmax(0, 1fr);
+    grid-template-areas: 'timer timer' 'poster info' 'actions actions';
+    gap: clamp(9px, 6cqh, 20px) 14px;
   }
-  #up-next strong { margin: 0; text-align: left; font-size: 14px; }
-  #up-next .next-actions { margin: 0; grid-column: 1 / -1; }
-  #up-next button { flex: 1; padding-inline: 5px; font-size: 14px; }
+  #up-next [role=timer] { justify-self: center; font-size: 13px; }
+  .next-info strong { font-size: clamp(14px, 4.2cqw, 17px); -webkit-line-clamp: 2; }
+  .next-author { font-size: 13px; margin-top: 4px; }
+  #up-next button { flex: 1; padding: 8px; }
 }
-#player.floating #up-next {
-  display: block; top: auto; bottom: 4px; translate: -50% 0; padding: 4px; border-radius: 15px;
+.next-preview:has(.poster[hidden]) {
+  grid-template-columns: 100%; grid-template-areas: 'timer' 'info' 'actions';
+  text-align: center; justify-items: center; max-width: 520px;
 }
-#player.floating #up-next :is(strong,.glyph) { display: none; }
-#player.floating #up-next [role=timer] { font-size: 12px; }
-#player.floating .next-actions { gap: 4px; margin-top: 3px; }
-#player.floating #up-next button { min-height: 38px; padding: 5px 9px; font-size: 13px; white-space: nowrap; }
+#stage:has(#up-next:not([hidden])) :is(.transport,#timeline,#player-mode,#player-settings,#rotate-hint,#mini-progress,#mini .icon-button) {
+  visibility: hidden;
+}
+#stage:has(#up-next:not([hidden])) .player-top { z-index: 4; }
+#player.floating #up-next { pointer-events: none; }
+@container upcoming (width < 310px) or (height < 174px) {
+  #player.floating .next-preview {
+    grid-template-columns: 100%; grid-template-areas: 'timer' 'info' 'actions';
+    justify-items: center; text-align: center; width: 92%; gap: clamp(6px, 6cqh, 14px);
+  }
+  #player.floating #up-next :is(.poster,.next-author) { display: none; }
+  #player.floating #up-next [role=timer] { font-size: 12px; }
+  #player.floating .next-info strong { font-size: 14px; -webkit-line-clamp: 1; }
+  #player.floating .next-actions { gap: 6px; }
+  #player.floating #up-next button { min-height: 42px; padding: 6px 10px; font-size: 13px; gap: 4px; }
+}
 #pip[aria-pressed=true] { color: var(--accent-text); }
 #pip[aria-pressed=true] .glyph { transform: rotate(180deg); }
 #pip .glyph { width: 24px; height: 24px; }
