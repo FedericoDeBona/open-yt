@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { playerControls } from '../public/player-controls.js'
+import { nextCountdown, playerControls } from '../public/player-controls.js'
 
 function setup(t, pip, orientPhone) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
@@ -303,4 +303,59 @@ test('playback choices highlight the current value and only apply on confirmatio
   assert.equal(menu.hidden, true)
   assert.equal(document.activeElement, gear)
   assert.ok(!menu.classList.contains('choosing'))
+})
+
+function setupCountdown(t) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const panel = new EventTarget()
+  const parts = new Map()
+  panel.hidden = true
+  panel.querySelector = selector => {
+    if (!parts.has(selector)) parts.set(selector, new EventTarget())
+    return parts.get(selector)
+  }
+  const advance = t.mock.fn()
+  const countdown = nextCountdown(panel, advance)
+  countdown.start('Secondo video')
+  return { countdown, advance, get: panel.querySelector }
+}
+
+test('the next video starts once after five seconds even if the tab skips ticks', t => {
+  const { countdown, advance, get } = setupCountdown(t)
+  assert.equal(get('span').textContent, 5)
+  t.mock.timers.tick(3100)
+  assert.equal(get('span').textContent, 2)
+  countdown.update('Nuovo prossimo')
+  assert.equal(get('strong').textContent, 'Nuovo prossimo')
+  t.mock.timers.tick(1899)
+  assert.equal(advance.mock.callCount(), 0)
+  t.mock.timers.tick(1)
+  assert.equal(countdown.active, false)
+  assert.equal(advance.mock.callCount(), 1)
+})
+
+test('staying cancels just this transition and immediate play never advances twice', t => {
+  const { countdown, advance, get } = setupCountdown(t)
+  t.mock.timers.tick(1000)
+  get('#stay-here').dispatchEvent(new Event('click'))
+  assert.equal(countdown.active, false)
+  t.mock.timers.tick(6000)
+  assert.equal(advance.mock.callCount(), 0)
+  countdown.start('Secondo video')
+  get('#play-next').dispatchEvent(new Event('click'))
+  assert.equal(countdown.active, false)
+  assert.equal(advance.mock.callCount(), 1)
+  t.mock.timers.tick(6000)
+  assert.equal(advance.mock.callCount(), 1)
+})
+
+test('losing the next item or leaving the finished video cancels the pending advance', t => {
+  const { countdown, advance } = setupCountdown(t)
+  countdown.update(null)
+  assert.equal(countdown.active, false)
+  t.mock.timers.tick(5000)
+  countdown.start('Altro video')
+  countdown.cancel()
+  t.mock.timers.tick(5000)
+  assert.equal(advance.mock.callCount(), 0)
 })

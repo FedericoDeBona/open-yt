@@ -8,7 +8,7 @@ import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { showActionMenu } from './action-menu.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
-import { playerControls } from './player-controls.js'
+import { nextCountdown, playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
 import {
   AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
@@ -639,7 +639,8 @@ function addToQueue(item, next) {
     return false
   }
   const message = next ? 'Prossimo' : 'In fondo'
-  if (!state.now || state.now.finished || activeMedia().ended || activeMedia().error) {
+  const ended = state.now?.finished || activeMedia().ended
+  if (!state.now || activeMedia().error || (ended && !countdown.active)) {
     const queued = queue.items[0]
     if (state.now?.item.id !== queued.id) rememberCurrent()
     start(queued, { queued, mode: state.browseMode, expand: false, resume: true })
@@ -1193,9 +1194,22 @@ function suggestNext(now) {
   return now.relatedRequest
 }
 
+const countdown = nextCountdown($('#up-next'), () => advanceQueue(true))
+
+// Preview only. queue.next() records history and may rebuild a repeat cycle.
+function nextVideoTitle(now) {
+  if (now.item.fromMusic || queue.repeat === 'one') return
+  const next = queue.items[0] || (canContinue(now) && now.related)
+  if (next) return next.title || 'Prossimo video'
+  if (queue.repeat === 'all' && queue.history.length) {
+    return (!queue.shuffle && queue.history[0].title) || 'Ripeti coda'
+  }
+}
+
 function renderNext() {
   const now = state.now
   const related = canContinue(now) && now.related
+  if (countdown.active) countdown.update(nextVideoTitle(now))
   ui.next.disabled = !queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
@@ -1261,22 +1275,34 @@ ui.clear.addEventListener('click', () => {
 
 async function showQueueNext(automatic = false) {
   const now = state.now
-  const current = now?.item
-  if (!current) return
+  if (!now?.item) return
   // Skip a pending stream only on an explicit Next, not when it fails.
-  if (!automatic && state.now?.queued) queue.consume(state.now.queued)
-  const next = queue.next(queueEntry(current), automatic)
-  if (!next && (queue.repeat === 'all' || (automatic && queue.repeat === 'one'))) return restartTrack()
-  if (!next) {
-    if (!canContinue(now)) return
+  if (!automatic && now.queued) queue.consume(now.queued)
+  if (canContinue(now) && !now.related) {
     // A preload may have failed minutes earlier on a different connection.
     if (now.relatedFailed) {
       now.relatedRequest = null
       now.relatedFailed = false
     }
-    if (!now.related) await suggestNext(now)
-    const item = now.related
+    await suggestNext(now)
     if (!canContinue(now) || (automatic && !now.finished)) return
+  }
+  const title = automatic && nextVideoTitle(now)
+  if (title) {
+    controls.closeSettings()
+    return countdown.start(title)
+  }
+  advanceQueue(automatic)
+}
+
+function advanceQueue(automatic) {
+  const now = state.now
+  const current = now.item
+  const next = queue.next(queueEntry(current), automatic)
+  if (!next && (queue.repeat === 'all' || (automatic && queue.repeat === 'one'))) return restartTrack()
+  if (!next) {
+    if (!canContinue(now)) return
+    const item = now.related
     if (!item) {
       if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
       return
@@ -1293,6 +1319,7 @@ async function showQueueNext(automatic = false) {
 }
 
 function restartTrack() {
+  countdown.cancel()
   state.now.finished = false
   const media = activeMedia()
   media.currentTime = 0
@@ -1430,6 +1457,7 @@ const directQuality = !nativeHls || (!isIOS && !!codecs.visual)
 const retryDelays = [400, 1200, 3000]
 
 function clearPlaybackTimers(now) {
+  countdown.cancel()
   now?.finishStartup?.()
   clearTimeout(now?.alignTimer)
   now?.recovery?.cancel()
@@ -1882,6 +1910,7 @@ function jumpTo(seconds) {
   const duration = currentDuration()
   if (!now || !Number.isFinite(seconds) || !Number.isFinite(duration) || !duration) return false
   const time = Math.max(0, Math.min(duration, seconds))
+  countdown.cancel()
   now.finished = false
   now.initialPosition = 0
   now.clock.reset(time, performance.now())
@@ -1926,6 +1955,7 @@ function updateTimeline() {
   seek.setAttribute('aria-valuetext', elapsed + ' / ' + total + (chapter ? ' · ' + chapter.title : ''))
 }
 seek.addEventListener('input', () => {
+  countdown.cancel()
   scrubbing = true
   updateTimeline()
 })

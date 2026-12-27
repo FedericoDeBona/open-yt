@@ -245,6 +245,14 @@
               <button class="icon-button" data-queue data-icon="queue" aria-label="Coda" aria-haspopup="dialog" aria-controls="queue-dialog" title="Coda"></button>
               <button class="icon-button" id="song-stop" data-icon="close" aria-label="Chiudi lettore e svuota la coda" title="Chiudi lettore e svuota la coda"></button>
             </div>
+            <div id="up-next" role="group" aria-label="Prossimo video" hidden>
+              <div role="timer">Prossimo tra <span>5</span> s</div>
+              <strong role="status"></strong>
+              <div class="next-actions">
+                <button class="button" id="stay-here">Resta qui</button>
+                <button class="button" id="play-next" data-icon="next">Vai subito</button>
+              </div>
+            </div>
             <span id="skip-feedback" hidden></span>
           </div>
           <div id="watch-body">

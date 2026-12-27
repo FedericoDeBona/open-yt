@@ -1,5 +1,53 @@
 import { glyph } from './icons.js'
 
+export function nextCountdown(panel, advance) {
+  const seconds = panel.querySelector('span')
+  const title = panel.querySelector('strong')
+  let timer
+
+  function cancel() {
+    if (panel.hidden) return
+    clearTimeout(timer)
+    panel.hidden = true
+  }
+
+  function play() {
+    if (panel.hidden) return
+    cancel()
+    advance()
+  }
+
+  function start(label) {
+    clearTimeout(timer)
+    title.textContent = label
+    panel.hidden = false
+    const deadline = Date.now() + 5000
+    // A background tab may skip ticks. Keep the original deadline.
+    function tick() {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return play()
+      seconds.textContent = Math.ceil(remaining / 1000)
+      timer = setTimeout(tick, remaining % 1000 || 1000)
+    }
+    tick()
+  }
+
+  panel.querySelector('#stay-here').addEventListener('click', cancel)
+  panel.querySelector('#play-next').addEventListener('click', play)
+  panel.addEventListener('keydown', event => {
+    if (event.key === ' ') event.stopPropagation()
+  })
+
+  return {
+    start, cancel,
+    get active() { return !panel.hidden },
+    update(label) {
+      if (!label) cancel()
+      else title.textContent = label
+    }
+  }
+}
+
 // The stage drives the audible clock, including when a muted video follows
 // a separate audio element on iPhone.
 export function playerControls(player, activeMedia, jump, pip, desktop, orientPhone) {

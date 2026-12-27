@@ -585,6 +585,40 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #stage:not(:has(#video)):has(#pip[aria-pressed=true]) #surface::after {
   content: 'Video in Picture in Picture'; font-size: 15px; font-weight: 580;
 }
+#up-next {
+  position: absolute; z-index: 3; left: 50%; top: 47%; translate: -50% -50%;
+  width: min(390px, 94%); padding: 18px; border-radius: 22px;
+  color: white; text-align: center; background: #141416ed;
+  box-shadow: inset 0 0 0 1px #ffffff21, 0 8px 28px #0005;
+}
+#up-next [role=timer] { font-size: 14px; font-weight: 630; color: #ff9188; font-variant-numeric: tabular-nums; }
+#up-next strong {
+  display: block; margin-top: 5px; font-size: 17px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.next-actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+#stay-here { background: #ffffff20; }
+#play-next { background: white; color: #141416; }
+#stage #play-next .glyph { width: 16px; height: 16px; filter: none; }
+#up-next button:hover { box-shadow: inset 0 0 0 2px #ff9188; }
+@media (max-width: 799px), (max-width: 999px) and (pointer: coarse) {
+  #stage:not(.audio):has(#up-next:not([hidden])) .transport { visibility: hidden; }
+}
+@media (max-width: 540px), (max-height: 420px) {
+  #up-next {
+    display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+    gap: 6px 10px; padding: 8px 12px; border-radius: 16px;
+  }
+  #up-next strong { margin: 0; text-align: left; font-size: 14px; }
+  #up-next .next-actions { margin: 0; grid-column: 1 / -1; }
+  #up-next button { flex: 1; padding-inline: 5px; font-size: 14px; }
+}
+#player.floating #up-next {
+  display: block; top: auto; bottom: 4px; translate: -50% 0; padding: 4px; border-radius: 15px;
+}
+#player.floating #up-next :is(strong,.glyph) { display: none; }
+#player.floating #up-next [role=timer] { font-size: 12px; }
+#player.floating .next-actions { gap: 4px; margin-top: 3px; }
+#player.floating #up-next button { min-height: 38px; padding: 5px 9px; font-size: 13px; white-space: nowrap; }
 #pip[aria-pressed=true] { color: var(--accent-text); }
 #pip[aria-pressed=true] .glyph { transform: rotate(180deg); }
 #pip .glyph { width: 24px; height: 24px; }
