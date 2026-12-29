@@ -146,6 +146,33 @@ export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', qu
   return path
 }
 
+// Use the same profile to prepare and open the next item. Keep the index
+// when resuming from a bookmark or watching a video in the foreground.
+export function directQueueAudio(isIOS, hidden, now) {
+  return isIOS && !now.initialPosition && (hidden || (!now.visual && !!(now.queued || now.autoplaySeed)))
+}
+
+// Keep the order fixed across lock/unlock and retries. On a fresh iOS queue
+// transition try the direct profile, then AAC, before opening an HLS playlist.
+// Without Opus the direct profile already is AAC, so try HLS second.
+export function audioPath(now, nativeHls, codecs) {
+  let attempt = now.mediaAttempts
+  if (nativeHls && now.directAudio) {
+    const order = codecs ? [1, 2, 0, 1] : [1, 0, 2, 3]
+    attempt = order[attempt]
+  }
+  return sourcePath(now.ticket, now.item.id, 'audio', nativeHls, attempt, codecs, 0, now.audioTrack, now.lang)
+}
+
+// WebKit can deliver media events after suspending the page's timers.
+// Only the first failed background start can bypass the normal retry delay.
+export function retryOnMediaEvent(now, media, hidden, interrupted) {
+  return hidden && !interrupted && now.directAudio && now.wantsPlayback && !now.mediaStarted &&
+    !now.initialPosition && !now.mediaAttempts && !now.mediaRetry && !now.exhausted && !now.alignTimer &&
+    !now.recovery?.pending && !media.ended && (Boolean(media.error) ||
+      (!media.paused && !media.seeking && media.readyState === 1 && media.currentTime === 0))
+}
+
 // Only the muted picture pauses off screen. Keep the source, decoded frame
 // and buffered ranges, and exclude this time from the stall watchdog.
 export function suspendPicture(now, video) {

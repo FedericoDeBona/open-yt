@@ -15,7 +15,7 @@ import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } 
 import {
   AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
   shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture,
-  catchUpRate, preferNativeHls, sourcePath, supportedCodecs, prioritizePlayback
+  catchUpRate, preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
 import { musicMemory, musicPreference, musicSignal, personalTracks, songLabel } from './music.js'
@@ -305,7 +305,10 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.expanded) showDetails(state.now.item.id)
   if (!document.hidden) restoreAudio()
   if (!pip.active()) updateVisual()
-  if (document.hidden && state.now?.mediaStarted) registerTransport()
+  if (document.hidden && state.now?.mediaStarted) {
+    registerTransport()
+    if (isIOS) prepareNext()
+  }
 })
 
 function visibleItem(item) {
@@ -1247,10 +1250,12 @@ function prepareNext() {
   if (!item) return
   const mode = 'audio'
   const lang = preferredLanguage()
-  const key = [mode, lang, item.id].join(':')
+  const next = { queued: item, visual: !item.fromMusic && (now.visual || now.item.fromMusic) }
+  const profile = !nativeHls || directQueueAudio(isIOS, document.hidden, next) ? codecs.audio : ''
+  const key = [mode, profile, lang, item.id].join(':')
   if (state.prepared?.key === key && Date.now() < state.prepared.until) return
   const prepared = state.prepared = { key, until: Date.now() + 180_000 }
-  api('/media/prepare', { method: 'POST', body: { id: item.id, mode, lang, codecs: nativeHls ? '' : codecs.audio } })
+  api('/media/prepare', { method: 'POST', body: { id: item.id, mode, lang, codecs: profile } })
     .catch(() => { prepared.until = Date.now() + 15_000 })
 }
 
@@ -1475,6 +1480,7 @@ function changeAudio(now, selected, lang) {
   now.historyTicket ||= now.ticket
   now.ticket = randomTicket()
   now.audioTrack = selected
+  now.directAudio = false
   if (selected) updateAudioTrack(selected)
   else setAudioTracks()
   if (now.lang !== lang) changeTextLanguage(now, lang)
@@ -1653,6 +1659,7 @@ function switchMode(requested) {
   if (!state.expanded) floating.show(true)
   updateScreen()
   updateNow(now.item, now.ticket)
+  if (isIOS) prepareNext()
   handoff.changed(true)
 }
 
@@ -2204,6 +2211,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   status(ui.playerStatus, restored ? '' : 'Apertura dello stream…')
   if (!restored) {
     const now = state.now
+    now.directAudio = directQueueAudio(isIOS, document.hidden, now)
     ui.video.removeAttribute('poster')
     if (visual && !paused && !item.fromMusic && pictureVisible()) {
       prioritizePlayback(now, media, ui.video)
@@ -2452,10 +2460,13 @@ function openPrimary(now, media) {
   now.clock.reset(0, performance.now())
   now.mediaStarted = null
   now.audioWaiting = null
-  if (navigator.mediaSession) navigator.mediaSession.playbackState = 'paused'
+  const background = now.directAudio && document.hidden && now.wantsPlayback
+  if (background) now.playingWhenHidden = true
+  // Let the native element drive the session through a background source
+  // change. Publish 'playing' only after the new audio actually starts.
+  if (navigator.mediaSession) navigator.mediaSession.playbackState = background ? 'none' : 'paused'
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
-  // The indexed playlist supplies the duration on WebKit, even on a fresh start.
-  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio, 0, now.audioTrack, now.lang)
+  media.src = audioPath(now, nativeHls, codecs.audio)
   if (now.wantsPlayback) watchAudioPlay(now, media, media.play())
 }
 
@@ -2491,7 +2502,7 @@ function checkPlayback(now, media) {
     const playing = now.clock.restart(media, stamp)
     if (playing) return watchAudioPlay(now, media, playing)
   }
-  if (stalled) return recoverMedia(now, media, true)
+  if (stalled) return recoverMedia(now, media, { stalled: true })
   if (now.audioWaiting) {
     if (audioAdvanced(now, media)) resumeAfterAudio(now)
     return
@@ -2502,7 +2513,7 @@ function checkPlayback(now, media) {
       pictureStalled(now, ui.video, performance.now())) recoverVisual(now)
 }
 
-function recoverMedia(now, media, stalled = false) {
+function recoverMedia(now, media, { stalled = false, immediate = false } = {}) {
   if (now.mediaRetry || now.exhausted || state.now !== now) return
   if (media.error) releaseAudio(now)
   holdPlayback(now, ui.video, media, navigator.mediaSession)
@@ -2524,6 +2535,12 @@ function recoverMedia(now, media, stalled = false) {
     return
   }
   status(ui.playerStatus, 'Riconnessione…')
+  function reopen() {
+    now.initialPosition = now.initialPosition || media.currentTime || now.previousTime
+    now.mediaAttempts++
+    openPrimary(now, media)
+  }
+  if (immediate) return reopen()
   now.mediaRetry = setTimeout(() => {
     now.mediaRetry = null
     if (state.now !== now || media !== activeMedia()) return
@@ -2533,9 +2550,7 @@ function recoverMedia(now, media, stalled = false) {
       syncVideo(true)
       return
     }
-    now.initialPosition = now.initialPosition || media.currentTime || now.previousTime
-    now.mediaAttempts++
-    openPrimary(now, media)
+    reopen()
   }, retryDelays[now.mediaAttempts])
 }
 
@@ -2559,9 +2574,17 @@ window.addEventListener('online', () => {
   }
 })
 
+function continueInBackground(now) {
+  return isIOS && document.hidden && now.wantsPlayback && !now.queued &&
+    queue.repeat !== 'one' && queue.items.length > 0
+}
+
 function finishTrack(now) {
   if (now.finished) return
   now.finished = true
+  // start() saves the completed track and reuses the same audio element.
+  // Don't send a stop to iOS between the native end and the next play().
+  if (continueInBackground(now)) return advanceQueue(true)
   pausePlayback()
   ui.video.pause()
   updateTimeline()
@@ -2634,11 +2657,19 @@ function resumeAfterAudio(now) {
     })
   }
   media.addEventListener('canplay', () => {
-    if (state.now) state.now.clock.readyAt ??= performance.now()
+    const now = state.now
+    if (!now) return
+    now.clock.readyAt ??= performance.now()
+    if (now.directAudio && now.wantsPlayback && !now.mediaStarted && media.paused) now.recovery?.resume()
   })
   // A network stall can be reported while the interval is suspended.
   media.addEventListener('stalled', () => {
-    if (state.now) checkPlayback(state.now, media)
+    const now = state.now
+    if (!now) return
+    if (retryOnMediaEvent(now, media, document.hidden, audioSession?.state === 'interrupted')) {
+      return recoverMedia(now, media, { stalled: true, immediate: true })
+    }
+    checkPlayback(now, media)
   })
   media.addEventListener('playing', audioPlaying)
   function audioPlaying() {
@@ -2668,6 +2699,9 @@ function resumeAfterAudio(now) {
   media.addEventListener('pause', () => {
     if (media !== activeMedia() || !state.now || state.now.alignTimer || !media.paused) return
     const now = state.now
+    // A native end can emit pause before ended. Use the first notification
+    // while WebKit is still running the page, without waiting for a timer.
+    if (media.ended && continueInBackground(now)) return finishTrack(now)
     if (reachedContentEnd(now, media, ui.video, true)) return finishTrack(now)
     now.visualWaiting = null
     now.audioWaiting = null
@@ -2685,7 +2719,9 @@ function resumeAfterAudio(now) {
   })
   media.addEventListener('error', () => {
     const now = state.now
-    if (now && media === activeMedia() && media.error && media.hasAttribute('src')) recoverMedia(now, media)
+    if (!now || media !== activeMedia() || !media.error || !media.hasAttribute('src')) return
+    const immediate = retryOnMediaEvent(now, media, document.hidden, audioSession?.state === 'interrupted')
+    recoverMedia(now, media, { immediate })
   })
   media.addEventListener('seeked', () => {
     if (media !== activeMedia() || !state.now) return

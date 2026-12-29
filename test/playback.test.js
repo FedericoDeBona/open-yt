@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
   shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
-  preferNativeHls, sourcePath, prioritizePlayback
+  preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, prioritizePlayback
 } from '../public/playback.js'
 import { ahead, loadingReason, playableRanges } from '../public/buffer.js'
 import { hlsIndex } from '../src/hls.js'
@@ -259,6 +259,48 @@ test('Safari on Mac resumes both tracks with indexed HLS while Chrome keeps dire
   assert.equal(sourcePath('t', 'id', 'visual', native, 0, 'av1,vp9'), '/api/media/play/t/visual/id/index.m3u8')
   video.canPlayType = () => ''
   assert.equal(preferNativeHls(video, false), false)
+})
+
+test('an iPhone queue prefers direct audio when locked or listening, preserving indexed seeks', () => {
+  const audio = { visual: false, queued: {} }
+  const video = { ...audio, visual: true }
+  assert.equal(directQueueAudio(true, true, video), true)
+  assert.equal(directQueueAudio(true, false, video), false)
+  assert.equal(directQueueAudio(true, false, audio), true)
+  assert.equal(directQueueAudio(true, false, { visual: false, autoplaySeed: {} }), true)
+  assert.equal(directQueueAudio(true, true, { ...audio, initialPosition: 60 }), false)
+  assert.equal(directQueueAudio(false, true, audio), false)
+})
+
+test('a fresh iPhone queue starts directly and keeps its fallback order across unlock', () => {
+  const now = { item: { id: 'id' }, ticket: 'ticket', directAudio: true, lang: 'it' }
+  const base = '/api/media/play/ticket/audio/id'
+  const opus = base + '?codecs=opus&lang=it'
+  const aac = base + '?lang=it'
+  const hls = base + '/index.m3u8?lang=it'
+  const paths = codecs => [0, 1, 2, 3].map(mediaAttempts => audioPath({ ...now, mediaAttempts }, true, codecs))
+  assert.deepEqual(paths('opus'), [opus, aac, hls, opus])
+  assert.deepEqual(paths(''), [aac, hls, aac, hls])
+  now.directAudio = false
+  assert.deepEqual(paths('opus'), [hls, opus, aac, hls])
+  assert.equal(audioPath({ ...now, mediaAttempts: 0, audioTrack: 'it.3' }, true, 'opus'), hls + '&track=it.3')
+  assert.equal(audioPath({ ...now, mediaAttempts: 0 }, false, 'opus'), opus)
+})
+
+test('only the first background startup stall or error bypasses suspended timers', () => {
+  const now = { directAudio: true, wantsPlayback: true, mediaAttempts: 0 }
+  const media = { readyState: 1, currentTime: 0, paused: false }
+  assert.ok(retryOnMediaEvent(now, media, true, false))
+  assert.ok(retryOnMediaEvent(now, { readyState: 0, error: { code: 2 } }, true, false))
+  assert.equal(retryOnMediaEvent(now, media, false, false), false)
+  assert.equal(retryOnMediaEvent(now, media, true, true), false)
+  for (const change of [{ directAudio: false }, { wantsPlayback: false }, { mediaStarted: 1 }, { mediaAttempts: 1 },
+    { initialPosition: 60 }, { mediaRetry: 1 }, { recovery: { pending: {} } }, { alignTimer: 1 }]) {
+    assert.equal(retryOnMediaEvent({ ...now, ...change }, media, true, false), false)
+  }
+  for (const change of [{ readyState: 0 }, { readyState: 3 }, { currentTime: 30 }, { ended: true }, { paused: true }, { seeking: true }]) {
+    assert.equal(retryOnMediaEvent(now, { ...media, ...change }, true, false), false)
+  }
 })
 
 test('a stalled picture recovers when playback starts and stops timing out at the end', () => {
