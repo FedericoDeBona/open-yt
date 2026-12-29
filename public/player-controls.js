@@ -45,7 +45,7 @@ export function nextCountdown(panel, advance, renderPreview) {
   })
 
   return {
-    start, cancel,
+    start, cancel, play,
     get active() { return !panel.hidden },
     update(item) {
       if (!item) cancel()

@@ -385,3 +385,13 @@ test('locking during the preview advances once and respects a cancelled countdow
   page.dispatchEvent(new Event('visibilitychange'))
   assert.equal(advance.mock.callCount(), 1)
 })
+
+test('minimizing into the audio bar finishes only an active preview and cancels its timer', t => {
+  const { countdown, advance } = setupCountdown(t)
+  countdown.play()
+  assert.equal(countdown.active, false)
+  assert.equal(advance.mock.callCount(), 1)
+  countdown.play()
+  t.mock.timers.tick(5000)
+  assert.equal(advance.mock.callCount(), 1)
+})

@@ -1310,7 +1310,7 @@ async function showQueueNext(automatic = false) {
     await suggestNext(now)
     if (!canContinue(now) || (automatic && !now.finished)) return
   }
-  const preview = automatic && nextVideo(now)
+  const preview = automatic && !ui.player.classList.contains('music-bar') && nextVideo(now)
   if (preview) {
     controls.closeSettings()
     return countdown.start(preview)
@@ -1650,6 +1650,7 @@ function switchMode(requested) {
     unloadVisual()
   }
   renderMode()
+  if (!state.expanded) floating.show(true)
   updateScreen()
   updateNow(now.item, now.ticket)
   handoff.changed(true)
@@ -1691,7 +1692,7 @@ function expandPlayer(expanded, from, navigate = true) {
   ui.player.hidden = !state.now
   ui.app.classList.toggle('has-mini', !!state.now && !expanded)
   syncQueuePanel()
-  floating.show(!!state.now && !expanded, from, state.now?.item.fromMusic && !state.now.visual)
+  floating.show(!!state.now && !expanded, from)
   if (wasExpanded !== expanded) revealCurrent()
   updateBuffer()
   updateScreen()
@@ -1706,6 +1707,8 @@ function expandPlayer(expanded, from, navigate = true) {
     $(desktop.matches ? '#surface' : '#minimize').focus({ preventScroll: true })
   }
   if (!pip.active()) updateVisual()
+  // The compact audio bar has no room for an already open end screen.
+  if (ui.player.classList.contains('music-bar')) countdown.play()
 }
 
 ui.nowAuthor.addEventListener('click', () => $('#watch-channel button').click())
@@ -2089,8 +2092,8 @@ function updateNow(item, ticket) {
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   ui.nowAuthor.textContent = item.author || 'YouTube'
-  if (state.now.item.fromMusic) {
-    const label = songLabel(item)
+  if (!state.now.visual) {
+    const label = state.now.item.fromMusic ? songLabel(item) : item
     $('#song-info strong').textContent = label.title || ui.nowTitle.textContent
     $('#song-info span').textContent = label.author || ui.nowAuthor.textContent
     $('#song-info').setAttribute('aria-label', 'Apri ' + ui.nowTitle.textContent + ' · ' + ui.nowAuthor.textContent)

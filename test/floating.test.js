@@ -32,7 +32,8 @@ test('a deliberate pull docks the video unless reversed', () => {
 function setupPlayer(t) {
   const frames = new Map()
   const rect = { left: 0, top: 40, width: 390, height: 219.375 }
-  const stage = { getBoundingClientRect: () => rect }
+  const stageClasses = new Set()
+  const stage = { getBoundingClientRect: () => rect, classList: { contains: name => stageClasses.has(name) } }
   const style = () => ({ removeProperty(key) { delete this[key] } })
   const details = { style: style() }, shade = { style: style() }
   const panel = { hidden: false }
@@ -63,21 +64,23 @@ function setupPlayer(t) {
   }
 
   const floating = floatingPlayer(player, () => {})
-  return { floating, player, mini: parts['#mini'], deck: parts['.deck'], frames }
+  return { floating, player, stageClasses, mini: parts['#mini'], deck: parts['.deck'], frames }
 }
 
-test('switching from a stashed video to Music reveals the bar and restores the card for the next video', t => {
-  const { floating, player, mini, deck } = setupPlayer(t)
+test('minimizing in audio mode reveals the Music bar and switching back restores the video card', t => {
+  const { floating, player, stageClasses, mini, deck } = setupPlayer(t)
   deck.classList = { remove() {} }
   deck.style = { removeProperty() {} }
   mini.hidden = false
   player.classList.add('floating')
   player.dataset.stashed = 'left'
   deck.inert = true
-  floating.show(true, null, true)
+  stageClasses.add('audio')
+  floating.show(true)
   assert.ok(player.classList.contains('music-bar'))
   assert.equal(player.dataset.stashed, undefined)
   assert.equal(deck.inert, false)
+  stageClasses.delete('audio')
   floating.show(true)
   assert.equal(player.classList.contains('music-bar'), false)
   assert.equal(mini.hidden, false)

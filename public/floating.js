@@ -306,8 +306,9 @@ export function floatingPlayer(player, animate) {
     ], 200, 'cubic-bezier(.35,0,.7,1)')
   }
 
-  function show(visible, from, music = false) {
-    const bar = visible && music
+  function show(visible, from) {
+    // Audio uses the same controls whether it came from Music or a video.
+    const bar = visible && stage.classList.contains('audio')
     if (visible === !mini.hidden && bar === player.classList.contains('music-bar')) return
     player.classList.toggle('music-bar', bar)
     unstash()
