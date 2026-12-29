@@ -1422,8 +1422,9 @@ const quality = $('#quality')
 const updateQuality = controls.setting(quality, [], selectQuality)
 const preferredLanguage = playerLanguage($('#player-language'), lang => {
   const now = state.now
-  if (!now || now.restored || (now.lang === lang && !now.audioTrack)) return
-  changeAudio(now, '', lang)
+  if (!now || now.restored || now.lang === lang) return
+  changeTextLanguage(now, lang)
+  if (!state.expanded) loadMiniTitle(now)
 })
 const audioTrack = $('#audio-track')
 const updateAudioTrack = controls.setting(audioTrack, [], selectAudioTrack)
@@ -1447,6 +1448,23 @@ function selectAudioTrack(selected) {
   changeAudio(now, selected, languageTag(selected.split('.')[0]) || preferredLanguage())
 }
 
+function changeTextLanguage(now, lang) {
+  now.lang = lang
+  now.localizedTitle = null
+  resetSubtitles(now.item.id, lang, true)
+  if (state.expanded) loadDetails(now.item.id, lang)
+}
+
+// A minimized player has no watch page to supply the localized title.
+async function loadMiniTitle(now) {
+  if (now.item.fromMusic) return
+  const { item, lang, ticket } = now
+  try {
+    const data = await detailApi('/videos/' + item.id + '?lang=' + lang)
+    if (state.now === now && now.ticket === ticket) setLocalizedTitle(item.id, lang, data.title)
+  } catch { /* Keep the stream title when details are unavailable. */ }
+}
+
 function changeAudio(now, selected, lang) {
   const media = ui.audio
   // Only replace the audible source. Keep the buffered picture, playback
@@ -1457,12 +1475,7 @@ function changeAudio(now, selected, lang) {
   now.audioTrack = selected
   if (selected) updateAudioTrack(selected)
   else setAudioTracks()
-  if (now.lang !== lang) {
-    now.lang = lang
-    now.localizedTitle = null
-    resetSubtitles(now.item.id, lang, true)
-    if (state.expanded) loadDetails(now.item.id, lang)
-  }
+  if (now.lang !== lang) changeTextLanguage(now, lang)
   clearTimeout(now.mediaRetry)
   clearTimeout(now.alignTimer)
   clearTimeout(now.visualPause)
@@ -2580,14 +2593,7 @@ function resumePictureAfterAudio(now) {
       updateNow(result.item, ticket)
       updateTimeline()
       publishPosition(media)
-      // The audio stream often carries only the original title. A minimized
-      // player has no watch page to supply the localized one.
-      if (!state.expanded && !now.localizedTitle && !now.item.fromMusic) {
-        const { id } = now.item
-        const { lang } = now
-        const data = await detailApi('/videos/' + id + '?lang=' + lang)
-        if (state.now === now && now.ticket === ticket) setLocalizedTitle(id, lang, data.title)
-      }
+      if (!state.expanded && !now.localizedTitle) loadMiniTitle(now)
     } catch { /* Il player può continuare anche senza metadati aggiuntivi. */ }
   })
   media.addEventListener('durationchange', () => {

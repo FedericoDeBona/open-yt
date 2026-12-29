@@ -79,7 +79,7 @@ async function extractStream(id, mode, account, profile, height, track) {
   }
   const text = await extract(['--no-playlist', '--skip-download', '--dump-single-json', '-f', streamFormat[mode] + '[protocol=https]', '--', 'https://www.youtube.com/watch?v=' + id])
   const result = JSON.parse(text)
-  const { format: selected, qualities, audioTracks, audioTrack } = extractedSelection(result, mode, profile, height, track, account?.lang)
+  const { format: selected, qualities, audioTracks, audioTrack } = extractedSelection(result, mode, profile, height, track)
   if (!selected) throw new AppError(422, 'Formato compatibile non disponibile.')
   const headers = {}
   for (const [key, value] of Object.entries(selected.http_headers || result.http_headers || {})) {

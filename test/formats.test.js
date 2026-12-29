@@ -115,23 +115,16 @@ test('audio choice survives direct and HLS retries without affecting picture req
   assert.equal(path(0, 'visual'), '/api/media/play/t/visual/id/index.m3u8')
 })
 
-test('the preferred locale selects the first audio stream, with variants, manual override and original fallback', () => {
-  const track = (id, props) => ({ ...aac, is_original: false, audio_track: { id }, ...props })
-  const original = track('en-US.4', { is_original: true })
-  const italy = track('it.3')
-  const description = track('it.2', { is_descriptive: true })
-  const portugal = track('pt-PT.3')
-  const brazil = track('pt-BR.3')
-  const info = { streaming_data: { adaptive_formats: [original, description, italy, portugal, brazil] } }
-  const pick = (lang, selected = '') => streamSelection(info, 'audio', '', 0, selected, lang).format
-  assert.equal(pick('it-IT'), italy)
-  assert.equal(pick('pt-BR'), brazil)
-  assert.equal(pick('de'), original)
-  assert.equal(pick('en', 'it.2'), description)
-  assert.equal(pick('it', 'es.3'), undefined)
+test('original audio wins over higher bitrate dubs unless a specific track is requested', () => {
+  const original = { ...aac, audio_track: { id: 'en-US.4' } }
+  const dub = { ...aac, is_original: false, bitrate: 256000, audio_track: { id: 'it.3', audio_is_default: true } }
+  const info = { streaming_data: { adaptive_formats: [dub, original] } }
+  assert.equal(streamSelection(info, 'audio').format, original)
+  assert.equal(streamSelection(info, 'audio', '', 0, 'it.3').format, dub)
   const base = { url: 'https://test.googlevideo.com', protocol: 'https', ext: 'm4a', acodec: 'mp4a', vcodec: 'none' }
-  const formats = [{ ...base, language: 'en', format_note: 'original' }, { ...base, language: 'it' }]
-  assert.equal(extractedSelection({ formats }, 'audio', '', 0, '', 'it-IT').format, formats[1])
+  const formats = [{ ...base, language: 'it', abr: 256 }, { ...base, language: 'en', abr: 128, format_note: 'original' }]
+  assert.equal(extractedSelection({ formats }, 'audio').format, formats[1])
+  assert.equal(extractedSelection({ formats }, 'audio', '', 0, 'it').format, formats[0])
   assert.equal(sourcePath('t', 'id', 'audio', true, 0, '', 0, '', 'pt-BR'), '/api/media/play/t/audio/id/index.m3u8?lang=pt-BR')
   assert.equal(sourcePath('t', 'id', 'audio', true, 1, 'opus', 0, 'it.3', 'it'), '/api/media/play/t/audio/id?codecs=opus&lang=it&track=it.3')
 })

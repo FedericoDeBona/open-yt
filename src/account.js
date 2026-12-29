@@ -1030,7 +1030,7 @@ export function activeMediaAccount(lang) {
     },
     async getStream(id, mode, profile, height, track) {
       const { client, info } = await streamInfo(account, id, lang)
-      const { format, qualities, audioTracks, audioTrack } = streamSelection(info, mode, profile, height, track, lang)
+      const { format, qualities, audioTracks, audioTrack } = streamSelection(info, mode, profile, height, track)
       if (!format) throw new Error('Formato incompatibile')
       const url = new URL(await format.decipher(client.session.player))
       if (info.cpn) url.searchParams.set('cpn', info.cpn)

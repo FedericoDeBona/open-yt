@@ -839,13 +839,13 @@ test('reading over POST streams public fields, checks the session and still supp
   assert.equal(calls, 1)
 })
 
-test('automatic audio binds the chosen language to HLS segments, stream caches and metadata', async t => {
+test('localized HLS and direct playback default to original audio even when a matching dub exists', async t => {
   signIn(t, 'automatic-audio')
   const headers = { Cookie: sessionCookieFor() }
   const get = globalThis.fetch
   const read = url => get(url, { headers })
   const endpoint = token => origin + '/api/media/play/' + token.repeat(64) + '/audio/languages01'
-  const { upstream } = mockMediaRanges(t, ['en.4', 'it.3'].map(id => ({
+  const { upstream } = mockMediaRanges(t, ['it.3', 'en.4'].map(id => ({
     has_audio: true, mime_type: 'audio/mp4; codecs="mp4a"', is_original: id === 'en.4',
     audio_track: { id }, decipher: () => 'https://test.googlevideo.com/' + id
   })))
@@ -859,8 +859,8 @@ test('automatic audio binds the chosen language to HLS segments, stream caches a
   assert.equal((await read(base + '/52-53.m4s?lang=en')).status, 404)
   assert.equal(await (await read(base + '/52-53.m4s?lang=it-IT')).text(), 'ab')
   const data = await (await read(origin + '/api/media/metadata/' + '2'.repeat(64))).json()
-  assert.equal(data.audioTrack, 'it.3')
-  assert.deepEqual(upstream, ['/en.4', '/it.3', '/it.3'])
+  assert.equal(data.audioTrack, 'en.4')
+  assert.deepEqual(upstream, ['/en.4', '/en.4', '/en.4'])
 })
 
 test('localized watch pages isolate titles, comment pagination and translations by language and session', async t => {
