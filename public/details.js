@@ -106,6 +106,45 @@ function commentAvatar(comment) {
   return avatar
 }
 
+function translationButton(original, key, seek, translate) {
+  const toggle = element('button', 'text-button', 'Traduci')
+  const feedback = element('span', 'comment-error')
+  feedback.setAttribute('role', 'status')
+  let translated
+  toggle.onclick = async () => {
+    if (translated?.isConnected) {
+      translated.replaceWith(original)
+      toggle.textContent = 'Traduci'
+      return
+    }
+    if (!translated) {
+      toggle.disabled = true
+      toggle.textContent = 'Traduzione…'
+      feedback.remove()
+      try {
+        const { text } = await translate(key)
+        if (!original.isConnected) return
+        if (!text) {
+          toggle.textContent = 'Traduzione non disponibile'
+          return
+        }
+        translated = expandableText(text, seek)
+      } catch (error) {
+        if (error.name === 'AbortError') return
+        toggle.textContent = 'Traduci'
+        toggle.disabled = false
+        toggle.after(feedback)
+        feedback.textContent = error.status ? error.message : 'Traduzione non riuscita. Riprova.'
+        return
+      }
+      toggle.disabled = false
+    }
+    original.replaceWith(translated)
+    toggle.textContent = 'Mostra originale'
+  }
+  return toggle
+}
+
 function commentRow(comment, seek, visitChannel, likeComment, thread, translate) {
   const row = element('article', 'comment')
   const body = element('div', 'comment-body')
@@ -118,23 +157,10 @@ function commentRow(comment, seek, visitChannel, likeComment, thread, translate)
   }
   byline.append(author, element('span', 'comment-time', comment.published))
   body.append(byline)
+  let original
   if (comment.text) {
-    const original = expandableText(comment.text.trim(), seek)
+    original = expandableText(comment.text.trim(), seek)
     body.append(original)
-    translate(original, comment, text => {
-      const translated = expandableText(text, seek)
-      const toggle = element('button', 'text-button', 'Mostra originale')
-      original.replaceWith(translated, toggle)
-      toggle.onclick = () => {
-        if (translated.isConnected) {
-          translated.replaceWith(original)
-          toggle.textContent = 'Mostra traduzione'
-        } else {
-          original.replaceWith(translated)
-          toggle.textContent = 'Mostra originale'
-        }
-      }
-    })
   }
   if (comment.image) {
     const image = element('img', 'comment-image')
@@ -171,10 +197,13 @@ function commentRow(comment, seek, visitChannel, likeComment, thread, translate)
       }
     }
     body.append(button, error)
-    thread(body, comment.likeKey)
   } else if (comment.likes && comment.likes !== '0') {
     body.append(element('span', 'like-count', comment.likes + ' Mi piace'))
   }
+  if (original && comment.translationKey) {
+    body.append(translationButton(original, comment.translationKey, seek, translate))
+  }
+  if (comment.likeKey) thread(body, comment.likeKey)
   row.append(body)
   return row
 }
@@ -331,29 +360,11 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     }
   }
 
-  // The phone preview and the full thread share one translation request.
-  // Leave the original visible on errors and until the translation arrives.
-  const visible = new WeakMap()
-  const observer = new IntersectionObserver(entries => {
-    for (const { target, isIntersecting } of entries) {
-      if (!isIntersecting) continue
-      observer.unobserve(target)
-      visible.get(target)?.()
-    }
-  })
   let translations = new AbortController()
-  function translate(target, item, show) {
-    if (!item.translationKey) return
-    const { signal } = translations
-    visible.set(target, async () => {
-      if (signal.aborted || !target.isConnected) return
-      item.translation ??= api('/comment-translation', {
-        method: 'POST', body: { key: item.translationKey }, signal
-      }).catch(() => null)
-      const result = await item.translation
-      if (result?.text && !signal.aborted && target.isConnected) show(result.text)
+  function translate(key) {
+    return api('/comment-translation', {
+      method: 'POST', body: { key }, signal: translations.signal
     })
-    observer.observe(target)
   }
 
   function renderComment(item) {
@@ -371,7 +382,6 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     const { signal } = commentsRequest
     const params = new URLSearchParams({ lang: language, sort: sort.querySelector(':checked').value })
     if (!next) {
-      observer.disconnect()
       translations.abort()
       translations = new AbortController()
       cursor = null
@@ -402,7 +412,6 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
         if (first) {
           const snippet = element('span', 'preview-text', first.text || first.image?.label)
           preview.replaceChildren(commentAvatar(first), snippet)
-          translate(snippet, first, text => { snippet.textContent = text })
         } else preview.textContent = 'Nessun commento disponibile.'
       }
       list.append(...items.map(renderComment))
@@ -432,7 +441,6 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
       loadComments()
       return
     }
-    observer.disconnect()
     translations.abort()
     current = id
     const compose = $('#comment-compose')
