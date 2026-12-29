@@ -1,7 +1,10 @@
+import { languageMatch } from '../public/language.js'
 import { compressedMemory } from './compressed-memory.js'
 import { AppError } from './state.js'
 
-function rank(track) {
+function rank(track, lang) {
+  const match = languageMatch(track.language_code, lang)
+  if (match) return -2 * match + (track.kind === 'asr' ? 1 : 0)
   const language = track.language_code?.split('-')[0]
   if (language === 'it') return track.kind === 'asr' ? 1 : 0
   if (language === 'en') return track.kind === 'asr' ? 3 : 2
@@ -29,8 +32,8 @@ export function parseCaptions(events, precise = false) {
   return cues
 }
 
-export async function getCaptions(id, info, request = fetch, { onLimit, precise = false } = {}) {
-  const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
+export async function getCaptions(id, info, request = fetch, { onLimit, precise = false, lang } = {}) {
+  const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a, lang) - rank(b, lang))
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
   const duration = Number(info.basic_info?.duration) || 0
   let best

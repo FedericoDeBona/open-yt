@@ -1,3 +1,4 @@
+import { languageTag } from '../public/language.js'
 import { libraryRoutes } from './library-routes.js'
 import express from 'express'
 import { origin, port, settings } from './config.js'
@@ -14,7 +15,7 @@ import { AppError, createSession, getSession, sessionLifetime, signOut } from '.
 import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
 import {
-  withAccount, invalidateFeeds, subtitles, activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, markWatched, notInterested,
+  withAccount, invalidateFeeds, subtitles, activeMediaAccount, channelPage, videoChannels, connectionState, editPlaylist, videoLike, commentLike, commentTranslation, markWatched, notInterested,
   feedCollection, history, musicReleases, personalFeed, playlist, playlistCover, playlists,
   reportHistory, reportPosition, relatedVideos, searchSuggestions, searchYouTube, videoComments, videoDetails
 } from './account.js'
@@ -162,12 +163,20 @@ app.get('/api/search', async (req, res) => {
   }
 })
 
+function playerLanguage(value) {
+  if (value === undefined) return
+  const tag = languageTag(value)
+  if (!tag) throw new AppError(400, 'Lingua non valida.')
+  return tag
+}
+
 app.use('/api/videos/:id', (req, res, next) => {
   if (videoId(req.params.id) !== req.params.id) throw new AppError(400, 'Video non valido.')
+  req.playerLanguage = playerLanguage(req.query.lang)
   allow('video-details', req.sessionId, 90, 60_000)
   next()
 })
-app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id)))
+app.get('/api/videos/:id', async (req, res) => res.json(await videoDetails(req.params.id, req.playerLanguage)))
 const transcripts = { cache: transcriptCache(), fallback: transcriptFallback({ apifyToken: settings().APIFY_TOKEN }) }
 const checkChannels = briefingRoutes(app, allow, transcripts)
 const readVideo = createReader(undefined, undefined, undefined, undefined, transcripts,
@@ -204,7 +213,7 @@ app.post('/api/videos/:id/reading', async (req, res) => {
 })
 app.get('/api/videos/:id/subtitles', async (req, res) => {
   allow('captions', req.sessionId, 20, 60000)
-  res.json(await subtitles(req.params.id, req.query.language))
+  res.json(await subtitles(req.params.id, req.query.language, req.playerLanguage))
 })
 app.get('/api/videos/:id/like', async (req, res) => res.json(await videoLike(req.params.id)))
 app.post('/api/videos/:id/like', async (req, res) => {
@@ -224,7 +233,11 @@ app.get('/api/videos/:id/related', async (req, res) => {
 })
 app.get('/api/videos/:id/comments', async (req, res) => {
   const sort = req.query.sort === 'new' ? 'NEWEST_FIRST' : 'TOP_COMMENTS'
-  res.json(await videoComments(req.params.id, req.sessionId, req.query.cursor, sort))
+  res.json(await videoComments(req.params.id, req.sessionId, req.query.cursor, sort, req.playerLanguage))
+})
+app.post('/api/comment-translation', async (req, res) => {
+  allow('comment-translation', req.sessionId, 120, 60000)
+  res.json(await commentTranslation(req.body?.key, req.sessionId))
 })
 app.post('/api/videos/:id/comments/like', async (req, res) => {
   allow('comment-like', req.sessionId, 20, 60_000)
@@ -295,7 +308,7 @@ app.post('/api/media/prepare', async (req, res) => {
     throw new AppError(400, 'Richiesta di riproduzione non valida.')
   }
   allow('media-prefetch', req.sessionId, 20, 60_000)
-  await resolveStream(id, mode, activeMediaAccount(), false, codecProfile(mode, req.body.codecs))
+  await resolveStream(id, mode, activeMediaAccount(playerLanguage(req.body.lang)), false, codecProfile(mode, req.body.codecs))
   res.status(204).end()
 })
 const playPath = '/api/media/play/:token/:mode/:id'
@@ -304,7 +317,8 @@ app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, 
   if (videoId(id) !== id || !/^[a-f0-9]{64}$/.test(token) || !['audio', 'video', 'visual'].includes(mode)) {
     throw new AppError(400, 'Richiesta di riproduzione non valida.')
   }
-  const account = activeMediaAccount()
+  const lang = playerLanguage(req.query.lang)
+  const account = activeMediaAccount(lang)
   const playlist = req.path.endsWith('/index.m3u8')
   const profile = playlist || req.params.segment ? '' : codecProfile(mode, req.query.codecs)
   const quality = req.query.quality
@@ -324,16 +338,16 @@ app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, 
       }
       if (mediaTickets.size >= 256) mediaTickets.delete(mediaTickets.keys().next().value)
     }
-    mediaTickets.set(token, { session: req.sessionId, id, mode, profile, height, track, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
+    mediaTickets.set(token, { session: req.sessionId, id, mode, profile, height, track, lang, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
   }
   const ticket = findTicket(req, token)
-  if (ticket.id !== id || ticket.mode !== mode || ticket.profile !== profile || ticket.height !== height || ticket.track !== track) throw new AppError(404, 'Riproduzione non trovata.')
+  if (ticket.id !== id || ticket.mode !== mode || ticket.profile !== profile || ticket.height !== height || ticket.track !== track || ticket.lang !== lang) throw new AppError(404, 'Riproduzione non trovata.')
   if (req.method !== 'HEAD') ticket.started ??= Date.now()
   return relayMedia(req, res, id, mode, account, playlist, profile, height, track)
 })
 app.get('/api/media/metadata/:token', async (req, res) => {
   const ticket = findTicket(req, req.params.token)
-  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(), false, ticket.profile, ticket.height, ticket.track)
+  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(ticket.lang), false, ticket.profile, ticket.height, ticket.track)
   const { item, fps, storyboard, audioTracks, audioTrack, hasSubtitles } = stream
   res.json({ item, fps, storyboard, audioTracks, audioTrack, hasSubtitles })
 })

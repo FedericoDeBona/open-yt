@@ -79,7 +79,7 @@ async function extractStream(id, mode, account, profile, height, track) {
   }
   const text = await extract(['--no-playlist', '--skip-download', '--dump-single-json', '-f', streamFormat[mode] + '[protocol=https]', '--', 'https://www.youtube.com/watch?v=' + id])
   const result = JSON.parse(text)
-  const { format: selected, qualities, audioTracks, audioTrack } = extractedSelection(result, mode, profile, height, track)
+  const { format: selected, qualities, audioTracks, audioTrack } = extractedSelection(result, mode, profile, height, track, account?.lang)
   if (!selected) throw new AppError(422, 'Formato compatibile non disponibile.')
   const headers = {}
   for (const [key, value] of Object.entries(selected.http_headers || result.http_headers || {})) {
@@ -99,7 +99,7 @@ export function resetStreams() {
 }
 
 export function resolveStream(id, mode, account, force = false, profile = '', height = 0, track = '') {
-  const key = [account?.version || 'public', mode, profile, height, track, id].join(':')
+  const key = [account?.version || 'public', account?.lang, mode, profile, height, track, id].join(':')
   const cached = streams.get(key)
   const now = Date.now()
   if (!force && cached?.expires > now) return cached.value
@@ -337,7 +337,7 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
         throw new AppError(502, 'Indice dello stream non disponibile.', 'media_index')
       }
       const header = Buffer.from(await upstream.arrayBuffer())
-      stream.hls = hlsIndex(header, part.total, height, track)
+      stream.hls = hlsIndex(header, part.total, height, track, account?.lang)
       return res.type('application/vnd.apple.mpegurl').send(stream.hls.playlist)
     }
     // Each HLS fragment is a complete resource to the device. Only the

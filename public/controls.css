@@ -50,6 +50,17 @@
 .account-row .glyph { width: 19px; height: 19px; color: var(--muted); }
 :is(a,button).account-row:hover { color: var(--bright); }
 .account-row.exit, .account-row.exit .glyph { color: var(--accent-text); }
+#player-language {
+  margin-left: auto; min-width: 0; max-width: 54%; padding: 9px 10px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 12px;
+  color: var(--bright); font: inherit; text-overflow: ellipsis; cursor: pointer;
+}
+@media (max-width: 500px) {
+  .account-row:has(#player-language) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; padding-block: 12px 8px; }
+  #player-language { margin: 0; width: 100%; max-width: none; font-size: 16px; }
+}
+#player-language option { color: CanvasText; background: Canvas; }
+#language-hint { margin: 0 0 14px; font-size: 13px; line-height: 1.45; }
 #theme-choice { margin-left: auto; }
 #theme-choice label::before {
   content: ''; width: 12px; height: 12px; border-radius: 50%; margin-right: 7px;

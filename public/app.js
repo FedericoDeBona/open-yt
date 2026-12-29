@@ -8,6 +8,7 @@ import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { showActionMenu } from './action-menu.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
+import { languageTag, playerLanguage } from './language.js'
 import { playerSubtitles } from './subtitles.js'
 import { nextCountdown, playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
@@ -216,7 +217,15 @@ async function detailApi(path, options) {
 const loadDetails = createDetails(detailApi, seekFromDetails, notify, desktop, openChannel, () => libraryChanged('LL'), rows => {
   chapters.set(rows)
   updateTimeline()
-})
+}, setLocalizedTitle)
+
+function setLocalizedTitle(id, lang, title) {
+  const now = state.now
+  if (!title || now?.item.id !== id || now.lang !== lang) return
+  now.localizedTitle = title
+  if (now.item.title !== title) updateNow({ ...now.item, title }, now.ticket)
+}
+
 const reading = createReading(api, desktop, ui.audio, {
   seek(seconds) {
     if (seekFromDetails(seconds) && ui.audio.paused) resumePlayback()
@@ -227,7 +236,7 @@ const reading = createReading(api, desktop, ui.audio, {
 
 function showDetails(id) {
   reading.setVideo(id && state.now.item, id && positions.isMusic(state.now.item))
-  loadDetails(id)
+  loadDetails(id, state.now?.lang)
   const related = $('#related')
   if (!id) {
     related.replaceChildren()
@@ -1236,10 +1245,11 @@ function prepareNext() {
   }
   if (!item) return
   const mode = 'audio'
-  const key = mode + ':' + item.id
+  const lang = preferredLanguage()
+  const key = [mode, lang, item.id].join(':')
   if (state.prepared?.key === key && Date.now() - state.prepared.time < 180_000) return
   state.prepared = { key, time: Date.now() }
-  api('/media/prepare', { method: 'POST', body: { id: item.id, mode, codecs: nativeHls ? '' : codecs.audio } }).catch(() => {})
+  api('/media/prepare', { method: 'POST', body: { id: item.id, mode, lang, codecs: nativeHls ? '' : codecs.audio } }).catch(() => {})
 }
 
 $$('[data-queue]').forEach(button => button.addEventListener('click', () => {
@@ -1410,6 +1420,11 @@ const updateSpeed = controls.setting($('#speed'), [
 ], setSpeed)
 const quality = $('#quality')
 const updateQuality = controls.setting(quality, [], selectQuality)
+const preferredLanguage = playerLanguage($('#player-language'), lang => {
+  const now = state.now
+  if (!now || now.restored || (now.lang === lang && !now.audioTrack)) return
+  changeAudio(now, '', lang)
+})
 const audioTrack = $('#audio-track')
 const updateAudioTrack = controls.setting(audioTrack, [], selectAudioTrack)
 const subtitles = $('#subtitles')
@@ -1429,14 +1444,25 @@ function setAudioTracks(tracks = [], selected) {
 function selectAudioTrack(selected) {
   const now = state.now
   if (!now || (now.audioTrack || now.defaultAudioTrack) === selected) return
+  changeAudio(now, selected, languageTag(selected.split('.')[0]) || preferredLanguage())
+}
+
+function changeAudio(now, selected, lang) {
   const media = ui.audio
   // Only replace the audible source. Keep the buffered picture, playback
   // speed, pause state and the original ticket for watch history.
   now.initialPosition ||= media.currentTime
   now.historyTicket ||= now.ticket
   now.ticket = randomTicket()
-  now.audioTrack = selected === now.defaultAudioTrack ? '' : selected
-  updateAudioTrack(selected)
+  now.audioTrack = selected
+  if (selected) updateAudioTrack(selected)
+  else setAudioTracks()
+  if (now.lang !== lang) {
+    now.lang = lang
+    now.localizedTitle = null
+    resetSubtitles(now.item.id, lang, true)
+    if (state.expanded) loadDetails(now.item.id, lang)
+  }
   clearTimeout(now.mediaRetry)
   clearTimeout(now.alignTimer)
   clearTimeout(now.visualPause)
@@ -1547,7 +1573,7 @@ function loadVisual(now, rejoining = false) {
   now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
   const height = videoQuality(now.quality, now.visualAttempts, isIOS || !desktop.matches, navigator.connection)
-  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height)
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height, '', now.lang)
   if (now.alignTimer) {
     // The first representation failed while the audio clock was held.
     waitForPicture(now)
@@ -2126,7 +2152,8 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   setSpeed(1)
   setQualities([])
   setAudioTracks()
-  resetSubtitles(item.id)
+  const lang = preferredLanguage()
+  resetSubtitles(item.id, lang)
   renderMode()
   const ticket = restored ? null : randomTicket()
   const media = activeMedia()
@@ -2143,7 +2170,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   }
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
-    item: positions.classified(item), ticket, progressKey: positions.key,
+    item: positions.classified(item), ticket, lang, progressKey: positions.key,
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
@@ -2410,7 +2437,7 @@ function openPrimary(now, media) {
   now.audioWaiting = null
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
   // The indexed playlist supplies the duration on WebKit, even on a fresh start.
-  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio, 0, now.audioTrack)
+  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio, 0, now.audioTrack, now.lang)
   if (!now.wantsPlayback) return
   const ticket = now.ticket
   media.play().catch(error => {
@@ -2451,9 +2478,9 @@ function recoverMedia(now, media, stalled = false) {
   holdPicture(now, ui.video, media)
   reportPlayback(now, media, stalled ? 'stall' : 'error')
   if (now.mediaAttempts >= retryDelays.length) {
-    if (now.audioTrack && now.defaultAudioTrack) {
+    if (now.audioTrack) {
       notify('Traccia audio non disponibile. Ripristino quella iniziale.')
-      selectAudioTrack(now.defaultAudioTrack)
+      changeAudio(now, '', preferredLanguage())
       return
     }
     now.exhausted = true
@@ -2549,9 +2576,18 @@ function resumePictureAfterAudio(now) {
       setAudioTracks(result.audioTracks, result.audioTrack)
       subtitles.disabled = result.hasSubtitles === false
       subtitles.title = subtitles.disabled ? 'Sottotitoli non disponibili per questo video' : 'Sottotitoli'
+      if (now.localizedTitle) result.item.title = now.localizedTitle
       updateNow(result.item, ticket)
       updateTimeline()
       publishPosition(media)
+      // The audio stream often carries only the original title. A minimized
+      // player has no watch page to supply the localized one.
+      if (!state.expanded && !now.localizedTitle && !now.item.fromMusic) {
+        const { id } = now.item
+        const { lang } = now
+        const data = await detailApi('/videos/' + id + '?lang=' + lang)
+        if (state.now === now && now.ticket === ticket) setLocalizedTitle(id, lang, data.title)
+      }
     } catch { /* Il player può continuare anche senza metadati aggiuntivi. */ }
   })
   media.addEventListener('durationchange', () => {

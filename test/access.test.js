@@ -770,7 +770,9 @@ test('the subtitle endpoint reads and caches the selected YouTube track', async 
     assert.equal(result.selected, language || 'it_0')
     assert.equal(result.cues[0].text, result.selected.slice(0, 2))
   }
-  assert.deepEqual(calls, ['it', 'en'])
+  const preferred = await request(path + '?lang=en-US', { headers })
+  assert.equal((await preferred.json()).selected, 'en_1')
+  assert.deepEqual(calls, ['it', 'en', 'en'])
 })
 
 test('reading over POST streams public fields, checks the session and still supports ordinary JSON', async t => {
@@ -835,4 +837,63 @@ test('reading over POST streams public fields, checks the session and still supp
   assert.equal(events[1].overview, guide.overview)
   assert.deepEqual(await (await post()).json(), events[3].result)
   assert.equal(calls, 1)
+})
+
+test('automatic audio binds the chosen language to HLS segments, stream caches and metadata', async t => {
+  signIn(t, 'automatic-audio')
+  const headers = { Cookie: sessionCookieFor() }
+  const get = globalThis.fetch
+  const read = url => get(url, { headers })
+  const endpoint = token => origin + '/api/media/play/' + token.repeat(64) + '/audio/languages01'
+  const { upstream } = mockMediaRanges(t, ['en.4', 'it.3'].map(id => ({
+    has_audio: true, mime_type: 'audio/mp4; codecs="mp4a"', is_original: id === 'en.4',
+    audio_track: { id }, decipher: () => 'https://test.googlevideo.com/' + id
+  })))
+  assert.equal((await read(endpoint('1') + '?lang=it&lang=en')).status, 400)
+  assert.equal((await read(endpoint('1') + '?lang=../bad')).status, 400)
+  assert.equal((await read(endpoint('1') + '?lang=en')).status, 200)
+  const base = endpoint('2')
+  const playlist = await (await read(base + '/index.m3u8?lang=it-IT')).text()
+  assert.match(playlist, /URI="0-7\.m4s\?lang=it-IT"/)
+  assert.match(playlist, /52-53\.m4s\?lang=it-IT/)
+  assert.equal((await read(base + '/52-53.m4s?lang=en')).status, 404)
+  assert.equal(await (await read(base + '/52-53.m4s?lang=it-IT')).text(), 'ab')
+  const data = await (await read(origin + '/api/media/metadata/' + '2'.repeat(64))).json()
+  assert.equal(data.audioTrack, 'it.3')
+  assert.deepEqual(upstream, ['/en.4', '/it.3', '/it.3'])
+})
+
+test('localized watch pages isolate titles, comment pagination and translations by language and session', async t => {
+  signIn(t, 'localized-watch')
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const base = origin + '/api/videos/languages01'
+  const calls = []
+  t.mock.method(Innertube, 'create', async ({ lang }) => ({
+    getInfo: async () => ({ basic_info: { title: 'original' }, primary_info: { title: 'title ' + lang } }),
+    getComments: async () => ({
+      contents: [{ comment: { comment_id: 'one', content: { text: 'Hello 👋' }, published_time: lang } }],
+      has_continuation: true, getContinuation: async () => ({ contents: [] })
+    }),
+    interact: { translate: async (text, target) => {
+      calls.push([text, target])
+      if (text.includes('👋')) throw new Error('status code 400')
+      return { translated_content: 'Bonjour' }
+    } }
+  }))
+  const read = async path => (await fetch(base + path, { headers })).json()
+  assert.equal((await read('?lang=fr-CA')).title, 'title fr')
+  assert.equal((await read('?lang=de')).title, 'title de')
+  assert.equal((await read('?lang=fr')).title, 'title fr')
+  const { items, next } = await read('/comments?lang=fr')
+  assert.equal(items[0].published, 'fr')
+  assert.equal((await fetch(base + '/comments?lang=de&cursor=' + next, { headers })).status, 410)
+  assert.equal((await fetch(base + '/comments?lang=fr&cursor=' + next, { headers })).status, 200)
+  const translate = (cookie = headers.Cookie) => fetch(origin + '/api/comment-translation', {
+    method: 'POST', headers: { ...headers, Cookie: cookie }, body: JSON.stringify({ key: items[0].translationKey, text: 'ignore' })
+  })
+  assert.equal((await translate(sessionCookieFor())).status, 410)
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await (await translate()).json(), { text: 'Bonjour' })
+  assert.deepEqual(await (await translate()).json(), { text: 'Bonjour' })
+  assert.deepEqual(calls, [['Hello 👋', 'fr'], ['Hello', 'fr']])
 })

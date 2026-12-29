@@ -97,7 +97,7 @@ export function videoQuality(selected, attempt, mobile, connection) {
   return attempt === 1 && initial > 480 ? 480 : 360
 }
 
-export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', quality = 0, track = '') {
+export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', quality = 0, track = '', lang = '') {
   const height = quality === 'direct' ? 0 : quality
   // The H.264 playlist can omit UHD sizes. On explicit request try the
   // higher direct representation first, then fall back to indexed playback.
@@ -111,6 +111,7 @@ export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', qu
   } else if (attempt === (nativeHls ? 1 : 0) && codecs && mode !== 'video') {
     path += '?codecs=' + codecs
   }
+  if (lang) path += (path.includes('?') ? '&' : '?') + 'lang=' + encodeURIComponent(lang)
   if (track && mode === 'audio') path += (path.includes('?') ? '&' : '?') + 'track=' + encodeURIComponent(track)
   if (height && mode !== 'audio') path += (path.includes('?') ? '&' : '?') + 'quality=' + height
   return path

@@ -1,3 +1,5 @@
+import { languageMatch, languageTag } from '../public/language.js'
+
 // The base formats also work with the fMP4 index used by native HLS.
 // Only direct requests can opt into additional browser-supported codecs.
 const formats = {
@@ -30,6 +32,10 @@ function trackId(format) {
   return validAudioTrack(id) ? id : 'default'
 }
 
+export function trackLanguage(format) {
+  return languageTag(format.language) || languageTag(trackId(format).split('.')[0])
+}
+
 const languages = new Intl.DisplayNames('it', { type: 'language' })
 function trackLabel(format) {
   if (format.audio_track?.display_name) return format.audio_track.display_name
@@ -39,7 +45,7 @@ function trackLabel(format) {
   return label[0].toUpperCase() + label.slice(1) + (format.is_original ? ', originale' : '')
 }
 
-export function streamSelection(info, mode, profile, height = 0, track = '') {
+export function streamSelection(info, mode, profile, height = 0, track = '', lang = '') {
   const combined = mode === 'video'
   const candidates = combined ? info.streaming_data?.formats : info.streaming_data?.adaptive_formats
   const allowed = choices(mode, profile)
@@ -61,7 +67,19 @@ export function streamSelection(info, mode, profile, height = 0, track = '') {
       const id = trackId(f)
       if (!tracks.has(id)) tracks.set(id, f)
     }
-    const format = track ? tracks.get(track) : compatible[0]
+    // An explicit choice is exact. A preference can fall back to the original.
+    let format = track ? tracks.get(track) : compatible[0]
+    if (!track && lang) {
+      let best = 0
+      for (const candidate of tracks.values()) {
+        if (candidate.is_descriptive || candidate.is_secondary) continue
+        const score = languageMatch(trackLanguage(candidate), lang)
+        if (score > best) {
+          best = score
+          format = candidate
+        }
+      }
+    }
     const audioTracks = Array.from(tracks, ([id, f]) => ({ id, label: trackLabel(f) }))
     return { format, audioTracks, audioTrack: format && trackId(format) }
   }
@@ -75,7 +93,7 @@ export function streamSelection(info, mode, profile, height = 0, track = '') {
 
 // yt-dlp returns the available representations in its metadata. Apply the
 // same codec/container pairing and ordering instead of taking its default.
-export function extractedSelection(result, mode, profile, height = 0, track = '') {
+export function extractedSelection(result, mode, profile, height = 0, track = '', lang = '') {
   const candidates = (result.formats || [result]).filter(f =>
     f.protocol === 'https' && f.url && !f.has_drm && ['mp4', 'm4a', 'webm'].includes(f.ext)
   ).map(f => {
@@ -88,6 +106,6 @@ export function extractedSelection(result, mode, profile, height = 0, track = ''
         '; codecs="' + [f.vcodec, f.acodec].join(', ') + '"'
     }
   })
-  const { format, ...metadata } = streamSelection({ streaming_data: { formats: candidates, adaptive_formats: candidates } }, mode, profile, height, track)
+  const { format, ...metadata } = streamSelection({ streaming_data: { formats: candidates, adaptive_formats: candidates } }, mode, profile, height, track, lang)
   return { format: format?.source, ...metadata }
 }

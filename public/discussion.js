@@ -1,4 +1,4 @@
-export function discussion({ api, node, render, path }) {
+export function discussion({ api, node, render, path, language }) {
   const post = (text, key) => api(path, { method: 'POST', body: { text, key } })
   function composer(key, onSent) {
     const form = node('form', 'comment-form')
@@ -63,9 +63,11 @@ export function discussion({ api, node, render, path }) {
       }
       show.disabled = true
       const params = new URLSearchParams({ key })
+      if (language) params.set('lang', language)
       if (next) params.set('cursor', next)
       try {
         const data = await api(path.replace(/comments$/, 'replies') + '?' + params)
+        if (!replies.isConnected) return
         replies.hidden = false
         for (const item of data.items) {
           if (seen.has(item.id)) continue

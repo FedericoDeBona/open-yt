@@ -3,7 +3,9 @@ import { bookmark, playlistInfo as googlePlaylistDetails } from './library-actio
 import { storyboard } from './storyboards.js'
 import { timelineDetails } from './replay.js'
 import { createFeedback } from './feedback.js'
+import { offerTranslations, translateComment } from './discussion.js'
 import { commentRatings, offerCommentLike, submitCommentLike } from './comment-likes.js'
+import { youtubeLanguage } from '../public/language.js'
 import { streamSelection } from './formats.js'
 import { listeningProfile, musicCatalog } from './music-shelves.js'
 import { createReleaseLookup } from './music-releases.js'
@@ -19,7 +21,7 @@ import { createFeedCache, musicItem, musicRail, parseTvFeed, tvMix, tvRelated, w
 import { evaluatePlayerScript } from './player-runtime.js'
 import { getCaptions, transcriptQueue } from './transcript.js'
 import { askYouTube } from './youtube-guide.js'
-import { cover, durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, videoDescription, videoLabels, youtubeData } from './youtube-library.js'
+import { cover, durationSeconds, googleVideoItem, musicEndpoint, parseTvLibrary, saveWatchLater, specialPlaylist, validPlaylistId, tvText, videoDescription, videoLabels, youtubeData } from './youtube-library.js'
 
 Platform.shim.eval = evaluatePlayerScript
 Log.setLevel(Log.Level.NONE)
@@ -30,7 +32,7 @@ const musicHistory = createMusicHistory()
 let musicRound
 const feedback = createFeedback()
 const commentPages = new Map()
-const extractors = Object.create(null)
+const publicClients = new Map()
 
 export const labelOf = (value) => typeof value === 'string' ? value : value?.toString?.() || ''
 const labelTitle = node => labelOf(node.title || node.metadata?.title)
@@ -79,9 +81,9 @@ async function refresh(account) {
   return promise
 }
 
-async function clientFor(account, retrievePlayer = false, clientType = ClientType.TV) {
+async function clientFor(account, retrievePlayer = false, clientType = ClientType.TV, lang = 'it') {
   const config = retrievePlayer ? { retrieve_player: true, cache: playbackCache } : { retrieve_player: false }
-  const client = await Innertube.create(options({ ...config, client_type: clientType }))
+  const client = await Innertube.create(options({ ...config, client_type: clientType, lang: youtubeLanguage(lang) }))
   await client.session.signIn({ ...account.tokens, client: webClient() })
   return client
 }
@@ -131,14 +133,17 @@ function items(nodes) {
   return (nodes || []).map(normalizeVideo).filter(Boolean)
 }
 
-function publicClient() {
-  if (!extractors.public) {
-    extractors.public = Innertube.create(options({ retrieve_player: false })).catch(error => {
-      delete extractors.public
+function publicClient(lang = 'it') {
+  const code = youtubeLanguage(lang)
+  if (!publicClients.has(code)) {
+    if (publicClients.size >= 8) publicClients.delete(publicClients.keys().next().value)
+    const pending = Innertube.create(options({ retrieve_player: false, lang: code })).catch(error => {
+      if (publicClients.get(code) === pending) publicClients.delete(code)
       throw error
     })
+    publicClients.set(code, pending)
   }
-  return extractors.public
+  return publicClients.get(code)
 }
 
 const searchPages = new Map()
@@ -501,12 +506,13 @@ export function videoLike(id, rating) {
   })
 }
 
-export async function videoDetails(id) {
-  const client = await publicClient()
+export async function videoDetails(id, lang) {
+  const client = await publicClient(lang)
   try {
     const video = await client.getInfo(id)
     const { basic_info: info, primary_info, secondary_info } = video
     return {
+      ...(lang && { title: labelOf(primary_info?.title) || info.title }),
       ...videoDescription(secondary_info?.description, info.short_description),
       published: labelOf(primary_info?.published) || info.publish_date?.slice(0, 10),
       views: info.view_count ?? (labelOf(primary_info?.view_count?.view_count) || primary_info?.view_count?.original_view_count),
@@ -521,6 +527,7 @@ export async function videoDetails(id) {
     const secondary = rows.find(row => row.videoSecondaryInfoRenderer)?.videoSecondaryInfoRenderer
     if (!secondary) throw new AppError(502, 'Dettagli non disponibili.')
     return {
+      ...(lang && { title: tvText(primary?.title) }),
       ...videoDescription(secondary.attributedDescription && Misc.Text.fromAttributed(secondary.attributedDescription)),
       ...timelineDetails(null, data),
       published: primary?.dateText?.simpleText,
@@ -567,12 +574,18 @@ async function commentPage(feed, id, sessionId, version, continuation) {
   }
 }
 
-export async function videoComments(id, sessionId, cursor, sort) {
+export async function videoComments(id, sessionId, cursor, sort, lang) {
   const account = currentAccount()
-  return loadPage(commentPages, id + ':' + sort, sessionId, cursor, async () => {
-    const client = await publicClient()
+  const page = await loadPage(commentPages, [id, sort, lang].join(':'), sessionId, cursor, async () => {
+    const client = await publicClient(lang)
     return commentPage(await client.getComments(id, sort), id, sessionId, account?.version)
   }, undefined, account)
+  offerTranslations(page.items, sessionId, account?.version, lang)
+  return page
+}
+
+export function commentTranslation(key, sessionId) {
+  return translateComment(key, sessionId, currentAccount()?.version, publicClient)
 }
 
 export function commentLike(id, sessionId, key, remove) {
@@ -931,11 +944,11 @@ export function markWatched(id) {
 // Audio and picture normally start together. Share the in-flight metadata
 // request without holding on to signed URLs after a refresh.
 const opening = new Map()
-function streamInfo(account, id) {
-  const key = account.version + ':' + id
+function streamInfo(account, id, lang = 'it') {
+  const key = [account.version, id, lang].join(':')
   if (!opening.has(key)) {
     const request = refresh(account).then(async latest => {
-      const client = await clientFor(latest, true, ClientType.TV_SIMPLY)
+      const client = await clientFor(latest, true, ClientType.TV_SIMPLY, lang)
       return { client, info: await client.getBasicInfo(id) }
     })
     opening.set(key, request.finally(() => opening.delete(key)))
@@ -948,7 +961,7 @@ const captions = transcriptQueue({
   save: pause => write('caption-pause.json', pause)
 })
 
-export async function subtitles(id, language) {
+export async function subtitles(id, language, lang) {
   if (language && (typeof language !== 'string' || !/^[a-zA-Z0-9_-]{1,45}$/.test(language))) {
     throw new AppError(400, 'Lingua non valida.')
   }
@@ -961,20 +974,20 @@ export async function subtitles(id, language) {
   }))
   const index = options.findIndex(option => option.id === language)
   if (language && index < 0) throw new AppError(400, 'Lingua non disponibile.')
-  const key = account.version + ':subtitles:' + id + (language ? ':' + language : '')
+  const key = account.version + ':subtitles:' + (lang || 'it') + ':' + id + (language ? ':' + language : '')
   const result = await captions(key, onLimit => getCaptions(id, index < 0 ? info : {
     captions: { caption_tracks: [tracks[index]] }, basic_info: info.basic_info
-  }, fetch, { onLimit, precise: true }))
+  }, fetch, { onLimit, precise: true, lang }))
   if (currentAccount()?.version !== account.version) throw authError()
   const selected = index < 0 ? tracks.findIndex(track => track.language_code === result.language && (track.kind === 'asr') === result.automatic) : index
   return { tracks: options, selected: options[selected]?.id, cues: result.cues, partial: !!result.captionsUntil }
 }
 
-export function activeMediaAccount() {
+export function activeMediaAccount(lang) {
   const account = currentAccount()
   if (!account) return undefined
   return {
-    version: account.version,
+    version: account.version, lang,
     async askGuide(id, onUnavailable) {
       const client = await clientFor(await refresh(account))
       if (currentAccount()?.version !== account.version) throw authError()
@@ -1016,8 +1029,8 @@ export function activeMediaAccount() {
       return storyboard(info)
     },
     async getStream(id, mode, profile, height, track) {
-      const { client, info } = await streamInfo(account, id)
-      const { format, qualities, audioTracks, audioTrack } = streamSelection(info, mode, profile, height, track)
+      const { client, info } = await streamInfo(account, id, lang)
+      const { format, qualities, audioTracks, audioTrack } = streamSelection(info, mode, profile, height, track, lang)
       if (!format) throw new Error('Formato incompatibile')
       const url = new URL(await format.decipher(client.session.player))
       if (info.cpn) url.searchParams.set('cpn', info.cpn)

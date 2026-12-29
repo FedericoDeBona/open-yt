@@ -12,7 +12,7 @@ export function subtitleAt(cues, time) {
 }
 
 export function playerSubtitles(button, line, audio, api, notify) {
-  let videoId, request, cues, enabled
+  let videoId, lang, request, cues, enabled
 
   function render() {
     const text = enabled && cues && audio.readyState && !audio.ended ? subtitleAt(cues, audio.currentTime) : ''
@@ -30,13 +30,10 @@ export function playerSubtitles(button, line, audio, api, notify) {
     render()
   }
 
-  button.addEventListener('click', async () => {
-    if (!videoId) return
-    setEnabled(!enabled)
-    if (!enabled || cues) return
+  async function load() {
     const controller = request = new AbortController()
     try {
-      const result = await api('/videos/' + videoId + '/subtitles', { signal: controller.signal })
+      const result = await api('/videos/' + videoId + '/subtitles' + (lang ? '?lang=' + lang : ''), { signal: controller.signal })
       if (controller.signal.aborted) return
       cues = result.cues
       request = null
@@ -47,16 +44,28 @@ export function playerSubtitles(button, line, audio, api, notify) {
       setEnabled(false)
       notify(error.status ? error.message : 'Impossibile caricare i sottotitoli.')
     }
+  }
+
+  button.addEventListener('click', () => {
+    if (!videoId) return
+    setEnabled(!enabled)
+    if (enabled && !cues) load()
   })
   for (const event of ['loadedmetadata', 'timeupdate', 'seeking', 'seeked', 'ended']) {
     audio.addEventListener(event, () => { if (enabled) render() })
   }
 
-  return id => {
+  return (id, language, keepEnabled = false) => {
+    const reload = keepEnabled && enabled && id === videoId
     videoId = id
+    lang = language
     cues = null
     button.title = 'Sottotitoli'
     button.disabled = !id
     setEnabled(false)
+    if (reload) {
+      setEnabled(true)
+      load()
+    }
   }
 }

@@ -106,7 +106,7 @@ function commentAvatar(comment) {
   return avatar
 }
 
-function commentRow(comment, seek, visitChannel, likeComment, thread) {
+function commentRow(comment, seek, visitChannel, likeComment, thread, translate) {
   const row = element('article', 'comment')
   const body = element('div', 'comment-body')
   const byline = element('div', 'byline')
@@ -118,7 +118,24 @@ function commentRow(comment, seek, visitChannel, likeComment, thread) {
   }
   byline.append(author, element('span', 'comment-time', comment.published))
   body.append(byline)
-  if (comment.text) body.append(expandableText(comment.text.trim(), seek))
+  if (comment.text) {
+    const original = expandableText(comment.text.trim(), seek)
+    body.append(original)
+    translate(original, comment, text => {
+      const translated = expandableText(text, seek)
+      const toggle = element('button', 'text-button', 'Mostra originale')
+      original.replaceWith(translated, toggle)
+      toggle.onclick = () => {
+        if (translated.isConnected) {
+          translated.replaceWith(original)
+          toggle.textContent = 'Mostra traduzione'
+        } else {
+          original.replaceWith(translated)
+          toggle.textContent = 'Mostra originale'
+        }
+      }
+    })
+  }
   if (comment.image) {
     const image = element('img', 'comment-image')
     image.alt = comment.image.label + ' di ' + comment.author
@@ -162,7 +179,7 @@ function commentRow(comment, seek, visitChannel, likeComment, thread) {
   return row
 }
 
-export function createDetails(api, seek, notify, desktop, openChannel, ratingChanged, setChapters) {
+export function createDetails(api, seek, notify, desktop, openChannel, ratingChanged, setChapters, setTitle) {
   const video = $('#video')
   const like = $('#video-like')
   const preview = $('#preview-body')
@@ -253,7 +270,7 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
   const status = $('#comment-status')
   const sort = $('#comment-sort')
   const more = $('#comment-more')
-  let current = null
+  let current = null, language
   let detailsRequest, commentsRequest, cursor
   let ratingRequest
 
@@ -290,9 +307,10 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     retry.hidden = true
     loadingLines(description)
     try {
-      const data = await api('/videos/' + current, { signal })
+      const data = await api('/videos/' + current + '?lang=' + language, { signal })
       if (signal.aborted) return
       details = data
+      setTitle(current, language, data.title)
       setReplay(data.replay)
       setChapters(data.chapters)
       renderStats()
@@ -313,11 +331,36 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     }
   }
 
+  // The phone preview and the full thread share one translation request.
+  // Leave the original visible on errors and until the translation arrives.
+  const visible = new WeakMap()
+  const observer = new IntersectionObserver(entries => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue
+      observer.unobserve(target)
+      visible.get(target)?.()
+    }
+  })
+  let translations = new AbortController()
+  function translate(target, item, show) {
+    if (!item.translationKey) return
+    const { signal } = translations
+    visible.set(target, async () => {
+      if (signal.aborted || !target.isConnected) return
+      item.translation ??= api('/comment-translation', {
+        method: 'POST', body: { key: item.translationKey }, signal
+      }).catch(() => null)
+      const result = await item.translation
+      if (result?.text && !signal.aborted && target.isConnected) show(result.text)
+    })
+    observer.observe(target)
+  }
+
   function renderComment(item) {
     const path = '/videos/' + current + '/comments'
     const likeComment = (key, remove) => api(path + '/like', { method: 'POST', body: { key, remove } })
-    const { thread } = discussion({ api, node: element, render: renderComment, path })
-    return commentRow(item, jump, visitChannel, likeComment, thread)
+    const { thread } = discussion({ api, node: element, render: renderComment, path, language })
+    return commentRow(item, jump, visitChannel, likeComment, thread, translate)
   }
 
   async function loadComments(next) {
@@ -326,8 +369,12 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
     commentsRequest?.abort()
     commentsRequest = new AbortController()
     const { signal } = commentsRequest
-    const params = new URLSearchParams({ sort: sort.querySelector(':checked').value })
+    const params = new URLSearchParams({ lang: language, sort: sort.querySelector(':checked').value })
     if (!next) {
+      observer.disconnect()
+      translations.abort()
+      translations = new AbortController()
+      cursor = null
       seenComments.clear()
       emptyPages = 0
       list.replaceChildren()
@@ -352,8 +399,11 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
       if (data.count) count.textContent = $('#preview-count').textContent = data.count
       if (!list.childElementCount) {
         const first = items[0]
-        if (first) preview.replaceChildren(commentAvatar(first), element('span', 'preview-text', first.text || first.image?.label))
-        else preview.textContent = 'Nessun commento disponibile.'
+        if (first) {
+          const snippet = element('span', 'preview-text', first.text || first.image?.label)
+          preview.replaceChildren(commentAvatar(first), snippet)
+          translate(snippet, first, text => { snippet.textContent = text })
+        } else preview.textContent = 'Nessun commento disponibile.'
       }
       list.append(...items.map(renderComment))
       cursor = data.next
@@ -372,8 +422,18 @@ export function createDetails(api, seek, notify, desktop, openChannel, ratingCha
   retry.addEventListener('click', loadDescription)
   sort.addEventListener('change', () => loadComments())
   more.addEventListener('click', () => loadComments(cursor))
-  return id => {
-    if (current === id) return
+  return (id, lang) => {
+    if (current === id && (!id || language === lang)) return
+    language = lang
+    if (current === id) {
+      // Keep the draft, sort order and vote while replacing localized data.
+      resize.disconnect()
+      loadDescription()
+      loadComments()
+      return
+    }
+    observer.disconnect()
+    translations.abort()
     current = id
     const compose = $('#comment-compose')
     compose.replaceChildren()
