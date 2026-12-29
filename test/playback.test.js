@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPicture, audioAdvanced,
+  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
   shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
   preferNativeHls, sourcePath, prioritizePlayback
 } from '../public/playback.js'
@@ -89,8 +89,8 @@ test('an audio stall freezes the muted picture until sound advances, even withou
   const now = { visual: true, wantsPlayback: true, mediaStarted: 1, visualWaiting: 30 }
   const video = { pause: t.mock.fn() }
   const audio = { paused: false, readyState: 2, currentTime: 12 }
-  holdPicture(now, video, audio)
-  holdPicture(now, video, audio)
+  holdPlayback(now, video, audio)
+  holdPlayback(now, video, audio)
   assert.equal(video.pause.mock.callCount(), 1)
   assert.equal(now.visualWaiting, null)
   audio.readyState = 4
@@ -101,9 +101,24 @@ test('an audio stall freezes the muted picture until sound advances, even withou
   assert.equal(audioAdvanced(now, { ...audio, paused: true }), false)
   assert.equal(audioAdvanced(now, { ...audio, readyState: 1 }), false)
   for (const change of [{ visual: false }, { wantsPlayback: false }, { mediaStarted: null }, { alignTimer: 1 }]) {
-    holdPicture({ ...now, audioWaiting: null, ...change }, video, audio)
+    holdPlayback({ ...now, audioWaiting: null, ...change }, video, audio)
   }
   assert.equal(video.pause.mock.callCount(), 1)
+})
+
+test('audio-only buffering freezes remote playback even with no visible picture', t => {
+  const now = { visual: false, wantsPlayback: true, mediaStarted: 1 }
+  const video = { pause: t.mock.fn() }
+  const session = { playbackState: 'playing' }
+  const audio = { currentTime: 19, readyState: 2, paused: false }
+  holdPlayback(now, video, audio, session)
+  assert.equal(session.playbackState, 'paused')
+  assert.equal(video.pause.mock.callCount(), 0)
+  audio.readyState = 4
+  assert.ok(loadingReason(now, audio))
+  assert.equal(audioAdvanced(now, audio), false)
+  audio.currentTime += .2
+  assert.equal(audioAdvanced(now, audio), true)
 })
 
 test('a doubled audio duration does not delay or repeat the end of playback', () => {
@@ -162,12 +177,74 @@ test('a pending play with no error times out, even with repeated metadata and se
   media.seeking = true
   assert.equal(clock.stalled(media, 8000), true)
   media.seeking = false
+  assert.equal(clock.stalled(media, 8050), true)
+  media.readyState = 3
   assert.equal(clock.stalled(media, 8100), false)
   media.currentTime += 1
   assert.equal(clock.stalled(media, 9200), false)
   assert.equal(clock.stalled(media, 17200), true)
   media.ended = true
   assert.equal(clock.stalled(media, 20000), false)
+})
+
+test('a frozen clock retries the same source once, even after background timers were suspended', t => {
+  const media = { currentTime: 12, readyState: 4, paused: false, pause: t.mock.fn(), play: t.mock.fn(async () => {}) }
+  const clock = new PlaybackClock()
+  clock.reset(12, 0)
+  clock.restart(media, 2400)
+  assert.equal(media.play.mock.callCount(), 0)
+  clock.restart(media, 60000)
+  clock.restart(media, 61000)
+  assert.equal(media.pause.mock.callCount(), 1)
+  assert.equal(media.play.mock.callCount(), 1)
+  assert.equal(media.currentTime, 12)
+  assert.equal(clock.stalled(media, 62000), false)
+  assert.equal(clock.stalled(media, 63000), true)
+  media.currentTime += .4
+  assert.equal(clock.stalled(media, 64000), false)
+  clock.restart(media, 67000)
+  assert.equal(media.play.mock.callCount(), 2)
+})
+
+test('no automatic pause/play during a seek, pause, error, end or before metadata', t => {
+  const clock = new PlaybackClock()
+  clock.reset(0, 0)
+  const media = { readyState: 4, currentTime: 0, pause: t.mock.fn(), play: t.mock.fn() }
+  for (const change of [{ paused: true }, { seeking: true }, { ended: true }, { error: {} }, { readyState: 0 }]) {
+    clock.restart({ ...media, ...change }, 4000)
+  }
+  assert.equal(media.pause.mock.callCount(), 0)
+  assert.equal(media.play.mock.callCount(), 0)
+})
+
+test('a delayed first chunk can start normally at the retry deadline', t => {
+  const media = { currentTime: 0, readyState: 0, pause: t.mock.fn(), play: t.mock.fn() }
+  const clock = new PlaybackClock()
+  clock.reset(0, 0)
+  assert.equal(clock.stalled(media, 7900, false), false)
+  assert.equal(clock.stalled(media, 10000, false), true)
+  media.readyState = 4
+  clock.readyAt = 10100
+  assert.equal(clock.stalled(media, 10400, false), false)
+  clock.restart(media, 10400)
+  assert.equal(media.pause.mock.callCount(), 0)
+  media.currentTime = .25
+  assert.equal(clock.stalled(media, 11500, true), false)
+  assert.equal(clock.since, 11500)
+})
+
+test('a slow buffer gets bounded extra time, even if the reported position drifts', () => {
+  const media = { currentTime: 0, readyState: 1 }
+  const clock = new PlaybackClock()
+  clock.reset(0, 0)
+  clock.loadingAt = 8200
+  assert.equal(clock.stalled(media, 10500, false), false)
+  assert.equal(clock.stalled(media, 12200, false), true)
+  media.currentTime = 3
+  media.readyState = 2
+  clock.loadingAt = 14500
+  assert.equal(clock.stalled(media, 14999, false), false)
+  assert.equal(clock.stalled(media, 15000, false), true)
 })
 
 test('Safari on Mac resumes both tracks with indexed HLS while Chrome keeps direct formats', () => {

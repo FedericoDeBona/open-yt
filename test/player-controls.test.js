@@ -305,9 +305,10 @@ test('playback choices highlight the current value and only apply on confirmatio
   assert.ok(!menu.classList.contains('choosing'))
 })
 
-function setupCountdown(t) {
+function setupCountdown(t, hidden = false) {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   const panel = new EventTarget()
+  panel.ownerDocument = Object.assign(new EventTarget(), { hidden })
   const parts = new Map()
   panel.hidden = true
   panel.querySelector = selector => {
@@ -318,7 +319,7 @@ function setupCountdown(t) {
   const render = t.mock.fn()
   const countdown = nextCountdown(panel, advance, render)
   countdown.start({ title: 'Secondo video' })
-  return { countdown, advance, render, get: panel.querySelector }
+  return { countdown, advance, render, page: panel.ownerDocument, get: panel.querySelector }
 }
 
 test('the next video starts once after five seconds even if the tab skips ticks', t => {
@@ -360,4 +361,27 @@ test('losing the next item or leaving the finished video cancels the pending adv
   countdown.cancel()
   t.mock.timers.tick(5000)
   assert.equal(advance.mock.callCount(), 0)
+})
+
+test('a locked screen advances synchronously without rendering or waiting for timers', t => {
+  const { countdown, advance, render } = setupCountdown(t, true)
+  assert.equal(advance.mock.callCount(), 1)
+  assert.equal(render.mock.callCount(), 0)
+  assert.equal(countdown.active, false)
+  t.mock.timers.tick(10000)
+  assert.equal(advance.mock.callCount(), 1)
+})
+
+test('locking during the preview advances once and respects a cancelled countdown', t => {
+  const { countdown, advance, page } = setupCountdown(t)
+  page.hidden = true
+  page.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(advance.mock.callCount(), 1)
+  t.mock.timers.tick(5000)
+  page.hidden = false
+  countdown.start({ title: 'Altro video' })
+  countdown.cancel()
+  page.hidden = true
+  page.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(advance.mock.callCount(), 1)
 })

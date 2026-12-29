@@ -28,7 +28,7 @@ export function loadingReason(now, audio, video) {
   // A discarded video can remain in "seeking" after the last retry.
   if (now.visualFailed) video = null
   if (audio.seeking || video?.seeking || now.alignTimer) return 'Sincronizzazione…'
-  if (!now.mediaStarted || audio.readyState < 3) return video ? 'Caricamento video…' : 'Caricamento audio…'
+  if (!now.mediaStarted || now.audioWaiting || audio.readyState < 3) return video ? 'Caricamento video…' : 'Caricamento audio…'
   if (video && (!now.visualStarted || video.readyState < 3)) return 'Caricamento video…'
   return ''
 }

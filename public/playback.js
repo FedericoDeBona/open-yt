@@ -33,15 +33,44 @@ export class PlaybackClock {
   reset(time, stamp) {
     this.time = time
     this.since = stamp
+    this.restartedAt = null
+    this.loadingAt = null
+    this.readyAt = null
+  }
+
+  observe(media, stamp) {
+    if (media.paused || media.ended || media.error || media.seeking || media.readyState < 3 ||
+        Math.abs(media.currentTime - this.time) < .08) return false
+    this.reset(media.currentTime, stamp)
+    return true
+  }
+
+  // canplay can arrive just before a delayed retry, with the first
+  // samples still being decoded. Only grant this grace once per stall.
+  decoding(stamp) {
+    return this.readyAt != null && stamp - this.readyAt < 1200
   }
 
   stalled(media, stamp, started = true) {
-    const time = media.currentTime
-    if (this.since == null || media.ended ||
-        (!media.seeking && Math.abs(time - this.time) >= .08)) {
-      this.reset(time, stamp)
-    }
-    return stamp - this.since >= (started ? 8000 : 5000)
+    if (this.since == null || media.ended) this.reset(media.currentTime, stamp)
+    else this.observe(media, stamp)
+    // Let a slow download finish filling the buffer, but never let repeated
+    // progress events or a pending play promise postpone fallback forever.
+    const elapsed = stamp - this.since
+    if (this.decoding(stamp) || (this.restartedAt != null && stamp - this.restartedAt < 3000)) return false
+    if (media.readyState < 3 && this.loadingAt != null && stamp - this.loadingAt < 4000 && elapsed < 15000) return false
+    const startup = media.readyState < 3 ? 10000 : 5000
+    return elapsed >= (started ? 8000 : startup)
+  }
+
+  // A single pause/play can unstick an element that still says paused=false.
+  // Keep the buffered ranges, ticket and position until a real reload is needed.
+  restart(media, stamp) {
+    if (this.restartedAt != null || this.decoding(stamp) || stamp - this.since < 2500 || media.paused ||
+        media.seeking || media.ended || media.error || !media.readyState) return
+    this.restartedAt = stamp
+    media.pause()
+    return media.play()
   }
 }
 
@@ -161,14 +190,14 @@ export function shouldWaitForPicture(now, video, audio) {
     !!now.mediaStarted && !now.alignTimer && !audio.paused && now.wantsPlayback
 }
 
-// A waiting audio element can still report paused=false. Freeze the muted
-// picture until the primary clock actually advances or emits playing.
-export function holdPicture(now, video, audio) {
-  if (!now?.visual || !now.wantsPlayback || now.alignTimer || now.audioWaiting ||
-      !now.mediaStarted || video.paused || video.ended || audio.ended) return
+// A waiting audio element can still report paused=false, even in audio-only
+// mode. Freeze both the remote clock and any picture until audio resumes.
+export function holdPlayback(now, video, audio, session) {
+  if (!now?.wantsPlayback || now.alignTimer || now.audioWaiting || !now.mediaStarted || audio.ended) return
   now.audioWaiting = { time: audio.currentTime }
   now.visualWaiting = null
-  video.pause()
+  if (session) session.playbackState = 'paused'
+  if (now.visual && !video.paused && !video.ended) video.pause()
 }
 
 export function audioAdvanced(now, audio) {

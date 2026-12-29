@@ -16,12 +16,19 @@ export function nextCountdown(panel, advance, renderPreview) {
     advance()
   }
 
+  // A locked phone can suspend timers as soon as the old track ends.
+  // Start the next source inside the media event while the page can run.
+  panel.ownerDocument.addEventListener('visibilitychange', () => {
+    if (panel.ownerDocument.hidden) play()
+  })
+
   function start(item) {
-    clearTimeout(timer)
+    cancel()
+    if (panel.ownerDocument.hidden) return advance()
     renderPreview(item)
     panel.hidden = false
     const deadline = Date.now() + 5000
-    // A background tab may skip ticks. Keep the original deadline.
+    // A busy page may skip ticks. Keep the original deadline.
     function tick() {
       const remaining = deadline - Date.now()
       if (remaining <= 0) return play()
