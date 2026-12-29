@@ -8,6 +8,7 @@ import { setupDesktop, addRailControls, desktop } from './desktop.js'
 import { showActionMenu } from './action-menu.js'
 import { createHandoff, isLive, playhead, track } from './handoff.js'
 import { pictureInPicture, pipPosition } from './pip.js'
+import { playerSubtitles } from './subtitles.js'
 import { nextCountdown, playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
 import {
@@ -1409,6 +1410,43 @@ const updateSpeed = controls.setting($('#speed'), [
 ], setSpeed)
 const quality = $('#quality')
 const updateQuality = controls.setting(quality, [], selectQuality)
+const audioTrack = $('#audio-track')
+const updateAudioTrack = controls.setting(audioTrack, [], selectAudioTrack)
+const subtitles = $('#subtitles')
+const resetSubtitles = playerSubtitles(subtitles, $('#subtitle-line'), ui.audio, api, notify)
+subtitles.addEventListener('click', () => {
+  controls.closeSettings()
+  $('#player-settings').focus({ preventScroll: true })
+})
+
+function setAudioTracks(tracks = [], selected) {
+  audioTrack.disabled = tracks.length < 2
+  const options = tracks.map(({ id, label }) => [id, label.split(/,| \(/)[0], label])
+  options.sort((a, b) => a[2].localeCompare(b[2], 'it'))
+  updateAudioTrack(selected, options.length ? options : [['', 'Predefinita']])
+}
+
+function selectAudioTrack(selected) {
+  const now = state.now
+  if (!now || (now.audioTrack || now.defaultAudioTrack) === selected) return
+  const media = ui.audio
+  // Only replace the audible source. Keep the buffered picture, playback
+  // speed, pause state and the original ticket for watch history.
+  now.initialPosition ||= media.currentTime
+  now.historyTicket ||= now.ticket
+  now.ticket = randomTicket()
+  now.audioTrack = selected === now.defaultAudioTrack ? '' : selected
+  updateAudioTrack(selected)
+  clearTimeout(now.mediaRetry)
+  clearTimeout(now.alignTimer)
+  clearTimeout(now.visualPause)
+  now.mediaRetry = now.alignTimer = now.visualPause = null
+  now.visualWaiting = null
+  now.mediaAttempts = 0
+  now.exhausted = false
+  ui.video.pause()
+  openPrimary(now, media)
+}
 
 function setSpeed(rate) {
   updateSpeed(rate)
@@ -1800,6 +1838,7 @@ function stopPlayer(exit) {
   quickRequest?.abort()
   savePosition()
   clearPlaybackTimers(state.now)
+  resetSubtitles()
   state.now = null
   recent.length = 0
   watchOpen = null
@@ -2086,6 +2125,8 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   scrubbing = false
   setSpeed(1)
   setQualities([])
+  setAudioTracks()
+  resetSubtitles(item.id)
   renderMode()
   const ticket = restored ? null : randomTicket()
   const media = activeMedia()
@@ -2327,7 +2368,7 @@ ui.video.addEventListener('seeked', () => {
 })
 ui.video.addEventListener('pause', () => {
   const now = state.now
-  if (!ui.video.paused || !pictureVisible() || !now?.visual || now.audioWaiting || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
+  if (!ui.video.paused || !pictureVisible() || !now?.visual || !now.mediaStarted || now.audioWaiting || !now.visualStarted || !ui.video.hasAttribute('src') || ui.audio.paused || ui.video.ended || audioSession?.state === 'interrupted') return
   if (pip.active()) return pausePlayback()
   clearTimeout(now.visualPause)
   // WebKit can pause the picture just before delivering visibilitychange.
@@ -2369,7 +2410,7 @@ function openPrimary(now, media) {
   now.audioWaiting = null
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
   // The indexed playlist supplies the duration on WebKit, even on a fresh start.
-  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio)
+  media.src = sourcePath(now.ticket, now.item.id, 'audio', nativeHls, now.mediaAttempts, codecs.audio, 0, now.audioTrack)
   if (!now.wantsPlayback) return
   const ticket = now.ticket
   media.play().catch(error => {
@@ -2410,6 +2451,11 @@ function recoverMedia(now, media, stalled = false) {
   holdPicture(now, ui.video, media)
   reportPlayback(now, media, stalled ? 'stall' : 'error')
   if (now.mediaAttempts >= retryDelays.length) {
+    if (now.audioTrack && now.defaultAudioTrack) {
+      notify('Traccia audio non disponibile. Ripristino quella iniziale.')
+      selectAudioTrack(now.defaultAudioTrack)
+      return
+    }
     now.exhausted = true
     now.resumeOnReconnect = now.wantsPlayback
     now.wantsPlayback = false
@@ -2499,6 +2545,10 @@ function resumePictureAfterAudio(now) {
       const ticket = now.ticket
       const result = await api('/media/metadata/' + ticket)
       if (state.now !== now || now.ticket !== ticket) return
+      if (!now.audioTrack) now.defaultAudioTrack = result.audioTrack
+      setAudioTracks(result.audioTracks, result.audioTrack)
+      subtitles.disabled = result.hasSubtitles === false
+      subtitles.title = subtitles.disabled ? 'Sottotitoli non disponibili per questo video' : 'Sottotitoli'
       updateNow(result.item, ticket)
       updateTimeline()
       publishPosition(media)
@@ -2618,7 +2668,7 @@ async function sendHistory(now, flush = false) {
   const sequence = now.reportSequence = (now.reportSequence || 0) + 1
   try {
     now.sending = api('/media/watched', {
-      method: 'POST', keepalive: flush, body: { ticket: now.ticket, position }
+      method: 'POST', keepalive: flush, body: { ticket: now.historyTicket || now.ticket, position }
     })
     const result = await now.sending
     if (now.progressKey !== positions.key || sequence !== now.reportSequence) return

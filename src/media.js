@@ -72,20 +72,21 @@ function allowedMediaUrl(url, base) {
   return parsed
 }
 
-async function extractStream(id, mode, account, profile, height) {
+async function extractStream(id, mode, account, profile, height, track) {
   if (account?.getStream) {
-    const stream = await account.getStream(id, mode, profile, height).catch(() => null)
+    const stream = await account.getStream(id, mode, profile, height, track).catch(() => null)
     if (stream) return { ...stream, url: allowedMediaUrl(stream.url) }
   }
   const text = await extract(['--no-playlist', '--skip-download', '--dump-single-json', '-f', streamFormat[mode] + '[protocol=https]', '--', 'https://www.youtube.com/watch?v=' + id])
   const result = JSON.parse(text)
-  const { format: selected, qualities } = extractedSelection(result, mode, profile, height)
+  const { format: selected, qualities, audioTracks, audioTrack } = extractedSelection(result, mode, profile, height, track)
   if (!selected) throw new AppError(422, 'Formato compatibile non disponibile.')
   const headers = {}
   for (const [key, value] of Object.entries(selected.http_headers || result.http_headers || {})) {
     if (['user-agent', 'referer', 'origin'].includes(key.toLowerCase())) headers[key] = value
   }
   return {
+    audioTracks, audioTrack,
     url: allowedMediaUrl(selected.url), headers,
     type: (mode === 'audio' ? 'audio/' : 'video/') + (selected.ext === 'webm' ? 'webm' : 'mp4'),
     fps: selected.fps, storyboard: mode === 'audio' ? undefined : storyboard(result),
@@ -97,15 +98,15 @@ export function resetStreams() {
   streams.clear()
 }
 
-export function resolveStream(id, mode, account, force = false, profile = '', height = 0) {
-  const key = [account?.version || 'public', mode, profile, height, id].join(':')
+export function resolveStream(id, mode, account, force = false, profile = '', height = 0, track = '') {
+  const key = [account?.version || 'public', mode, profile, height, track, id].join(':')
   const cached = streams.get(key)
   const now = Date.now()
   if (!force && cached?.expires > now) return cached.value
   for (const [oldKey, entry] of streams) {
     if (entry.expires <= now || streams.size >= 45) streams.delete(oldKey)
   }
-  const value = extractStream(id, mode, account, profile, height)
+  const value = extractStream(id, mode, account, profile, height, track)
   const entry = { expires: now + 4 * 60_000, value }
   streams.set(key, entry)
   value.then(({ url }) => {
@@ -298,7 +299,7 @@ async function* mediaBody(response, stream, mode, signal) {
   }
 }
 
-export async function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0) {
+export async function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0, track = '') {
   const segment = req.params.segment
   if (segment && !/^\d{1,15}-\d{1,15}$/.test(segment)) throw new AppError(416, 'Frammento non valido.')
   const range = playlist ? 'bytes=0-131071' : segment ? 'bytes=' + segment : req.get('range')
@@ -309,7 +310,7 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
   const cancel = () => controller.abort()
   res.once('close', cancel)
   try {
-    let stream = await resolveStream(id, mode, account, false, profile, height)
+    let stream = await resolveStream(id, mode, account, false, profile, height, track)
     // The index already contains the complete EXT-X-MAP. Keep both with
     // this specific stream so a refresh or quality change can't mix files.
     const hls = stream.hls
@@ -322,7 +323,7 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
     let upstream = await openMedia(stream, range, controller.signal)
     if ([401, 403, 410].includes(upstream.status)) {
       await upstream.body?.cancel()
-      stream = await resolveStream(id, mode, account, true, profile, height)
+      stream = await resolveStream(id, mode, account, true, profile, height, track)
       upstream = await openMedia(stream, range, controller.signal)
     }
     if (!upstream.ok && upstream.status !== 416) {
@@ -336,7 +337,7 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
         throw new AppError(502, 'Indice dello stream non disponibile.', 'media_index')
       }
       const header = Buffer.from(await upstream.arrayBuffer())
-      stream.hls = hlsIndex(header, part.total, height)
+      stream.hls = hlsIndex(header, part.total, height, track)
       return res.type('application/vnd.apple.mpegurl').send(stream.hls.playlist)
     }
     // Each HLS fragment is a complete resource to the device. Only the

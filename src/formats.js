@@ -21,7 +21,25 @@ function choices(mode, profile) {
   return [base, ...codecProfile(mode, profile).split(',').filter(Boolean)].map(key => formats[key])
 }
 
-export function streamSelection(info, mode, profile, height = 0) {
+export function validAudioTrack(id) {
+  return typeof id === 'string' && /^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/.test(id) && id.length <= 64
+}
+
+function trackId(format) {
+  const id = format.audio_track?.id || format.language
+  return validAudioTrack(id) ? id : 'default'
+}
+
+const languages = new Intl.DisplayNames('it', { type: 'language' })
+function trackLabel(format) {
+  if (format.audio_track?.display_name) return format.audio_track.display_name
+  let label = format.language || trackId(format).split('.')[0]
+  if (label === 'default') return 'Predefinita'
+  try { label = languages.of(label) } catch { /* Keep unknown language codes. */ }
+  return label[0].toUpperCase() + label.slice(1) + (format.is_original ? ', originale' : '')
+}
+
+export function streamSelection(info, mode, profile, height = 0, track = '') {
   const combined = mode === 'video'
   const candidates = combined ? info.streaming_data?.formats : info.streaming_data?.adaptive_formats
   const allowed = choices(mode, profile)
@@ -35,8 +53,17 @@ export function streamSelection(info, mode, profile, height = 0) {
   })
   const bitrate = f => f.bitrate || f.average_bitrate || 0
   if (audio) {
-    const format = compatible.sort((a, b) => Number(!!b.is_original) - Number(!!a.is_original) || bitrate(b) - bitrate(a))[0]
-    return { format }
+    // A language can have multiple bitrates and codecs. Keep the highest
+    // ranked representation for each distinct track, including audio description.
+    const tracks = new Map()
+    compatible.sort((a, b) => Number(!!b.is_original) - Number(!!a.is_original) || bitrate(b) - bitrate(a))
+    for (const f of compatible) {
+      const id = trackId(f)
+      if (!tracks.has(id)) tracks.set(id, f)
+    }
+    const format = track ? tracks.get(track) : compatible[0]
+    const audioTracks = Array.from(tracks, ([id, f]) => ({ id, label: trackLabel(f) }))
+    return { format, audioTracks, audioTrack: format && trackId(format) }
   }
   compatible.sort((a, b) => b.height - a.height || (b.fps || 0) - (a.fps || 0) || bitrate(b) - bitrate(a))
   const qualities = [...new Set(compatible.map(f => f.height).filter(h => Number.isInteger(h) && h > 0))]
@@ -48,7 +75,7 @@ export function streamSelection(info, mode, profile, height = 0) {
 
 // yt-dlp returns the available representations in its metadata. Apply the
 // same codec/container pairing and ordering instead of taking its default.
-export function extractedSelection(result, mode, profile, height = 0) {
+export function extractedSelection(result, mode, profile, height = 0, track = '') {
   const candidates = (result.formats || [result]).filter(f =>
     f.protocol === 'https' && f.url && !f.has_drm && ['mp4', 'm4a', 'webm'].includes(f.ext)
   ).map(f => {
@@ -56,11 +83,11 @@ export function extractedSelection(result, mode, profile, height = 0) {
     const has_audio = !!f.acodec && f.acodec !== 'none'
     return {
       source: f, has_video, has_audio, height: f.height, fps: f.fps, bitrate: f.tbr || f.abr || f.vbr,
-      is_original: /\boriginal\b/i.test(f.format_note || ''),
+      language: f.language, is_original: /\boriginal\b/i.test(f.format_note || ''),
       mime_type: (has_video ? 'video/' : 'audio/') + (f.ext === 'm4a' ? 'mp4' : f.ext) +
         '; codecs="' + [f.vcodec, f.acodec].join(', ') + '"'
     }
   })
-  const { format, qualities } = streamSelection({ streaming_data: { formats: candidates, adaptive_formats: candidates } }, mode, profile, height)
-  return { format: format?.source, qualities }
+  const { format, ...metadata } = streamSelection({ streaming_data: { formats: candidates, adaptive_formats: candidates } }, mode, profile, height, track)
+  return { format: format?.source, ...metadata }
 }

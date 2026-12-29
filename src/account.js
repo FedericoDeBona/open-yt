@@ -961,10 +961,10 @@ export async function subtitles(id, language) {
   }))
   const index = options.findIndex(option => option.id === language)
   if (language && index < 0) throw new AppError(400, 'Lingua non disponibile.')
-  const key = account.version + ':' + id + (language ? ':' + language : '')
+  const key = account.version + ':subtitles:' + id + (language ? ':' + language : '')
   const result = await captions(key, onLimit => getCaptions(id, index < 0 ? info : {
     captions: { caption_tracks: [tracks[index]] }, basic_info: info.basic_info
-  }, fetch, { onLimit }))
+  }, fetch, { onLimit, precise: true }))
   if (currentAccount()?.version !== account.version) throw authError()
   const selected = index < 0 ? tracks.findIndex(track => track.language_code === result.language && (track.kind === 'asr') === result.automatic) : index
   return { tracks: options, selected: options[selected]?.id, cues: result.cues, partial: !!result.captionsUntil }
@@ -1015,14 +1015,15 @@ export function activeMediaAccount() {
       if (account.version !== currentAccount()?.version) throw authError()
       return storyboard(info)
     },
-    async getStream(id, mode, profile, height) {
+    async getStream(id, mode, profile, height, track) {
       const { client, info } = await streamInfo(account, id)
-      const { format, qualities } = streamSelection(info, mode, profile, height)
+      const { format, qualities, audioTracks, audioTrack } = streamSelection(info, mode, profile, height, track)
       if (!format) throw new Error('Formato incompatibile')
       const url = new URL(await format.decipher(client.session.player))
       if (info.cpn) url.searchParams.set('cpn', info.cpn)
       const basic = info.basic_info
       return {
+        audioTracks, audioTrack, hasSubtitles: !!info.captions?.caption_tracks?.length,
         url, headers: {}, type: format.mime_type.split(';')[0],
         fps: format.fps, storyboard: mode === 'audio' ? undefined : storyboard(info),
         item: { id, title: basic.title || 'Video YouTube', author: basic.author || '', duration: basic.duration || null, thumbnail: youtubeThumb(id), height: format.height, qualities }

@@ -191,6 +191,7 @@
             <button id="song-info" aria-label="Apri brano" aria-keyshortcuts="I">
               <strong></strong><span></span>
             </button>
+            <div id="subtitle-line" dir="auto" hidden></div>
             <button id="surface" aria-label="Mostra o nascondi i comandi"></button>
             <button id="resume-reload" class="button desktop-only" data-icon="play" hidden>Riprendi</button>
             <span id="rotate-hint">Gira il telefono in orizzontale. Se lo schermo resta verticale, disattiva il blocco orientamento.</span>
@@ -206,6 +207,10 @@
             <div id="playback-settings" role="group" aria-label="Impostazioni di riproduzione" hidden>
               <button id="quality" class="setting" data-icon="video" disabled><span>Qualità</span><strong>Massima</strong></button>
               <button id="speed" class="setting" data-icon="speed"><span>Velocità</span><strong>1×</strong></button>
+              <button id="audio-track" class="setting" data-icon="speaking" disabled><span>Traccia audio</span><strong>Predefinita</strong></button>
+              <button id="subtitles" class="playback-switch" role="switch" aria-checked="false" aria-label="Sottotitoli">
+                <span data-icon="subtitles">Sottotitoli</span>
+              </button>
               <button id="settings-back" data-icon="back" aria-label="Torna alle impostazioni"><span id="setting-title"></span></button>
               <div id="setting-choices" role="group" aria-labelledby="setting-title"></div>
             </div>
@@ -327,7 +332,7 @@
                       <button class="icon-button" data-repeat data-icon="all" aria-label="Ripetizione"></button>
                       <div id="playback-options">
                         <button id="repeat-mode" class="setting" data-icon="all"><span>Ripeti</span><strong>No</strong></button>
-                        <button id="autoplay" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica">
+                        <button id="autoplay" class="playback-switch" role="switch" aria-checked="true" aria-label="Riproduzione automatica" title="Riproduzione automatica">
                           <span data-icon="autoplay">Autoplay</span>
                         </button>
                       </div>

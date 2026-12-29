@@ -9,14 +9,17 @@ function rank(track) {
 }
 
 // json3 also carries window positions and newline-only events.
-export function parseCaptions(events) {
+export function parseCaptions(events, precise = false) {
   const cues = []
   for (const event of events) {
     if (!Array.isArray(event.segs) || !Number.isFinite(event.tStartMs) || event.tStartMs < 0) continue
     const text = event.segs.map(seg => seg.utf8 || '').join('').replace(/\s+/g, ' ').trim()
     if (!text) continue
-    const start = Math.floor(event.tStartMs / 1000)
-    const end = Math.max(start + 1, Math.ceil((event.tStartMs + (Number(event.dDurationMs) || 0)) / 1000))
+    // Summaries use whole seconds. Playback needs the original cue boundaries.
+    const from = event.tStartMs / 1000
+    const to = (event.tStartMs + (Number(event.dDurationMs) || 0)) / 1000
+    const start = precise ? from : Math.floor(from)
+    const end = precise ? (to > start ? to : start + 1) : Math.max(start + 1, Math.ceil(to))
     const last = cues.at(-1)
     if (last?.start === start) {
       if (text !== last.text) last.text += ' ' + text
@@ -26,7 +29,7 @@ export function parseCaptions(events) {
   return cues
 }
 
-export async function getCaptions(id, info, request = fetch, { onLimit } = {}) {
+export async function getCaptions(id, info, request = fetch, { onLimit, precise = false } = {}) {
   const tracks = [...(info.captions?.caption_tracks || [])].sort((a, b) => rank(a) - rank(b))
   if (!tracks.length) throw new AppError(422, 'Questo video non ha sottotitoli disponibili.', 'no_transcript')
   const duration = Number(info.basic_info?.duration) || 0
@@ -50,7 +53,7 @@ export async function getCaptions(id, info, request = fetch, { onLimit } = {}) {
       }
       if (!res.ok) continue
       const { events } = await res.json()
-      const cues = parseCaptions(events)
+      const cues = parseCaptions(events, precise)
       if (!cues.length) continue
       const end = cues.at(-1).end
       if (!best || end > best.cues.at(-1).end) best = {

@@ -82,3 +82,35 @@ test('quality survives HLS and direct retries but is never sent with audio', () 
   assert.equal(path(0, 'visual', 'direct'), '/api/media/play/t/visual/id?codecs=vp9')
   assert.equal(path(1, 'visual', 'direct'), '/api/media/play/t/visual/id/index.m3u8')
 })
+
+test('audio languages keep separate variants and choose the best compatible encoding for each', () => {
+  const original = { ...aac, audio_track: { id: 'en-US.4', display_name: 'Inglese (US), originale' } }
+  const italian = { ...aac, is_original: false, audio_track: { id: 'it.3', display_name: 'Italiano' } }
+  const high = { ...italian, mime_type: opus.mime_type, bitrate: 250000 }
+  const described = { ...italian, audio_track: { id: 'it.2', display_name: 'Italiano, audiodescrizione' } }
+  const info = { streaming_data: { adaptive_formats: [
+    high, described, original, italian, { ...aac, language: 'es', drm_track_type: 'protected' }
+  ] } }
+  const result = streamSelection(info, 'audio', 'opus')
+  assert.equal(result.format, original)
+  assert.equal(result.audioTrack, 'en-US.4')
+  assert.deepEqual(result.audioTracks, [
+    { id: 'en-US.4', label: 'Inglese (US), originale' },
+    { id: 'it.3', label: 'Italiano' },
+    { id: 'it.2', label: 'Italiano, audiodescrizione' }
+  ])
+  assert.equal(streamSelection(info, 'audio', '', 0, 'it.3').format, italian)
+  assert.equal(streamSelection(info, 'audio', 'opus', 0, 'it.3').format, high)
+  assert.equal(streamSelection(info, 'audio', 'opus', 0, 'fr.3').format, undefined)
+  const fallback = { url: 'https://test.googlevideo.com', protocol: 'https', ext: 'm4a', acodec: 'mp4a', vcodec: 'none' }
+  const formats = [{ ...fallback, language: 'fr' }, { ...fallback, language: 'it' }]
+  assert.equal(extractedSelection({ formats }, 'audio', '', 0, 'it').format, formats[1])
+})
+
+test('audio choice survives direct and HLS retries without affecting picture requests', () => {
+  const path = (attempt, mode = 'audio') => sourcePath('t', 'id', mode, true, attempt, 'opus', 0, 'en-US.4')
+  assert.equal(path(0), '/api/media/play/t/audio/id/index.m3u8?track=en-US.4')
+  assert.equal(path(1), '/api/media/play/t/audio/id?codecs=opus&track=en-US.4')
+  assert.equal(path(2), '/api/media/play/t/audio/id?track=en-US.4')
+  assert.equal(path(0, 'visual'), '/api/media/play/t/visual/id/index.m3u8')
+})

@@ -7,7 +7,7 @@ import { briefingRoutes } from './briefing.js'
 import { createReader } from './reading.js'
 import { transcriptCache } from './transcript-cache.js'
 import { transcriptFallback } from './transcript-providers.js'
-import { codecProfile } from './formats.js'
+import { codecProfile, validAudioTrack } from './formats.js'
 import { fileURLToPath } from 'node:url'
 import { timingSafeEqual } from 'node:crypto'
 import { AppError, createSession, getSession, sessionLifetime, signOut } from './state.js'
@@ -312,6 +312,10 @@ app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, 
     throw new AppError(400, 'Risoluzione non valida.')
   }
   const height = Number(quality || 0)
+  const { track = '' } = req.query
+  if (track !== '' && (mode !== 'audio' || !validAudioTrack(track))) {
+    throw new AppError(400, 'Traccia audio non valida.')
+  }
   if (!mediaTickets.get(token) || mediaTickets.get(token).expires <= Date.now()) {
     allow('media-prepare', req.sessionId, 40, 60_000)
     if (mediaTickets.size >= 256) {
@@ -320,17 +324,18 @@ app.get([playPath, playPath + '/index.m3u8', playPath + '/:segment.m4s'], (req, 
       }
       if (mediaTickets.size >= 256) mediaTickets.delete(mediaTickets.keys().next().value)
     }
-    mediaTickets.set(token, { session: req.sessionId, id, mode, profile, height, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
+    mediaTickets.set(token, { session: req.sessionId, id, mode, profile, height, track, accountVersion: account?.version, expires: Date.now() + 6 * 3_600_000 })
   }
   const ticket = findTicket(req, token)
-  if (ticket.id !== id || ticket.mode !== mode || ticket.profile !== profile || ticket.height !== height) throw new AppError(404, 'Riproduzione non trovata.')
+  if (ticket.id !== id || ticket.mode !== mode || ticket.profile !== profile || ticket.height !== height || ticket.track !== track) throw new AppError(404, 'Riproduzione non trovata.')
   if (req.method !== 'HEAD') ticket.started ??= Date.now()
-  return relayMedia(req, res, id, mode, account, playlist, profile, height)
+  return relayMedia(req, res, id, mode, account, playlist, profile, height, track)
 })
 app.get('/api/media/metadata/:token', async (req, res) => {
   const ticket = findTicket(req, req.params.token)
-  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(), false, ticket.profile, ticket.height)
-  res.json({ item: stream.item, fps: stream.fps, storyboard: stream.storyboard })
+  const stream = await resolveStream(ticket.id, ticket.mode, activeMediaAccount(), false, ticket.profile, ticket.height, ticket.track)
+  const { item, fps, storyboard, audioTracks, audioTrack, hasSubtitles } = stream
+  res.json({ item, fps, storyboard, audioTracks, audioTrack, hasSubtitles })
 })
 app.post('/api/media/watched', async (req, res) => {
   const ticket = findTicket(req, req.body?.ticket)

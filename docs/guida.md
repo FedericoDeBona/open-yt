@@ -46,6 +46,8 @@ Il server aggiorna la posizione ogni quattro secondi circa durante l’ascolto e
 - Su desktop, fai clic sul video aperto per mettere in pausa o riprendere. Con un doppio clic entri o esci dallo schermo intero. Sul telefono, tocca il video o la copertina per mostrare o nascondere i comandi e usa il tasto Play/Pausa per mettere in pausa o riprendere. Quando riprendi il video, i comandi iniziano a scomparire dopo mezzo secondo. Se li richiami, restano visibili per tre secondi.
 - Tocca due volte a destra del video per avanzare di 5 secondi o a sinistra per tornare indietro di 5 secondi. Finché vedi il totale sul video, ogni altro tocco sullo stesso lato aggiunge 5 secondi al salto.
 - Dall’ingranaggio puoi scegliere la velocità e, in modalità video, la risoluzione. Su desktop trovi l’ingranaggio nella barra in basso. Ogni nuovo contenuto parte a 1× con la qualità automatica. Le impostazioni restano attive durante la pausa e passando da video ad audio e viceversa.
+- Da **Traccia audio** puoi cambiare lingua senza perdere il punto di ascolto. La voce si attiva quando YouTube offre più tracce compatibili.
+- In modalità video, usa **Sottotitoli** per mostrare o nascondere il testo. I sottotitoli partono spenti a ogni nuovo video. Quando li attivi, NanniTube li richiede a YouTube e dà la precedenza all’italiano, se disponibile.
 - Trascina il cursore rosso per scegliere un punto e rilascialo per confermare.
 
 ### Picture in Picture e schermo intero

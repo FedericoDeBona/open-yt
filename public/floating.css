@@ -38,28 +38,28 @@
 #queue-clear:hover { color: var(--error); }
 #playback-options { display: contents; }
 .queue-tools #playback-options :is(.setting,span) { display: none; }
-#playback-settings #autoplay span { order: -1; margin-right: auto; }
-#playback-settings #autoplay::before { width: 36px; height: 21px; }
-#playback-settings #autoplay::after {
+#playback-settings .playback-switch span { order: -1; margin-right: auto; }
+#playback-settings .playback-switch::before { width: 36px; height: 21px; }
+#playback-settings .playback-switch::after {
   left: auto; right: 30px; width: 15px; height: 15px; clip-path: none; box-shadow: 0 1px 3px #0003;
 }
-#playback-settings #autoplay[aria-checked=true]::after { translate: 15px 0; }
-#autoplay { position: relative; width: 40px; }
-#autoplay::before {
+#playback-settings .playback-switch[aria-checked=true]::after { translate: 15px 0; }
+.playback-switch { position: relative; width: 40px; }
+.playback-switch::before {
   content: ''; width: 32px; height: 19px; border-radius: 12px; background: #808085;
 }
-#autoplay::after {
+.playback-switch::after {
   content: ''; position: absolute; left: 7px; width: 13px; height: 13px;
   background: white; border-radius: 50%;
 }
-#autoplay[aria-checked=true]::before { background: var(--accent); }
-#autoplay[aria-checked=true]::after {
+.playback-switch[aria-checked=true]::before { background: var(--accent); }
+.playback-switch[aria-checked=true]::after {
   translate: 13px 0; background: white;
   clip-path: polygon(28% 10%, 95% 50%, 28% 90%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  #autoplay::after { transition: translate .22s var(--spring); }
-  #autoplay::before { transition: background-color .2s; }
+  .playback-switch::after { transition: translate .22s var(--spring); }
+  .playback-switch::before { transition: background-color .2s; }
 }
 #queue-scroll {
   container-type: inline-size; padding: 0 8px 8px; position: relative; overflow-y: auto; overscroll-behavior: contain;

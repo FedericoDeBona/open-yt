@@ -531,16 +531,7 @@ test('handoff waits for a successful take, persists a playlist and fences out st
   assert.deepEqual(attempts.map(response => response.status).sort(), [200, 409])
 })
 
-test('quality stays bound to HLS segments and metadata without changing the default stream', async t => {
-  signIn(t, 'quality-test')
-  const headers = { Cookie: sessionCookieFor() }
-  const get = globalThis.fetch
-  const token = 'b'.repeat(64)
-  const base = origin + '/api/media/play/' + token + '/visual/example1234'
-  const formats = [720, 1080].map(height => ({
-    height, fps: height === 720 ? 60 : 30, has_video: true, mime_type: 'video/mp4; codecs="avc1"',
-    decipher: () => 'https://test.googlevideo.com/' + height
-  }))
+function mockMediaRanges(t, formats) {
   t.mock.method(Innertube, 'create', async () => ({
     session: { signIn: async () => {} },
     getBasicInfo: async () => ({ basic_info: {}, streaming_data: { adaptive_formats: formats } })
@@ -563,6 +554,50 @@ test('quality stays bound to HLS segments and metadata without changing the defa
     }
     return new Response(bytes, { headers: { 'content-length': '54' } })
   })
+  return { upstream, bytes }
+}
+
+test('audio tickets bind metadata, initialization and media ranges to the selected language', async t => {
+  signIn(t, 'audio-tracks')
+  const headers = { Cookie: sessionCookieFor() }
+  const get = globalThis.fetch
+  const read = url => get(url, { headers })
+  const token = 'd'.repeat(64)
+  const base = origin + '/api/media/play/' + token + '/audio/example1234'
+  const { upstream } = mockMediaRanges(t, ['en.4', 'it.3'].map(id => ({
+    has_audio: true, mime_type: 'audio/mp4; codecs="mp4a"', is_original: id === 'en.4',
+    audio_track: { id, display_name: id === 'en.4' ? 'Inglese' : 'Italiano' },
+    decipher: () => 'https://test.googlevideo.com/' + id
+  })))
+  assert.equal((await read(base.replace('/audio/', '/visual/') + '?track=it.3')).status, 400)
+  assert.equal((await read(base + '?track=it.3&track=en.4')).status, 400)
+  assert.equal((await read(base + '?track=../bad')).status, 400)
+  assert.equal((await read(base.replace(token, 'f'.repeat(64)))).status, 200)
+  const playlist = await (await read(base + '/index.m3u8?track=it.3')).text()
+  assert.match(playlist, /URI="0-7\.m4s\?track=it\.3"/)
+  assert.match(playlist, /52-53\.m4s\?track=it\.3/)
+  assert.equal((await read(base + '/0-7.m4s?track=it.3')).status, 200)
+  assert.equal((await read(base + '/52-53.m4s?track=en.4')).status, 404)
+  assert.equal((await read(base + '/52-53.m4s')).status, 404)
+  assert.equal(await (await read(base + '/52-53.m4s?track=it.3')).text(), 'ab')
+  const data = await (await read(origin + '/api/media/metadata/' + token)).json()
+  assert.equal(data.audioTrack, 'it.3')
+  assert.deepEqual(data.audioTracks, [{ id: 'en.4', label: 'Inglese' }, { id: 'it.3', label: 'Italiano' }])
+  assert.equal(data.hasSubtitles, false)
+  assert.deepEqual(upstream, ['/en.4', '/it.3', '/it.3'])
+})
+
+test('quality stays bound to HLS segments and metadata without changing the default stream', async t => {
+  signIn(t, 'quality-test')
+  const headers = { Cookie: sessionCookieFor() }
+  const get = globalThis.fetch
+  const token = 'b'.repeat(64)
+  const base = origin + '/api/media/play/' + token + '/visual/example1234'
+  const formats = [720, 1080].map(height => ({
+    height, fps: height === 720 ? 60 : 30, has_video: true, mime_type: 'video/mp4; codecs="avc1"',
+    decipher: () => 'https://test.googlevideo.com/' + height
+  }))
+  const { upstream, bytes } = mockMediaRanges(t, formats)
   const read = url => get(url, { headers })
   assert.equal((await read(base + '?quality=bogus')).status, 400)
   assert.equal((await read(base.replace('/visual/', '/audio/') + '?quality=720')).status, 400)

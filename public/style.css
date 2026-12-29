@@ -567,6 +567,16 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   box-shadow: 0 6px 24px #0004;
 }
 #video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+#subtitle-line {
+  position: absolute; z-index: 1; bottom: min(74px, 30%); left: 50%; translate: -50% 0;
+  pointer-events: none; width: max-content; max-width: 90%; padding: .18em .45em;
+  color: white; background: #000c; border-radius: .24em; text-align: center;
+  font-size: clamp(14px, 2vw, 32px); line-height: 1.28; font-weight: 550; overflow-wrap: anywhere;
+}
+#stage.quiet #subtitle-line { bottom: 6%; }
+#stage.audio :is(#subtitle-line,#subtitles), #stage:has(#up-next:not([hidden])) #subtitle-line { display: none; }
+#player.floating #subtitle-line { font-size: 11px; bottom: 6%; }
+#player.theater #subtitle-line { font-size: clamp(16px, 3vmax, 40px); }
 #video::-webkit-media-controls { display: none !important; }
 #video::-webkit-media-controls-start-playback-button { display: none !important; }
 #surface { position: absolute; inset: 0; height: 100%; width: 100%; }
@@ -686,17 +696,20 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
   -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
 }
 #player.theater #playback-settings { top: calc(52px + env(safe-area-inset-top)); }
-#playback-settings :is(.setting,#autoplay,#settings-back) {
+#playback-settings :is(.setting,.playback-switch,#settings-back) {
   display: flex; position: relative; align-items: center; flex: 0 1 46px; min-height: 36px;
   width: 100%; padding: 0 12px; border-radius: 12px; font-size: 14px; font-weight: 560;
   justify-content: start; gap: 12px;
 }
-#playback-settings #autoplay span { display: flex; align-items: center; gap: 12px; }
+#playback-settings .playback-switch span { display: flex; align-items: center; gap: 12px; }
 #stage #playback-settings .glyph { width: 19px; height: 19px; color: #d3d3d4; filter: none; }
-#stage.audio :is(#quality,#repeat-mode), #playback-settings.choosing :is(.setting,#playback-options),
+#stage.audio :is(#quality,#repeat-mode), #playback-settings.choosing :is(.setting,#subtitles,#playback-options),
 #playback-settings:not(.choosing) :is(#settings-back,#setting-choices) { display: none; }
 #playback-settings .setting strong { margin-left: auto; font-weight: inherit; color: #d3d3d4; }
+#audio-track span { flex: none; }
+#playback-settings #audio-track strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #playback-settings .setting::after {
+  flex: none;
   content: ''; margin-right: 4px; width: 6px; height: 6px;
   border: solid var(--muted); border-width: 0 1.6px 1.6px 0; rotate: -45deg;
 }
@@ -714,8 +727,8 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 #setting-choices[data-setting=speed] button:first-child { grid-column: 1 / -1; }
 #setting-choices[data-setting=quality] { grid-template-columns: repeat(2, 1fr); }
 #setting-choices[data-setting=quality] button:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
-#setting-choices[data-setting=chapters] { grid-auto-rows: auto; }
-#setting-choices[data-setting=chapters] button {
+#setting-choices:is([data-setting=chapters],[data-setting=audio-track]) { grid-auto-rows: auto; }
+#setting-choices:is([data-setting=chapters],[data-setting=audio-track]) button {
   min-height: 40px; padding: 8px 10px; text-align: left; justify-content: start; overflow-wrap: anywhere;
 }
 #setting-choices button[aria-pressed=true] {
@@ -728,6 +741,9 @@ body:has(dialog[open]) #app .back-top, #queue-feedback:not([hidden]) ~ .back-top
 @media (max-width: 460px) {
   #player:not(.theater) #stage:not(.audio) #playback-settings {
     top: 8px; right: calc(var(--right) + 48px); width: min(268px, 100% - 112px); max-height: calc(100% - 16px);
+  }
+  #player:not(.theater) #stage:not(.audio) #playback-settings :is(.setting,.playback-switch) {
+    min-height: clamp(29px, 9.375vw - 5px, 36px);
   }
   #player:not(.theater) #stage:not(.audio):has(#playback-settings:not([hidden])) #player-mode { visibility: hidden; }
 }
