@@ -142,7 +142,7 @@
 #app.offline :is(.desktop-nav, footer, #desktop-profile, #search-panel, #search-open, #nav-toggle, #desktop-refresh),
 #app .local-player :is(#description-panel, #comment-preview, #comments, #reading, #watch-follow, #watch-channel, #watch-rail, .watch-actions, #autoplay, [data-queue]),
 #app .local-audio #player-mode { display: none; }
-#app .local-player #now-author { pointer-events: none; color: var(--muted); }
+#app .local-player #now-author { pointer-events: none; color: var(--muted); opacity: 1; }
 #app .local-player #now-author::after { content: ' · Offline'; color: var(--rose); }
 @media (min-width: 1000px), (min-width: 800px) and (pointer: fine) {
   #app.offline { --side: 0px; }
@@ -173,4 +173,71 @@
 #app .local-player #stage [data-shuffle] { display: none; }
 @media (max-width: 420px) {
   [data-section=library] #list-actions span { display: none; }
+}
+
+.download-art { overflow: hidden; }
+.download-art img { width: 100%; height: 100%; object-fit: contain; background: var(--control); }
+#local-label, #local-speed, #local-info, .local-skip, .local-art { display: none; }
+.local-player #audio-panel { background: linear-gradient(130deg,var(--control),var(--panel)); }
+.local-player #audio-panel:not(:has(.loaded)) .local-art {
+  position: absolute; inset: 0; display: grid; place-items: center; color: var(--rose);
+  background: radial-gradient(ellipse at 30% 0%,var(--tint),transparent 90%);
+}
+.local-art .glyph { width: 30%; height: 30%; }
+.local-player #cover { width: 100%; height: 100%; object-fit: contain; }
+.local-player #glow:not(.loaded) { visibility: hidden; }
+.local-player:has(#stage.audio) .player-details { display: none; }
+#player.local-player:not(.floating) #stage.audio {
+  --content: min(86%, 440px);
+  display: flex; flex-direction: column; align-items: center;
+  min-height: calc(100dvh - env(safe-area-inset-top) - var(--bottom) - 16px);
+  padding: 60px 0 clamp(12px,4dvh,48px);
+}
+.local-player:not(.floating) #stage.audio #audio-panel {
+  width: min(var(--content), max(180px, 100dvh - env(safe-area-inset-top) - var(--bottom) - 355px));
+  margin: auto auto clamp(16px,3.8dvh,36px); flex: none;
+  border-radius: 20px; scale: 1;
+}
+.local-player:not(.floating) #stage.audio #local-info {
+  display: block; width: var(--content); margin-inline: auto; overflow-wrap: anywhere;
+}
+#local-info h2 {
+  font-size: clamp(18px,5.25vw,24px); letter-spacing: -.035em; font-weight: 710;
+  line-height: 1.24; text-wrap: pretty; margin: 0;
+}
+#local-info p { margin: 6px 0 0; color: var(--copy); font-size: 15px; font-weight: 520; }
+.local-audio #local-label {
+  position: absolute; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 6px;
+  color: var(--copy); font-size: 13px; font-weight: 620;
+}
+.local-audio #local-label .glyph { width: 16px; height: 16px; filter: none; }
+.local-player:not(.floating) #stage.audio #timeline {
+  width: calc(var(--content) + 13px); max-width: none; padding: 0;
+  display: flex; flex-direction: column-reverse; margin: clamp(6px,1.8dvh,20px) auto 0;
+}
+.local-player:not(.floating) #stage.audio .times {
+  margin: -5px 6.5px 0; color: var(--copy); font-weight: 550; font-size: 13px;
+}
+.local-player:not(.floating) #stage.audio .transport {
+  display: grid; grid-template-columns: 1fr 1fr 1.5fr 1fr 1fr;
+  justify-items: center; width: var(--content); max-width: none;
+  padding: 0; order: 1; margin: clamp(12px,3dvh,32px) auto auto;
+}
+.local-player:not(.floating) #stage.audio .transport [data-toggle] {
+  width: clamp(60px,8.5dvh,76px); aspect-ratio: 1; min-height: 0; color: white;
+}
+.local-player:not(.floating) #stage.audio #local-speed {
+  display: flex; background: var(--subtle); border-radius: 14px; padding: 0 6px; min-width: 44px;
+  font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 700; justify-self: start;
+}
+.local-player:not(.floating) #stage.audio [data-repeat] { justify-self: end; }
+.local-single:not(.floating) #stage.audio :is(#previous,#next) { display: none; }
+.local-single:not(.floating) #stage.audio .local-skip {
+  display: flex; position: relative; padding-top: 3px; font-size: 11px; font-weight: 750; letter-spacing: -.05em;
+}
+.transport .local-skip .glyph { position: absolute; top: 5px; width: 34px; height: 34px; stroke-width: 1.6; }
+.local-skip[data-offset="-10"] .glyph { scale: -1 1; }
+@media (min-width: 1000px), (min-width: 800px) and (pointer: fine) {
+  #player.local-player:not(.floating) #stage.audio { min-height: calc(100dvh - var(--header) - 62px); padding: 52px 0 0; }
+  .local-player:not(.floating) #stage.audio #audio-panel { width: min(380px, max(180px, 100dvh - 490px)); }
 }

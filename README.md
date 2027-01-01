@@ -138,6 +138,8 @@ To save an album or playlist, choose the download icon on its page or **Scarica 
 
 In **Download**, expand a collection to play it in order, start at a track or remove the collection. Previously downloaded files and tracks shared with another collection survive removal. If a batch stops, **Completa** retries the missing files while keeping finished tracks.
 
+Covers are stored locally alongside the downloaded media. When you reopen the app online it also fills in missing covers for earlier downloads. Artwork is optional and removed with its file. The offline audio player has speed and repeat controls, with ten-second jumps for individual downloads and previous/next controls for collections.
+
 On a connection loss, downloads wait and retry automatically. If the browser suspends or closes the app, reopen it with the same account and browser profile to continue. The browser may stop transferring in the background. Each track resumes from its last committed 1 MiB block. Finished tracks are reused. If the source has changed or cannot serve a verified range, only the affected track restarts from zero. **Annulla** discards the current partial file. Completed files remain available.
 
 Open the same browser profile or installed app without a network connection to see your downloads. Choose an item to resume playback. While online, start from **Download** to use the local copy. Playback history is queued locally after four seconds of playback and sent with a valid session when connectivity returns or the next time you open the app. Music keeps its resume point on the device. **Torna online** reopens the full app.

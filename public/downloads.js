@@ -1,7 +1,30 @@
 import { album, exclusiveFiles, localTrack, playlistPlan, remaining, saveTracks, withCooldown } from './download-playlists.js'
-import { entries, readEntry, saveEntry, removeEntry, removeEntries, storeTrack } from './offline-store.js'
+import { entries, readEntry, saveCover, saveEntry, removeEntry, removeEntries, storeTrack } from './offline-store.js'
 import { sourcePath } from './playback.js'
 import { glyph } from './icons.js'
+
+export const coverPath = entry => entry?.cover ? '/offline/' + entry.key + '/cover' : ''
+
+async function fetchCover(id, thumbnail, signal) {
+  if (signal.aborted || !navigator.onLine) return
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const timer = setTimeout(abort, 10000)
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    const response = await fetch('/api/media/cover/' + id, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ thumbnail }), signal: controller.signal
+    })
+    if (!response.ok) return
+    const blob = await response.blob()
+    if (blob.size && blob.size <= 2 * 1024 * 1024 && ['image/jpeg', 'image/png', 'image/webp'].includes(blob.type)) return blob
+  } catch { /* Cover art is optional on a poor connection. */ }
+  finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
 
 export const ownerKey = 'openyt-download-owner'
 const historyPrefix = 'openyt-offline-history-'
@@ -199,7 +222,7 @@ async function ensureWorker() {
   })
 }
 
-export function createDownloads({ api, node, notify, positions, state, codecs, language, ticket, play, stop, durationText }) {
+export function createDownloads({ api, node, notify, positions, state, codecs, language, ticket, play, stop, durationText, coverChanged }) {
   const dialog = document.querySelector('#download-dialog')
   const content = dialog.querySelector('.download-body')
   const list = document.querySelector('#list')
@@ -208,7 +231,52 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   const partials = new Map()
   const groups = new Map()
   const expanded = new Set()
-  let owner, selected, request, recoveryTimer
+  const groupCovers = new WeakMap()
+  let owner, selected, request, recoveryTimer, filling
+
+  async function attachCover(entry, blob) {
+    if (!blob || entry.owner !== offlineOwner()) return
+    try {
+      await saveCover(entry.key, blob)
+      entry.cover = blob.size
+      const current = saved.get(entry.item.id)
+      if (current?.key === entry.key) current.cover = blob.size
+      if (state.now?.download?.key === entry.key) {
+        state.now.download.cover = blob.size
+        coverChanged(state.now.download)
+      }
+      for (const art of list.querySelectorAll('.download-art[data-key="' + entry.key + '"]')) {
+        art.replaceWith(artwork(entry))
+      }
+    } catch { /* A cover must never invalidate a completed media file. */ }
+  }
+
+  async function fillCovers() {
+    if (filling || !owner || !navigator.onLine || owner !== offlineOwner()) return
+    filling = new AbortController()
+    try {
+      for (const entry of [...saved.values()].sort((a, b) => b.ready - a.ready)) {
+        if (filling.signal.aborted || !navigator.onLine || owner !== offlineOwner()) break
+        if (entry.cover || jobs.has(entry.item.id)) continue
+        const blob = await fetchCover(entry.item.id, undefined, filling.signal)
+        await attachCover(entry, blob)
+      }
+    } finally { filling = null }
+  }
+
+  function artwork(entry, fallback = 'music') {
+    const art = node('span', 'download-art')
+    if (entry) art.dataset.key = entry.key
+    if (entry?.cover) {
+      const image = node('img')
+      image.alt = ''
+      image.loading = 'lazy'
+      image.onerror = () => art.replaceChildren(glyph(fallback))
+      image.src = coverPath(entry)
+      art.append(image)
+    } else art.append(glyph(fallback))
+    return art
+  }
 
   async function refresh() {
     const all = await entries()
@@ -250,7 +318,14 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     for (const group of batches) beginGroup(group, true)
   }
 
-  window.addEventListener('online', () => recover().catch(() => {}))
+  navigator.serviceWorker?.addEventListener('controllerchange', () => {
+    if (state.now?.download?.cover) coverChanged(state.now.download)
+    render()
+  })
+  window.addEventListener('online', () => {
+    recover().catch(() => {})
+    fillCovers()
+  })
   window.addEventListener('pageshow', event => {
     if (event.persisted) refresh().then(recover).catch(() => {})
   })
@@ -260,12 +335,14 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     if (navigator.serviceWorker?.controller) {
       await refresh()
       recover().catch(() => {})
+      fillCovers()
       if (!state.offline && navigator.onLine) ensureWorker().catch(() => {})
     }
   }
 
   async function logout() {
     clearTimeout(recoveryTimer)
+    filling?.abort()
     localStorage.removeItem(ownerKey)
     for (const job of jobs.values()) job.controller.abort()
     for (const name of Object.keys(localStorage)) {
@@ -305,8 +382,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     }
     const available = group.tracks.filter(item => saved.has(item.id)).length
     const heading = node('summary', 'download-row')
-    const art = node('span', 'download-art')
-    art.append(glyph('music'))
+    const art = artwork(localTrack(group, saved))
     const copy = node('span', 'download-copy')
     const count = available === group.tracks.length ? available : available + ' di ' + group.tracks.length
     copy.append(node('strong', '', group.item.title), node('small', '',
@@ -369,9 +445,11 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     content.replaceChildren(message)
     try {
       if (!navigator.onLine || state.offline) throw new Error('Collegati a Internet per scaricare una playlist.')
+      const covers = new Map()
+      groupCovers.set(group, covers)
       group.tracks = await playlistPlan(item, path => withCooldown(
         () => api(path, { signal }), signal, () => { message.textContent = 'In attesa di YouTube. Ripresa automatica tra un minuto…' }
-      ))
+      ), (id, url) => covers.set(id, url))
       signal.throwIfAborted()
       if (!group.tracks.length) throw new Error('Nessun brano disponibile in questa playlist.')
       const count = remaining(group.tracks, saved).length
@@ -415,7 +493,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
             job.waiting = ''
             job.bytes = job.total = job.rate = 0
             update(job)
-            const child = { item, height: 0, bytes: 0, controller: job.controller, batch: job }
+            const child = { item, thumbnail: groupCovers.get(group)?.get(item.id), height: 0, bytes: 0, controller: job.controller, batch: job }
             await navigator.locks.request(lockName(item.id), { signal }, lock => transfer(child, lock))
           })
           message = failed.length ? 'File non scaricati · ' + failed.length
@@ -445,7 +523,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   function render() {
     if (state.section !== 'downloads') return
     const rows = [...saved.values()].sort((a, b) => b.ready - a.ready)
-    const total = rows.reduce((sum, row) => sum + row.size, 0) +
+    const total = rows.reduce((sum, row) => sum + row.size + (row.cover || 0), 0) +
       [...partials.values()].reduce((sum, row) => sum + committed(row), 0)
     const header = node('div', 'download-summary')
     header.append(glyph('download'), node('strong', '', space(total) + ' su questo dispositivo'))
@@ -494,8 +572,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       const { item } = entry
       const row = node('div', 'download-row')
       const open = node('button', 'download-play')
-      const art = node('span', 'download-art')
-      art.append(glyph(entry.visual ? 'video' : 'audio'))
+      const art = artwork(entry, entry.visual ? 'video' : 'audio')
       const copy = node('span', 'download-copy')
       const time = resume(item)
       const info = [label(entry.height), space(entry.size), time ? 'Riprendi da ' + durationText(time)
@@ -642,6 +719,9 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     if (!job.batch) entry.playlistOnly = false
     await saveEntry(entry)
     partials.set(item.id, entry)
+    const thumbnail = job.thumbnail || item.thumbnail
+    const cover = fetchCover(item.id, thumbnail, signal)
+    let interrupted = false
     try {
       let failures = 0
       for (;;) {
@@ -659,6 +739,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
           signal.throwIfAborted()
           const network = ['TypeError', 'NetworkError', 'TimeoutError', 'AbortError'].includes(error.name)
           if (!network && (![408, 500, 502, 503, 504].includes(error.status) || failures >= 2)) throw error
+          interrupted = true
           const current = await readEntry(entry.key)
           if (!current) throw error
           if (committed(current) > committed(entry)) failures = 0
@@ -680,6 +761,11 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       await saveEntry(complete)
       partials.delete(item.id)
       saved.set(item.id, complete)
+      const blob = await cover
+      await attachCover(complete, blob)
+      if (!blob && interrupted) {
+        fetchCover(item.id, thumbnail, signal).then(retry => attachCover(complete, retry))
+      }
       return complete
     } catch (error) {
       const current = await readEntry(entry.key)

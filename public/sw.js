@@ -21,7 +21,7 @@ self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
   if (url.origin !== location.origin) return
-  const match = /^\/offline\/([a-f0-9-]{36})\/(audio|visual)$/.exec(url.pathname)
+  const match = /^\/offline\/([a-f0-9-]{36})\/(audio|visual|cover)$/.exec(url.pathname)
   if (match && ['GET', 'HEAD'].includes(request.method)) {
     event.respondWith(localMedia(request, match[1], match[2]))
     return

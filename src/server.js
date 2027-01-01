@@ -4,6 +4,7 @@ import express from 'express'
 import { origin, port, settings } from './config.js'
 import { createShortcuts } from './shortcuts.js'
 import { createHandoff } from './handoff.js'
+import { downloadCover } from './download-cover.js'
 import { briefingRoutes } from './briefing.js'
 import { createReader } from './reading.js'
 import { transcriptCache } from './transcript-cache.js'
@@ -315,6 +316,16 @@ app.post('/api/media/issue', (req, res) => {
       ![ready, error].every(value => Number.isInteger(value) && value >= 0 && value <= 4)) return res.sendStatus(400)
   console.info('Player:', mode, format, event, 'ready', ready, 'error', error)
   res.status(204).end()
+})
+app.post('/api/media/cover/:id', async (req, res) => {
+  const { id } = req.params
+  if (videoId(id) !== id) throw new AppError(400, 'Identificativo non valido.')
+  allow('download-cover', req.sessionId, 120, 60000)
+  const controller = new AbortController()
+  res.once('close', () => controller.abort())
+  const cover = await downloadCover(id, req.body?.thumbnail, controller.signal)
+  if (!cover) return res.status(404).end()
+  res.type(cover.type).send(cover.data)
 })
 app.get('/api/media/qualities/:id', async (req, res) => {
   const { id } = req.params

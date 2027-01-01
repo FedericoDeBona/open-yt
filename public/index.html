@@ -194,7 +194,8 @@
           <img id="glow" alt="">
           <div id="stage" role="group" aria-label="Lettore">
             <video id="video" playsinline preload="none" hidden></video>
-            <div id="audio-panel" hidden><img id="cover" alt=""><audio id="audio" preload="none"></audio></div>
+            <div id="audio-panel" hidden><span class="local-art" data-icon="music"></span><img id="cover" alt=""><audio id="audio" preload="none"></audio></div>
+            <div id="local-info"><h2></h2><p></p></div>
             <button id="song-info" aria-label="Apri brano" aria-keyshortcuts="I">
               <strong></strong><span></span>
             </button>
@@ -205,6 +206,7 @@
             <span id="buffering" role="status" hidden></span>
             <div class="player-top">
               <button class="icon-button" id="minimize" aria-label="Riduci lettore" data-icon="down"></button>
+              <span id="local-label" data-icon="download">Offline</span>
               <div id="player-mode">
                 <button data-mode="audio" data-icon="audio" aria-label="Passa a solo audio">Audio</button>
                 <button data-mode="video" data-icon="video" aria-label="Passa al video" hidden>Video</button>
@@ -222,9 +224,12 @@
               <div id="setting-choices" role="group" aria-labelledby="setting-title"></div>
             </div>
             <div class="transport">
+              <button id="local-speed" aria-label="Velocità di riproduzione" aria-controls="playback-settings">1×</button>
+              <button class="icon-button local-skip" data-offset="-10" aria-label="Indietro di 10 secondi" data-icon="skip">10</button>
               <button class="icon-button" data-shuffle data-icon="shuffle" aria-label="Riproduzione casuale"></button>
               <button class="icon-button" id="previous" data-icon="previous" aria-label="Precedente"></button>
               <button class="icon-button" data-toggle aria-label="Riproduci" data-icon="play"></button>
+              <button class="icon-button local-skip" data-offset="10" aria-label="Avanti di 10 secondi" data-icon="skip">10</button>
               <button class="icon-button" id="next" data-icon="next" aria-label="Successivo"></button>
               <button class="icon-button" data-repeat aria-label="Ripetizione" data-icon="all"></button>
             </div>

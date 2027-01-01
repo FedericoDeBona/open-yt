@@ -5,11 +5,15 @@ export const downloadLabel = id => album(id) ? 'Scarica album' : 'Scarica playli
 
 // Start a fresh cursor chain. Browsing consumes its own single-use cursors,
 // and a seeded watch rail can contain just a fraction of a regular playlist.
-export async function playlistPlan(item, fetchPage) {
+export async function playlistPlan(item, fetchPage, rememberCover) {
   const music = album(item.id) || item.source === 'music' || item.fromMusic
   const tracks = await quickTracks({
     ...item, fromMusic: !!music, seed: item.id.startsWith('RD') ? item.seed : undefined
   }, fetchPage, Infinity)
+  for (const track of tracks) {
+    const cover = track.thumbnail || (album(item.id) && item.thumbnail)
+    if (cover) rememberCover?.(track.id, cover)
+  }
   return tracks.filter(row => /^[\w-]{11}$/.test(row.id)).map(row => ({
     id: row.id, title: row.title || 'Brano', author: row.author || (music && item.author) || '',
     duration: row.duration, fromMusic: !!row.fromMusic, isMusic: !!row.isMusic

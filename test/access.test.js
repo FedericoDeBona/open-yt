@@ -990,3 +990,21 @@ test('offline history requires the downloading account and deduplicates replayed
   assert.equal((await post({ id: 'another1234' })).status, 409)
   assert.deepEqual(stats, ['play', '75.000', '44.000'])
 })
+
+test('download covers require a session, accept only video IDs and return a private image', async t => {
+  signIn(t, 'cover-test')
+  const client = globalThis.fetch
+  const request = (id, headers = { Cookie: sessionCookieFor() }) =>
+    client(origin + '/api/media/cover/' + id, { method: 'POST', headers })
+  const image = Buffer.from([255, 216, 255, 217])
+  const upstream = t.mock.method(globalThis, 'fetch', async () => new Response(image, { headers: { 'Content-Type': 'image/jpeg' } }))
+  assert.equal((await request('example1234', {})).status, 401)
+  assert.equal((await request('invalid')).status, 400)
+  const response = await request('example1234')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('content-type'), 'image/jpeg')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), image)
+  assert.equal(upstream.mock.callCount(), 1)
+  assert.equal(upstream.mock.calls[0].arguments[0], 'https://i.ytimg.com/vi/example1234/maxresdefault.jpg')
+})

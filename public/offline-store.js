@@ -33,6 +33,21 @@ export const readEntry = key => read('items', key)
 export const entries = () => transaction('items', 'readonly', tx => tx.objectStore('items').getAll())
 export const saveEntry = entry => transaction('items', 'readwrite', tx => tx.objectStore('items').put(entry))
 
+export async function saveCover(key, blob) {
+  // A background fetch must never resurrect a removed download.
+  return transaction(['items', 'chunks'], 'readwrite', tx => {
+    const items = tx.objectStore('items')
+    const request = items.get(key)
+    request.onsuccess = () => {
+      const entry = request.result
+      if (!entry?.ready || entry.cover) return
+      tx.objectStore('chunks').put(blob, [key, 'cover'])
+      entry.cover = blob.size
+      items.put(entry)
+    }
+  })
+}
+
 export function removeEntry(key) {
   return removeEntries([key])
 }
@@ -124,6 +139,13 @@ export function byteRange(header, size) {
 export async function localMedia(request, key, kind) {
   const entry = await read('items', key)
   if (!entry?.ready || !entry[kind]) return new Response(null, { status: 404 })
+  if (kind === 'cover') {
+    const blob = await read('chunks', [key, kind])
+    if (!blob) return new Response(null, { status: 404 })
+    return new Response(request.method === 'HEAD' ? null : blob, { headers: {
+      'Content-Type': blob.type, 'Content-Length': String(blob.size), 'Cache-Control': 'no-store'
+    } })
+  }
   const { type, size } = entry[kind]
   const range = request.headers.get('range')
   const bounds = byteRange(range, size)

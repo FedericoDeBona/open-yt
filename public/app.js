@@ -1,5 +1,5 @@
 import { album, downloadLabel } from './download-playlists.js'
-import { createDownloads, downloadHistory, offlineOwner, ownerKey } from './downloads.js'
+import { coverPath, createDownloads, downloadHistory, offlineOwner, ownerKey } from './downloads.js'
 import { briefingView } from './briefing.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
@@ -562,7 +562,23 @@ function artwork(image, id, size = 'mqdefault') {
   image.src = 'https://i.ytimg.com/vi/' + id + '/' + size + '.jpg'
 }
 
-function musicArtwork(image, item, compact = false) {
+function offlineArtwork(download) {
+  const src = coverPath(download)
+  const glow = $('#glow')
+  for (const image of [ui.cover, glow]) {
+    image.onerror = image.onload = null
+    delete image.dataset.video
+    image.classList.remove('loaded')
+    image.removeAttribute('src')
+  }
+  ui.audioPanel.querySelector('.ambient')?.remove()
+  if (!src) return
+  glow.src = src
+  glow.classList.add('loaded')
+  musicArtwork(ui.cover, { id: download.key, thumbnail: src }, false, true)
+}
+
+function musicArtwork(image, item, compact = false, local = false) {
   if (image.dataset.video === item.id && image.classList.contains('loaded')) return
   image.dataset.video = item.id
   image.classList.remove('loaded')
@@ -577,7 +593,7 @@ function musicArtwork(image, item, compact = false) {
   const sizes = compact || navigator.connection?.saveData
     ? ['mqdefault', 'hqdefault']
     : ['maxresdefault', 'sddefault', 'hqdefault', 'mqdefault']
-  const alternatives = video ? sizes.map(size => 'https://i.ytimg.com/vi/' + video + '/' + size + '.jpg') : []
+  const alternatives = video && !local ? sizes.map(size => 'https://i.ytimg.com/vi/' + video + '/' + size + '.jpg') : []
   const sources = [...new Set([!still && original, ...alternatives, original].filter(Boolean))]
 
   function next() {
@@ -1470,6 +1486,14 @@ const updateSpeed = controls.setting($('#speed'), [
   [1, '1×', '1× · Normale'], [.5, '0,5×'], [.75, '0,75×'], [1.25, '1,25×'],
   [1.5, '1,5×'], [1.75, '1,75×'], [2, '2×']
 ], setSpeed)
+$('#local-speed').onclick = event => {
+  event.stopPropagation()
+  if ($('#playback-settings').hidden) $('#player-settings').click()
+  $('#speed').click()
+}
+for (const button of $$('.local-skip')) {
+  button.onclick = () => controls.skip(Number(button.dataset.offset), true)
+}
 const quality = $('#quality')
 const updateQuality = controls.setting(quality, [], selectQuality)
 const preferredLanguage = playerLanguage($('#player-language'), lang => {
@@ -1542,6 +1566,7 @@ function changeAudio(now, selected, lang) {
 
 function setSpeed(rate) {
   updateSpeed(rate)
+  $('#local-speed').textContent = $('#speed strong').textContent
   for (const media of [ui.audio, ui.video]) {
     media.defaultPlaybackRate = rate
     media.playbackRate = rate
@@ -2154,7 +2179,8 @@ function updateNow(item, ticket) {
   const bars = node('span', 'now-bars')
   bars.setAttribute('aria-hidden', 'true')
   bars.append(node('i'), node('i'), node('i'))
-  nowButton.replaceChildren(bars, ...itemContent(state.now.item))
+  if (state.now.download) nowButton.replaceChildren()
+  else nowButton.replaceChildren(bars, ...itemContent(state.now.item))
   $('#mini-title').textContent = item.title || 'Video YouTube'
   ui.nowTitle.textContent = item.title || 'Video YouTube'
   ui.nowAuthor.textContent = item.author || 'YouTube'
@@ -2162,6 +2188,10 @@ function updateNow(item, ticket) {
     const label = state.now.item.fromMusic ? songLabel(item) : item
     $('#song-info strong').textContent = label.title || ui.nowTitle.textContent
     $('#song-info span').textContent = label.author || ui.nowAuthor.textContent
+    if (state.now.download) {
+      $('#local-info h2').textContent = $('#song-info strong').textContent
+      $('#local-info p').textContent = $('#song-info span').textContent
+    }
     $('#song-info').setAttribute('aria-label', 'Apri ' + ui.nowTitle.textContent + ' · ' + ui.nowAuthor.textContent)
   }
   const channel = $('#watch-channel')
@@ -2211,10 +2241,13 @@ function publishPosition(media) {
 
 function publishMetadata(item) {
   if ('mediaSession' in navigator && 'MediaMetadata' in window) {
+    const download = state.now?.download
+    const artwork = download ? [] : [{ src: 'https://i.ytimg.com/vi/' + item.id + '/hqdefault.jpg', sizes: '480x360', type: 'image/jpeg' }]
+    if (download?.cover) artwork.push({ src: coverPath(download) })
     navigator.mediaSession.metadata = new MediaMetadata({
       title: item.title || 'Video YouTube',
       artist: item.author || '',
-      artwork: state.now?.download ? [{ src: '/icon.png' }] : [{ src: 'https://i.ytimg.com/vi/' + item.id + '/hqdefault.jpg', sizes: '480x360', type: 'image/jpeg' }]
+      artwork
     })
   }
 }
@@ -2234,6 +2267,7 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
   if (!explicitMode) mode = startMode(item, mode, state.now?.item)
   state.mode = download && !download.visual ? 'audio' : playbackMode(mode, desktop.matches, item, expand)
   ui.player.classList.toggle('local-player', !!download)
+  ui.player.classList.toggle('local-single', !!download && !download.group)
   ui.player.classList.toggle('local-audio', !!download && !download.visual)
   scrubbing = false
   setSpeed(1)
@@ -2301,12 +2335,7 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
     now.watchdog = setInterval(() => checkPlayback(now, media), 1000)
   }
   if (download) {
-    for (const image of [ui.cover, $('#glow')]) {
-      image.onerror = null
-      delete image.dataset.video
-      image.src = '/icon.png'
-      image.classList.add('loaded')
-    }
+    offlineArtwork(download)
   } else {
     musicArtwork(ui.cover, item)
     artwork($('#glow'), item.id)
@@ -4912,7 +4941,11 @@ for (const dialog of [$('#download-dialog'), queueDialog, $('#brief-dialog'), ui
 const offlineHistory = downloadHistory({ api, positions, updated: () => invalidatePreview('/library/history') })
 const downloads = createDownloads({
   api, node, notify, positions, state, codecs, language: preferredLanguage, ticket: randomTicket, durationText,
-  stop: closePlayer, play: playDownload
+  stop: closePlayer, play: playDownload,
+  coverChanged(download) {
+    offlineArtwork(download)
+    publishMetadata(download.item)
+  }
 })
 function playDownload(download, advancing = false) {
   const { item } = download
