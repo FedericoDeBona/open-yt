@@ -52,21 +52,41 @@ async function frame({ id, time, end, short }, connected) {
   }
 }
 
-// Reject blank frames, including a black transition or a transparent
-// placeholder. Cross-origin thumbnails are loaded with CORS for sampling.
-function usable(image) {
-  const sample = document.createElement('canvas')
-  sample.width = sample.height = 16
-  const ctx = sample.getContext('2d')
-  ctx.drawImage(image, 0, 0, 16, 16)
-  const { data } = ctx.getImageData(0, 0, 16, 16)
-  let min = 255, max = 0
-  for (let i = 0; i < data.length; i += 4) {
-    const light = (data[i] + data[i + 1] + data[i + 2]) * data[i + 3] / 765
-    min = Math.min(min, light)
-    max = Math.max(max, light)
+// Measure edge detail at card size. A high-resolution file can still
+// contain a blurry scene between a sharp channel banner and subtitles.
+export function hasDetail(data, width, height) {
+  const gray = new Float32Array(width * height)
+  for (let i = 0, j = 0; i < gray.length; i++, j += 4) {
+    gray[i] = (data[j] + 2 * data[j + 1] + data[j + 2]) * data[j + 3] / 1020
   }
-  return max - min > 12
+  // Mean squared Laplacian, excluding the borders of the crop.
+  let energy = 0
+  for (let y = 5; y < height - 5; y++) {
+    for (let i = y * width + 5; i < (y + 1) * width - 5; i++) {
+      const edge = 4 * gray[i] - gray[i - 1] - gray[i + 1] - gray[i - width] - gray[i + width]
+      energy += edge * edge
+    }
+  }
+  return energy > 45 * (width - 10) * (height - 10)
+}
+
+function verticalClip(image) {
+  const aspect = (image.naturalWidth || image.width) / (image.naturalHeight || image.height)
+  return aspect < 0.6 && (image.tagName === 'CANVAS' || image.src.startsWith('https://i.ytimg.com/'))
+}
+
+function usable(image) {
+  const w = image.naturalWidth || image.width
+  const h = image.naturalHeight || image.height
+  const sample = document.createElement('canvas')
+  const width = sample.width = 240
+  const height = sample.height = verticalClip(image) ? 112 : 135
+  const scale = Math.max(width / w, height / h)
+  const top = verticalClip(image) ? 0.195 : h > w ? 0.24 : 0.5
+  const ctx = sample.getContext('2d')
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(image, (width - w * scale) / 2, (height - h * scale) * top, w * scale, h * scale)
+  return hasDetail(ctx.getImageData(0, 0, width, height).data, width, height)
 }
 
 async function photo(url) {
@@ -132,9 +152,7 @@ function paint(slot, source) {
   else image.alt = ''
   const aspect = (source.naturalWidth || source.width) / (source.naturalHeight || source.height)
   if (aspect < 1) image.classList.add('portrait')
-  if (aspect < 0.6 && (source.tagName === 'CANVAS' || source.src.startsWith('https://i.ytimg.com/'))) {
-    image.classList.add('vertical-clip')
-  }
+  if (verticalClip(source)) image.classList.add('vertical-clip')
   slot.replaceChildren(image)
 }
 

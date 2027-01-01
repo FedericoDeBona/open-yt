@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { citedPictures, coverReference, findCovers, selectPictures } from '../src/briefing-covers.js'
 import { createBriefing } from '../src/briefing.js'
 import { articlePhoto, commonsThumbnail } from '../src/sources.js'
-import { frameTime, largeEnough, pictureChoices } from '../public/briefing-pictures.js'
+import { frameTime, hasDetail, largeEnough, pictureChoices } from '../public/briefing-pictures.js'
 import { sectionsFor } from '../public/briefing-model.js'
 
 const lookup = (articles, search) => findCovers(articles, search, [], async () => [])
@@ -241,4 +241,18 @@ test('a city, a foreign court or a name in passing cannot justify an illustratio
   assert.equal(await run('Sentenza della Corte costituzionale', 'Corte costituzionale', 'luogo', 'Austrian_Court.jpg'), undefined)
   assert.equal(await run('Nuovo accordo sul clima', 'Amalia Rossi', 'persona', 'Rossi.jpg'), undefined)
   assert.equal(await run('Rossi firma un accordo sul clima', 'Amalia Rossi', 'persona', 'Rossi.jpg'), 'Amalia Rossi')
+})
+
+test('detail is measured on the visible crop, ignoring blank frames and smooth gradients', () => {
+  const sample = light => {
+    const data = new Uint8ClampedArray(240 * 112 * 4)
+    for (let i = 0; i < data.length; i += 4) {
+      data.fill(light((i / 4) % 240), i, i + 3)
+      data[i + 3] = 255
+    }
+    return hasDetail(data, 240, 112)
+  }
+  assert.equal(sample(() => 130), false)
+  assert.equal(sample(x => x), false)
+  assert.equal(sample(x => x < 120 ? 16 : 225), true)
 })
