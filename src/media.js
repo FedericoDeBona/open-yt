@@ -299,10 +299,58 @@ async function* mediaBody(response, stream, mode, signal) {
   }
 }
 
+// Full, unbounded requests can arrive at little more than playback speed.
+// Keep one ordered HTTP response to the browser. At most three 1 MiB parts
+// per track are in flight, even when the browser stops draining the socket.
+const downloadPart = 1024 * 1024
+const downloadWindow = 3
+
+async function* downloadBody(first, stream, mode, total, signal) {
+  const etag = first.headers.get('etag')
+  const modified = first.headers.get('last-modified')
+  async function load(start) {
+    const end = Math.min(start + downloadPart, total) - 1
+    const range = 'bytes=' + start + '-' + end
+    const response = start === 0 ? first : await openMedia(stream, range, signal)
+    const part = mediaRange(response)
+    if (response.status !== 206 || part?.start !== start || part.end !== end || part.total !== total ||
+        (etag && response.headers.get('etag') !== etag) ||
+        (modified && response.headers.get('last-modified') !== modified)) {
+      await response.body?.cancel()
+      throw new AppError(502, 'Il file è cambiato durante il download.', 'media_range_mismatch')
+    }
+    const data = Buffer.allocUnsafe(end - start + 1)
+    let offset = 0
+    for await (const chunk of mediaBody(response, stream, mode, signal)) {
+      data.set(chunk, offset)
+      offset += chunk.length
+    }
+    signal.throwIfAborted()
+    if (offset !== data.length) throw new AppError(502, 'Download incompleto.', 'media_truncated')
+    return data
+  }
+
+  let next = 0
+  const pending = []
+  while (pending.length || next < total) {
+    signal.throwIfAborted()
+    while (pending.length < downloadWindow && next < total) {
+      // A later part can fail before the oldest one completes.
+      pending.push(load(next).catch(error => ({ error })))
+      next += downloadPart
+    }
+    const part = await pending.shift()
+    if (part.error) throw part.error
+    yield part
+  }
+}
+
 export async function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0, track = '') {
   const segment = req.params.segment
   if (segment && !/^\d{1,15}-\d{1,15}$/.test(segment)) throw new AppError(416, 'Frammento non valido.')
-  const range = playlist ? 'bytes=0-131071' : segment ? 'bytes=' + segment : req.get('range')
+  const download = req.query.download === '1' && req.method === 'GET' && !playlist && !segment && !req.get('range')
+  const range = download ? 'bytes=0-' + (downloadPart - 1)
+    : playlist ? 'bytes=0-131071' : segment ? 'bytes=' + segment : req.get('range')
   if (range && !/^bytes=(?:\d{1,15}-\d{0,15}|-\d{1,15})$/.test(range)) {
     throw new AppError(416, 'Intervallo di riproduzione non valido.')
   }
@@ -359,6 +407,20 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
     res.status(upstream.status)
     if (mode === 'visual' && stream.item?.height) res.set('X-Video-Height', String(stream.item.height))
     res.set({ 'Accept-Ranges': 'bytes', 'Content-Type': stream.type || (mode === 'audio' ? 'audio/mp4' : 'video/mp4'), 'Cache-Control': 'private, no-store' })
+    // A server ignoring Range may still return a complete 200 response.
+    if (download && upstream.status === 206) {
+      const first = mediaRange(upstream)
+      if (!first || !matchesRange(upstream, range)) {
+        await upstream.body?.cancel()
+        throw new AppError(502, 'Intervallo iniziale non valido.', 'media_range_mismatch')
+      }
+      res.status(200).set('Content-Length', String(first.total))
+      try {
+        return await pipeline(downloadBody(upstream, stream, mode, first.total, controller.signal), res)
+      } finally {
+        controller.abort()
+      }
+    }
     for (const header of ['content-length', 'content-range']) {
       const value = upstream.headers.get(header)
       if (value) res.set(header, value)

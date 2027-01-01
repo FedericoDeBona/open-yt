@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { downloadTracks, transferStatus } from '../public/downloads.js'
 import assert from 'node:assert/strict'
 import { byteRange, writeTrack } from '../public/offline-store.js'
 
@@ -61,4 +62,48 @@ test('storage exhaustion stops the transfer and releases the reader', async () =
   const error = new DOMException('Full', 'QuotaExceededError')
   await assert.rejects(writeTrack(response, 'audio', async () => { throw error }, () => {}), { name: error.name })
   assert.equal(cancelled, true)
+})
+
+
+test('audio and video open concurrently with a single total and monotonic progress', { timeout: 2000 }, async t => {
+  const ready = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === 'audio') await ready.promise
+    else ready.resolve()
+    return new Response(url, { headers: { 'content-length': url.length, 'x-video-height': '720',
+      'content-type': url === 'audio' ? 'audio/mp4' : 'video/mp4' } })
+  })
+  const entry = { height: 720 }
+  const progress = []
+  const store = (_, kind, response, report) => writeTrack(response, kind, () => {}, report)
+  await downloadTracks(entry, { audio: 'audio', visual: 'visual' }, new AbortController(),
+    (bytes, total) => progress.push([bytes, total]), store)
+  assert.equal(entry.size, 11)
+  assert.equal(entry.audio.size, 5)
+  assert.equal(entry.visual.size, 6)
+  assert.deepEqual(progress.at(-1), [11, 11])
+  assert.ok(progress.every(([bytes, total], i) => total === 11 && (!i || progress[i - 1][0] <= bytes)))
+})
+
+test('a failed track aborts its sibling and waits for outstanding writes before cleanup', async t => {
+  const controller = new AbortController()
+  let finished = false
+  t.mock.method(globalThis, 'fetch', async () => new Response('ok', { headers: {
+    'content-length': 2, 'x-video-height': 360
+  } }))
+  async function store(_, kind) {
+    if (kind === 'visual') throw new Error('test failure')
+    await new Promise(resolve => controller.signal.addEventListener('abort', resolve, { once: true }))
+    await new Promise(resolve => setImmediate(resolve))
+    finished = true
+  }
+  await assert.rejects(downloadTracks({ height: 360 }, { audio: 'a', visual: 'v' }, controller, () => {}, store), /test failure/)
+  assert.equal(finished, true)
+})
+
+test('the progress label shows one percentage, speed and time remaining', () => {
+  assert.equal(transferStatus({ stage: 'Preparazione…' }), 'Preparazione…')
+  assert.equal(transferStatus({ bytes: 1e6, total: 4e6, rate: 50000 }), '25% · 1 MB di 4 MB · 50 kB/s · circa 1 min')
+  assert.match(transferStatus({ bytes: 1e6, total: 4e6, rate: 1e6 }), /1 MB\/s · circa 3 s/)
+  assert.match(transferStatus({ bytes: 4e6, total: 4e6, rate: 1e6 }), /Salvataggio/)
 })

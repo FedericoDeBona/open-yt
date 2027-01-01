@@ -12,6 +12,58 @@ function space(bytes) {
   return bytes >= 1e9 ? number.format(bytes / 1e9) + ' GB' : number.format(bytes / 1e6) + ' MB'
 }
 
+export function transferStatus({ stage, bytes, total, rate }) {
+  if (!total) return stage
+  const parts = [Math.floor(bytes / total * 100) + '%', space(bytes) + ' di ' + space(total)]
+  if (bytes === total) parts.push('Salvataggio…')
+  else if (rate > 0) {
+    const seconds = Math.ceil((total - bytes) / rate)
+    parts.push(space(rate) + '/s', 'circa ' + (seconds < 60 ? seconds + ' s' : Math.ceil(seconds / 60) + ' min'))
+  }
+  return parts.join(' · ')
+}
+
+// Wait for both lengths before writing. On failure cancel the other reader
+// and wait for its last IndexedDB transaction before removing partial data.
+export async function downloadTracks(entry, urls, controller, report, store = storeTrack) {
+  const { signal } = controller
+  const kinds = Object.keys(urls)
+  const open = async kind => {
+    const response = await fetch(urls[kind], { signal })
+    if (!response.ok) throw new Error('Formato non disponibile per il download.')
+    if (kind === 'visual' && Number(response.headers.get('X-Video-Height')) !== entry.height) {
+      throw new Error('Risoluzione non più disponibile. Scegli un’altra qualità.')
+    }
+    const size = Number(response.headers.get('content-length'))
+    if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Dimensione del file non disponibile.')
+    return { kind, response, size, bytes: 0 }
+  }
+  let pending = kinds.map(open)
+  try {
+    const tracks = await Promise.all(pending)
+    entry.size = tracks.reduce((sum, track) => sum + track.size, 0)
+    const storage = await navigator.storage?.estimate?.().catch(() => null)
+    if (storage && storage.quota - storage.usage < entry.size) {
+      throw new Error('Spazio insufficiente. Elimina un download e riprova.')
+    }
+    signal.throwIfAborted()
+    report(0, entry.size)
+    pending = tracks.map(async track => {
+      entry[track.kind] = await store(entry.key, track.kind, track.response, bytes => {
+        signal.throwIfAborted()
+        track.bytes = bytes
+        report(tracks.reduce((sum, part) => sum + part.bytes, 0), entry.size)
+      })
+    })
+    await Promise.all(pending)
+    signal.throwIfAborted()
+  } catch (error) {
+    controller.abort(error)
+    await Promise.allSettled(pending)
+    throw error
+  }
+}
+
 export function offlineOwner() {
   return localStorage.getItem(ownerKey)
 }
@@ -207,8 +259,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     for (const wrap of job.views) {
       const bar = wrap.firstChild
       if (job.total) bar.value = job.bytes / job.total
-      wrap.lastChild.textContent = job.stage + (job.total ? ' · ' + Math.floor(100 * bar.value) + '% · ' +
-        space(job.bytes) + ' di ' + space(job.total) : '')
+      wrap.lastChild.textContent = transferStatus(job)
     }
   }
 
@@ -264,21 +315,23 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     const lang = language()
     try {
       await saveEntry(entry)
+      const urls = {}
       for (const kind of height ? ['audio', 'visual'] : ['audio']) {
-        signal.throwIfAborted()
-        const visual = kind === 'visual'
-        const url = sourcePath(ticket(), item.id, kind, false, 0, codecs[kind], visual ? height : 0, '', lang)
-        const response = await fetch(url, { signal })
-        if (visual && response.ok && Number(response.headers.get('X-Video-Height')) !== height) {
-          throw new Error('Risoluzione non più disponibile. Scegli un’altra qualità.')
-        }
-        const storage = await navigator.storage?.estimate?.().catch(() => null)
-        if (storage && storage.quota - storage.usage < Number(response.headers.get('content-length'))) {
-          throw new Error('Spazio insufficiente. Elimina un download e riprova.')
-        }
-        job.stage = visual ? 'Video 2/2' : height ? 'Audio 1/2' : 'Audio'
-        entry[kind] = await storeTrack(entry.key, kind, response, (bytes, total) => {
-          signal.throwIfAborted()
+        const path = sourcePath(ticket(), item.id, kind, false, 0, codecs[kind], kind === 'visual' ? height : 0, '', lang)
+        urls[kind] = path + (path.includes('?') ? '&' : '?') + 'download=1'
+      }
+      const samples = []
+      const sample = () => {
+        const now = performance.now()
+        while (samples.length > 1 && samples[1].at <= now - 5000) samples.shift()
+        samples.push({ bytes: job.bytes, at: now })
+        const elapsed = now - samples[0].at
+        job.rate = elapsed >= 750 ? 1000 * (job.bytes - samples[0].bytes) / elapsed : 0
+        update(job)
+      }
+      const timer = setInterval(sample, 500)
+      try {
+        await downloadTracks(entry, urls, controller, (bytes, total) => {
           job.bytes = bytes
           job.total = total
           if (!bytes || bytes === total || Date.now() - job.updated > 150) {
@@ -286,9 +339,9 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
             update(job)
           }
         })
-        entry.size += entry[kind].size
+      } finally {
+        clearInterval(timer)
       }
-      signal.throwIfAborted()
       if (offlineOwner() !== entry.owner) throw new Error('Account cambiato.')
       entry.ready = Date.now()
       await saveEntry(entry)
@@ -303,7 +356,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
 
   async function begin(item, height) {
     request?.abort()
-    const job = { item, height, stage: 'Preparazione…', controller: new AbortController(), views: [] }
+    const job = { item, height, bytes: 0, stage: 'Preparazione…', controller: new AbortController(), views: [] }
     jobs.set(item.id, job)
     showJob(job)
     render()

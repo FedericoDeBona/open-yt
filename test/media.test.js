@@ -31,8 +31,8 @@ async function setup(t, respond, url = origin + '/file') {
     server.close(resolve)
     server.closeAllConnections()
   }))
-  const play = (mode = 'visual', method = 'GET') => clientFetch('http://127.0.0.1:' + server.address().port + '/' + mode, {
-    method, headers: { range: 'bytes=10-11' }
+  const play = (mode = 'visual', method = 'GET', range = 'bytes=10-11') => clientFetch('http://127.0.0.1:' + server.address().port + '/' + mode, {
+    method, headers: range ? { range } : {}
   })
   return { play, upstream, account, log }
 }
@@ -274,4 +274,74 @@ test('a short response can be repaired once, including a full-file request', asy
   assert.equal(await response.text(), 'abcd')
   assert.equal(upstream.mock.calls[1].arguments[1].headers.range, 'bytes=2-3')
   assert.equal(log.mock.callCount(), 0)
+})
+
+const block = 1024 * 1024
+function rangeResponse(start, end, total, etag = '"one"') {
+  return new Response(Buffer.alloc(end - start + 1, start / block), {
+    status: 206, headers: { 'content-range': 'bytes ' + start + '-' + end + '/' + total, etag }
+  })
+}
+
+test('offline transfer prefetches three ranges and streams a single ordered file with an exact tail', { timeout: 5000 }, async t => {
+  const size = block * 4 + 17
+  const third = Promise.withResolvers()
+  const { play, upstream } = await setup(t, async (_, { headers }) => {
+    const [start, end] = headers.range.slice(6).split('-').map(Number)
+    if (start === block) await third.promise
+    if (start === block * 2) third.resolve()
+    return rangeResponse(start, end, size)
+  })
+  const response = await play('visual?download=1', 'GET', null)
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-length'), String(size))
+  assert.equal(response.headers.get('content-range'), null)
+  const data = Buffer.from(await response.arrayBuffer())
+  assert.equal(data.length, size)
+  for (let i = 0; i < 5; i++) {
+    const end = Math.min(size, (i + 1) * block)
+    assert.deepEqual(data.subarray(i * block, end), Buffer.alloc(end - i * block, i))
+    assert.equal(upstream.mock.calls[i].arguments[1].headers.range, 'bytes=' + i * block + '-' + (end - 1))
+  }
+  assert.equal(upstream.mock.callCount(), 5)
+})
+
+test('offline download handles short tracks, a server ignoring Range and an explicit player range', async t => {
+  const { play, upstream } = await setup(t, () => partial())
+  upstream.mock.mockImplementationOnce(() => rangeResponse(0, 3, 4))
+  const short = await play('audio?download=1', 'GET', null)
+  assert.equal(short.status, 200)
+  assert.equal((await short.arrayBuffer()).byteLength, 4)
+  upstream.mock.mockImplementationOnce(() => new Response('body', { headers: { 'content-length': 4 } }), 1)
+  assert.equal(await (await play('audio?download=1', 'GET', null)).text(), 'body')
+  assert.equal((await play('visual?download=1')).status, 206)
+  assert.equal(upstream.mock.calls[2].arguments[1].headers.range, 'bytes=10-11')
+  assert.equal(upstream.mock.callCount(), 3)
+})
+
+test('offline ranges reject an incorrect start, changed length or changed representation', async t => {
+  const size = block + 2
+  const { play, upstream } = await setup(t, () => rangeResponse(0, block - 1, size))
+  upstream.mock.mockImplementationOnce(partial)
+  assert.equal((await play('audio?download=1', 'GET', null)).status, 502)
+  for (const bad of [rangeResponse(block - 1, size - 1, size), rangeResponse(block, size - 1, size + 1),
+    rangeResponse(block, size - 1, size, '"two"')]) {
+    upstream.mock.mockImplementationOnce(() => bad, upstream.mock.callCount() + 1)
+    await assert.rejects(async () => (await play('visual?download=1', 'GET', null)).arrayBuffer())
+  }
+})
+
+test('cancelling an offline download aborts the bounded prefetch window', { timeout: 5000 }, async t => {
+  const waiting = []
+  const { play, upstream } = await setup(t, (_, { headers, signal }) => {
+    if (headers.range.startsWith('bytes=0-')) return rangeResponse(0, block - 1, 50 * block)
+    waiting.push(signal)
+    return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+  })
+  const response = await play('visual?download=1', 'GET', null)
+  assert.ok(waiting.length >= 2 && waiting.length <= 3)
+  const stopped = waiting.map(signal => once(signal, 'abort'))
+  await response.body.cancel()
+  await Promise.all(stopped)
+  assert.ok(upstream.mock.callCount() <= 4)
 })

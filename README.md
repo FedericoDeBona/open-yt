@@ -132,11 +132,11 @@ For updates, run `git pull --ff-only`, `npm ci` and `npm test` from the checkout
 
 ## Offline playback
 
-Choose **Scarica** on the player, or long press or right-click an item and choose **Scarica**. Select **Solo audio** or one of the available video resolutions up to 1080p. Keep NanniTube open until the transfer finishes. The progress bar shows each track separately. You can close the dialog and check progress or cancel in **Account → Download**. On desktop, **Download** is also in the sidebar.
+Choose **Scarica** on the player, or long press or right-click an item and choose **Scarica**. Select **Solo audio** or one of the available video resolutions up to 1080p. Keep NanniTube open until the transfer finishes. Audio and video download together. A single progress bar shows total bytes, speed and estimated time remaining. You can close the dialog and check progress or cancel in **Account → Download**. On desktop, **Download** is also in the sidebar.
 
 Open the same browser profile or installed app without a network connection to see your downloads. Choose an item to resume playback. While online, start from **Download** to use the local copy. Playback history is queued locally after four seconds of playback and sent with a valid session when connectivity returns or the next time you open the app. Music keeps its resume point on the device. **Torna online** reopens the full app.
 
-Downloads require HTTPS or localhost, module service workers, IndexedDB and Web Locks. The service worker caches the public app shell. Only explicitly downloaded tracks are stored in IndexedDB, in 1 MiB chunks. The server relays the original streams without keeping a media library. API responses and login redirects stay out of the service worker cache. A file without a verifiable length cannot be downloaded.
+Downloads require HTTPS or localhost, module service workers, IndexedDB and Web Locks. The service worker caches the public app shell. Only explicitly downloaded tracks are stored in IndexedDB, in 1 MiB chunks. For offline transfers the server reads up to three 1 MiB ranges per track concurrently, verifies each range and sends them in order without keeping a media library. API responses and login redirects stay out of the service worker cache. A file without a verifiable length cannot be downloaded.
 
 Anyone with access to the browser profile can use the offline collection. Signing out through **Esci da questo browser** deletes local downloads and pending history. Clearing site data or running low on storage can also remove files. A cancelled or interrupted download must be restarted.
 
