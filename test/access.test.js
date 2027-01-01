@@ -599,6 +599,9 @@ test('quality stays bound to HLS segments and metadata without changing the defa
   }))
   const { upstream, bytes } = mockMediaRanges(t, formats)
   const read = url => get(url, { headers })
+  const qualities = origin + '/api/media/qualities/example1234'
+  assert.equal((await get(qualities)).status, 401)
+  assert.deepEqual(await (await read(qualities)).json(), { qualities: [1080, 720] })
   assert.equal((await read(base + '?quality=bogus')).status, 400)
   assert.equal((await read(base.replace('/visual/', '/audio/') + '?quality=720')).status, 400)
   const manifest = await read(base + '/index.m3u8?quality=720')
@@ -616,7 +619,9 @@ test('quality stays bound to HLS segments and metadata without changing the defa
   assert.equal(fps, 60)
   assert.deepEqual(item.qualities, [1080, 720])
   assert.equal((await read(base + '?quality=1080')).status, 404)
-  assert.equal((await read(base.replace(token, 'c'.repeat(64)))).status, 200)
+  const direct = await read(base.replace(token, 'c'.repeat(64)))
+  assert.equal(direct.status, 200)
+  assert.equal(direct.headers.get('x-video-height'), '1080')
   assert.equal(await (await read(base + '/' + segment)).text(), 'ab')
   assert.deepEqual(upstream, ['/720', '/1080', '/720'])
 })
@@ -939,4 +944,49 @@ test('Home keeps both YouTube cursors private and continues if a collection row 
   assert.equal(third.next, undefined)
   assert.deepEqual(third.shelves[0].items.map(i => i.id), ['aaaaaaaaaaa'])
   assert.deepEqual(requests, ['FEwhat_to_watch', 'main-2', 'rows-2', 'main-3', 'rows-3'])
+})
+
+test('the offline cache manifest includes the app shell only', async () => {
+  const response = await fetch(origin + '/offline-assets.js')
+  assert.equal(response.status, 200)
+  const manifest = await response.text()
+  const assets = JSON.parse(manifest.match(/assets = (\[.*\])/)[1])
+  for (const name of ['/index.html', '/app.js', '/downloads.js', '/offline-store.js', '/inter.woff2', '/library.css']) {
+    assert.ok(assets.includes(name), name)
+  }
+  assert.ok(assets.every(name => /^\/[a-z\d-]+\.\w+$/.test(name) && name !== '/sw.js'))
+  assert.match(manifest, /revision = "[0-9a-f]{64}"/)
+})
+
+test('offline history requires the downloading account and deduplicates replayed checkpoints', async t => {
+  const account = signIn(t, 'download-test')
+  write(accountFile, { ...account, progressKey: 'personal' })
+  const id = 'example1234'
+  const headers = { Cookie: sessionCookieFor(), 'Content-Type': 'application/json' }
+  const record = { id, play: 'a'.repeat(64), key: 'personal', mode: 'video', seconds: 10, position: 75 }
+  const post = (body, options = headers) => fetch(origin + '/api/media/offline-history',
+    { method: 'POST', headers: options, body: JSON.stringify({ ...record, ...body }) })
+  assert.equal((await post({}, {})).status, 401)
+  assert.equal((await post({ key: 'someone-else' })).status, 412)
+  for (const body of [{ play: 'no' }, { id: 'no' }, { seconds: 3 }, { position: -1 }, { mode: 'other' }]) {
+    assert.equal((await post(body)).status, 400)
+  }
+  const stats = []
+  const base = 'https://s.youtube.com/api/stats/'
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {}, client_name: 'TV', client_version: '1' },
+    getBasicInfo: async () => ({
+      basic_info: { duration: 100 }, cpn: 'test',
+      page: [{ playback_tracking: { videostats_playback_url: base + 'playback', videostats_watchtime_url: base + 'watchtime' } }]
+    }),
+    actions: {
+      execute: async () => ({ data: { continuationContents: { gridContinuation: { items: [{ tileRenderer: { contentId: id } }] } } } }),
+      stats: async (_, client, params) => { stats.push(params.cmt || 'play'); return { ok: true } }
+    }
+  }))
+  for (const position of [75, 75, 44]) {
+    assert.equal((await (await post({ position })).json()).positionSent, true)
+  }
+  assert.equal((await post({ id: 'another1234' })).status, 409)
+  assert.deepEqual(stats, ['play', '75.000', '44.000'])
 })

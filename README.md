@@ -130,6 +130,16 @@ For updates, run `git pull --ff-only`, `npm ci` and `npm test` from the checkout
 
 </details>
 
+## Offline playback
+
+Choose **Scarica** on the player, or long press or right-click an item and choose **Scarica**. Select **Solo audio** or one of the available video resolutions up to 1080p. Keep NanniTube open until the transfer finishes. The progress bar shows each track separately. You can close the dialog and check progress or cancel in **Account → Download**. On desktop, **Download** is also in the sidebar.
+
+Open the same browser profile or installed app without a network connection to see your downloads. Choose an item to resume playback. While online, start from **Download** to use the local copy. Playback history is queued locally after four seconds of playback and sent with a valid session when connectivity returns or the next time you open the app. Music keeps its resume point on the device. **Torna online** reopens the full app.
+
+Downloads require HTTPS or localhost, module service workers, IndexedDB and Web Locks. The service worker caches the public app shell. Only explicitly downloaded tracks are stored in IndexedDB, in 1 MiB chunks. The server relays the original streams without keeping a media library. API responses and login redirects stay out of the service worker cache. A file without a verifiable length cannot be downloaded.
+
+Anyone with access to the browser profile can use the offline collection. Signing out through **Esci da questo browser** deletes local downloads and pending history. Clearing site data or running low on storage can also remove files. A cancelled or interrupted download must be restarted.
+
 ## Optional AI features
 
 You can watch videos and manage playlists without configuring a model. Select **In breve** to see the overview and chapter titles. Open a chapter to read its summary and access two tabs. **Fatti** lists statements identified during summarization and **Minutaggi** lists playback timestamps. Only **Verifica** under an individual statement starts a check against external sources. Results and expandable sources appear under the selected statement. Opening a video does not start a summary.

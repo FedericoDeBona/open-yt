@@ -10,7 +10,8 @@ import { transcriptCache } from './transcript-cache.js'
 import { transcriptFallback } from './transcript-providers.js'
 import { codecProfile, validAudioTrack } from './formats.js'
 import { fileURLToPath } from 'node:url'
-import { timingSafeEqual } from 'node:crypto'
+import { readdir, readFile } from 'node:fs/promises'
+import { createHash, timingSafeEqual } from 'node:crypto'
 import { AppError, createSession, getSession, sessionLifetime, signOut } from './state.js'
 import { beginLogin, completeLogin, currentAccount, loginLifetime } from './google.js'
 import { relayMedia, resolveStream, searchMedia, videoId, youtubeThumb } from './media.js'
@@ -69,6 +70,19 @@ function allow(kind, key, limit, windowMs) {
 }
 
 app.get('/healthz', (req, res) => res.json({ ok: true }))
+// Version the entire public shell together, including transitive module
+// imports. A static-only deployment also changes the worker's import.
+const publicRoot = new URL('../public/', import.meta.url)
+app.get('/offline-assets.js', async (req, res) => {
+  const names = (await readdir(publicRoot)).filter(name =>
+    name !== 'sw.js' && /^[a-z0-9-]+\.(js|css|woff2|webmanifest|png|svg|ico|html)$/.test(name)).sort()
+  const hash = createHash('sha256')
+  const files = await Promise.all(names.map(name => readFile(new URL(name, publicRoot))))
+  names.forEach((name, i) => hash.update(name).update(files[i]))
+  const assets = names.map(name => '/' + name)
+  res.set('Cache-Control', 'no-cache').type('js').send(
+    'export const assets = ' + JSON.stringify(assets) + '\nexport const revision = "' + hash.digest('hex') + '"\n')
+})
 app.get('/auth/google', (req, res) => {
   allow('login', req.ip, 15, 10 * 60_000)
   try {
@@ -302,6 +316,14 @@ app.post('/api/media/issue', (req, res) => {
   console.info('Player:', mode, format, event, 'ready', ready, 'error', error)
   res.status(204).end()
 })
+app.get('/api/media/qualities/:id', async (req, res) => {
+  const { id } = req.params
+  if (videoId(id) !== id) throw new AppError(400, 'Video non valido.')
+  allow('media-prepare', req.sessionId, 40, 60_000)
+  const account = activeMediaAccount(playerLanguage(req.query.lang))
+  const stream = await resolveStream(id, 'visual', account, false, codecProfile('visual', req.query.codecs))
+  res.json({ qualities: stream.item.qualities || [] })
+})
 app.post('/api/media/prepare', async (req, res) => {
   const { id, mode } = req.body || {}
   if (!id || videoId(id) !== id || !['audio', 'video'].includes(mode)) {
@@ -351,8 +373,36 @@ app.get('/api/media/metadata/:token', async (req, res) => {
   const { item, fps, storyboard, audioTracks, audioTrack, hasSubtitles } = stream
   res.json({ item, fps, storyboard, audioTracks, audioTrack, hasSubtitles })
 })
+// An offline play can be reported long after the stream ticket expired.
+// Bind retries to one play, the current session and the original account.
+const offlinePlays = new Map()
+app.post('/api/media/offline-history', async (req, res) => {
+  const { id, play, key, mode, seconds } = req.body || {}
+  if (!id || videoId(id) !== id || typeof play !== 'string' || !/^[a-f0-9]{64}$/.test(play) ||
+      !['audio', 'video'].includes(mode) || !Number.isSafeInteger(seconds) || seconds < 4) {
+    throw new AppError(400, 'Riproduzione offline non valida.')
+  }
+  const account = currentAccount()
+  if (!key || key !== account?.progressKey) throw new AppError(412, 'Account diverso da quello del download.')
+  let ticket = offlinePlays.get(play)
+  if (!ticket || ticket.expires <= Date.now() || ticket.accountVersion !== account.version) {
+    if (offlinePlays.size >= 256) offlinePlays.delete(offlinePlays.keys().next().value)
+    ticket = { id, mode, session: req.sessionId, accountVersion: account.version, expires: Date.now() + 6 * 3_600_000 }
+    offlinePlays.set(play, ticket)
+  }
+  if (ticket.id !== id || ticket.mode !== mode || ticket.session !== req.sessionId) {
+    throw new AppError(409, 'Riproduzione offline non valida.')
+  }
+  return saveHistory(req, res, ticket)
+})
+
 app.post('/api/media/watched', async (req, res) => {
   const ticket = findTicket(req, req.body?.ticket)
+  if (!ticket.started) throw new AppError(409, 'Riproduzione non avviata.')
+  return saveHistory(req, res, ticket)
+})
+
+async function saveHistory(req, res, ticket) {
   const { position } = req.body
   if (position !== undefined && (!Number.isSafeInteger(position) || position < 0 || position > 604800)) {
     throw new AppError(400, 'Posizione di riproduzione non valida.')
@@ -361,7 +411,7 @@ app.post('/api/media/watched', async (req, res) => {
   if (!account || ticket.accountVersion !== account.version) {
     throw new AppError(412, 'Riapri il contenuto per usare la cronologia dell’account appena collegato.')
   }
-  if (!ticket.started || Date.now() - ticket.started < 4000) {
+  if (ticket.started !== undefined && Date.now() - ticket.started < 4000) {
     throw new AppError(409, 'La riproduzione è appena iniziata.')
   }
   allow('history-write', req.sessionId, 30, 60_000)
@@ -388,10 +438,10 @@ app.post('/api/media/watched', async (req, res) => {
   const positionSent = await ticket.saving
   if (!positionSent) console.warn('Posizione YouTube: invio non riuscito')
   res.json({ ...history, positionSent })
-})
+}
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Funzione non disponibile.' }))
-app.use(express.static(fileURLToPath(new URL('../public/', import.meta.url)), {
+app.use(express.static(fileURLToPath(publicRoot), {
   etag: true, index: 'index.html', setHeaders: res => res.setHeader('Cache-Control', 'no-cache')
 }))
 app.use((req, res) => res.status(404).type('text').send('Pagina non trovata.'))

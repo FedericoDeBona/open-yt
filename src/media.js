@@ -357,6 +357,7 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
       return await pipeline(mediaBody(upstream, stream, mode, controller.signal), res)
     }
     res.status(upstream.status)
+    if (mode === 'visual' && stream.item?.height) res.set('X-Video-Height', String(stream.item.height))
     res.set({ 'Accept-Ranges': 'bytes', 'Content-Type': stream.type || (mode === 'audio' ? 'audio/mp4' : 'video/mp4'), 'Cache-Control': 'private, no-store' })
     for (const header of ['content-length', 'content-range']) {
       const value = upstream.headers.get(header)

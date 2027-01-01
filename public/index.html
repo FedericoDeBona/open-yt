@@ -77,6 +77,7 @@
           <button data-route="briefing" data-icon="newspaper">News</button>
           <div class="nav-divider"></div>
           <h2>La tua raccolta</h2>
+          <button data-route="downloads" data-icon="download">Download</button>
           <button data-route="history" data-icon="history">Cronologia</button>
           <button data-route="library" data-icon="queue">Playlist</button>
           <button data-route="WL" data-icon="clock">Guarda più tardi</button>
@@ -162,6 +163,7 @@
               <span class="profile-icon" aria-hidden="true"></span>
               <div><h2 id="account-name"></h2><p class="muted" id="account-connection"></p></div>
             </header>
+            <button class="account-row" id="account-downloads" data-icon="download">Download</button>
             <div class="account-row">
               <span id="theme-label">Tema</span>
               <div id="theme-choice" class="choices" role="group" aria-labelledby="theme-label">
@@ -293,6 +295,7 @@
                   <button id="video-like" data-icon="like" aria-label="Mi piace" aria-describedby="like-total" title="Mi piace" aria-pressed="false"><span id="like-total"></span></button>
                   <button id="video-dislike" data-icon="like" aria-label="Non mi piace" title="Non mi piace" aria-pressed="false"></button>
                   <button id="share-video" data-icon="share" aria-label="Condividi" title="Condividi"><span>Condividi</span></button>
+                  <button id="download-video" data-icon="download" aria-label="Scarica" title="Scarica" aria-haspopup="dialog"><span>Scarica</span></button>
                   <button id="save-playlist" data-icon="save" aria-label="Salva in playlist o Guarda più tardi" title="Salva" aria-haspopup="dialog"><span>Salva</span></button>
                 </div>
               </div>
@@ -430,6 +433,7 @@
         <button id="copy-link" data-icon="link">Copia link</button>
         <button id="open-list" data-icon="queue" hidden>Apri playlist</button>
         <button id="quick-toggle" data-icon="bolt" hidden><span>Aggiungi a Rapidi</span></button>
+        <button id="download-item" data-icon="download">Scarica</button>
         <button id="choose-playlist" data-icon="save">Aggiungi a una playlist</button>
         <button id="move-list-video" data-icon="right" hidden>Sposta in un’altra playlist</button>
         <button id="remove-list-video" data-icon="close" hidden>Rimuovi dalla playlist</button>
@@ -445,6 +449,14 @@
         <button id="unlike-video" data-icon="like" hidden>Togli Mi piace</button>
       </div>
     </div>
+  </dialog>
+  <dialog id="download-dialog" aria-labelledby="download-heading">
+    <div class="dialog-heading">
+      <h2 id="download-heading" data-icon="download">Scarica</h2>
+      <button class="icon-button" data-close="download-dialog" data-icon="close" aria-label="Chiudi"></button>
+    </div>
+    <p class="download-title"></p>
+    <div class="download-body" aria-live="polite"></div>
   </dialog>
   <dialog id="queue-dialog" aria-labelledby="queue-title">
     <div class="dialog-heading">
