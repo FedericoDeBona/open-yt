@@ -50,9 +50,10 @@ export class WatchPositions {
     return item
   }
 
-  rememberPlayer(video, mode) {
+  rememberPlayer(video, mode, download) {
     const item = this.playerItem(video)
-    try { localStorage.setItem(this.playerKey, JSON.stringify({ item, mode })) } catch { /* Storage may be full. */ }
+    const collection = download?.group && { key: download.group.key, index: download.index }
+    try { localStorage.setItem(this.playerKey, JSON.stringify({ item, mode, collection })) } catch { /* Storage may be full. */ }
   }
 
   // The exact playhead (including Music) and the open view belong only to
@@ -81,10 +82,14 @@ export class WatchPositions {
 
   lastPlayer() {
     try {
-      const { item, mode } = JSON.parse(localStorage.getItem(this.playerKey) || '{}')
+      const { item, mode, collection } = JSON.parse(localStorage.getItem(this.playerKey) || '{}')
       if (!['audio', 'video'].includes(mode) || typeof item?.id !== 'string' || !/^[\w-]{11}$/.test(item.id)) return null
       item.duration = checkedDuration(this.local.get(item.id)?.duration, item.duration) || item.duration
-      return { item, mode, keepPosition: this.get(item).time }
+      const last = { item, mode, keepPosition: this.get(item).time }
+      if (typeof collection?.key === 'string' && Number.isSafeInteger(collection.index) && collection.index >= 0) {
+        last.collection = { key: collection.key, index: collection.index }
+      }
+      return last
     } catch { return null }
   }
 

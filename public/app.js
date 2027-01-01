@@ -1,5 +1,5 @@
 import { album, downloadLabel } from './download-playlists.js'
-import { coverPath, createDownloads, downloadHistory, offlineOwner, ownerKey } from './downloads.js'
+import { coverPath, createDownloads, downloadHistory, offlineOwner, ownerKey, startupSession } from './downloads.js'
 import { briefingView } from './briefing.js'
 import { playlistEditor, moveHandle } from './playlists.js'
 import { subscriptions } from './subscriptions.js'
@@ -342,7 +342,11 @@ async function api(path, { onUpdate, ...options } = {}) {
       throw error
     }
   }
-  const data = response.status === 204 ? null : await response.json()
+  // A gateway outage can return HTML or an empty body instead of JSON.
+  const data = response.status === 204 ? null : await response.json().catch(error => {
+    if (response.ok) throw error
+    return null
+  })
   if (response.status === 401 && data?.code === 'login_required') location.replace('/')
   if (!response.ok) throw Object.assign(new Error(data?.error || 'Il server non ha risposto.'), { code: data?.code, status: response.status })
   return data
@@ -443,6 +447,16 @@ function showYouTubeRenewal() {
   ui.status.append(prompt)
 }
 
+function restoreLastPlayer() {
+  const last = positions.lastPlayer()
+  if (!visibleItem(last?.item) || state.now) return
+  const download = downloads.get(last.item.id, last.collection)
+  if (state.offline && !download) return
+  const item = download?.item || last.item
+  start(item, { download, mode: last.mode, paused: true, restored: true,
+    keepPosition: download ? downloads.resume(item) : last.keepPosition })
+}
+
 async function checkSession() {
   const fragment = location.hash
   let resume = pipPosition(fragment)
@@ -457,14 +471,11 @@ async function checkSession() {
     failed: 'Accesso con Google non riuscito. Riprova.'
   }
   try {
-    let session
-    try {
-      session = await api('/session?account=1', { signal: AbortSignal.timeout?.(12000) })
-    } catch (error) {
-      // Only a network failure can open the local collection. A rejected
-      // session must still return to the sign-in screen.
-      const key = offlineOwner()
-      if (!['TypeError', 'TimeoutError'].includes(error.name) || !key || !navigator.serviceWorker?.controller) throw error
+    const owner = navigator.serviceWorker?.controller && offlineOwner()
+    const session = await startupSession(api, owner, navigator.onLine)
+    if (session.offlineKey) {
+      const key = session.offlineKey
+      if (key !== offlineOwner()) return location.replace('/')
       state.offline = true
       state.progressKey = key
       positions.open(key)
@@ -477,6 +488,7 @@ async function checkSession() {
       ui.app.hidden = false
       renderMode()
       renderQueue()
+      restoreLastPlayer()
       return showPage()
     }
     const { authenticated, account } = session
@@ -511,17 +523,17 @@ async function checkSession() {
       offlineHistory.sync(account.progressKey)
     }
     handoff.connect()
-    const last = positions.lastPlayer()
     const reload = positions.takeReload(performance.getEntriesByType('navigation')[0]?.type)
     if (resume && !state.now) {
-      start({ id: resume.id }, { mode: 'video', expand: true, paused: true, keepPosition: resume.time })
+      const download = downloads.get(resume.id)
+      start(download?.item || { id: resume.id }, { download, mode: 'video', expand: true, paused: true, keepPosition: resume.time })
       state.now.fromPip = true
     } else if (visibleItem(reload?.item) && !state.now) {
-      start(reload.item, { mode: 'video', expand: true, paused: reload.paused, keepPosition: reload.keepPosition })
+      start(reload.item, { download: downloads.get(reload.item.id), mode: 'video', expand: true, paused: reload.paused, keepPosition: reload.keepPosition })
       state.now.autoResumed = !reload.paused
       if (reload.cinema && desktop.matches) controls.setCinema(true)
       if (reload.fullscreen) controls.restoreFullscreen()
-    } else if (visibleItem(last?.item) && !state.now) start(last.item, { ...last, paused: true, restored: true })
+    } else restoreLastPlayer()
     showPage()
   } catch (error) {
     ui.gate.hidden = false
@@ -1297,7 +1309,7 @@ function prepareNext() {
     if (!now.relatedRequest) suggestNext(now)
     if (currentDuration() - activeMedia().currentTime <= 45) item = now.related
   }
-  if (!item) return
+  if (!item || downloads.get(item.id)) return
   const mode = 'audio'
   const lang = preferredLanguage()
   const next = { queued: item, visual: startMode(positions.classified(item), state.mode, now.item) === 'video' }
@@ -1669,7 +1681,7 @@ function loadVisual(now, rejoining = false) {
   now.visualMode = mode
   now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
-  ui.video.src = now.download ? '/offline/' + now.download.key + '/visual' : sourcePath(now.visualTicket, now.item.id, mode, nativeHls, profile, codecs.visual, height, '', now.lang)
+  ui.video.src = now.file?.visual ? '/offline/' + now.file.key + '/visual' : sourcePath(now.visualTicket, now.item.id, mode, nativeHls, profile, codecs.visual, height, '', now.lang)
   if (now.alignTimer) {
     // The first representation failed while the audio clock was held.
     waitForPicture(now)
@@ -2022,7 +2034,7 @@ function renderPlayback(resumed = false) {
 // A restored mini-player has no stream or playback ticket until the user acts.
 function activatePlayer(openPaused = false) {
   const now = state.now
-  start(now.item, { keepPosition: now.initialPosition, paused: openPaused, expand: openPaused })
+  start(now.item, { download: now.download, keepPosition: now.initialPosition, paused: openPaused, expand: openPaused })
 }
 
 function pausePlayback() {
@@ -2241,7 +2253,7 @@ function publishPosition(media) {
 
 function publishMetadata(item) {
   if ('mediaSession' in navigator && 'MediaMetadata' in window) {
-    const download = state.now?.download
+    const download = state.now?.file
     const artwork = download ? [] : [{ src: 'https://i.ytimg.com/vi/' + item.id + '/hqdefault.jpg', sizes: '480x360', type: 'image/jpeg' }]
     if (download?.cover) artwork.push({ src: coverPath(download) })
     navigator.mediaSession.metadata = new MediaMetadata({
@@ -2253,15 +2265,20 @@ function publishMetadata(item) {
 }
 
 function rememberPlayer() {
-  if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
+  if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode, state.now.download)
 }
 
 function start(item, { download, keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station, explicitMode = false } = {}) {
-  if (state.offline || !navigator.onLine) download ??= downloads.get(item.id)
-  if (state.offline && !download) return notify('Contenuto non scaricato.')
+  // A file can also supply the media for an online Home or queue item.
+  // Only an explicit local session replaces the online controls and queue.
+  const file = download || downloads.get(item.id)
+  if (state.offline || !navigator.onLine) {
+    if (!file) return notify('Contenuto non scaricato.')
+    download = file
+  }
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
-  if (resume) keepPosition = resumePosition(item)
+  if (resume) keepPosition = file ? downloads.resume(item) : resumePosition(item)
   savePosition()
   item = positions.classified(item)
   if (!explicitMode) mode = startMode(item, mode, state.now?.item)
@@ -2275,9 +2292,9 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
   setAudioTracks()
   const lang = preferredLanguage()
   resetSubtitles(download ? null : item.id, lang)
-  if (download) {
+  if (download || file?.visual) {
     quality.disabled = true
-    updateQuality(download.height, [[download.height, download.height ? download.height + 'p' : 'Solo audio']])
+    updateQuality(file.height, [[file.height, file.height ? file.height + 'p' : 'Solo audio']])
   }
   renderMode(item)
   const ticket = restored ? null : randomTicket()
@@ -2295,7 +2312,7 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
   }
   if (download || state.now?.download || state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
-    item, download, explicitMode, ticket, lang, progressKey: positions.key,
+    item, download, file, explicitMode, ticket, lang, progressKey: positions.key,
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
@@ -2334,14 +2351,17 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
     if (visual && !pip.active()) loadVisual(now)
     now.watchdog = setInterval(() => checkPlayback(now, media), 1000)
   }
-  if (download) {
-    offlineArtwork(download)
+  if (download || file?.cover) {
+    offlineArtwork(file)
   } else {
     musicArtwork(ui.cover, item)
     artwork($('#glow'), item.id)
   }
   // A restored, inactive mini-player has no stream to show yet.
-  if (restored) ui.video.poster = $('#glow').src
+  if (restored) {
+    if ($('#glow').hasAttribute('src')) ui.video.poster = $('#glow').src
+    else ui.video.removeAttribute('poster')
+  }
   if (!download && !restored && state.connected && !positions.isMusic(item)) loadAvatars([item], true)
   updateNow(item, ticket)
   if (queueDialog.open) queueDialog.close()
@@ -2487,7 +2507,7 @@ ui.video.addEventListener('waiting', () => {
 ui.video.addEventListener('loadedmetadata', () => {
   if (state.now?.visual) {
     updateTimeline()
-    if (!state.now.download) loadVisualMetadata(state.now, state.now.visualTicket)
+    if (!state.now.file?.visual) loadVisualMetadata(state.now, state.now.visualTicket)
     updateNow(state.now.item, state.now.ticket)
     if (ui.audio.paused && state.now.visualAttempts && !ui.audio.error) status(ui.playerStatus)
     if (!pictureVisible()) return
@@ -2568,7 +2588,7 @@ ui.video.addEventListener('error', () => {
 })
 
 function reportPlayback(now, media, event) {
-  if (now.download) return
+  if (now.file && (media === ui.audio || now.file.visual)) return
   const mode = media === ui.audio ? 'audio' : now.visualMode
   const format = media.src.includes('/index.m3u8') ? 'hls' : media.src.includes('?codecs=') ? 'direct' : 'mp4'
   api('/media/issue', { method: 'POST', body: {
@@ -2598,7 +2618,7 @@ function openPrimary(now, media) {
   // change. Publish 'playing' only after the new audio actually starts.
   if (navigator.mediaSession) navigator.mediaSession.playbackState = background ? 'none' : 'paused'
   media.preload = now.wantsPlayback ? 'auto' : 'metadata'
-  media.src = now.download ? '/offline/' + now.download.key + '/audio' : audioPath(now, nativeHls, codecs.audio)
+  media.src = now.file ? '/offline/' + now.file.key + '/audio' : audioPath(now, nativeHls, codecs.audio)
   if (now.wantsPlayback) watchAudioPlay(now, media, media.play())
 }
 
@@ -2766,7 +2786,7 @@ function resumeAfterAudio(now) {
       if (now.visual && !ui.video.hasAttribute('src')) loadVisual(now)
     }
     updateTimeline()
-    if (now.download) return
+    if (now.file) return
     try {
       const ticket = now.ticket
       const result = await api('/media/metadata/' + ticket)
@@ -2908,7 +2928,7 @@ function resumeAfterAudio(now) {
 }
 
 async function sendHistory(now, flush = false) {
-  if ((!state.connected && !now.download) || now.progressKey !== positions.key || now.reportFailed || now.markedWatched || state.playableSeconds < 4) return
+  if ((!state.connected && !now.file) || now.progressKey !== positions.key || now.reportFailed || now.markedWatched || state.playableSeconds < 4) return
   const media = activeMedia()
   // Music still counts as a listen, without overwriting the video's bookmark.
   let position
@@ -2921,9 +2941,9 @@ async function sendHistory(now, flush = false) {
     now.lastReport = position
   }
   now.nextReport = state.playableSeconds + 30
-  if (now.download) {
+  if (now.file) {
     const saved = offlineHistory.enqueue(state.progressKey, {
-      id: now.item.id, play: now.ticket, mode: now.download.visual ? 'video' : 'audio',
+      id: now.item.id, play: now.ticket, mode: now.file.visual || now.visual ? 'video' : 'audio',
       seconds: Math.floor(state.playableSeconds), position
     })
     if (!saved) status(ui.historyStatus, 'Impossibile salvare la cronologia offline.', true)
@@ -3550,8 +3570,8 @@ function savePosition(flush = true) {
   if (!positions.isMusic(now.item)) {
     positions.save(now.item.id, time, duration)
     refreshProgress(now.item)
-  } else if (now.download) positions.save('download-' + now.item.id, time, duration)
-  if (flush || (now.download && !navigator.onLine)) sendHistory(now, true)
+  } else if (now.file) positions.save('download-' + now.item.id, time, duration)
+  if (flush || (now.file && !navigator.onLine)) sendHistory(now, true)
 }
 window.addEventListener('pagehide', () => {
   const now = state.now

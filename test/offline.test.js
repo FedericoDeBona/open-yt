@@ -1,5 +1,5 @@
 import { test } from 'node:test'
-import { downloadTracks, transferStatus } from '../public/downloads.js'
+import { downloadTracks, startupSession, transferStatus } from '../public/downloads.js'
 import assert from 'node:assert/strict'
 import { byteRange, writeTrack } from '../public/offline-store.js'
 
@@ -177,4 +177,36 @@ test('a hung fetch times out without waiting for the browser to detect a broken 
     signal.addEventListener('abort', () => reject(signal.reason))
   }))
   await assert.rejects(downloadTracks({}, { audio: 'a' }, new AbortController(), assert.fail), { name: 'TimeoutError' })
+})
+
+test('cold start opens the cached collection immediately when the browser is offline', async () => {
+  assert.deepEqual(await startupSession(assert.fail, 'device-owner', false), { offlineKey: 'device-owner' })
+  const failed = async () => { throw new TypeError('Network failure') }
+  await assert.rejects(startupSession(failed, null, false), /Network failure/)
+  assert.deepEqual(await startupSession(failed, 'device-owner', true), { offlineKey: 'device-owner' })
+})
+
+test('login denial cannot be mistaken for an outage, even with cached media', async () => {
+  const request = status => async () => { throw Object.assign(new Error('unavailable'), { status }) }
+  for (const status of [401, 403]) {
+    await assert.rejects(startupSession(request(status), 'old', true), { status })
+  }
+  for (const session of [{ authenticated: false }, { authenticated: true, account: { progressKey: 'new' } }]) {
+    assert.equal(await startupSession(async () => session, 'old', true), session)
+  }
+  assert.deepEqual(await startupSession(request(502), 'old', true), { offlineKey: 'old' })
+  await assert.rejects(startupSession(request(502), null, true), { status: 502 })
+})
+
+test('a stalled session request falls back to local downloads after a short timeout', async t => {
+  const timer = global.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    assert.equal(ms, 3500)
+    return timer(callback, 1)
+  })
+  const session = await startupSession((path, { signal }) => new Promise((resolve, reject) => {
+    assert.equal(path, '/session?account=1')
+    signal.addEventListener('abort', () => reject(signal.reason))
+  }), 'saved', true)
+  assert.deepEqual(session, { offlineKey: 'saved' })
 })

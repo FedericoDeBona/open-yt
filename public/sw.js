@@ -3,6 +3,7 @@ import { localMedia } from './offline-store.js'
 
 const prefix = 'nannitube-shell-'
 const cacheName = prefix + revision
+let useCacheUntil = 0
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)).then(() => self.skipWaiting()))
@@ -16,6 +17,28 @@ self.addEventListener('activate', event => {
   })())
 })
 
+// Avoid a separate network timeout for every module on a dead connection.
+// A new navigation always gets another chance to pick up a newer release.
+async function shell(request, path) {
+  const cached = () => caches.match(path, { cacheName })
+  if (self.navigator.onLine === false || (request.mode !== 'navigate' && Date.now() < useCacheUntil)) {
+    const response = await cached()
+    if (response) return response
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 2500)
+  try {
+    const response = await fetch(request, { signal: controller.signal })
+    if (response.status < 500) {
+      if (request.mode === 'navigate') useCacheUntil = 0
+      return response
+    }
+  } catch { /* Use the last completely installed release. */ }
+  finally { clearTimeout(timer) }
+  useCacheUntil = Date.now() + 15000
+  return await cached() || Response.error()
+}
+
 // Never cache authenticated requests, OAuth redirects or playback tickets.
 self.addEventListener('fetch', event => {
   const { request } = event
@@ -28,11 +51,5 @@ self.addEventListener('fetch', event => {
   }
   const path = url.pathname === '/' ? '/index.html' : url.pathname
   if (request.method !== 'GET' || !assets.includes(path)) return
-  event.respondWith((async () => {
-    try {
-      const response = await fetch(request)
-      if (response.status < 500) return response
-    } catch { /* Use the last completely installed release. */ }
-    return await caches.match(path, { cacheName }) || Response.error()
-  })())
+  event.respondWith(shell(request, path))
 })

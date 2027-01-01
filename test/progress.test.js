@@ -162,3 +162,18 @@ test('restoring the player distinguishes an explicit queue entry from a direct p
   positions.rememberPlayer(item, 'video')
   assert.equal(positions.lastPlayer().item.order, undefined)
 })
+
+test('cold restart remembers the occurrence in a downloaded collection without copying its contents', () => {
+  const positions = new WatchPositions()
+  positions.open('offline')
+  const item = { id: 'example1234', title: 'Esempio', fromMusic: true, duration: 90 }
+  const group = { key: 'playlist:offline:PLdemo', tracks: [item, item] }
+  positions.rememberPlayer(item, 'audio', { group, index: 1, key: 'private-file' })
+  assert.doesNotMatch(localStorage.getItem(positions.playerKey), /tracks|private-file/)
+  positions.open('different')
+  assert.equal(positions.lastPlayer(), null)
+  positions.open('offline')
+  assert.deepEqual(positions.lastPlayer().collection, { key: group.key, index: 1 })
+  positions.rememberPlayer(item, 'audio')
+  assert.equal(positions.lastPlayer().collection, undefined)
+})

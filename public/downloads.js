@@ -148,6 +148,22 @@ export function offlineOwner() {
   return localStorage.getItem(ownerKey)
 }
 
+// A cached shell can open the local library without waiting for a failed
+// connection. An explicit session rejection still goes to the login screen.
+export async function startupSession(api, owner, online) {
+  if (owner && !online) return { offlineKey: owner }
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), owner ? 3500 : 12000)
+  try {
+    return await api('/session?account=1', { signal: controller.signal })
+  } catch (error) {
+    const unavailable = error.status ? error.status >= 500
+      : controller.signal.aborted || ['TypeError', 'TimeoutError'].includes(error.name)
+    if (!owner || !unavailable) throw error
+    return { offlineKey: owner }
+  } finally { clearTimeout(timeout) }
+}
+
 export function downloadHistory({ api, positions, updated }) {
   let timer
   function enqueue(key, record) {
@@ -241,9 +257,9 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       entry.cover = blob.size
       const current = saved.get(entry.item.id)
       if (current?.key === entry.key) current.cover = blob.size
-      if (state.now?.download?.key === entry.key) {
-        state.now.download.cover = blob.size
-        coverChanged(state.now.download)
+      if (state.now?.file?.key === entry.key) {
+        state.now.file.cover = blob.size
+        coverChanged(state.now.file)
       }
       for (const art of list.querySelectorAll('.download-art[data-key="' + entry.key + '"]')) {
         art.replaceWith(artwork(entry))
@@ -319,7 +335,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   }
 
   navigator.serviceWorker?.addEventListener('controllerchange', () => {
-    if (state.now?.download?.cover) coverChanged(state.now.download)
+    if (state.now?.file?.cover) coverChanged(state.now.file)
     render()
   })
   window.addEventListener('online', () => {
@@ -332,12 +348,14 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   async function connect(key) {
     owner = key
     localStorage.setItem(ownerKey, key)
-    if (navigator.serviceWorker?.controller) {
-      await refresh()
-      recover().catch(() => {})
-      fillCovers()
-      if (!state.offline && navigator.onLine) ensureWorker().catch(() => {})
-    }
+    if (!navigator.serviceWorker || !window.indexedDB) return
+    const setup = !state.offline && navigator.onLine ? ensureWorker().catch(() => {}) : null
+    await refresh()
+    // On the first visit there are no media files to wait for. A browser
+    // restoring IndexedDB without its worker must claim the page first.
+    if (!navigator.serviceWorker.controller && (saved.size || partials.size || groups.size)) await setup
+    recover().catch(() => {})
+    fillCovers()
   }
 
   async function logout() {
@@ -418,7 +436,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       await navigator.locks.request('nannitube-playlists', { ifAvailable: true }, async lock => {
         if (!lock) return notify('Attendi la fine del download in corso.')
         const files = exclusiveFiles(group, await entries())
-        if (state.now?.download?.group?.key === group.key || files.some(file => file.key === state.now?.download?.key)) stop()
+        if (state.now?.download?.group?.key === group.key || files.some(file => file.key === state.now?.file?.key)) stop()
         await removeEntries([group.key, ...files.map(file => file.key)])
         expanded.delete(group.key)
         await refresh()
@@ -582,7 +600,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       open.onclick = () => play(entry)
       const remove = action('', 'clear', async () => {
         if (!confirm('Eliminare “' + item.title + '” da questo dispositivo?')) return
-        if (state.now?.download?.key === entry.key) stop()
+        if (state.now?.file?.key === entry.key) stop()
         try {
           await removeEntry(entry.key)
           saved.delete(item.id)
@@ -817,5 +835,11 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     return localTrack(download.group, saved, step > 0 ? 0 : download.group.tracks.length - 1, step)
   }
 
-  return { choose, chooseGroup, neighbor, connect, logout, render, refresh, resume, get: id => saved.get(id) }
+  function get(id, collection) {
+    if (!navigator.serviceWorker?.controller || !owner || !saved.has(id) || offlineOwner() !== owner) return
+    const group = collection && groups.get(collection.key)
+    if (group?.tracks[collection.index]?.id === id) return localTrack(group, saved, collection.index)
+    return saved.get(id)
+  }
+  return { choose, chooseGroup, neighbor, connect, logout, render, refresh, resume, get }
 }
