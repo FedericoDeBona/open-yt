@@ -12,7 +12,7 @@ const jpeg = () => new Response('image', { headers: { 'content-type': 'image/jpe
 
 test('album art is passed to the downloader without persisting the signed URL in playlist metadata', async t => {
   const covers = new Map()
-  const plan = await playlistPlan({ id: 'OLAKtest', thumbnail }, async () => ({ items: [{ id }] }),
+  const plan = await playlistPlan({ id: 'OLAKtest', thumbnail }, async () => ({ items: [{ id, thumbnail: base + 'hqdefault.jpg' }] }),
     (key, url) => covers.set(key, url))
   assert.equal(covers.get(id), thumbnail)
   assert.ok(!JSON.stringify(plan).includes(thumbnail))

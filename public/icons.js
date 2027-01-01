@@ -1,6 +1,7 @@
 const speaker = 'M3 9h4l5-4v14l-5-4H3Z'
 const paths = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
+  album: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5.5 12A6.5 6.5 0 0 1 12 5.5',
   newspaper: 'M19 20H5a3 3 0 0 1-3-3V4h15v13a2.5 2.5 0 0 0 5 0V8h-5M6 8h7M6 12h3v4H6zM12 12h1m-1 4h1',
   plus: 'M12 4v16M4 12h16',
   sort: 'M3 6h12M3 12h9M3 18h6M18 5v14m-3.5-3.5L18 19l3.5-3.5',

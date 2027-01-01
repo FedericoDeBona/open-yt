@@ -47,6 +47,23 @@ export function transferStatus({ stage, bytes, total, rate }) {
   return parts.join(' · ')
 }
 
+const kinds = { album: 'Album', queue: 'Playlist', video: 'Video', music: 'Musica', audio: 'Audio' }
+
+export function downloadKind({ item, height, visual }, music) {
+  if (item.kind === 'playlist') return album(item.id) ? 'album' : 'queue'
+  if (height || visual) return 'video'
+  return music ? 'music' : 'audio'
+}
+
+// Count each file once, including tracks already saved before a restart.
+export function downloadProgress({ bytes, total, files, done, waiting, stage }) {
+  const part = total ? bytes / total : 0
+  const value = files ? Math.min(1, (done + part) / files) : total ? part : null
+  const status = waiting ? 'In pausa' : files ? Math.min(done + 1, files) + ' di ' + files
+    : total ? Math.floor(part * 100) + '%' : stage
+  return { value, status }
+}
+
 const committed = entry => Object.values(entry.parts || {}).reduce((sum, part) => sum + part.bytes, 0)
 
 // Only append a verified suffix of the same representation. If a signed
@@ -257,13 +274,16 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       entry.cover = blob.size
       const current = saved.get(entry.item.id)
       if (current?.key === entry.key) current.cover = blob.size
+      const partial = partials.get(entry.item.id)
+      if (partial?.key === entry.key) partial.cover = blob.size
       if (state.now?.file?.key === entry.key) {
         state.now.file.cover = blob.size
         coverChanged(state.now.file)
       }
-      for (const art of list.querySelectorAll('.download-art[data-key="' + entry.key + '"]')) {
-        art.replaceWith(artwork(entry))
+      for (const art of document.querySelectorAll('.download-art[data-id="' + entry.item.id + '"]')) {
+        showImage(art, entry)
       }
+      return blob.size
     } catch { /* A cover must never invalidate a completed media file. */ }
   }
 
@@ -280,18 +300,57 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     } finally { filling = null }
   }
 
-  function artwork(entry, fallback = 'music') {
+  function showImage(art, entry) {
+    const image = node('img')
+    image.alt = ''
+    image.loading = 'lazy'
+    image.onerror = () => image.remove()
+    image.src = coverPath(entry)
+    art.querySelector('img')?.remove()
+    art.append(image)
+  }
+
+  function artwork(entry, icon, time = 0) {
     const art = node('span', 'download-art')
-    if (entry) art.dataset.key = entry.key
-    if (entry?.cover) {
-      const image = node('img')
-      image.alt = ''
-      image.loading = 'lazy'
-      image.onerror = () => art.replaceChildren(glyph(fallback))
-      image.src = coverPath(entry)
-      art.append(image)
-    } else art.append(glyph(fallback))
+    art.append(glyph(icon))
+    if (entry) {
+      art.dataset.id = entry.item.id
+      if (entry.cover) showImage(art, entry)
+      if (time && entry.item.duration) {
+        const bar = node('progress')
+        bar.max = entry.item.duration
+        bar.value = time
+        bar.setAttribute('aria-label', 'Riprendi da ' + durationText(time))
+        art.append(bar)
+      }
+    }
     return art
+  }
+
+  function groupArt(group, current) {
+    for (const track of group.tracks) {
+      const file = saved.get(track.id) || partials.get(track.id)
+      if (file?.cover) return file
+    }
+    return current ? { item: current } : localTrack(group, saved) || { item: group.tracks[0] }
+  }
+
+  function kind(entry) {
+    return downloadKind(entry, positions.isMusic(entry.item))
+  }
+
+  function caption(icon, detail) {
+    const line = node('span', 'download-kind')
+    line.append(glyph(icon), kinds[icon], node('span', '', detail))
+    return line
+  }
+
+  function description(item, icon, detail) {
+    const copy = node('span', 'download-copy')
+    copy.append(node('strong', '', item.title))
+    if (item.author) copy.append(node('small', '', item.author))
+    copy.append(caption(icon, detail))
+    return copy
   }
 
   async function refresh() {
@@ -400,12 +459,10 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     }
     const available = group.tracks.filter(item => saved.has(item.id)).length
     const heading = node('summary', 'download-row')
-    const art = artwork(localTrack(group, saved))
-    const copy = node('span', 'download-copy')
+    const icon = kind(group)
     const count = available === group.tracks.length ? available : available + ' di ' + group.tracks.length
-    copy.append(node('strong', '', group.item.title), node('small', '',
-      (album(group.item.id) ? 'Album' : 'Playlist') + ' · ' + count + (count === 1 ? ' brano' : ' brani') + ' · Solo audio'))
-    heading.append(art, copy, glyph('down'))
+    const copy = description(group.item, icon, count + (count === 1 ? ' brano' : ' brani'))
+    heading.append(artwork(groupArt(group), icon), copy, glyph('down'))
     const controls = node('div', 'download-buttons')
     if (available) controls.append(action('Riproduci', 'play', () => playGroup(group)))
     if (available < group.tracks.length && !state.offline) {
@@ -421,7 +478,8 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
         button.disabled = !saved.has(item.id)
         const title = node('span', 'download-copy')
         title.append(node('strong', '', item.title), node('small', '', button.disabled ? 'Non scaricato' : item.author))
-        button.append(node('span', 'muted', String(index + 1)), title, glyph(button.disabled ? 'download' : 'play'))
+        button.append(icon === 'album' ? node('span', 'muted', String(index + 1))
+          : artwork(saved.get(item.id) || partials.get(item.id), 'music'), title, glyph(button.disabled ? 'download' : 'play'))
         button.onclick = () => playGroup(group, index)
         row.append(button)
       }
@@ -453,7 +511,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   async function chooseGroup(item) {
     const group = {
       key: 'playlist:' + owner + ':' + item.id, owner,
-      item: { id: item.id, title: item.title || 'Playlist', kind: 'playlist' }
+      item: { id: item.id, title: item.title || 'Playlist', author: item.author || '', kind: 'playlist' }
     }
     openGroup(group)
     if (jobs.has(group.key)) return showJob(jobs.get(group.key))
@@ -483,7 +541,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   async function beginGroup(group, restored = false) {
     if (jobs.has(group.key)) return
     if (!restored) openGroup(group)
-    const job = { item: group.item, stage: 'In coda…', controller: new AbortController(), views: [] }
+    const job = { group, item: group.item, stage: 'In coda…', controller: new AbortController(), views: [] }
     const { signal } = job.controller
     jobs.set(group.key, job)
     if (!restored) showJob(job)
@@ -498,6 +556,8 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
         if (!owner || group.owner !== owner || offlineOwner() !== owner) throw new Error('Accedi di nuovo per scaricare.')
         if (restored && !groups.get(group.key)?.pending) return
         const tracks = remaining(group.tracks, saved)
+        job.files = new Set(group.tracks.map(item => item.id)).size
+        job.done = job.files - tracks.length
         // Persist the order before the first transfer. After an interruption,
         // the missing set can be reconstructed from committed audio files.
         group.pending = true
@@ -505,14 +565,18 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
         await saveEntry(group)
         groups.set(group.key, group)
         try {
-          const failed = await saveTracks(tracks, signal, async (item, index) => {
-            job.label = (index + 1) + ' di ' + tracks.length + ' · ' + item.title
+          const failed = await saveTracks(tracks, signal, async item => {
+            job.current = item
+            for (const { art } of job.views) {
+              if (!art.querySelector('img')) art.dataset.id = item.id
+            }
             job.stage = 'Preparazione…'
             job.waiting = ''
             job.bytes = job.total = job.rate = 0
             update(job)
             const child = { item, thumbnail: groupCovers.get(group)?.get(item.id), height: 0, bytes: 0, controller: job.controller, batch: job }
             await navigator.locks.request(lockName(item.id), { signal }, lock => transfer(child, lock))
+            job.done++
           })
           message = failed.length ? 'File non scaricati · ' + failed.length
             : album(group.item.id) ? 'Album disponibile offline' : 'Playlist disponibile offline'
@@ -538,90 +602,122 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     }
   }
 
+  function tool(icon, title, click) {
+    const button = node('button', 'icon-button')
+    button.setAttribute('aria-label', title)
+    button.title = title
+    button.append(glyph(icon))
+    button.onclick = click
+    return button
+  }
+
+  function jobArt(job) {
+    const file = job.group ? groupArt(job.group, job.current) : partials.get(job.item.id) || job
+    return artwork(file, kind(job))
+  }
+
+  function transferRow(job, paused = false) {
+    const { item, group } = job
+    const row = node('div', 'download-row download-transfer')
+    const open = node('button', 'download-play')
+    const icon = kind(job)
+    const copy = node('span', 'download-copy')
+    const line = caption(icon)
+    const bar = node('progress')
+    bar.setAttribute('aria-label', 'Avanzamento download')
+    copy.append(line, node('strong', '', item.title), bar)
+    const art = jobArt(job)
+    open.append(art, copy)
+    if (paused) {
+      line.lastChild.textContent = state.offline ? 'In pausa' : 'Riprendi'
+      if (job.size) bar.value = committed(job) / job.size
+      open.disabled = state.offline
+      open.setAttribute('aria-label', 'Riprendi download · ' + item.title)
+      open.onclick = () => choose(item)
+      row.append(open, tool('clear', 'Elimina download parziale · ' + item.title, () => deletePartial(job)))
+    } else {
+      watch(job, { art, bar, status: line.lastChild })
+      open.setAttribute('aria-haspopup', 'dialog')
+      open.onclick = () => {
+        if (!group) return choose(item)
+        openGroup(group)
+        showJob(job)
+      }
+      row.append(open, tool('close', 'Annulla download · ' + item.title, () => job.controller.abort()))
+    }
+    return row
+  }
+
+  async function deletePartial(entry) {
+    const { item } = entry
+    if (!confirm('Eliminare il download parziale di “' + item.title + '”?')) return
+    try {
+      await navigator.locks.request(lockName(item.id), { ifAvailable: true }, async lock => {
+        if (!lock) return notify('Download in corso in un’altra scheda.')
+        if (!(await readEntry(entry.key))?.ready) await removeEntry(entry.key)
+        await refresh()
+      })
+    } catch { notify('Eliminazione non riuscita.') }
+  }
+
+  function savedRow(entry) {
+    const { item } = entry
+    const icon = kind(entry)
+    const row = node('div', 'download-row')
+    const open = node('button', 'download-play')
+    open.append(artwork(entry, icon, resume(item)), description(item, icon, durationText(item.duration)))
+    open.onclick = () => play(entry)
+    const more = tool('more', 'Dettagli · ' + item.title, () => choose(item))
+    more.setAttribute('aria-haspopup', 'dialog')
+    row.append(open, more)
+    return row
+  }
+
   function render() {
     if (state.section !== 'downloads') return
-    const rows = [...saved.values()].sort((a, b) => b.ready - a.ready)
-    const total = rows.reduce((sum, row) => sum + row.size + (row.cover || 0), 0) +
-      [...partials.values()].reduce((sum, row) => sum + committed(row), 0)
+    const rows = [...saved.values(), ...groups.values()].sort((a, b) => b.ready - a.ready)
+    const total = rows.reduce((sum, row) => sum + (row.size || 0) + (row.cover || 0), 0) +
+      [...partials.values()].reduce((sum, row) => sum + committed(row) + (row.cover || 0), 0)
     const header = node('div', 'download-summary')
-    header.append(glyph('download'), node('strong', '', space(total) + ' su questo dispositivo'))
+    header.append(glyph('download'), node('span', '', space(total) + ' occupati'))
     if (state.offline) header.append(action('Torna online', 'refresh', () => location.replace('/')))
     list.replaceChildren(header)
-    if (!rows.length && !jobs.size && !groups.size && !partials.size) {
+    if (!rows.length && !jobs.size && !partials.size) {
       list.append(node('p', 'muted', 'Nessun download. Scegli “Scarica” dal menu di un video, un brano o una playlist.'))
-    }
-    for (const job of jobs.values()) {
-      const row = node('div', 'download-row')
-      const copy = node('div', 'download-copy')
-      copy.append(node('strong', '', job.item.title), progress(job))
-      row.append(copy, action('Annulla', 'close', () => job.controller.abort()))
-      list.append(row)
+      return
     }
     const grouped = new Set()
-    for (const group of [...groups.values()].sort((a, b) => b.ready - a.ready)) {
+    for (const group of groups.values()) {
       for (const track of group.tracks) grouped.add(track.id)
-      if (!jobs.has(group.key)) list.append(groupRow(group))
     }
+    const visible = entry => !entry.playlistOnly || !grouped.has(entry.item.id)
+    for (const job of jobs.values()) list.append(transferRow(job))
     for (const entry of partials.values()) {
-      const { item } = entry
-      if (jobs.has(item.id) || (entry.playlistOnly && grouped.has(item.id))) continue
-      const row = node('div', 'download-row')
-      const copy = node('div', 'download-copy')
-      copy.append(node('strong', '', item.title), node('small', '',
-        'In pausa · ' + label(entry.height) + ' · ' + space(committed(entry)) + (entry.size ? ' di ' + space(entry.size) : '')))
-      row.append(copy)
-      if (!state.offline) row.append(action('Riprendi', 'download', () => choose(item)))
-      const remove = action('', 'clear', async () => {
-        if (!confirm('Eliminare il download parziale di “' + item.title + '”?')) return
-        try {
-          await navigator.locks.request(lockName(item.id), { ifAvailable: true }, async lock => {
-            if (!lock) return notify('Download in corso in un’altra scheda.')
-            if (!(await readEntry(entry.key))?.ready) await removeEntry(entry.key)
-            await refresh()
-          })
-        } catch { notify('Eliminazione non riuscita.') }
-      })
-      remove.setAttribute('aria-label', 'Elimina download parziale · ' + item.title)
-      row.append(remove)
-      list.append(row)
+      if (!jobs.has(entry.item.id) && visible(entry)) list.append(transferRow(entry, true))
     }
-    for (const entry of rows) {
-      if (entry.playlistOnly && grouped.has(entry.item.id)) continue
-      const { item } = entry
-      const row = node('div', 'download-row')
-      const open = node('button', 'download-play')
-      const art = artwork(entry, entry.visual ? 'video' : 'audio')
-      const copy = node('span', 'download-copy')
-      const time = resume(item)
-      const info = [label(entry.height), space(entry.size), time ? 'Riprendi da ' + durationText(time)
-        : item.duration && durationText(item.duration)].filter(Boolean)
-      copy.append(node('strong', '', item.title), node('small', '', item.author), node('span', '', info.join(' · ')))
-      open.append(art, copy)
-      open.onclick = () => play(entry)
-      const remove = action('', 'clear', async () => {
-        if (!confirm('Eliminare “' + item.title + '” da questo dispositivo?')) return
-        if (state.now?.file?.key === entry.key) stop()
-        try {
-          await removeEntry(entry.key)
-          saved.delete(item.id)
-          render()
-        } catch { notify('Eliminazione non riuscita.') }
-      })
-      remove.setAttribute('aria-label', 'Elimina download · ' + item.title)
-      row.append(open, remove)
-      list.append(row)
-    }
+    const ready = rows.filter(entry => visible(entry) && !jobs.has(entry.key))
+    if (ready.length && list.childElementCount > 1) list.append(node('h3', 'download-saved', 'Salvati'))
+    for (const entry of ready) list.append(entry.tracks ? groupRow(entry) : savedRow(entry))
   }
 
   function progress(job) {
     const wrap = node('div', 'download-progress')
     const bar = node('progress')
     bar.setAttribute('aria-label', 'Avanzamento download')
-    wrap.append(bar, node('small'))
-    job.views = job.views.filter(view => view.isConnected)
-    job.views.push(wrap)
-    update(job)
+    const art = jobArt(job)
+    const copy = node('div', 'download-copy')
+    const line = caption(kind(job))
+    const detail = node('small')
+    copy.append(line, bar, detail)
+    wrap.append(art, copy)
+    watch(job, { art, bar, detail, status: line.lastChild })
     return wrap
+  }
+
+  function watch(job, view) {
+    job.views = job.views.filter(view => view.bar.isConnected)
+    job.views.push(view)
+    update(job)
   }
 
   function update(job) {
@@ -629,23 +725,39 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       const { total, bytes, rate } = job
       return update(Object.assign(job.batch, { total, bytes, rate, waiting: job.waiting }))
     }
-    for (const wrap of job.views) {
-      const bar = wrap.firstChild
-      if (job.total) bar.value = job.bytes / job.total
-      else bar.removeAttribute('value')
-      wrap.lastChild.textContent = [job.label, job.waiting, (job.waiting && !job.total) ? '' : transferStatus(job)].filter(Boolean).join(' · ')
+    const { value, status } = downloadProgress(job)
+    for (const view of job.views) {
+      const { bar, detail } = view
+      if (value === null) bar.removeAttribute('value')
+      else bar.value = value
+      if (!detail || job.group) view.status.textContent = status
+      if (detail) detail.textContent = [job.current?.title, job.waiting,
+        (job.waiting && !job.total) ? '' : transferStatus(job)].filter(Boolean).join(' · ')
     }
   }
 
   function showJob(job) {
     content.replaceChildren(progress(job),
-      node('p', 'muted', 'Puoi chiudere questa finestra. Se la rete cade o l’app viene sospesa, il download riprenderà automaticamente.'),
+      node('p', 'muted', 'Puoi chiudere questa finestra. La ripresa è automatica.'),
       action('Annulla download', 'close', () => job.controller.abort()))
   }
 
   function showSaved(entry) {
-    content.replaceChildren(node('p', 'download-ready', 'Disponibile offline · ' + label(entry.height) + ' · ' + space(entry.size)),
-      action('Riproduci', 'play', () => { dialog.close(); play(entry) }))
+    const { item } = entry
+    const time = resume(item)
+    const details = [label(entry.height), space(entry.size), time && 'Riprendi da ' + durationText(time)]
+    content.replaceChildren(node('p', 'muted', details.filter(Boolean).join(' · ')),
+      action('Riproduci', 'play', () => { dialog.close(); play(entry) }),
+      action('Elimina', 'clear', async () => {
+        if (!confirm('Eliminare “' + item.title + '” da questo dispositivo?')) return
+        if (state.now?.file?.key === entry.key) stop()
+        try {
+          await removeEntry(entry.key)
+          saved.delete(item.id)
+          dialog.close()
+          render()
+        } catch { notify('Eliminazione non riuscita.') }
+      }))
   }
 
   async function choose(item) {
@@ -738,7 +850,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     await saveEntry(entry)
     partials.set(item.id, entry)
     const thumbnail = job.thumbnail || item.thumbnail
-    const cover = fetchCover(item.id, thumbnail, signal)
+    const cover = entry.cover || fetchCover(item.id, thumbnail, signal).then(blob => attachCover(entry, blob))
     let interrupted = false
     try {
       let failures = 0
@@ -772,20 +884,22 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
         }
       }
       signal.throwIfAborted()
+      const coverSize = await cover
+      signal.throwIfAborted()
       if (offlineOwner() !== entry.owner) throw new Error('Account cambiato.')
       const complete = { ...entry, ready: Date.now() }
+      if (coverSize) complete.cover = coverSize
       delete complete.parts
       delete complete.pending
       await saveEntry(complete)
       partials.delete(item.id)
       saved.set(item.id, complete)
-      const blob = await cover
-      await attachCover(complete, blob)
-      if (!blob && interrupted) {
+      if (!complete.cover && interrupted) {
         fetchCover(item.id, thumbnail, signal).then(retry => attachCover(complete, retry))
       }
       return complete
     } catch (error) {
+      if (!signal.aborted) await cover
       const current = await readEntry(entry.key)
       if (current && !signal.aborted && offlineOwner() === entry.owner && committed(current)) {
         current.pending = false

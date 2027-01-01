@@ -40,7 +40,7 @@ export async function saveCover(key, blob) {
     const request = items.get(key)
     request.onsuccess = () => {
       const entry = request.result
-      if (!entry?.ready || entry.cover) return
+      if (!entry || entry.cover) return
       tx.objectStore('chunks').put(blob, [key, 'cover'])
       entry.cover = blob.size
       items.put(entry)
@@ -138,7 +138,8 @@ export function byteRange(header, size) {
 
 export async function localMedia(request, key, kind) {
   const entry = await read('items', key)
-  if (!entry?.ready || !entry[kind]) return new Response(null, { status: 404 })
+  // A poster can be complete while its media is still downloading.
+  if (!entry?.[kind] || (kind !== 'cover' && !entry.ready)) return new Response(null, { status: 404 })
   if (kind === 'cover') {
     const blob = await read('chunks', [key, kind])
     if (!blob) return new Response(null, { status: 404 })

@@ -11,7 +11,7 @@ export async function playlistPlan(item, fetchPage, rememberCover) {
     ...item, fromMusic: !!music, seed: item.id.startsWith('RD') ? item.seed : undefined
   }, fetchPage, Infinity)
   for (const track of tracks) {
-    const cover = track.thumbnail || (album(item.id) && item.thumbnail)
+    const cover = (album(item.id) && item.thumbnail) || track.thumbnail
     if (cover) rememberCover?.(track.id, cover)
   }
   return tracks.filter(row => /^[\w-]{11}$/.test(row.id)).map(row => ({
