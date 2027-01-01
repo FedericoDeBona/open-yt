@@ -248,6 +248,9 @@ footer .back-top { bottom: calc(100% + 20px); }
 #comments h2 { font-size: 18px; }
 #comment-sort { vertical-align: middle; }
 #stage .player-top { display: none; }
+#player.music-track:not(.floating) #stage .player-top { display: flex; justify-content: flex-end; color: white; }
+#player.music-track #minimize, #stage.audio #cinema { display: none; }
+#player:not(.floating) #stage.audio { max-height: none; }
 #resume-reload {
   position: absolute; top: 50%; left: 50%; translate: -50% -50%; z-index: 1;
   background: #101011d9; color: white; border-radius: 24px; padding: 0 20px;

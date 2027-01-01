@@ -1,6 +1,12 @@
-// The compact Music bar follows the track, not the current browsing tab.
+// A song defaults to audio regardless of the tab. Do not carry that
+// automatic choice over to the next ordinary video in a mixed queue.
+export function startMode(item, requested, previous) {
+  if (item.fromMusic || item.isMusic) return 'audio'
+  return previous?.fromMusic || previous?.isMusic ? 'video' : requested
+}
+
 export function playbackMode(requested, desktop, item, expanded) {
-  if (item?.fromMusic && !expanded) return 'audio'
+  if (item?.fromMusic || item?.isMusic) return expanded ? requested : 'audio'
   return desktop ? 'video' : requested
 }
 
@@ -126,6 +132,17 @@ export function videoQuality(selected, attempt, mobile, connection) {
   return attempt === 1 && initial > 480 ? 480 : 360
 }
 
+// A fragmented MP4 may make iOS read from byte zero on a seek. Try the
+// combined file immediately after native HLS, keeping the picture muted.
+// Leave manual selections and other browsers on their usual profiles.
+export function pictureSource(attempt, quality, iosHls, mobile, connection) {
+  // The last iOS attempt returns to indexed HLS at reduced resolution.
+  const profile = iosHls && !quality ? [0, 3, 1, 0][attempt] : attempt
+  const mode = profile === 3 ? 'video' : 'visual'
+  const step = attempt === 3 ? 3 : profile
+  return { mode, profile, height: videoQuality(quality, step, mobile, connection) }
+}
+
 export function sourcePath(ticket, id, mode, nativeHls, attempt, codecs = '', quality = 0, track = '', lang = '') {
   const height = quality === 'direct' ? 0 : quality
   // The H.264 playlist can omit UHD sizes. On explicit request try the
@@ -208,12 +225,24 @@ export function pictureReady(video) {
   return !video.error && !video.seeking && video.readyState >= 3
 }
 
+// A user restart gets a fresh retry budget. The last source can become
+// playable while paused, so only discard it if it still cannot be used.
+export function retryPicture(now, video) {
+  now.cancelFrame?.()
+  now.cancelFrame = null
+  now.visualPlaying = false
+  now.visualAttempts = 0
+  now.visualWaiting = null
+  now.visualFailed = false
+  return pictureReady(video) && !video.ended
+}
+
 // After a reload the browser may allow the first audio play but refuse a
 // second one. Keep that clock running until the user restarts it manually,
 // even if the picture needs another seek after the first frame.
 export function shouldWaitForPicture(now, video, audio) {
   return now.visual && !now.visualFailed && !now.visualRetry && !now.audioWaiting &&
-    !now.autoResumed && !now.rejoining && !pictureReady(video) &&
+    !now.autoResumed && !now.rejoining && (!pictureReady(video) || !!now.cancelFrame) &&
     !!now.mediaStarted && !now.alignTimer && !audio.paused && now.wantsPlayback
 }
 
@@ -230,6 +259,21 @@ export function holdPlayback(now, video, audio, session) {
 export function audioAdvanced(now, audio) {
   return !!now.audioWaiting && !audio.paused && !audio.seeking && audio.readyState >= 3 &&
     Math.abs(audio.currentTime - now.audioWaiting.time) >= .08
+}
+
+// A playing event can precede the first image. Watch only the first frame
+// of each source, and ignore callbacks left over from an earlier ticket.
+export function watchFirstFrame(video, ready) {
+  if (!video.requestVideoFrameCallback) return null
+  let active = true
+  const handle = video.requestVideoFrameCallback(() => {
+    if (active) ready()
+    active = false
+  })
+  return () => {
+    active = false
+    video.cancelVideoFrameCallback?.(handle)
+  }
 }
 
 // canplay may arrive before seeking clears, or not fire for a buffered seek.

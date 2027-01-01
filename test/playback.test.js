@@ -1,8 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
-  shouldWaitForPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
+  AudioRecovery, PlaybackClock, startMode, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
+  shouldWaitForPicture, pictureSource, watchFirstFrame, retryPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
   preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, prioritizePlayback
 } from '../public/playback.js'
 import { ahead, loadingReason, playableRanges } from '../public/buffer.js'
@@ -65,14 +65,69 @@ test('a stalled startup eventually releases the page', async t => {
   await pending
 })
 
-test('Music uses audio in the bar and restores video on the desktop watch page', () => {
-  const song = { fromMusic: true }
-  assert.equal(playbackMode('video', true, song, false), 'audio')
-  assert.equal(playbackMode('audio', true, song, true), 'video')
-  assert.equal(playbackMode('audio', true, { isMusic: true }, false), 'video')
-  assert.equal(playbackMode('video', false, song, false), 'audio')
-  assert.equal(playbackMode('audio', false, song, true), 'audio')
-  assert.equal(playbackMode('video', false, song, true), 'video')
+test('songs default to audio across tabs and devices, with an explicit video option', () => {
+  for (const song of [{ fromMusic: true }, { isMusic: true }]) {
+    for (const desktop of [false, true]) {
+      const mode = startMode(song, 'video')
+      assert.equal(playbackMode(mode, desktop, song, false), 'audio')
+      assert.equal(playbackMode(mode, desktop, song, true), 'audio')
+      assert.equal(playbackMode('video', desktop, song, true), 'video')
+      assert.equal(playbackMode('video', desktop, song, false), 'audio')
+    }
+  }
+  assert.equal(playbackMode('audio', true, {}, true), 'video')
+  assert.equal(playbackMode('audio', false, {}, true), 'audio')
+})
+
+test('mixed queues choose the mode for each entry, including back-to-back songs', () => {
+  const items = [{}, { isMusic: true }, { fromMusic: true }, {}, { isMusic: true }, {}]
+  let mode = 'video'
+  const modes = items.map((item, i) => mode = startMode(item, mode, items[i - 1]))
+  assert.deepEqual(modes, ['video', 'audio', 'audio', 'video', 'audio', 'video'])
+  assert.equal(startMode({}, 'audio', {}), 'audio')
+})
+
+test('iOS Auto goes from native HLS to combined MP4 before fragmented direct playback', () => {
+  const paths = [0, 1, 2, 3].map(attempt => {
+    const { mode, profile, height } = pictureSource(attempt, 0, true, true)
+    return sourcePath('t', 'id', mode, true, profile, 'vp9', height)
+  })
+  assert.deepEqual(paths, [
+    '/api/media/play/t/visual/id/index.m3u8?quality=720',
+    '/api/media/play/t/video/id?quality=360',
+    '/api/media/play/t/visual/id?codecs=vp9&quality=480',
+    '/api/media/play/t/visual/id/index.m3u8?quality=360'
+  ])
+  assert.deepEqual(pictureSource(1, 1080, true, true), { mode: 'visual', profile: 1, height: 1080 })
+  assert.deepEqual(pictureSource(1, 0, false, false), { mode: 'visual', profile: 1, height: 480 })
+})
+
+test('wait for a presented frame even if WebKit already reports enough data', () => {
+  const now = { visual: true, wantsPlayback: true, mediaStarted: 1 }
+  const audio = { paused: false }
+  const callbacks = []
+  const video = { readyState: 4, requestVideoFrameCallback: cb => callbacks.push(cb) }
+  const watch = () => watchFirstFrame(video, () => { now.cancelFrame = null })
+  now.cancelFrame = watch()
+  now.cancelFrame()
+  now.cancelFrame = watch()
+  callbacks[0]()
+  assert.equal(shouldWaitForPicture(now, video, audio), true)
+  callbacks[1]()
+  assert.equal(shouldWaitForPicture(now, video, audio), false)
+  assert.equal(watchFirstFrame({}, () => assert.fail()), null)
+})
+
+test('Play after the last timeout reuses a late picture or reloads one that is still stuck', () => {
+  for (const [video, reuse] of [[{ readyState: 4 }, true], [{ readyState: 0 }, false],
+    [{ readyState: 4, error: {} }, false], [{ readyState: 4, ended: true }, false]]) {
+    const now = { visualAttempts: 3, visualFailed: true, visualWaiting: 1, visualPlaying: true }
+    assert.equal(retryPicture(now, video), reuse)
+    assert.equal(now.visualFailed, false)
+    assert.equal(now.visualAttempts, 0)
+    assert.equal(now.visualPlaying, false)
+    assert.equal(pictureStalled(now, video, 30000), false)
+  }
 })
 
 test('audio waits for the picture on manual playback but not on automatic resume', () => {

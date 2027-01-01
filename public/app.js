@@ -13,8 +13,9 @@ import { playerSubtitles } from './subtitles.js'
 import { nextCountdown, playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
 import {
-  AudioRecovery, PlaybackClock, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
-  shouldWaitForPicture, pictureReady, watchPictureReady, pictureStalled, suspendPicture, resumePicture,
+  AudioRecovery, PlaybackClock, startMode, playbackMode, checkedDuration, reachedContentEnd, holdPlayback, audioAdvanced,
+  shouldWaitForPicture, pictureSource, watchFirstFrame, pictureReady, retryPicture, watchPictureReady,
+  pictureStalled, suspendPicture, resumePicture,
   catchUpRate, preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, supportedCodecs, prioritizePlayback
 } from './playback.js'
 import { WatchPositions, publication, viewCount } from './progress.js'
@@ -171,7 +172,7 @@ transferButton.addEventListener('click', () => {
   const source = handoff.take()
   if (!source) return
   const { item, mode } = source.data
-  start(item, { mode, expand: !item.fromMusic, keepPosition: playhead(source) })
+  start(item, { mode, expand: !item.fromMusic, keepPosition: playhead(source), explicitMode: true })
 })
 
 function seekFromDetails(seconds) {
@@ -691,10 +692,10 @@ function avatar(channel, name) {
   return badge
 }
 
-async function loadAvatars(videos) {
+async function loadAvatars(videos, classify = false) {
   const key = state.progressKey
   const ids = videos.filter(item => !channelByVideo.has(item.id) ||
-    (channelByVideo.get(item.id).isMusic === undefined && resumePosition(item)))
+    (channelByVideo.get(item.id).isMusic === undefined && (classify || resumePosition(item))))
     .map(item => item.id).filter(id => !pendingAvatars.has(id))
   for (const id of ids) pendingAvatars.add(id)
   while (ids.length) {
@@ -714,6 +715,8 @@ async function loadAvatars(videos) {
             // Metadata can arrive between the tap and loadedmetadata. Drop
             // only a pending bookmark, never a handoff, retry or active seek.
             if (now.resume && now.initialPosition) now.initialPosition = now.previousTime = 0
+            ui.player.classList.add('music-track')
+            if (!now.explicitMode && now.visual) switchMode('audio')
             if (now.mediaStarted) rememberPlayer()
           }
         }
@@ -732,7 +735,7 @@ function openChannel(channel) {
 }
 
 function channelLink(item, copy) {
-  if (item.channel) channelByVideo.set(item.id, item.channel)
+  if (item.channel && !channelByVideo.has(item.id)) channelByVideo.set(item.id, item.channel)
   const button = node('button', 'channel-link')
   button.dataset.id = item.id
   button.setAttribute('aria-label', 'Apri canale ' + (item.author || 'YouTube'))
@@ -1222,7 +1225,7 @@ function showNextPreview(item) {
 
 // Preview only. queue.next() records history and may rebuild a repeat cycle.
 function nextVideo(now) {
-  if (now.item.fromMusic || queue.repeat === 'one') return
+  if (positions.isMusic(now.item) || queue.repeat === 'one') return
   const next = queue.items[0] || (canContinue(now) && now.related)
   if (next) return next
   if (queue.repeat === 'all' && queue.history.length) {
@@ -1250,10 +1253,11 @@ function prepareNext() {
   if (!item) return
   const mode = 'audio'
   const lang = preferredLanguage()
-  const next = { queued: item, visual: !item.fromMusic && (now.visual || now.item.fromMusic) }
+  const next = { queued: item, visual: startMode(positions.classified(item), state.mode, now.item) === 'video' }
   const profile = !nativeHls || directQueueAudio(isIOS, document.hidden, next) ? codecs.audio : ''
   const key = [mode, profile, lang, item.id].join(':')
   if (state.prepared?.key === key && Date.now() < state.prepared.until) return
+  if (state.connected && !positions.isMusic(item)) loadAvatars([item], true)
   const prepared = state.prepared = { key, until: Date.now() + 180_000 }
   api('/media/prepare', { method: 'POST', body: { id: item.id, mode, lang, codecs: profile } })
     .catch(() => { prepared.until = Date.now() + 15_000 })
@@ -1540,8 +1544,9 @@ function selectQuality(selected) {
   loadVisual(now, !ui.audio.paused)
 }
 
-function renderMode() {
+function renderMode(item = state.now?.item) {
   $('.watch-sheet[open]')?.close()
+  ui.player.classList.toggle('music-track', !!item && positions.isMusic(item))
   controls.setMode(state.mode)
 }
 
@@ -1562,6 +1567,7 @@ function clearPlaybackTimers(now) {
 }
 
 function clearVisualTimers(now) {
+  now?.cancelFrame?.()
   clearTimeout(now?.visualPause)
   clearTimeout(now?.visualRetry)
 }
@@ -1582,6 +1588,9 @@ function unloadVisual() {
 
 function loadVisual(now, rejoining = false) {
   if (state.now !== now || !now.visual || !pictureVisible()) return
+  now.cancelFrame?.()
+  now.cancelFrame = null
+  now.visualPlaying = false
   now.visualFailed = false
   now.visualStarted = null
   now.rejoining = rejoining
@@ -1589,22 +1598,25 @@ function loadVisual(now, rejoining = false) {
   now.visualWaiting = null
   ui.video.muted = true
   ui.video.preload = now.wantsPlayback ? 'auto' : 'metadata'
-  // The final attempt uses the combined MP4, still muted. Audio keeps its clock.
-  const mode = now.visualAttempts === retryDelays.length ? 'video' : 'visual'
+  const { mode, profile, height } = pictureSource(now.visualAttempts, now.quality,
+    isIOS && nativeHls, isIOS || !desktop.matches, navigator.connection)
+  now.visualMode = mode
   now.fps = now.measuredFps = null
   now.visualTicket = randomTicket()
-  const height = videoQuality(now.quality, now.visualAttempts, isIOS || !desktop.matches, navigator.connection)
-  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, now.visualAttempts, codecs.visual, height, '', now.lang)
+  ui.video.src = sourcePath(now.visualTicket, now.item.id, mode, nativeHls, profile, codecs.visual, height, '', now.lang)
   if (now.alignTimer) {
     // The first representation failed while the audio clock was held.
     waitForPicture(now)
+    playPicture(now)
+  } else if (isIOS && !now.mediaStarted && now.wantsPlayback && !now.mediaRetry) {
+    // WebKit can ignore preload. Open both tracks in the original gesture.
     playPicture(now)
   } else syncVideo(true)
 }
 
 function recoverVisual(now) {
-  // Keep the initial hold across retries. A picture lost later, for example
-  // on a quality change, must not interrupt an established audio session.
+  // Keep the initial hold across retries. Once playback is established,
+  // keep listening during recovery, including after a quality change.
   if (now.visualStarted || ui.audio.error || !pictureVisible()) releaseAudio(now)
   else clearTimeout(now.alignTimer)
   clearTimeout(now.visualPause)
@@ -1616,7 +1628,8 @@ function recoverVisual(now) {
   if (now.visualRetry || !now.wantsPlayback || !pictureVisible() || ui.audio.error || ui.audio.ended) return
   reportPlayback(now, ui.video, ui.video.error ? 'error' : 'stall')
   if (now.visualAttempts >= retryDelays.length) {
-    if (now.alignTimer || !now.mediaStarted) pausePlayback()
+    // Never leave a visible player running indefinitely with only sound.
+    pausePlayback()
     status(ui.playerStatus, desktop.matches ? 'Video non disponibile. Riprova.' : 'Video non disponibile. Riprova o passa ad Audio.', true)
     ui.retry.hidden = false
     return
@@ -1627,7 +1640,7 @@ function recoverVisual(now) {
     if (state.now !== now || !now.visual || !now.wantsPlayback || !pictureVisible() || ui.audio.error || ui.audio.ended) return
     now.visualAttempts++
     loadVisual(now)
-  }, retryDelays[now.visualAttempts])
+  }, isIOS && nativeHls ? 150 : retryDelays[now.visualAttempts])
 }
 
 function switchMode(requested) {
@@ -1636,7 +1649,7 @@ function switchMode(requested) {
   if (!now || state.mode === mode) return
   const media = activeMedia()
   if (media.error) {
-    start(now.item, { mode, keepPosition: now.initialPosition || media.currentTime, queued: now.queued, paused: !now.wantsPlayback })
+    start(now.item, { mode, keepPosition: now.initialPosition || media.currentTime, queued: now.queued, paused: !now.wantsPlayback, explicitMode: true })
     return
   }
   state.mode = mode
@@ -1651,7 +1664,7 @@ function switchMode(requested) {
   ui.retry.hidden = true
   status(ui.playerStatus)
   if (now.visual) {
-    if (!now.restored) loadVisual(now, !!now.item.fromMusic && !media.paused)
+    if (!now.restored) loadVisual(now, positions.isMusic(now.item) && !media.paused)
   } else {
     unloadVisual()
   }
@@ -1663,7 +1676,10 @@ function switchMode(requested) {
   handoff.changed(true)
 }
 
-$$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => switchMode(button.dataset.mode)))
+$$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => {
+  if (state.now) state.now.explicitMode = true
+  switchMode(button.dataset.mode)
+}))
 
 const floating = floatingPlayer(ui.player, animate)
 
@@ -1688,7 +1704,7 @@ function expandPlayer(expanded, from, navigate = true) {
   const wasExpanded = state.expanded
   if (navigate && wasExpanded && !expanded) rememberWatch(navigation.current)
   state.expanded = expanded
-  if (state.now?.item.fromMusic) switchMode(state.mode)
+  if (state.now && positions.isMusic(state.now.item)) switchMode(state.mode)
   if (navigate && wasExpanded !== expanded) {
     if (expanded) {
       navigation.push(currentView())
@@ -2163,14 +2179,13 @@ function rememberPlayer() {
   if (state.now?.progressKey === positions.key) positions.rememberPlayer(state.now.item, state.mode)
 }
 
-function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station } = {}) {
+function start(item, { keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station, explicitMode = false } = {}) {
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
   if (resume) keepPosition = resumePosition(item)
   savePosition()
-  // Follow each track's origin, even across tabs and mixed queues.
-  if (item.fromMusic) mode = 'audio'
-  else if (state.now?.item.fromMusic) mode = 'video'
+  item = positions.classified(item)
+  if (!explicitMode) mode = startMode(item, mode, state.now?.item)
   state.mode = playbackMode(mode, desktop.matches, item, expand)
   scrubbing = false
   setSpeed(1)
@@ -2178,7 +2193,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   setAudioTracks()
   const lang = preferredLanguage()
   resetSubtitles(item.id, lang)
-  renderMode()
+  renderMode(item)
   const ticket = restored ? null : randomTicket()
   const media = activeMedia()
   const visual = state.mode === 'video'
@@ -2194,7 +2209,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   }
   if (state.now?.item.id !== item.id || !keepPosition) state.playableSeconds = 0
   state.now = {
-    item: positions.classified(item), ticket, lang, progressKey: positions.key,
+    item, explicitMode, ticket, lang, progressKey: positions.key,
     station: item === state.now?.item ? state.now.station : station,
     autoplaySeed: item === state.now?.item ? state.now.autoplaySeed : autoplaySeed,
     previousTime: keepPosition, initialPosition: keepPosition, queued, restored, resume,
@@ -2213,7 +2228,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
     const now = state.now
     now.directAudio = directQueueAudio(isIOS, document.hidden, now)
     ui.video.removeAttribute('poster')
-    if (visual && !paused && !item.fromMusic && pictureVisible()) {
+    if (visual && !paused && pictureVisible()) {
       prioritizePlayback(now, media, ui.video)
       now.startup.then(() => {
         if (state.now === now) prepareNext()
@@ -2237,6 +2252,7 @@ function start(item, { keepPosition = 0, queued = null, mode = state.mode, expan
   artwork($('#glow'), item.id)
   // A restored, inactive mini-player has no stream to show yet.
   if (restored) ui.video.poster = $('#glow').src
+  if (!restored && state.connected && !positions.isMusic(item)) loadAvatars([item], true)
   updateNow(item, ticket)
   if (queueDialog.open) queueDialog.close()
   if (queueContent.parentElement !== queueFold) queueFold.append(queueContent)
@@ -2256,7 +2272,7 @@ ui.retry.addEventListener('click', () => {
     loadVisual(now)
     return
   }
-  start(now.item, { keepPosition: now.initialPosition || activeMedia().currentTime || now.previousTime, queued: now.queued })
+  start(now.item, { keepPosition: now.initialPosition || activeMedia().currentTime || now.previousTime, queued: now.queued, explicitMode: now.explicitMode })
 })
 
 // A temporary change of view must not discard the current stream or ticket.
@@ -2321,6 +2337,13 @@ function resumeAudioWithPicture(now) {
 
 function playPicture(now) {
   const ticket = now.visualTicket
+  if (!now.visualStarted && !now.cancelFrame && !pip.active()) {
+    now.cancelFrame = watchFirstFrame(ui.video, () => {
+      if (state.now !== now || ticket !== now.visualTicket || !now.visual) return
+      now.cancelFrame = null
+      if (now.visualPlaying) picturePlaying(now)
+    })
+  }
   ui.video.play().catch(error => {
     if (state.now !== now || ticket !== now.visualTicket || !now.visual || !now.wantsPlayback ||
         now.visualFailed || !pictureVisible() || error.name === 'AbortError') return
@@ -2337,8 +2360,10 @@ function syncVideo(resume = false) {
   if (now.visualRetry) return
   if (!video.hasAttribute('src')) return loadVisual(now)
   if (now.visualFailed) {
-    if (resume) recoverVisual(now)
-    return
+    if (!resume) return
+    ui.retry.hidden = true
+    status(ui.playerStatus)
+    if (!retryPicture(now, video)) return loadVisual(now)
   }
   if (pictureStalled(now, video, performance.now())) return recoverVisual(now)
   if (now.visualAttempts && now.visualStarted && performance.now() - now.visualStarted > 10_000) now.visualAttempts = 0
@@ -2388,6 +2413,20 @@ ui.video.addEventListener('loadedmetadata', () => {
 ui.video.addEventListener('playing', () => {
   const now = state.now
   if (!now?.visual || ui.video.paused) return
+  now.visualPlaying = true
+  if (now.cancelFrame) {
+    // Off-screen videos may not be composited. Never block background
+    // listening, a scrolled-away desktop player or system PiP on a callback.
+    const rect = ui.video.getBoundingClientRect()
+    if (pictureVisible() && !pip.active() && rect.bottom > 0 && rect.top < innerHeight) return
+    now.cancelFrame()
+    now.cancelFrame = null
+  }
+  picturePlaying(now)
+})
+
+function picturePlaying(now) {
+  if (ui.video.paused || !now.wantsPlayback) return
   // A slow frame may still arrive during the delay before a retry.
   if (now.visualRetry && pictureReady(ui.video)) {
     clearTimeout(now.visualRetry)
@@ -2400,9 +2439,11 @@ ui.video.addEventListener('playing', () => {
     if (!ui.audio.error) status(ui.playerStatus)
   }
   now.visualStarted = performance.now()
+  // Keep the first frame in place when the muted track wins the race.
+  if (!now.mediaStarted || now.audioWaiting) return ui.video.pause()
   if (pictureReady(ui.video)) releaseAudio(now)
   syncVideo()
-})
+}
 ui.video.addEventListener('play', () => {
   const now = state.now
   if (!now?.visual || ui.video.paused || now.alignTimer || !pictureVisible() || !ui.audio.paused || ui.audio.ended) return
@@ -2437,7 +2478,7 @@ ui.video.addEventListener('error', () => {
 })
 
 function reportPlayback(now, media, event) {
-  const mode = media === ui.audio ? 'audio' : now.visualAttempts === retryDelays.length ? 'video' : 'visual'
+  const mode = media === ui.audio ? 'audio' : now.visualMode
   const format = media.src.includes('/index.m3u8') ? 'hls' : media.src.includes('?codecs=') ? 'direct' : 'mp4'
   api('/media/issue', { method: 'POST', body: {
     mode, event, format, ready: media.readyState, error: media.error?.code || 0
@@ -3025,7 +3066,7 @@ function desktopHeader() {
 }
 desktop.addEventListener('change', () => {
   cancelBackSwipe()
-  if (desktop.matches) switchMode('video')
+  if (desktop.matches && state.now && !positions.isMusic(state.now.item)) switchMode('video')
   $('dialog.docked[open]')?.close()
   desktopHeader()
 })
@@ -3435,7 +3476,7 @@ function playItem(item, seconds) {
   if (state.now?.item.id !== item.id) rememberCurrent()
   const station = state.page.collection?.discovery && state.items.includes(item)
     ? state.items.slice(state.items.indexOf(item) + 1) : undefined
-  start(item, { mode, expand: !item.fromMusic, resume: !fromMoment, keepPosition: seconds, station })
+  start(item, { mode, expand: !item.fromMusic, resume: !fromMoment, keepPosition: seconds, station, explicitMode: fromMoment })
 }
 
 function playSelection(shuffle, tracks = state.page.selection || state.items, playlist = activePlaylist(), mode = state.browseMode) {
