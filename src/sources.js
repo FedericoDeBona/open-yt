@@ -69,6 +69,7 @@ async function request(url) {
 const imageHosts = new Map([
   ['openai.com', 'images.ctfassets.net'],
   ['www.anthropic.com', 'assets.claude.com'],
+  ['www.tgcom24.mediaset.it', 'img-prod.tgcom24.mediaset.it'],
   ['www.theguardian.com', 'i.guim.co.uk'],
   ['www.bbc.com', 'ichef.bbci.co.uk'],
   ['www.bbc.co.uk', 'ichef.bbci.co.uk']
@@ -82,14 +83,23 @@ function publisherImage(page, value) {
   return url.href
 }
 
-export function articlePhotoUrl(article, html) {
+function articlePicture(article, html) {
   const page = URL.parse(publisherUrl(article))
   if (!page) return
-  for (const { attribs } of byTag(parseDocument(html), 'meta')) {
-    if (!['og:image', 'twitter:image', 'twitter:image:src'].includes(attribs.property || attribs.name)) continue
-    const url = publisherImage(page, attribs.content)
-    if (url) return url
+  const document = parseDocument(html)
+  const tags = byTag(document, 'meta').map(m => m.attribs)
+  const meta = name => tags.find(t => (t.property || t.name) === name)?.content
+  for (const name of ['og:image', 'twitter:image', 'twitter:image:src']) {
+    const image = publisherImage(page, meta(name))
+    if (!image) continue
+    const caption = meta(name.startsWith('og') ? 'og:image:alt' : 'twitter:image:alt') ||
+      text(DomUtils.getElementById('article-main-image-caption', document))
+    return { image, caption: clean(caption).slice(0, 240) }
   }
+}
+
+export function articlePhotoUrl(article, html) {
+  return articlePicture(article, html)?.image
 }
 
 export function commonsThumbnail(value) {
@@ -105,7 +115,7 @@ export async function pageImages(titles, english = false) {
   return json(endpoint, {
     action: 'query', titles: titles.join('|'), redirects: 1,
     ...(english ? { prop: 'pageimages' } : { prop: 'pageimages|langlinks', lllang: 'en', lllimit: 'max' }),
-    piprop: 'thumbnail|name', pilicense: 'free', pithumbsize: 500, format: 'json', formatversion: 2
+    piprop: 'thumbnail|name', pilicense: 'free', pithumbsize: 1280, format: 'json', formatversion: 2
   })
 }
 
@@ -366,18 +376,21 @@ async function readPage(url, words, record, html) {
 let bulletin
 async function reportingLinks(feeds = [
     'https://www.rainews.it/rss/tutti',
-    ...['italia', 'politica', 'economia', 'mondo', 'sport', 'cultura'].map(s => 'https://www.ansa.it/sito/notizie/' + s + '/' + s + '_rss.xml'),
-    ...['cronaca', 'politica', 'mondo', 'economia'].map(s => 'https://tg24.sky.it/rss/tg24_' + s + '.xml')
+    ...['cronaca', 'politica', 'economia', 'mondo', 'sport', 'cultura', 'tecnologia'].map(s => 'https://www.ansa.it/sito/notizie/' + s + '/' + s + '_rss.xml'),
+    ...['cronaca', 'politica', 'mondo', 'economia'].map(s => 'https://tg24.sky.it/rss/tg24_flipboard.' + s + '.xml')
   ]) {
   const results = await Promise.allSettled(feeds.map(async url => {
     const rows = byTag(parseDocument(await request(url), { xmlMode: true }), 'item')
     return rows.flatMap(row => {
       const url = publisherUrl(text(byTag(row, 'link')[0])) || publisherUrl(text(byTag(row, 'guid')[0]))
       if (!url || url.includes('/video/')) return []
-      const media = [...byTag(row, 'media:content'), ...byTag(row, 'media:thumbnail')]
-        .sort((a, b) => Number(b.attribs.width) - Number(a.attribs.width))
+      const media = [...byTag(row, 'media:content'), ...byTag(row, 'enclosure'), ...byTag(row, 'media:thumbnail')]
+        .filter(m => (!m.attribs.type || m.attribs.type.startsWith('image/')) && (!m.attribs.medium || m.attribs.medium === 'image'))
+        .filter(m => !m.attribs.width || Number(m.attribs.width) >= 640)
+        .sort((a, b) => Number(b.attribs.width || 0) - Number(a.attribs.width || 0))
       const image = media.map(m => publisherImage(new URL(url), m.attribs.url)).find(Boolean)
-      return [{ url, image, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }]
+      const caption = text(byTag(row, 'media:title')[0]).slice(0, 240)
+      return [{ url, image, caption, title: text(byTag(row, 'title')[0]), date: Date.parse(text(byTag(row, 'pubDate')[0])) }]
     })
   }))
   return results.flatMap(r => r.status === 'fulfilled' ? r.value : [])
@@ -399,23 +412,26 @@ function currentBulletin() {
 // Use publisher feeds for images independently of evidence. A geographic
 // name alone cannot identify a photograph of the event.
 export function photoScore(title, headline) {
-  const tokens = value => new Set(keywords(value.normalize('NFD').replace(/\p{M}/gu, ''))
+  const tokens = value => new Set(keywords(value.replace(/\bstati uniti\b/gi, 'USA').normalize('NFD').replace(/\p{M}/gu, ''))
     .filter(w => !/^(?:con|per|tra|gli|alla|dalla|dai|dei|degli|del\w*|nell\w*|sul\w*|una|uno|dopo|prima|come|anche|che|sono|sara|contro|nuov\w*|dove|senza|anni|oggi|ultim\w*|notizi\w*|aggiornamenti|live|diretta)$/.test(w)))
   const terms = tokens(title), words = tokens(headline)
-  const shared = [...terms].filter(w => words.has(w))
+  const shared = [...terms].filter(w => words.has(w) &&
+    !/^(?:\d+|gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre|anno|uomo|donna|morto|morta|trovato|trovata)$/.test(w))
   if (shared.length < 2 || !shared.some(w => w.length >= 5)) return 0
   return shared.length ** 2 / (terms.size * words.size)
 }
 
 export async function publisherCovers(articles, used) {
   const news = currentBulletin()
-  news.world ??= reportingLinks(['https://feeds.bbci.co.uk/news/world/rss.xml',
+  news.world ??= reportingLinks(['https://www.rainews.it/rss/cronaca', 'https://www.rainews.it/rss/esteri',
+    'https://www.tgcom24.mediaset.it/rss/cronaca.xml', 'https://www.tgcom24.mediaset.it/rss/mondo.xml',
+    'https://feeds.bbci.co.uk/news/world/rss.xml',
     'https://www.theguardian.com/world/rss', 'https://www.theguardian.com/technology/rss'])
-  const rows = (await Promise.all([news.result, news.world])).flat()
+  const rows = [...new Map((await Promise.all([news.result, news.world])).flat().map(r => [r.url, r])).values()]
   const results = []
   const jobs = []
   for (const [i, article] of articles.entries()) {
-    const matches = rows.map(row => ({ row, score: photoScore(article.title, row.title) }))
+    const matches = rows.map(row => ({ row, score: photoScore(article.title, row.title + ' ' + row.caption) }))
       .filter(({ row, score }) => score && reportDate(row.url, row.date, article.published))
       .sort((a, b) => b.score - a.score)
     if (matches.length) jobs.push({ i, matches })
@@ -424,13 +440,13 @@ export async function publisherCovers(articles, used) {
   async function worker() {
     while (jobs.length) {
       const { i, matches } = jobs.shift()
-      for (const { row: { url, image, title } } of matches) {
-        if (!image && !pages.has(url)) pages.set(url, request(url).then(html => articlePhotoUrl(url, html)).catch(() => undefined))
-        const src = image || await pages.get(url)
-        if (!src || used.has(src)) continue
-        results[i] = { page: url, image: src, context: true, headline: title }
-        used.add(src)
-        break
+      const options = results[i] = []
+      for (const { row: { url, image, title, caption } } of matches.slice(0, 5)) {
+        if (!image && !pages.has(url)) pages.set(url, request(url).then(html => articlePicture(url, html)).catch(() => undefined))
+        const picture = image ? { image, caption } : await pages.get(url)
+        if (!picture || used.has(picture.image) || options.some(p => p.image === picture.image)) continue
+        options.push({ page: url, ...picture, context: true, headline: title })
+        if (options.length === 3) break
       }
     }
   }

@@ -67,6 +67,7 @@ test('two chapters can advance two separate events with exact source links and i
     assert.equal(changed.parts.length, 2)
     assert.equal(changed.timeline.length, 2)
     assert.equal(changed.timeline[0].part.video.id, feature.id)
+    assert.equal(changed.timeline[0].part.shared, true)
     assert.equal(changed.timeline[0].part.start, feature.parts[i].start)
     assert.equal(changed.timeline[0].text, feature.parts[i].summary)
     assert.equal(matching(bookmarks, changed), undefined)

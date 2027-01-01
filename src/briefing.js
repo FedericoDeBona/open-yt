@@ -26,7 +26,7 @@ import { lifetime, newsMemory } from './briefing-memory.js'
 import { awaitingChange, eventStart, pinWindows, restoreUntracked } from './briefing-freshness.js'
 
 const file = 'briefing.deflate'
-const coverVersion = 5
+const coverVersion = 6
 const retryDelay = 30 * 60_000
 const latest = (a, b) => b.published - a.published
 
@@ -162,7 +162,8 @@ function edition(videos, groups, editing, exclusions, updates) {
         story.summary = newest.text
         story.insights = []
       }
-      story.parts = references(extra).concat(story.parts).sort(latest)
+      const excerpts = references(extra).map(part => ({ ...part, excerpt: true }))
+      story.parts = excerpts.concat(story.parts).sort(latest)
       describeOrigins(story.parts, recordings)
     }
   } else updates?.apply(owners)

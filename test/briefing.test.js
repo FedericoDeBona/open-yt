@@ -247,7 +247,7 @@ test('headlines only locate articles, unrelated previews and stale reports stay 
   const body = 'È stato riaperto il porto di Genova dopo la conclusione dei lavori.'
   let reads = 0
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('italia_rss.xml')) {
+    if (url.endsWith('cronaca_rss.xml')) {
       const row = link => '<item><title>Porto di Genova</title><link>' + link + '</link></item>'
       return new Response('<rss>' + row(page) + row(page.replace('2025', '2020')) + row(page.replace('.html', '-2.html')) + '</rss>')
     }

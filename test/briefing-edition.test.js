@@ -212,3 +212,18 @@ test('a revised reading of the same draft stays read while a changed event still
   const newer = { ...after, draftId: draftId('Il ponte richiude', 'Nuova chiusura.'), summary: 'Nuova chiusura.' }
   assert.equal(changes(newer, read).earlier, after.summary)
 })
+
+test('a multi-passage Short can illustrate one story unless some passages are elsewhere or hidden', () => {
+  const id = 'UUSH' + 'x'.repeat(22)
+  const short = { ...videos[0], count: 2, duration: 78, sourceIds: [id] }
+  const next = { ...part, start: 38, keys: [videoId + '.1.0'] }
+  const story = { ...first, parts: [part, next] }
+  const items = (...stories) => edition({ stories, videos: [short], channels: [...channels, { id, kind: 'playlist', shorts: true }] })
+  const photo = 'https://i.ytimg.com/vi/' + videoId + '/oar2.jpg'
+  assert.equal(pictureChoices(items(story)[0])[0].url, photo)
+  for (const [item] of [items(first), items(story, other)]) {
+    assert.deepEqual(pictureChoices(item), [{ id: videoId, time: 17, short: true }])
+  }
+  const roundup = { ...part, videoId: '01234567890', shared: true }
+  assert.equal(pictureChoices({ parts: [roundup, ...items(story)[0].parts] })[0].url, photo)
+})

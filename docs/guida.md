@@ -177,6 +177,8 @@ Un passaggio di un approfondimento può aggiornare una notizia o documentarne un
 
 Apri un titolo per leggere la sintesi, la data con l’orario e tutte le etichette, comprese quelle già presenti nell’intestazione. La rassegna riunisce i contributi sullo stesso evento e può ricavare notizie distinte da un solo passaggio.
 
+Per la copertina, News confronta titoli, didascalie e nomi dei file. Dà precedenza alle foto del fatto. Può anche mostrare un’immagine di contesto o un fotogramma del video. Se il video tratta più notizie, cerca il fotogramma nel passaggio pertinente. Con il risparmio dati attivo evita di aprire il video per cercare una foto. Se le immagini disponibili sono troppo piccole, la scheda mostra solo il testo.
+
 Quando chiudi una notizia, la ritrovi in fondo all’elenco in **Già lette**, senza foto né anteprima. Vale anche per le singole categorie e per **Salvate**. Se ci sono nuovi sviluppi, la notizia torna tra quelle da leggere. Per rimetterla lì manualmente, riaprila e scegli **Opzioni notizia → Segna come da leggere**.
 
 Sotto la sintesi, **Approfondimenti IA** propone fino a tre domande sulla notizia. Toccale per capire, ad esempio, perché è stata presa una decisione, come funziona una misura o quali conseguenze sono già documentate. Puoi tenere aperte più risposte insieme. Le domande arrivano dopo la sintesi e compaiono solo quando il materiale permette di aggiungere informazioni.

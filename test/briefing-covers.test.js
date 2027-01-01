@@ -3,12 +3,12 @@ import assert from 'node:assert/strict'
 import { citedPictures, coverReference, findCovers, selectPictures } from '../src/briefing-covers.js'
 import { createBriefing } from '../src/briefing.js'
 import { articlePhoto, commonsThumbnail } from '../src/sources.js'
-import { passageTile, pictureChoices } from '../public/briefing-pictures.js'
+import { frameTime, largeEnough, pictureChoices } from '../public/briefing-pictures.js'
 import { sectionsFor } from '../public/briefing-model.js'
 
 const lookup = (articles, search) => findCovers(articles, search, [], async () => [])
-const image = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Palazzo.jpg/500px-Palazzo.jpg'
-const row = { title: 'Nazioni Unite', pageimage: 'Palazzo.jpg', thumbnail: { source: image, width: 500, height: 300 } }
+const image = 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/a8/Palazzo.jpg/1280px-Palazzo.jpg'
+const row = { title: 'Nazioni Unite', pageimage: 'Palazzo.jpg', thumbnail: { source: image, width: 1280, height: 768 } }
 const story = { title: 'Stallo all’ONU', section: 'Esteri', tags: ['ONU'], summary: 'Le trattative proseguono.' }
 const cover = { image, page: 'https://commons.wikimedia.org/wiki/File:Palazzo.jpg', subject: 'Nazioni Unite' }
 
@@ -110,7 +110,7 @@ test('journalistic photos take priority, flags and previously used illustrations
   const { photoScore } = await import('../src/sources.js')
   assert.equal(photoScore('Nuovi raid a Gaza', 'Una festa di Natale a Gaza'), 0)
   assert.ok(photoScore('Catherine Pollard alla guida ONU', 'ONU, Catherine Pollard presta giuramento') > 0)
-  const press = async () => [{ page: 'https://www.ansa.it/articolo', image: 'https://www.ansa.it/foto.jpg', context: true }]
+  const press = async () => [[{ page: 'https://www.ansa.it/articolo', image: 'https://www.ansa.it/foto.jpg', context: true }]]
   const [picture] = await findCovers([story], assert.fail, [], press)
   assert.equal(picture.page, 'https://www.ansa.it/articolo')
   const search = async () => ({query:{pages:[{...row,title:'ONU'}]}})
@@ -169,27 +169,76 @@ test('a passage boundary prevents a preview from drifting into the next story', 
   assert.deepEqual(pictureChoices(item)[0], { id: video.id, time: 17, end: 19 })
 })
 
-test('previews avoid chapter transitions without crossing the next passage or clamping to an earlier one', () => {
-  const board = { interval: 10, count: 10, url: 'sheet/$M', width: 160, height: 90, columns: 5, rows: 1 }
-  assert.deepEqual(passageTile(board, 39, 78), { url: 'sheet/1', x: 0, y: 0 })
-  assert.deepEqual(passageTile(board, 39, 45), { url: 'sheet/0', x: 640, y: 0 })
-  assert.equal(passageTile(board, 39, 40), undefined)
-  assert.equal(passageTile(board, 91, 100), undefined)
-  assert.equal(passageTile(board, 89).x, 640)
+test('full-size video frames stay inside narrow passages and the recording', () => {
+  assert.equal(frameTime(39, 78, 100), 45)
+  assert.equal(frameTime(39, 40, 100), 39.4)
+  assert.equal(frameTime(39, 70, 40), 39.4)
+  assert.equal(frameTime(39, undefined, 40), 39.4)
+  assert.equal(frameTime(40, 70, 40), undefined)
+  assert.equal(frameTime(40, 40, 60), undefined)
+})
+
+test('tiny storyboard frames and YouTube placeholders cannot become covers', () => {
+  for (const [w, h] of [[50, 90], [160, 90], [480, 360], [320, 620], [1024, 250]]) {
+    assert.equal(largeEnough(w, h), false)
+  }
+  assert.equal(largeEnough(1080, 1920), true)
+  assert.equal(largeEnough(1280, 720), true)
+  assert.equal(largeEnough(640, 360), true)
 })
 
 test('sparse picture choices use contiguous request ids and keep the original story and file', async () => {
   const cited = { image: 'https://www.ansa.it/file.jpg', page: 'https://www.ansa.it/articolo', headline: 'Un vertice alle Nazioni Unite' }
-  const stories = [story, story, story, { title: 'Nuovo vertice alle Nazioni Unite' }]
-  const picks = await selectPictures(stories, [[], [cited], [], [cover]], async (_, { articoli }) => {
+  const site = { ...cover, page: 'https://commons.wikimedia.org/wiki/File:Palazzo_delle_Nazioni_Unite.jpg', subject: 'Palazzo delle Nazioni Unite' }
+  const stories = [story, story, story, { title: 'Nuovo vertice al Palazzo delle Nazioni Unite' }]
+  const picks = await selectPictures(stories, [[], [cited], [], [site]], async (_, { articoli }) => {
     assert.deepEqual(articoli.map(r => r.id), [0, 1])
     return { scelte: [
-      { id: 1, indice: 0, tipo: 'luogo', raffigura: 'Nazioni Unite' },
+      { id: 1, indice: 0, tipo: 'luogo', raffigura: 'Palazzo delle Nazioni Unite' },
       { id: 0, indice: 0, tipo: 'evento' }
     ] }
   })
   assert.equal(picks[0], undefined)
   assert.equal(picks[1], cited)
   assert.equal(picks[2], undefined)
-  assert.equal(picks[3], cover)
+  assert.equal(picks[3], site)
+})
+
+test('press review compares captions and files, keeps only the chosen URL and ignores dates alone', async t => {
+  const { photoScore, publisherCovers } = await import('../src/sources.js')
+  assert.equal(photoScore('Olimpiadi di matematica a gennaio 2026', 'Tour di gennaio 2026'), 0)
+  const published = Date.now() - 86400000
+  const article = { title: 'Crollo del controsoffitto a Pistoia', published }
+  const feed = ['foto', 'scena'].map((name, i) => `<item>
+    <link>https://www.ansa.it/${name}</link><pubDate>${new Date(published).toUTCString()}</pubDate>
+    <title>Pistoia, crollo del controsoffitto</title>
+    ${i ? '<media:content url="/piccola.jpg" width="100"/>' : '<enclosure url="/foto.jpg" type="image/jpeg"/><media:title>Ambulanza di repertorio</media:title>'}
+  </item>`).join('')
+  t.mock.method(globalThis, 'fetch', async url => new Response(url.endsWith('/cronaca_rss.xml') ? '<rss>' + feed + '</rss>'
+    : url.endsWith('/scena') ? '<meta property="og:image" content="/soccorsi.jpg"><div id="article-main-image-caption">I soccorsi sul posto</div>' : ''))
+  const covers = await findCovers([article], async () => ({ query: { pages: [] } }), [], publisherCovers,
+    (a, c) => selectPictures(a, c, async (_, { articoli }) => {
+      const options = articoli[0].opzioni
+      assert.equal(options.length, 2)
+      assert.ok(options.some(o => o.didascalia === 'Ambulanza di repertorio'))
+      const scene = options.find(o => o.file === 'soccorsi.jpg')
+      assert.equal(scene.didascalia, 'I soccorsi sul posto')
+      return { scelte: [{ id: 0, indice: scene.indice, tipo: 'evento' }] }
+    }))
+  assert.deepEqual(covers, [{ page: 'https://www.ansa.it/scena', image: 'https://www.ansa.it/soccorsi.jpg', context: true }])
+})
+
+test('a city, a foreign court or a name in passing cannot justify an illustration', async () => {
+  const run = async (title, raffigura, tipo, file) => {
+    const article = { title, summary: 'Lo ha confermato Amalia Rossi.' }
+    const candidate = { ...cover, page: 'https://commons.wikimedia.org/wiki/File:' + file, subject: raffigura }
+    const [result] = await selectPictures([article], [[candidate]], async () => ({
+      scelte: [{ id: 0, indice: 0, tipo, raffigura }]
+    }))
+    return result?.subject
+  }
+  assert.equal(await run('Crollo a Pistoia', 'Pistoia', 'luogo', 'Pistoia_Cathedral.jpg'), undefined)
+  assert.equal(await run('Sentenza della Corte costituzionale', 'Corte costituzionale', 'luogo', 'Austrian_Court.jpg'), undefined)
+  assert.equal(await run('Nuovo accordo sul clima', 'Amalia Rossi', 'persona', 'Rossi.jpg'), undefined)
+  assert.equal(await run('Rossi firma un accordo sul clima', 'Amalia Rossi', 'persona', 'Rossi.jpg'), 'Amalia Rossi')
 })

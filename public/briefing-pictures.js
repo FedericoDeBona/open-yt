@@ -1,4 +1,3 @@
-import { previewTile } from './seeking.js'
 import { sourcePath, supportedCodecs } from './playback.js'
 
 // Reuse decoded pictures across filter changes. Keep video elements alive
@@ -7,7 +6,16 @@ const pictures = new Map()
 const waiting = []
 let busy = 0
 
-async function frame(id, time, connected, end) {
+export function frameTime(time, end, duration) {
+  const stop = Math.min(end ?? duration, duration)
+  if (stop > time) return time + Math.min(6, (stop - time) * 0.4)
+}
+
+export function largeEnough(width, height) {
+  return width >= 640 && height >= 360
+}
+
+async function frame({ id, time, end, short }, connected) {
   if (busy === 2) await new Promise(resolve => waiting.push(resolve))
   else busy++
   const video = document.createElement('video')
@@ -21,16 +29,17 @@ async function frame(id, time, connected, end) {
       timer = setTimeout(reject, 12000)
       video.onerror = reject
       video.onloadedmetadata = () => {
-        if (!connected() || !(video.duration > time)) return reject()
-        video.currentTime = Math.min(video.duration - 0.1, time + 3, end > time ? (end + time) / 2 : Infinity)
+        const seek = frameTime(time, end, video.duration)
+        if (!connected() || seek === undefined || !largeEnough(video.videoWidth, video.videoHeight)) return reject()
+        video.currentTime = seek
       }
       video.onseeked = resolve
-      video.src = sourcePath(ticket, id, 'visual', false, 0, supportedCodecs(video, video).visual, 480)
+      video.src = sourcePath(ticket, id, 'visual', false, 0, supportedCodecs(video, video).visual, short ? 1920 : 1080)
     })
     const canvas = document.createElement('canvas')
-    canvas.width = Math.min(854, video.videoWidth)
-    canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth)
-    if (!canvas.width || !canvas.height || canvas.height > 1200) return
+    const scale = Math.min(1, 1280 / video.videoWidth, 1920 / video.videoHeight)
+    canvas.width = Math.round(video.videoWidth * scale)
+    canvas.height = Math.round(video.videoHeight * scale)
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height)
     return usable(canvas) ? canvas : undefined
   } finally {
@@ -44,7 +53,7 @@ async function frame(id, time, connected, end) {
 }
 
 // Reject blank frames, including a black transition or a transparent
-// placeholder. Only same-origin resources can be sampled on a canvas.
+// placeholder. Cross-origin thumbnails are loaded with CORS for sampling.
 function usable(image) {
   const sample = document.createElement('canvas')
   sample.width = sample.height = 16
@@ -60,64 +69,41 @@ function usable(image) {
   return max - min > 12
 }
 
-// The first grid cell can still show the previous item or a fade. Prefer
-// the next sample inside the passage, retaining narrow chapters.
-export function passageTile(board, time, end = Infinity) {
-  const { interval, count } = board
-  const stop = Math.min(end, count * interval)
-  const inside = time + Math.min(interval / 2, (stop - time) / 4)
-  const preferred = Math.ceil(inside / interval)
-  const index = preferred * interval < stop ? preferred : Math.ceil(time / interval)
-  if (index * interval >= stop) return
-  return previewTile(board, (index + 0.5) * interval)
-}
-
-const boards = new Map()
-async function preview(id, time, connected, end) {
-  const now = Date.now()
-  for (const [key, entry] of boards) if (entry.until <= now) boards.delete(key)
-  if (!boards.has(id)) {
-    const job = fetch('/api/briefing/preview/' + id)
-      .then(res => res.ok ? res.json() : null).catch(() => null)
-    boards.set(id, { job, until: now + 600000 })
-  }
-  const board = await boards.get(id).job
-  if (!board || !connected() || board.url !== '/api/briefing/sheet/' + id + '/$M') return
-  const { width, height } = board
-  const tile = passageTile(board, time, end)
-  if (!tile) return
-  const sheet = await photo(tile.url, true)
-  if (!connected() || !sheet || tile.x + width > sheet.naturalWidth || tile.y + height > sheet.naturalHeight) return
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  canvas.dataset.preview = ''
-  canvas.getContext('2d').drawImage(sheet, tile.x, tile.y, width, height, 0, 0, width, height)
-  return usable(canvas) ? canvas : undefined
-}
-
-async function photo(url, sheet = false) {
+async function photo(url) {
   const img = new Image()
   img.referrerPolicy = 'no-referrer'
+  img.crossOrigin = 'anonymous'
   img.src = url
   await img.decode()
-  if (sheet || (img.naturalWidth >= 240 && img.naturalHeight >= 145 && (!url.startsWith('/') || usable(img)))) return img
+  if (largeEnough(img.naturalWidth, img.naturalHeight) && usable(img)) return img
 }
 
 export function pictureChoices(story) {
   const choices = []
   const cover = story.cover
   if (/^\/api\/briefing\/cover\/[a-f0-9]{64}$/.test(cover?.url)) choices.push({ url: cover.url })
-  const { videoId, start, end, shared } = story.parts[0]
-  if (!/^[\w-]{11}$/.test(videoId)) return choices
-  if (Number.isFinite(start) && start >= 0) choices.push({ id: videoId, time: start, ...(end > start && { end }) })
-  // A roundup thumbnail may describe a completely different event.
-  if (!shared) choices.push({ url: 'https://i.ytimg.com/vi/' + videoId + '/hqdefault.jpg' })
+  const parts = story.parts.filter(p => /^[\w-]{11}$/.test(p.videoId))
+  // Prefer a dedicated recording over a newer mention in a roundup.
+  const dedicated = !parts[0]?.excerpt && parts.find(p => p.shared === false)
+  const part = dedicated || parts[0]
+  if (!part) return choices
+  const { videoId, video, start, end } = part
+  const short = video?.short || video?.duration <= 180
+  if (dedicated) {
+    const base = 'https://i.ytimg.com/vi/' + videoId + '/'
+    // Original aspect ratio avoids the side bars baked into 16:9 thumbnails.
+    if (short) choices.push({ url: base + 'oar2.jpg' })
+    if (!video?.short) choices.push({ url: base + 'maxresdefault.jpg' })
+  }
+  if (Number.isFinite(start) && start >= 0) {
+    choices.push({ id: videoId, time: start, ...(end > start && { end }), ...(short && { short: true }) })
+  }
   return choices
 }
 
-function loadPicture({ url, id, time, end }, slot, full = false) {
-  const key = url || [id, time, end, full].join('/')
+function loadPicture(choice, slot) {
+  const { url, id, time, end, short } = choice
+  const key = url || [id, time, end, short].join('/')
   let entry = pictures.get(key)
   if (!entry) {
     const slots = new Set()
@@ -125,11 +111,7 @@ function loadPicture({ url, id, time, end }, slot, full = false) {
     slots.add(slot)
     async function load() {
       if (url) return photo(url)
-      if (!full) {
-        const tile = await preview(id, time, connected, end).catch(() => null)
-        if (tile) return tile
-      }
-      if (connected() && !navigator.connection?.saveData) return frame(id, time, connected, end)
+      if (connected() && !navigator.connection?.saveData) return frame(choice, connected)
     }
     const job = load()
     entry = { slots, job: job.catch(() => null).then(source => {
@@ -148,25 +130,19 @@ function paint(slot, source) {
   const image = source.cloneNode()
   if (source.tagName === 'CANVAS') image.getContext('2d').drawImage(source, 0, 0)
   else image.alt = ''
-  if ((source.naturalHeight || source.height) > (source.naturalWidth || source.width)) image.classList.add('portrait')
+  const aspect = (source.naturalWidth || source.width) / (source.naturalHeight || source.height)
+  if (aspect < 1) image.classList.add('portrait')
+  if (aspect < 0.6 && (source.tagName === 'CANVAS' || source.src.startsWith('https://i.ytimg.com/'))) {
+    image.classList.add('vertical-clip')
+  }
   slot.replaceChildren(image)
 }
 
-// Enlarge a low-resolution preview only for the open reader. A failed
-// seek leaves the original image visible. Never overwrite another story.
 export function mirrorCover(cover, hero, credit, story) {
   const picture = cover || hero
   const sync = () => {
     const source = picture.firstElementChild
     if (cover && source) paint(hero, source)
-    if (source?.hasAttribute('data-preview') && !navigator.connection?.saveData) {
-      const choice = pictureChoices(story).find(c => c.id)
-      if (choice) queueMicrotask(async () => {
-        if (!hero.isConnected) return
-        const large = await loadPicture(choice, hero, true)
-        if (large && hero.isConnected && picture.firstElementChild === source) paint(hero, large)
-      })
-    }
     if (credit) credit.hidden = source?.getAttribute('src') !== credit.dataset.cover
   }
   sync()
@@ -187,7 +163,6 @@ export function mirrorCover(cover, hero, credit, story) {
 export async function preparePicture(slot, story) {
   if (!slot.isConnected) return
   const choices = pictureChoices(story)
-  // Prefer the researched photo, then the lightweight timestamp grid.
   // Opening a video stream is a last resort and respects data saving.
   for (const choice of choices) {
     if (!slot.isConnected) return false

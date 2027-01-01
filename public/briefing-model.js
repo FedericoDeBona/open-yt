@@ -15,10 +15,12 @@ export function videoChannel(video, channels) {
 // the reader stays open across a refresh or a bookmark leaves the live feed.
 export function edition({ stories, videos, channels }) {
   const series = new Map(channels.filter(c => c.kind === 'playlist').map(c => [c.id, c.name]))
+  const shorts = new Set(channels.filter(c => c.shorts).map(c => c.id))
   const recordings = new Map(videos.map(video => {
     const { id, title, duration, count, sourceIds = [] } = video
     const { id: channelId, name, handle, avatar } = videoChannel(video, channels)
     return [id, { id, title, duration, count, channel: { id: channelId, name, handle, avatar },
+      short: sourceIds.some(key => shorts.has(key)),
       series: sourceIds.map(key => series.get(key)).filter(Boolean) }]
   }))
   const owners = new Map()
@@ -26,12 +28,20 @@ export function edition({ stories, videos, channels }) {
   for (const story of stories) {
     for (const part of story.parts) {
       for (const key of part.keys) owners.set(key, { part, story })
-      uses.set(part.videoId, (uses.get(part.videoId) || 0) + 1)
+      // Quoting a feature elsewhere must not change its own cover.
+      if (part.excerpt) continue
+      if (!uses.has(part.videoId)) uses.set(part.videoId, { story, starts: new Set(), shared: false })
+      const use = uses.get(part.videoId)
+      use.starts.add(part.start)
+      if (story !== use.story) use.shared = true
     }
   }
   function reference(part) {
     const video = recordings.get(part.videoId)
-    return { ...part, video, shared: video.count > 1 || uses.get(part.videoId) > 1 }
+    // Several passages can all belong to one story. Unaccounted passages
+    // (e.g. filtered topics) still rule out a whole-video thumbnail.
+    const use = uses.get(part.videoId)
+    return { ...part, video, shared: !!part.excerpt || use.shared || video.count > use.starts.size }
   }
   return stories.map(story => {
     const keys = story.parts.flatMap(p => p.keys)
