@@ -151,3 +151,15 @@ export function changes(story, read) {
     return { added, source, newChannels, earlier, compared }
   }
 }
+
+// Keep the edition's order within both groups. An update stays prominent
+// until the reader opens that version, even if its event ID hasn't changed.
+export function readingOrder(stories, read) {
+  const pending = [], finished = []
+  for (const item of stories) {
+    const change = item.chapters ? undefined : changes(item, read)
+    if (!change && matching(read, item)) finished.push(item)
+    else pending.push({ item, change })
+  }
+  return { pending, finished }
+}

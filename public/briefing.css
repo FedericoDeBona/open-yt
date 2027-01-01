@@ -215,7 +215,6 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
   display: block; font-family: Charter, 'Iowan Old Style', Georgia, 'Times New Roman', serif; text-align: left;
   min-height: 0; text-wrap: pretty; letter-spacing: -.026em; line-height: 1.13; font-weight: 700; font-size: clamp(22px,2.55cqw,30px);
 }
-.news-desk .was-read .edition-title { color: var(--muted); }
 .edition-item .development-count { display: inline-flex; align-items: center; gap: 5px; color: var(--highlight); font-weight: 600; }
 .edition-item .development-count .glyph { width: 13px; height: 13px; color: var(--soft); }
 .news-desk .edition-item > .tool {
@@ -363,6 +362,35 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
   .news-desk .edition-title { font-size: clamp(20px,5.3cqw,25px); }
   .edition-item .edition-meta:not(:empty) { margin-top: 10px; }
   .news-filters button { font-size: 13px; }
+}
+/* Read stories keep a full-row hit area and a separate bookmark control. */
+.news-desk .edition-read-heading {
+  display: flex; align-items: baseline; gap: 8px; padding-block: 12px;
+  margin: 24px 0 0; border-bottom: 1px solid var(--line); color: var(--copy);
+  font-size: 15px; font-weight: 650; letter-spacing: -.015em;
+}
+.news-desk .edition-read-heading:first-child { margin-top: 0; }
+.edition-read-heading span { font-size: 13px; font-weight: 500; color: var(--muted); }
+.news-desk .edition-item.was-read {
+  display: flex; align-items: center; gap: 12px; min-height: 0; margin: 0;
+  padding: 12px 0; border-radius: 0; border-bottom: 1px solid var(--line);
+  box-shadow: none; background: transparent;
+}
+.news-desk .was-read .edition-copy {
+  display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 5px; padding: 0;
+}
+.news-desk .was-read .edition-title {
+  color: var(--muted); font-size: clamp(16px, 1.8cqw, 18px); line-height: 1.25; letter-spacing: -.012em;
+}
+.news-desk .was-read .edition-meta:not(:empty) { order: 0; margin: 0; gap: 3px 9px; }
+.news-desk .was-read .edition-meta b { color: inherit; letter-spacing: .04em; font-weight: 600; }
+.news-desk .was-read :is(.edition-deck,.development-count,.comparison-label,.edition-format) { display: none; }
+.news-desk .was-read > .tool {
+  position: relative; inset: auto; flex: none; align-self: center; background: transparent;
+  color: var(--muted); backdrop-filter: none;
+}
+@media (hover: hover) {
+  .news-desk .was-read :is(.edition-title,.tool):hover { color: var(--accent-text); }
 }
 @media (max-width: 750px) {
   .edition-reader .edition-hero { aspect-ratio: 1.8; margin-top: calc(-74px - var(--top)); }

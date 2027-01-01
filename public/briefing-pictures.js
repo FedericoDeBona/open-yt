@@ -155,20 +155,30 @@ function paint(slot, source) {
 // Enlarge a low-resolution preview only for the open reader. A failed
 // seek leaves the original image visible. Never overwrite another story.
 export function mirrorCover(cover, hero, credit, story) {
+  const picture = cover || hero
   const sync = () => {
-    const source = cover.firstElementChild
-    if (source) paint(hero, source)
+    const source = picture.firstElementChild
+    if (cover && source) paint(hero, source)
     if (source?.hasAttribute('data-preview') && !navigator.connection?.saveData) {
       const choice = pictureChoices(story).find(c => c.id)
       if (choice) queueMicrotask(async () => {
         if (!hero.isConnected) return
         const large = await loadPicture(choice, hero, true)
-        if (large && hero.isConnected && cover.firstElementChild === source) paint(hero, large)
+        if (large && hero.isConnected && picture.firstElementChild === source) paint(hero, large)
       })
     }
     if (credit) credit.hidden = source?.getAttribute('src') !== credit.dataset.cover
   }
   sync()
+  // Compact headlines request a picture only when reopened in the reader.
+  if (!cover) {
+    preparePicture(hero, story).then(show => {
+      if (!hero.isConnected || !show) return
+      show()
+      sync()
+    }).catch(() => {})
+    return () => {}
+  }
   const observer = new MutationObserver(sync)
   observer.observe(cover, { childList: true })
   return () => observer.disconnect()

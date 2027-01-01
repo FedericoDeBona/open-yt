@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { contributors, edition, sectionsFor, matching, changes, version } from '../public/briefing-model.js'
+import { contributors, edition, sectionsFor, matching, changes, version, readingOrder } from '../public/briefing-model.js'
 import { pictureChoices } from '../public/briefing-pictures.js'
 import { articlePhotoUrl } from '../src/sources.js'
 import { stories } from '../src/briefing.js'
@@ -12,6 +12,34 @@ const other = { ...first, title: 'Il porto', parts: [{ ...part, keys: [videoId +
 const videos = [videoId, 'new'].map(id => ({ id, channelId: 'abc', count: 1 }))
 const channels = [{ id: 'abc', name: 'Google', error: 'temporary' }]
 const render = (...stories) => edition({ stories, videos, channels })
+
+test('read headlines follow unread ones in edition order, including after marking one unread', () => {
+  const [a, b] = render(first, other)
+  const c = { ...a, id: 'c', keys: ['c.0.0'], chapters: [] }
+  const d = { ...b, id: 'd', keys: ['d.0.0'] }
+  const feed = [a, b, c, d]
+  const read = new Map([c, a].map(item => [item.id, version(item)]))
+  const order = readingOrder(feed, read)
+  assert.deepEqual(order.pending.map(entry => entry.item), [b, d])
+  assert.deepEqual(order.finished, [a, c])
+  assert.deepEqual(feed, [a, b, c, d])
+  read.delete(a.id)
+  assert.deepEqual(readingOrder(feed, read).pending.map(entry => entry.item), [a, b, d])
+  assert.deepEqual(readingOrder([c], read).finished, [c])
+  assert.deepEqual(readingOrder([], read), { pending: [], finished: [] })
+})
+
+test('unseen changes restore the regular headline until the update has been read', () => {
+  const [a, b] = render(first, other)
+  const read = new Map([a, b].map(item => [item.id, version(item)]))
+  const updated = { ...b, summary: 'Cambia la data di apertura del porto.' }
+  const order = readingOrder([a, updated], read)
+  assert.deepEqual(order.finished, [a])
+  assert.equal(order.pending[0].item, updated)
+  assert.equal(order.pending[0].change.earlier, b.summary)
+  read.set(b.id, version(updated, read))
+  assert.deepEqual(readingOrder([a, updated], read).finished, [a, updated])
+})
 
 test('headlines with a shared timestamp keep separate reading history and bookmarks', () => {
   const [a, b] = render(first, other)

@@ -199,6 +199,8 @@ Cards show text while waiting for a picture and when loading fails. Where no sui
 
 During scrolling, News keeps checking for updates and applies the latest edition when movement stops. Cards and pictures are reused across revisions. The reader keeps the visible story in place or anchors a neighbouring story if the current one expires or moves to the top. On a phone, tap the **News** heading to return to the top.
 
+After the reader closes, read stories move to **Già lette** at the bottom of the current list, including categories and **Salvate**. They keep their titles, attribution and bookmarks in compact rows. Pictures load when the article reopens. New developments and **Segna come da leggere** restore the full card among unread stories. Each group preserves the original list order.
+
 **Salvate** and reading history use local browser storage. The browser retains up to 80 bookmarked articles with their references and 500 reading records to highlight changes. Saved copies remain accessible after a story leaves the feed. The live timeline is separate.
 
 **News → Temi esclusi** hides matching stories across all channels. Sport, Clima, Sponsor and Pubblicità are initially excluded. Add a custom topic or choose a suggested section or subtopic. The server matches the saved filters against the article index, labels and headline, with text matching for unindexed passages. Preferences stay on the server. Filtering leaves the underlying video and its other stories available. Removing a filter restores matching stories that are still in the archive.

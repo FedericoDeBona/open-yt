@@ -2,7 +2,7 @@ import { showActionMenu } from './action-menu.js'
 import { glyph } from './icons.js'
 import { keepPlace } from './briefing-position.js'
 import { mirrorCover, pictureChoices, preparePicture } from './briefing-pictures.js'
-import { matching, changes, contributors, version } from './briefing-model.js'
+import { matching, changes, contributors, version, readingOrder } from './briefing-model.js'
 
 const comparisonLabels = { conflicts: 'Versioni discordanti', opinions: 'Letture diverse' }
 
@@ -19,6 +19,9 @@ function stored(key) {
 
 export function briefingDesk({ node, button, notify, references, sourceRow, resumeFeed, scrolling, date }) {
   const root = node('section', 'news-desk')
+  const readHeading = node('h2', 'edition-read-heading', 'Già lette')
+  const readCount = node('span')
+  readHeading.append(' ', readCount)
   const dialog = node('dialog', 'news-desk')
   dialog.id = 'news-mobile'
   dialog.setAttribute('aria-label', 'Dettagli della notizia')
@@ -41,11 +44,6 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     read.delete(matching(read, item))
     if (on) read.set(item.id, record)
     persist(read)
-    const row = cards.get(item.id)
-    row.card.classList.toggle('was-read', on)
-    const line = meta(item)
-    row.line.replaceWith(line)
-    row.line = line
   }
 
   function meta(item, full = false, change) {
@@ -94,8 +92,8 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     else stars.set(item.id, { ...item, timeline: [], comparisons: [] })
     persist(stars)
     if (saved) {
-      closeReader()
-      resumeFeed(true)
+      if (selected) closeReader()
+      else resumeFeed(true)
     } else updateBookmark(cards.get(item.id))
   }
 
@@ -167,11 +165,10 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     return Object.assign(row, { copy, title, action, deck })
   }
 
-  function updateCard(row, item) {
+  function updateCard(row, item, wasRead, change) {
     const { card, title, deck, copy } = row
     row.item = item
-    const change = item.chapters ? undefined : changes(item, read)
-    card.classList.toggle('was-read', !change && !!matching(read, item))
+    card.classList.toggle('was-read', wasRead)
     if (title.textContent !== item.title) title.textContent = item.title
     const line = meta(item, false, change)
     if (!row.line?.isEqualNode(line)) {
@@ -179,18 +176,20 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       copy.insertBefore(line, deck)
       row.line = line
     }
-    const summary = item.summary === item.title ? '' : item.summary || ''
+    const summary = wasRead || item.summary === item.title ? '' : item.summary || ''
     if (deck.textContent !== summary) deck.textContent = summary
     deck.toggleAttribute('hidden', !summary)
     updateBookmark(row)
-    const key = JSON.stringify(pictureChoices(item))
+    const key = wasRead ? null : JSON.stringify(pictureChoices(item))
     if (key !== row.pictureKey) {
       if (row.slot) {
         observer.unobserve(row.slot)
         row.slot.remove()
+        row.slot = undefined
       }
-      const slot = row.slot = node('div', 'edition-media')
       row.pictureKey = key
+      if (wasRead) return
+      const slot = row.slot = node('div', 'edition-media')
       const picture = node('div', 'edition-picture pending')
       picture.setAttribute('aria-hidden', 'true')
       slot.append(picture)
@@ -208,7 +207,7 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
         pictures.set(picture, paint)
       })
     }
-    if (loaders.has(row.slot)) observer.observe(row.slot)
+    if (row.slot && loaders.has(row.slot)) observer.observe(row.slot)
   }
 
   function open(item) {
@@ -228,7 +227,6 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
       credit.rel = 'noopener noreferrer'
       credit.dataset.cover = url
     }
-    disconnectCover = mirrorCover(cards.get(item.id).card.querySelector('.edition-picture'), hero, credit, item)
     const heading = node('h2')
     heading.append(node('span', '', item.title))
     section.append(hero, meta(item, true, change), heading)
@@ -239,19 +237,26 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     dialog.replaceChildren(readerActions(item), body)
     dialog.showModal()
     dialog.scrollTop = 0
+    disconnectCover = mirrorCover(cards.get(item.id).card.querySelector('.edition-picture'), hero, credit, item)
     mark(item, true)
   }
 
   function closeReader() {
     if (!selected) return
     const card = cards.get(selected.id).card
+    const neighbour = card.nextElementSibling?.querySelector('.edition-title') ||
+      card.previousElementSibling?.querySelector('.edition-title')
+    const moved = card.classList.contains('was-read') !== !!matching(read, selected)
     selected = null
     disconnectCover()
     if (menu.open) menu.close()
     if (dialog.open) dialog.close()
     dialog.replaceChildren()
-    card.querySelector('.edition-title').focus({ preventScroll: true })
-    resumeFeed()
+    // Reorder only after closing the dialog, inside the feed's scroll anchor.
+    // Keyboard navigation should continue nearby instead of following a moved card.
+    resumeFeed(true)
+    const target = (moved || !card.isConnected) && neighbour?.isConnected ? neighbour : card.querySelector('.edition-title')
+    target.focus({ preventScroll: true })
   }
 
   function disclosure(title, text) {
@@ -358,22 +363,39 @@ export function briefingDesk({ node, button, notify, references, sourceRow, resu
     const next = new Map(stories.map(item => [item.id, item]))
     for (const [id, row] of cards) {
       if (next.has(id)) continue
-      observer.unobserve(row.slot)
+      if (row.slot) observer.unobserve(row.slot)
       row.card.remove()
       cards.delete(id)
     }
+    const { pending, finished } = readingOrder(next.values(), read)
+    if (!finished.length) readHeading.remove()
     if (!next.size && saved) {
       if (!root.firstChild) root.append(node('div', 'empty', 'Usa il segnalibro nella notizia per ritrovarla qui.'))
       return
     }
     root.querySelector('.empty')?.remove()
+    // Move the newly read card itself, leaving the following headlines and
+    // their loaded images in place even when the first story was opened.
+    for (const item of finished) {
+      const card = cards.get(item.id)?.card
+      if (card && !card.classList.contains('was-read')) card.remove()
+    }
     let cursor = root.firstChild
-    for (const [id, item] of next) {
-      const row = cards.get(id) || article(item)
-      cards.set(id, row)
-      updateCard(row, item)
-      if (row.card !== cursor) root.insertBefore(row.card, cursor)
-      cursor = row.card.nextSibling
+    function place(element) {
+      if (element !== cursor) root.insertBefore(element, cursor)
+      cursor = element.nextSibling
+    }
+    function show(item, wasRead, change) {
+      const row = cards.get(item.id) || article(item)
+      cards.set(item.id, row)
+      updateCard(row, item, wasRead, change)
+      place(row.card)
+    }
+    for (const { item, change } of pending) show(item, false, change)
+    if (finished.length) {
+      readCount.textContent = String(finished.length)
+      place(readHeading)
+      for (const item of finished) show(item, true)
     }
   }
 
