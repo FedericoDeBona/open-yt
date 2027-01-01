@@ -45,6 +45,7 @@ export async function quickTracks(item, fetchPage, limit) {
   if (item.seed) params.set('seed', item.seed)
   const music = item.source === 'music' || item.fromMusic
   const tracks = []
+  const cursors = new Set()
   let emptyPages = 0
   while (tracks.length < limit) {
     const { items, next } = await fetchPage(path + (params.size ? '?' + params : ''))
@@ -54,7 +55,10 @@ export async function quickTracks(item, fetchPage, limit) {
       if (tracks.length === limit) break
     }
     emptyPages = videos.length ? 0 : emptyPages + 1
-    if (!next || emptyPages >= 2) break
+    // A full offline collection can contain pages of unavailable tracks.
+    if (!next || (Number.isFinite(limit) && emptyPages >= 2)) break
+    if (cursors.has(next)) throw new Error('YouTube ha ripetuto una pagina della playlist. Riprova.')
+    cursors.add(next)
     params.set('cursor', next)
   }
   return tracks

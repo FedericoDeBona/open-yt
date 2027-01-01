@@ -152,3 +152,25 @@
   #player.local-player:not(.floating) #minimize { display: inline-flex; }
   #app .local-player #player-mode { display: none; }
 }
+
+#playlist-management:not(:empty) { display: flex; gap: 6px; flex: none; }
+#playlist-management #download-playlist { color: var(--rose); background: var(--tint); }
+.download-group { max-width: 840px; }
+.download-group summary { list-style: none; cursor: pointer; }
+.download-group summary::-webkit-details-marker { display: none; }
+.download-group[open] summary > .down { rotate: 180deg; }
+.download-buttons { display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.download-buttons .download-action:last-child { margin-left: auto; }
+.download-buttons .download-action:has(.play), .download-body .download-action:has(.download) {
+  background: var(--tint); color: var(--accent-text);
+}
+.download-body > .download-action { margin: 4px 8px 0 0; display: inline-flex; }
+.download-song { display: flex; width: 100%; gap: 12px; padding: 10px; border-radius: 12px; }
+.download-song:hover:enabled { background: var(--subtle); }
+.download-song > .muted { min-width: 26px; font-variant-numeric: tabular-nums; }
+.download-song > .glyph { width: 16px; height: 16px; color: var(--muted); }
+.download-progress small { overflow-wrap: anywhere; }
+#app .local-player #stage [data-shuffle] { display: none; }
+@media (max-width: 420px) {
+  [data-section=library] #list-actions span { display: none; }
+}

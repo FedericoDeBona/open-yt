@@ -1,3 +1,4 @@
+import { album, downloadLabel } from './download-playlists.js'
 import { createDownloads, downloadHistory, offlineOwner, ownerKey } from './downloads.js'
 import { briefingView } from './briefing.js'
 import { playlistEditor, moveHandle } from './playlists.js'
@@ -1266,7 +1267,8 @@ function renderNext() {
   const now = state.now
   const related = canContinue(now) && now.related
   if (countdown.active) countdown.update(nextVideo(now))
-  ui.next.disabled = !!now?.download || (!queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related)
+  ui.next.disabled = now?.download ? !downloads.neighbor(now.download, 1, queue.repeat === 'all')
+    : !queue.items.some(item => item !== now?.queued) && queue.repeat !== 'all' && !related
   ui.queueEmpty.textContent = related ? 'Prossimo · ' + related.title
     : 'Usa il pulsante + sulle copertine per aggiungere video e brani.'
 }
@@ -1338,7 +1340,9 @@ async function showQueueNext(automatic = false) {
   const now = state.now
   if (!now?.item) return
   if (now.download) {
-    if (automatic && queue.repeat === 'one') restartTrack()
+    if (automatic && queue.repeat === 'one') return restartTrack()
+    const next = downloads.neighbor(now.download, 1, queue.repeat === 'all')
+    if (next) playDownload(next, true)
     return
   }
   // Skip a pending stream only on an explicit Next, not when it fails.
@@ -1393,7 +1397,10 @@ function restartTrack() {
 
 function previous() {
   if (!state.now) return
-  if (state.now.download) return restartTrack()
+  if (state.now.download) {
+    const prior = downloads.neighbor(state.now.download, -1, queue.repeat === 'all')
+    return prior ? playDownload(prior, true) : restartTrack()
+  }
   const current = queueEntry(state.now.item)
   const item = !current && recent.length ? recent.pop() : queue.previous(current)
   if (!item) return restartTrack()
@@ -2679,6 +2686,9 @@ function continueInBackground(now) {
 function finishTrack(now) {
   if (now.finished) return
   now.finished = true
+  if (now.download?.group && (queue.repeat !== 'off' || downloads.neighbor(now.download, 1))) {
+    return showQueueNext(true)
+  }
   // start() saves the completed track and reuses the same audio element.
   // Don't send a stop to iOS between the native end and the next play().
   if (continueInBackground(now)) return advanceQueue(true)
@@ -3684,7 +3694,7 @@ function collectionPoster(item) {
 function collectionContent(item) {
   const cover = collectionPoster(item)
   const label = state.page.channelTab === 'podcasts' ? 'Podcast'
-    : item.id.startsWith('RD') ? 'Mix' : /^(OLAK|MPR)/.test(item.id) ? 'Album' : 'Playlist'
+    : item.id.startsWith('RD') ? 'Mix' : album(item.id) ? 'Album' : 'Playlist'
   const badge = node('span', 'collection-type', item.format || label)
   if (state.section === 'home' || state.section === 'search') badge.append(glyph(label === 'Mix' ? 'music' : 'queue'))
   cover.append(badge)
@@ -4129,6 +4139,12 @@ function collectionTools(response) {
 function playlistManagement(response, page) {
   const id = page.listId
   const management = $('#playlist-management')
+  const download = icon('download', downloadLabel(id), () => downloads.chooseGroup({
+    source: 'library', ...page.collection, id, kind: 'playlist', title: ui.title.textContent || response.title || 'Playlist'
+  }))
+  download.id = 'download-playlist'
+  download.setAttribute('aria-haspopup', 'dialog')
+  management.append(download)
   if (response.editable) {
     const { title, description, privacy } = response
     const list = { id, title, description, privacy }
@@ -4666,8 +4682,8 @@ function enableItemActions(element, getItem, reorderable = false) {
     const editable = !playlist && state.currentList && item.entryId && state.items.includes(item) && state.page.responses?.[0]?.editable
     $('#remove-list-video').hidden = $('#move-list-video').hidden = !editable
     $('#choose-playlist').hidden = playlist
-    $('#download-item').hidden = playlist
-    $('#download-item').lastChild.textContent = downloads.get(item.id) ? 'Scaricato' : 'Scarica'
+    $('#download-item').lastChild.textContent = playlist ? downloadLabel(item.id)
+      : downloads.get(item.id) ? 'Scaricato' : 'Scarica'
     showWatchedButton($('#mark-watched'), item)
     $('#remove-history').hidden = !item.canRemoveHistory || !['history', 'account'].includes(state.section)
     $('#unlike-video').hidden = state.currentList !== 'LL' || !state.items.includes(item)
@@ -4744,7 +4760,7 @@ actions.querySelector('.action-list').addEventListener('click', event => {
     notify(add ? 'Aggiunto a Rapidi' : 'Rimosso da Rapidi')
     return
   }
-  if (button.id === 'download-item') return downloads.choose(positions.classified(item))
+  if (button.id === 'download-item') return item.kind === 'playlist' ? downloads.chooseGroup(item) : downloads.choose(positions.classified(item))
   if (button.id === 'copy-link') return copyLink(item)
   if (button.id === 'open-list') return setSection('library', item.id, item.source === 'library' ? null : item)
   if (item.kind === 'playlist') return
@@ -4896,14 +4912,14 @@ for (const dialog of [$('#download-dialog'), queueDialog, $('#brief-dialog'), ui
 const offlineHistory = downloadHistory({ api, positions, updated: () => invalidatePreview('/library/history') })
 const downloads = createDownloads({
   api, node, notify, positions, state, codecs, language: preferredLanguage, ticket: randomTicket, durationText,
-  stop: closePlayer,
-  play(download) {
-    const { item } = download
-    savePosition()
-    start(item, { download, mode: download.visual ? 'video' : 'audio', expand: true,
-      keepPosition: downloads.resume(item), explicitMode: true })
-  }
+  stop: closePlayer, play: playDownload
 })
+function playDownload(download, advancing = false) {
+  const { item } = download
+  if (!advancing) savePosition()
+  start(item, { download, mode: download.visual ? 'video' : 'audio', expand: advancing ? state.expanded : true,
+    keepPosition: advancing ? 0 : downloads.resume(item), explicitMode: true })
+}
 $('#download-video').onclick = () => downloads.choose(state.now.item)
 $('#account-downloads').onclick = () => setSection('downloads')
 window.addEventListener('storage', event => {

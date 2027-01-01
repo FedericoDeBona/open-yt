@@ -30,9 +30,15 @@ export const entries = () => transaction('items', 'readonly', tx => tx.objectSto
 export const saveEntry = entry => transaction('items', 'readwrite', tx => tx.objectStore('items').put(entry))
 
 export function removeEntry(key) {
+  return removeEntries([key])
+}
+
+export function removeEntries(keys) {
   return transaction(['items', 'chunks'], 'readwrite', tx => {
-    tx.objectStore('items').delete(key)
-    tx.objectStore('chunks').delete(IDBKeyRange.bound([key], [key, []]))
+    for (const key of keys) {
+      tx.objectStore('items').delete(key)
+      tx.objectStore('chunks').delete(IDBKeyRange.bound([key], [key, []]))
+    }
   })
 }
 

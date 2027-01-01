@@ -1,4 +1,5 @@
-import { entries, saveEntry, removeEntry, storeTrack } from './offline-store.js'
+import { album, exclusiveFiles, localTrack, playlistPlan, remaining, saveTracks, withCooldown } from './download-playlists.js'
+import { entries, saveEntry, removeEntry, removeEntries, storeTrack } from './offline-store.js'
 import { sourcePath } from './playback.js'
 import { glyph } from './icons.js'
 
@@ -30,7 +31,7 @@ export async function downloadTracks(entry, urls, controller, report, store = st
   const kinds = Object.keys(urls)
   const open = async kind => {
     const response = await fetch(urls[kind], { signal })
-    if (!response.ok) throw new Error('Formato non disponibile per il download.')
+    if (!response.ok) throw Object.assign(new Error('Formato non disponibile per il download.'), { status: response.status })
     if (kind === 'visual' && Number(response.headers.get('X-Video-Height')) !== entry.height) {
       throw new Error('Risoluzione non più disponibile. Scegli un’altra qualità.')
     }
@@ -44,7 +45,7 @@ export async function downloadTracks(entry, urls, controller, report, store = st
     entry.size = tracks.reduce((sum, track) => sum + track.size, 0)
     const storage = await navigator.storage?.estimate?.().catch(() => null)
     if (storage && storage.quota - storage.usage < entry.size) {
-      throw new Error('Spazio insufficiente. Elimina un download e riprova.')
+      throw new DOMException('Spazio insufficiente.', 'QuotaExceededError')
     }
     signal.throwIfAborted()
     report(0, entry.size)
@@ -148,14 +149,18 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   const list = document.querySelector('#list')
   const saved = new Map()
   const jobs = new Map()
+  const groups = new Map()
+  const expanded = new Set()
   let owner, selected, request
 
   async function refresh() {
     const all = await entries()
     saved.clear()
+    groups.clear()
     for (const entry of all) {
       if (entry.owner !== owner) continue
-      if (entry.ready) saved.set(entry.item.id, entry)
+      if (entry.tracks) groups.set(entry.key, entry)
+      else if (entry.ready) saved.set(entry.item.id, entry)
       else if (navigator.locks) {
         // A tab may have closed mid-download. Never reap another tab's work.
         await navigator.locks.request(lockName(entry.item.id), { ifAvailable: true }, async lock => {
@@ -181,9 +186,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     for (const name of Object.keys(localStorage)) {
       if (name.startsWith(historyPrefix)) localStorage.removeItem(name)
     }
-    if (window.indexedDB) {
-      for (const entry of await entries()) await removeEntry(entry.key)
-    }
+    if (window.indexedDB) await removeEntries((await entries()).map(entry => entry.key))
   }
 
   function resume(item) {
@@ -198,6 +201,162 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     return button
   }
 
+  function playGroup(group, index = 0) {
+    const track = localTrack(group, saved, index)
+    if (!track) return notify('Nessun brano disponibile offline.')
+    dialog.close()
+    play(track)
+  }
+
+  function groupRow(group) {
+    const row = node('details', 'download-group')
+    row.open = expanded.has(group.key)
+    row.ontoggle = () => {
+      if (!row.isConnected) return
+      if (row.open) {
+        expanded.add(group.key)
+        if (!row.querySelector('.download-song')) showTracks()
+      } else expanded.delete(group.key)
+    }
+    const available = group.tracks.filter(item => saved.has(item.id)).length
+    const heading = node('summary', 'download-row')
+    const art = node('span', 'download-art')
+    art.append(glyph('music'))
+    const copy = node('span', 'download-copy')
+    const count = available === group.tracks.length ? available : available + ' di ' + group.tracks.length
+    copy.append(node('strong', '', group.item.title), node('small', '',
+      (album(group.item.id) ? 'Album' : 'Playlist') + ' · ' + count + (count === 1 ? ' brano' : ' brani') + ' · Solo audio'))
+    heading.append(art, copy, glyph('down'))
+    const controls = node('div', 'download-buttons')
+    if (available) controls.append(action('Riproduci', 'play', () => playGroup(group)))
+    if (available < group.tracks.length && !state.offline) {
+      controls.append(action('Completa', 'download', () => beginGroup(group)))
+    }
+    const remove = action('', 'clear', () => deleteGroup(group))
+    remove.setAttribute('aria-label', 'Elimina download · ' + group.item.title)
+    controls.append(remove)
+    row.append(heading, controls)
+    function showTracks() {
+      for (const [index, item] of group.tracks.entries()) {
+        const button = node('button', 'download-song')
+        button.disabled = !saved.has(item.id)
+        const title = node('span', 'download-copy')
+        title.append(node('strong', '', item.title), node('small', '', button.disabled ? 'Non scaricato' : item.author))
+        button.append(node('span', 'muted', String(index + 1)), title, glyph(button.disabled ? 'download' : 'play'))
+        button.onclick = () => playGroup(group, index)
+        row.append(button)
+      }
+    }
+    if (row.open) showTracks()
+    return row
+  }
+
+  async function deleteGroup(group) {
+    if (!confirm('Eliminare “' + group.item.title + '” dai download? I brani condivisi con altre playlist o scaricati singolarmente resteranno sul dispositivo.')) return
+    try {
+      await navigator.locks.request('nannitube-playlists', { ifAvailable: true }, async lock => {
+        if (!lock) return notify('Attendi la fine del download in corso.')
+        const files = exclusiveFiles(group, await entries())
+        if (state.now?.download?.group?.key === group.key || files.some(file => file.key === state.now?.download?.key)) stop()
+        await removeEntries([group.key, ...files.map(file => file.key)])
+        expanded.delete(group.key)
+        await refresh()
+      })
+    } catch { notify('Eliminazione non riuscita.') }
+  }
+
+  function openGroup(group) {
+    selected = group.key
+    dialog.querySelector('.download-title').textContent = group.item.title
+    if (!dialog.open) dialog.showModal()
+  }
+
+  async function chooseGroup(item) {
+    const group = {
+      key: 'playlist:' + owner + ':' + item.id, owner,
+      item: { id: item.id, title: item.title || 'Playlist', kind: 'playlist' }
+    }
+    openGroup(group)
+    if (jobs.has(group.key)) return showJob(jobs.get(group.key))
+    const controller = request = new AbortController()
+    const { signal } = controller
+    const message = node('p', 'muted', 'Caricamento dei brani…')
+    content.replaceChildren(message)
+    try {
+      if (!navigator.onLine || state.offline) throw new Error('Collegati a Internet per scaricare una playlist.')
+      group.tracks = await playlistPlan(item, path => withCooldown(
+        () => api(path, { signal }), signal, () => { message.textContent = 'In attesa di YouTube. Ripresa automatica tra un minuto…' }
+      ))
+      signal.throwIfAborted()
+      if (!group.tracks.length) throw new Error('Nessun brano disponibile in questa playlist.')
+      const count = remaining(group.tracks, saved).length
+      const summary = group.tracks.length + (group.tracks.length === 1 ? ' brano' : ' brani') + ' · Solo audio'
+      content.replaceChildren(node('p', '', summary),
+        node('p', 'muted', count ? 'File da scaricare su questo dispositivo · ' + count : 'Tutti i file sono già su questo dispositivo.'),
+        action(count ? 'Scarica tutto' : 'Salva nei download', 'download', () => beginGroup(group)))
+    } catch (error) {
+      if (!signal.aborted) content.replaceChildren(node('p', 'muted', error.message), action('Riprova', 'refresh', () => chooseGroup(item)))
+    }
+  }
+
+  async function beginGroup(group) {
+    if (jobs.has(group.key)) return
+    openGroup(group)
+    const job = { item: group.item, stage: 'In coda…', controller: new AbortController(), views: [] }
+    const { signal } = job.controller
+    jobs.set(group.key, job)
+    showJob(job)
+    render()
+    navigator.storage?.persist?.().catch(() => {})
+    let message
+    try {
+      await ensureWorker()
+      await navigator.locks.request('nannitube-playlists', { signal }, async () => {
+        await refresh()
+        signal.throwIfAborted()
+        if (!owner || group.owner !== owner || offlineOwner() !== owner) throw new Error('Accedi di nuovo per scaricare.')
+        const tracks = remaining(group.tracks, saved)
+        // Persist the order before the first transfer. After an interruption,
+        // the missing set can be reconstructed from committed audio files.
+        group.ready = Date.now()
+        await saveEntry(group)
+        groups.set(group.key, group)
+        const failed = await saveTracks(tracks, signal, async (item, index) => {
+          job.label = (index + 1) + ' di ' + tracks.length + ' · ' + item.title
+          const show = text => {
+            job.stage = text
+            job.bytes = job.total = job.rate = 0
+            update(job)
+          }
+          await withCooldown(async () => {
+            show('Preparazione…')
+            const child = { item, height: 0, bytes: 0, controller: new AbortController(), batch: job }
+            const abort = () => child.controller.abort()
+            signal.addEventListener('abort', abort, { once: true })
+            try {
+              await navigator.locks.request(lockName(item.id), { signal }, lock => transfer(child, lock))
+            } finally { signal.removeEventListener('abort', abort) }
+          }, signal, () => show('Pausa di un minuto. Ripresa automatica…'))
+        })
+        message = failed.length ? 'File non scaricati · ' + failed.length
+          : album(group.item.id) ? 'Album disponibile offline' : 'Playlist disponibile offline'
+      })
+    } catch (error) {
+      message = signal.aborted ? 'Download interrotto. I brani completati restano disponibili.'
+        : error.name === 'QuotaExceededError' ? 'Spazio insufficiente. Libera spazio e riprova.'
+        : error.name === 'TypeError' ? 'Connessione interrotta. Riprova quando torni online.' : error.message
+    } finally {
+      jobs.delete(group.key)
+      const count = remaining(group.tracks, saved).length
+      if (selected === group.key) {
+        content.replaceChildren(node('p', count ? 'muted' : 'download-ready', message))
+        if (count) content.append(action('Riprova mancanti', 'refresh', () => beginGroup(group)))
+        if (localTrack(group, saved)) content.append(action('Riproduci', 'play', () => playGroup(group)))
+      } else notify(message + ' · ' + group.item.title)
+      render()
+    }
+  }
+
   function render() {
     if (state.section !== 'downloads') return
     const rows = [...saved.values()].sort((a, b) => b.ready - a.ready)
@@ -206,8 +365,8 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     header.append(glyph('download'), node('strong', '', space(total) + ' su questo dispositivo'))
     if (state.offline) header.append(action('Torna online', 'refresh', () => location.replace('/')))
     list.replaceChildren(header)
-    if (!rows.length && !jobs.size) {
-      list.append(node('p', 'muted', 'Nessun download. Scegli “Scarica” dal menu di un video o di un brano.'))
+    if (!rows.length && !jobs.size && !groups.size) {
+      list.append(node('p', 'muted', 'Nessun download. Scegli “Scarica” dal menu di un video, un brano o una playlist.'))
     }
     for (const job of jobs.values()) {
       const row = node('div', 'download-row')
@@ -216,7 +375,13 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       row.append(copy, action('Annulla', 'close', () => job.controller.abort()))
       list.append(row)
     }
+    const grouped = new Set()
+    for (const group of [...groups.values()].sort((a, b) => b.ready - a.ready)) {
+      for (const track of group.tracks) grouped.add(track.id)
+      if (!jobs.has(group.key)) list.append(groupRow(group))
+    }
     for (const entry of rows) {
+      if (entry.playlistOnly && grouped.has(entry.item.id)) continue
       const { item } = entry
       const row = node('div', 'download-row')
       const open = node('button', 'download-play')
@@ -256,10 +421,15 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   }
 
   function update(job) {
+    if (job.batch) {
+      const { total, bytes, rate } = job
+      return update(Object.assign(job.batch, { total, bytes, rate }))
+    }
     for (const wrap of job.views) {
       const bar = wrap.firstChild
       if (job.total) bar.value = job.bytes / job.total
-      wrap.lastChild.textContent = transferStatus(job)
+      else bar.removeAttribute('value')
+      wrap.lastChild.textContent = [job.label, transferStatus(job)].filter(Boolean).join(' · ')
     }
   }
 
@@ -306,12 +476,13 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     const { item, height, controller } = job
     const { signal } = controller
     if (!owner || offlineOwner() !== owner) throw new Error('Accedi di nuovo per scaricare.')
-    await ensureWorker()
-    signal.throwIfAborted()
-    await refresh()
+    if (!job.batch) {
+      await ensureWorker()
+      await refresh()
+    }
     signal.throwIfAborted()
     if (saved.has(item.id)) return saved.get(item.id)
-    const entry = { key: crypto.randomUUID(), owner, item: positions.playerItem(item), height, size: 0 }
+    const entry = { key: crypto.randomUUID(), owner, item: positions.playerItem(item), height, size: 0, playlistOnly: !!job.batch }
     const lang = language()
     try {
       await saveEntry(entry)
@@ -381,5 +552,12 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     selected = null
     request?.abort()
   })
-  return { choose, connect, logout, render, refresh, resume, get: id => saved.get(id) }
+  function neighbor(download, step, repeat = false) {
+    if (!download?.group) return
+    const next = localTrack(download.group, saved, download.index + step, step)
+    if (next || !repeat) return next
+    return localTrack(download.group, saved, step > 0 ? 0 : download.group.tracks.length - 1, step)
+  }
+
+  return { choose, chooseGroup, neighbor, connect, logout, render, refresh, resume, get: id => saved.get(id) }
 }
