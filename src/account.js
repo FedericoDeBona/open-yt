@@ -594,11 +594,19 @@ export function commentLike(id, sessionId, key, remove) {
 
 const feedIds = { home: 'FEwhat_to_watch', subscriptions: 'FEsubscriptions', music: 'FEtopics_music' }
 
-async function tvFeedPage(client, source, remember, continuation) {
+async function tvFeedPage(client, source, remember, continuation, sections) {
   const request = continuation ? { continuation } : { browseId: feedIds[source] }
-  const { data } = await client.actions.execute('/browse', request)
-  const { shelves, cursor } = parseTvFeed(data, source, remember)
-  return { shelves, more: cursor ? nextClient => tvFeedPage(nextClient, source, remember, cursor) : null }
+  // Load both pages together. Slow or unavailable topic rows must not
+  // prevent scrolling through the primary recommendations.
+  const [main, extra] = await Promise.all([
+    client.actions.execute('/browse', request),
+    sections && Promise.race([
+      client.actions.execute('/browse', { continuation: sections }).catch(() => null),
+      delay(1500, null, { ref: false })
+    ])
+  ])
+  const { shelves, cursor, sectionsCursor } = parseTvFeed(main.data, source, remember, extra?.data)
+  return { shelves, more: cursor ? nextClient => tvFeedPage(nextClient, source, remember, cursor, sectionsCursor) : null }
 }
 
 async function discovery(client, seed) {

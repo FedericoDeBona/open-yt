@@ -22,7 +22,8 @@ function tvFeedItem(row, source, remember) {
       kind: 'playlist', id, title: tvText(metadata?.title) || 'Playlist YouTube',
       author: tvText(metadata?.lines?.[0]?.lineRenderer?.items?.[0]?.lineItemRenderer?.text),
       ...(format && { format }),
-      seed: album ? undefined : seed, thumbnail: artwork || cover(thumbnails, source === 'music') || (seed ? youtubeThumb(seed) : undefined)
+      seed: album || (source === 'home' && id.startsWith('PL')) ? undefined : seed,
+      thumbnail: artwork || cover(thumbnails, source === 'music') || (seed ? youtubeThumb(seed) : undefined)
     }
   }
   if (tile.contentType !== 'TILE_CONTENT_TYPE_VIDEO') return null
@@ -60,9 +61,40 @@ export function musicRail(data) {
   }
 }
 
-export function parseTvFeed(data, source = 'home', remember) {
+function nextCursor(list) {
+  return list.continuations?.find(c => c.nextContinuationData?.continuation)?.nextContinuationData.continuation
+}
+
+// Keep the main ranking and its feedback commands intact. Other Home rows
+// also carry account-specific collections, sometimes mixed in with videos.
+function withCollections(page, list, primary) {
+  if (!list) return page
+  const seen = new Set(page.shelves.flatMap(row => row.items.filter(i => i.kind === 'playlist').map(i => i.id)))
+  const collections = []
+  for (const { shelfRenderer: shelf } of list.contents || []) {
+    const rail = shelf?.content?.horizontalListRenderer
+    if (!rail || rail === primary || shortsLabel(shelfTitle(shelf))) continue
+    const items = []
+    for (const row of rail.items || []) {
+      if (row.tileRenderer?.contentType !== 'TILE_CONTENT_TYPE_PLAYLIST') continue
+      const item = tvFeedItem(row, 'home')
+      if (!item || seen.has(item.id)) continue
+      seen.add(item.id)
+      items.push(item)
+    }
+    if (items.length) collections.push({ title: shelfTitle(shelf), collections: true, items })
+  }
+  if (primary) page.shelves.push(...collections)
+  else page.shelves.unshift(...collections)
+  page.sectionsCursor = nextCursor(list)
+  return page
+}
+
+export function parseTvFeed(data, source = 'home', remember, sections) {
   const horizontal = data.continuationContents?.horizontalListContinuation
-  if (source === 'home' && horizontal) return recommendations(horizontal, remember)
+  if (source === 'home' && horizontal) {
+    return withCollections(recommendations(horizontal, remember), sections?.continuationContents?.sectionListContinuation)
+  }
   const content = data.contents?.tvBrowseRenderer?.content
   // Iscrizioni has a secondary navigation with a separate tab for every channel.
   const tabs = content?.tvSecondaryNavRenderer?.sections?.flatMap(section => section.tvSecondaryNavSectionRenderer?.tabs || [])
@@ -70,27 +102,20 @@ export function parseTvFeed(data, source = 'home', remember) {
   const surface = (selected?.tabRenderer?.content || content)?.tvSurfaceContentRenderer?.content
   const list = data.continuationContents?.sectionListContinuation || surface?.sectionListRenderer
   if (!list) throw new AppError(502, 'YouTube non ha restituito le sezioni richieste. Riprova.')
-  // The vertical cursor leads to entire topic shelves (including Music).
-  // Follow the horizontal cursor of the actual recommendations instead.
+  // Home has two independent continuations for recommendations and topic rows.
   if (source === 'home' && !data.continuationContents) {
     const rails = (list.contents || []).map(row => row.shelfRenderer).filter(shelf =>
       shelf?.content?.horizontalListRenderer && !shortsLabel(shelfTitle(shelf)))
     const primary = rails.find(shelf => /^(consigliati|recommended)( per te| for you)?$/i.test(shelfTitle(shelf)))
-    if (primary) return recommendations(primary.content.horizontalListRenderer, remember)
-    const rail = rails[0]?.content.horizontalListRenderer
-    if (rail?.continuations?.length) {
-      const page = recommendations(rail, remember)
-      if (page.cursor) return page
-    }
+    const rail = (primary || rails[0])?.content.horizontalListRenderer
+    if (primary || (rail && nextCursor(rail))) return withCollections(recommendations(rail, remember), list, rail)
   }
-  const cursor = list.continuations?.find(c => c.nextContinuationData?.continuation)?.nextContinuationData.continuation
-  return { shelves: tvShelves(list, source, remember), cursor }
+  return { shelves: tvShelves(list, source, remember), cursor: nextCursor(list) }
 }
 
 function recommendations(rail, remember) {
   const items = (rail.items || []).map(row => tvFeedItem(row, 'home', remember)).filter(Boolean)
-  const cursor = rail.continuations?.find(c => c.nextContinuationData?.continuation)?.nextContinuationData.continuation
-  return { shelves: [{ items }], cursor }
+  return { shelves: [{ items }], cursor: nextCursor(rail) }
 }
 
 export function tvRelated(data, remember) {

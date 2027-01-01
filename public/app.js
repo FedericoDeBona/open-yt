@@ -3901,16 +3901,15 @@ function musicSongs(tracks) {
   showSongReleases(list)
 }
 
-function musicPlaylists(items) {
-  if (!items.length) return
-  const group = node('section', 'music-row')
+function collectionRail(items, title, className) {
+  const group = node('section', className)
   const header = node('div', 'section-heading')
-  header.append(node('h2', 'item-copy', 'Playlist'))
+  header.append(node('h2', 'item-copy', title))
   const rail = node('div', 'rail')
   rail.append(...items.map(collectionTile))
   addRailControls(header, rail)
   group.append(header, rail)
-  ui.list.append(group)
+  return group
 }
 
 // Keep Music context on queued items and on collections reopened via Rapidi.
@@ -3955,16 +3954,19 @@ function showFeed(data) {
     state.items.push(...tracks)
     musicSongs(tracks)
     musicStations(entriesForTab(data.highlights || []))
-    musicPlaylists(entriesForTab((data.shelves || []).flatMap(row => row.items).filter(item => item.kind === 'playlist')))
+    const playlists = entriesForTab((data.shelves || []).flatMap(row => row.items).filter(item => item.kind === 'playlist'))
+    if (playlists.length) ui.list.append(collectionRail(playlists, 'Playlist', 'music-row'))
     if (!ui.list.childElementCount) status(ui.status, 'Nessuna proposta musicale disponibile. Aggiorna Music per riprovare.')
     return
   }
-  const entries = entriesForTab((data.shelves || [data]).flatMap(row => row.items))
-  const videos = entries.filter(item => item.kind !== 'playlist')
+  const rows = (data.shelves || [data]).map(row => ({ ...row, items: entriesForTab(row.items) }))
+  const videos = rows.flatMap(row => row.items.filter(item => item.kind !== 'playlist'))
   if (!fromMusic) rememberProgress(videos, quickRow)
   state.items.push(...videos)
+  const tiles = rows.flatMap(row => row.collections && row.items.length > 1
+    ? [collectionRail(row.items, row.title || 'Mix e playlist', 'home-collections')]
+    : row.items.map(feedTile))
   const initial = !ui.list.childElementCount
-  const tiles = entries.map(feedTile)
   if (initial) {
     const cover = tiles[0]?.querySelector('img')
     if (cover) {

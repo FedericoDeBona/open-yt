@@ -147,7 +147,7 @@ test('feed cache coalesces in-flight requests and respects refresh, expiration a
   assert.equal(await get('subscriptions', 'two'), 7)
 })
 
-test('Home follows the recommended row in order, not vertical topics or a separate music shelf', () => {
+test('Home keeps the recommended order and skips collections already in the main row', () => {
   const page = structuredClone(list)
   const rail = page.contents[1].shelfRenderer.content.horizontalListRenderer
   rail.continuations = [{ nextContinuationData: { continuation: 'recommended' } }]
@@ -157,6 +157,7 @@ test('Home follows the recommended row in order, not vertical topics or a separa
   const data = browse({ tvSurfaceContentRenderer: { content: { sectionListRenderer: page } } })
   const home = parseTvFeed(data)
   assert.equal(home.cursor, 'recommended')
+  assert.equal(home.sectionsCursor, 'more')
   assert.deepEqual(home.shelves.flatMap(row => row.items.map(i => i.id)), [id, 'RDEMtest'])
   const next = parseTvFeed({ continuationContents: { horizontalListContinuation: { items: [mix, track] } } })
   assert.equal(next.cursor, undefined)
@@ -166,6 +167,37 @@ test('Home follows the recommended row in order, not vertical topics or a separa
   assert.equal(parseTvFeed(data).cursor, 'more')
   page.contents[1].shelfRenderer = { title: 'Consigliati', content: { horizontalListRenderer: rail } }
   assert.equal(parseTvFeed(data).cursor, undefined)
+})
+
+test('Home includes only new mix and playlist cards from other rows and subsequent sections', () => {
+  const rail = (title, items) => ({ shelfRenderer: {
+    title, content: { horizontalListRenderer: { items, continuations: list.continuations } }
+  } })
+  const playlist = structuredClone(mix)
+  playlist.tileRenderer.onSelectCommand = { browseEndpoint: { browseId: 'VLPLtest' } }
+  const other = structuredClone(mix)
+  other.tileRenderer.onSelectCommand.watchEndpoint.playlistId = 'RDother'
+  const rows = [
+    rail('Consigliati', [track, mix]),
+    rail('Mix per te', [track, mix, other, other, playlist]),
+    rail('Shorts', [playlist, mix])
+  ]
+  const sectionListRenderer = { contents: rows, continuations: list.continuations }
+  const offers = []
+  const home = parseTvFeed(browse({ tvSurfaceContentRenderer: { content: { sectionListRenderer } } }),
+    'home', id => offers.push(id))
+  assert.deepEqual(offers, [id])
+  assert.deepEqual(home.shelves[0].items.map(item => item.id), [id, 'RDEMtest'])
+  const extra = home.shelves[1]
+  assert.equal(extra.collections, true)
+  assert.equal(extra.title, 'Mix per te')
+  assert.deepEqual(extra.items.map(item => [item.id, item.seed]), [['RDother', id], ['PLtest', undefined]])
+  const next = parseTvFeed({ continuationContents: { horizontalListContinuation: { items: [other, track] } } },
+    'home', undefined, { continuationContents: { sectionListContinuation: {
+      contents: [rail('Shorts', [mix]), rail('Playlist', [track, playlist, other])]
+    } } })
+  assert.deepEqual(next.shelves.map(row => row.items.map(i => i.id)), [['PLtest'], ['RDother', id]])
+  assert.equal(next.sectionsCursor, undefined)
 })
 
 test('related videos prioritize YouTube autoplay and skip playlists', () => {

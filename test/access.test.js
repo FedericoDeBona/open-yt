@@ -897,3 +897,46 @@ test('localized watch pages isolate titles, comment pagination and translations 
   assert.deepEqual(await (await translate()).json(), { text: 'Bonjour' })
   assert.deepEqual(calls, [['Hello 👋', 'fr'], ['Hello', 'fr']])
 })
+
+test('Home keeps both YouTube cursors private and continues if a collection row fails', async t => {
+  signIn(t, 'home-sections')
+  const headers = { Cookie: sessionCookieFor() }
+  const video = { tileRenderer: { contentType: 'TILE_CONTENT_TYPE_VIDEO', contentId: 'aaaaaaaaaaa' } }
+  const mix = { tileRenderer: { contentType: 'TILE_CONTENT_TYPE_PLAYLIST',
+    onSelectCommand: { watchEndpoint: { playlistId: 'RDexample', videoId: 'bbbbbbbbbbb' } } } }
+  const more = continuation => [{ nextContinuationData: { continuation } }]
+  const shelf = (title, items, cursor) => ({ shelfRenderer: { title,
+    content: { horizontalListRenderer: { items, continuations: more(cursor) } } } })
+  const first = { contents: { tvBrowseRenderer: { content: { tvSurfaceContentRenderer: { content: {
+    sectionListRenderer: { contents: [shelf('Consigliati', [video], 'main-2')], continuations: more('rows-2') }
+  } } } } } }
+  const requests = []
+  t.mock.method(Innertube, 'create', async () => ({
+    session: { signIn: async () => {} },
+    actions: { async execute(path, { browseId, continuation }) {
+      requests.push(browseId || continuation)
+      if (browseId) return { data: first }
+      if (continuation === 'rows-3') throw new Error('row unavailable')
+      if (continuation === 'rows-2') return { data: { continuationContents: {
+        sectionListContinuation: { contents: [shelf('Mix', [mix])], continuations: more('rows-3') }
+      } } }
+      return { data: { continuationContents: { horizontalListContinuation: {
+        items: [video], continuations: continuation === 'main-2' ? more('main-3') : []
+      } } } }
+    } }
+  }))
+  const home = async cursor => {
+    const response = await fetch(origin + '/api/feeds/home' + (cursor ? '?cursor=' + cursor : ''), { headers })
+    assert.equal(response.status, 200)
+    const page = await response.json()
+    assert.doesNotMatch(JSON.stringify(page), /(?:main|rows)-[23]/)
+    return page
+  }
+  const page = await home()
+  const second = await home(page.next)
+  assert.deepEqual(second.shelves.flatMap(row => row.items.map(i => i.id)), ['RDexample', 'aaaaaaaaaaa'])
+  const third = await home(second.next)
+  assert.equal(third.next, undefined)
+  assert.deepEqual(third.shelves[0].items.map(i => i.id), ['aaaaaaaaaaa'])
+  assert.deepEqual(requests, ['FEwhat_to_watch', 'main-2', 'rows-2', 'main-3', 'rows-3'])
+})

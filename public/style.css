@@ -449,6 +449,10 @@ input::placeholder { color: var(--muted); }
 :is([data-section=home],.search-results) #view-status { margin-inline: 10px; }
 :is([data-section=home],.search-results) #list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 21px; align-items: start; }
 :is([data-section=home],.search-results) #list > .tile { width: 100%; min-width: 0; }
+.home-collections { grid-column: 1 / -1; min-width: 0; }
+.home-collections .section-heading { margin: 0 0 10px; }
+.home-collections .rail { margin: 0; padding: 0; scroll-padding: 0; }
+.home-collections .rail .collection { width: min(74%, clamp(246px, 22vw, 320px)); }
 :is([data-section=home],.search-results,.related-feed) .tile .poster { border-radius: 19px; }
 :is([data-section=home],.search-results,.related-feed) .tile .duration { bottom: 9px; right: 10px; padding: 3px 7px; font-size: 12px; font-weight: 580; }
 :is([data-section=home],.search-results,.related-feed) .tile .item-copy { padding-inline: 0 4px; }

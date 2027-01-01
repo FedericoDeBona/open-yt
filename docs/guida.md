@@ -135,7 +135,7 @@ Tieni premuto un video o una playlist e scegli **Aggiungi a Rapidi**. Sul comput
 
 In **Home** scegli **Per te** per i video, i mix e le playlist consigliati da YouTube oppure **Iscrizioni** per i video dei canali che segui. Le due viste ricordano separatamente lo scorrimento. Tocca la copertina per avviare il video. Tocca il nome del canale per aprirlo. Scorri a destra o sinistra sul canale per passare tra Home, Video, Live, Podcast, Uscite, Playlist e Post quando disponibili. L’app nasconde gli Short riconosciuti dai dati di YouTube. Se manca l’etichetta, nelle playlist, nella cronologia e nella ricerca con account Google filtra anche i video verticali fino a tre minuti quando sono disponibili le dimensioni. Per riprodurre un mix o una playlist in ordine o in modalità casuale, apri prima la raccolta.
 
-In **Per te** NanniTube mostra solo i consigli del tuo account YouTube, nell’ordine restituito da YouTube. L’app usa la riga **Consigliati** di YouTube TV e le sue pagine successive. I risultati possono differire dalla Home di youtube.com.
+In **Per te** NanniTube mantiene l’ordine della riga **Consigliati** che YouTube invia al tuo account per la versione TV. Mostra anche i mix e le playlist delle altre sezioni della Home. Quando ci sono più raccolte nella stessa fila, scorri in orizzontale per vederle tutte. I suggerimenti possono differire da quelli dell’app YouTube sul telefono e di youtube.com.
 
 In **Cerca** le parole digitate vengono inviate a YouTube per i suggerimenti. Tocca una proposta per cercarla oppure la freccia per completare il testo. Con **Tutti** vedi sia video sia playlist. Usa **Video** o **Playlist** per limitare la ricerca. Quando ti avvicini al fondo di un elenco, le pagine successive si caricano automaticamente.
 
