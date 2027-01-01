@@ -15,7 +15,7 @@ import { playerSubtitles } from './subtitles.js'
 import { nextCountdown, playerControls } from './player-controls.js'
 import { queuePress, swipeBrowse, swipeToRemove, tapFeedback, trackpadHistory } from './gestures.js'
 import {
-  AudioRecovery, PlaybackClock, startMode, playbackMode, checkedDuration, reachedContentEnd, holdPlayback, audioAdvanced,
+  AudioRecovery, PlaybackClock, startMode, playbackMode, downloadMode, onlinePicture, checkedDuration, reachedContentEnd, holdPlayback, audioAdvanced,
   shouldWaitForPicture, pictureSource, watchFirstFrame, pictureReady, retryPicture, watchPictureReady,
   pictureStalled, suspendPicture, resumePicture,
   catchUpRate, preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, supportedCodecs, prioritizePlayback
@@ -1628,6 +1628,33 @@ function renderMode(item = state.now?.item) {
   controls.setMode(state.mode)
 }
 
+function updateDownloadMode() {
+  const now = state.now
+  const remote = now?.download && !now.file.visual
+  const button = $('#player-mode [data-mode=video]')
+  button.lastChild.textContent = remote ? 'Video online' : 'Video'
+  button.setAttribute('aria-label', remote ? 'Passa al video online' : 'Passa al video')
+  ui.player.classList.toggle('video-available', !!now?.download && (!remote || navigator.onLine))
+  ui.player.classList.toggle('online-video', onlinePicture(now))
+}
+
+function returnToDownload() {
+  switchMode('audio')
+  notify('Video non disponibile. Audio offline.')
+}
+
+function videoConnectionChanged() {
+  if (!state.now?.download) return
+  if (!navigator.onLine && onlinePicture(state.now)) return returnToDownload()
+  updateDownloadMode()
+}
+window.addEventListener('online', videoConnectionChanged)
+window.addEventListener('offline', videoConnectionChanged)
+window.addEventListener('pageshow', videoConnectionChanged)
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) videoConnectionChanged()
+})
+
 const codecs = supportedCodecs(ui.video, ui.audio)
 const nativeHls = preferNativeHls(ui.video, isIOS)
 // Keep higher direct resolutions available on Mac without switching audio.
@@ -1693,6 +1720,8 @@ function loadVisual(now, rejoining = false) {
 }
 
 function recoverVisual(now) {
+  if (onlinePicture(now) && (!navigator.onLine || !now.wantsPlayback || !ui.video.error ||
+      now.visualAttempts >= retryDelays.length)) return returnToDownload()
   // Keep the initial hold across retries. Once playback is established,
   // keep listening during recovery, including after a quality change.
   if (now.visualStarted || ui.audio.error || !pictureVisible()) releaseAudio(now)
@@ -1721,10 +1750,11 @@ function recoverVisual(now) {
   }, isIOS && nativeHls ? 150 : retryDelays[now.visualAttempts])
 }
 
-function switchMode(requested) {
+function switchMode(requested, manual = false) {
   const now = state.now
-  if (now?.download && !now.download.visual) return
-  const mode = playbackMode(requested, desktop.matches, now?.item, state.expanded)
+  const mode = now?.download && !now.download.visual
+    ? downloadMode(requested, now, state.expanded, navigator.onLine, manual)
+    : playbackMode(requested, desktop.matches, now?.item, state.expanded)
   if (!now || state.mode === mode) return
   const media = activeMedia()
   if (media.error) {
@@ -1738,12 +1768,20 @@ function switchMode(requested) {
   now.visualAttempts = 0
   now.visual = mode === 'video'
   now.visualFailed = false
+  if (now.download && !now.file.visual) {
+    if (now.visual) setQualities(now.qualities, now.quality)
+    else {
+      quality.disabled = true
+      updateQuality(0, [[0, 'Solo audio']])
+    }
+    updateDownloadMode()
+  }
   ui.audioPanel.hidden = now.visual
   ui.video.hidden = !now.visual
   ui.retry.hidden = true
   status(ui.playerStatus)
   if (now.visual) {
-    if (!now.restored) loadVisual(now, positions.isMusic(now.item) && !media.paused)
+    if (!now.restored) loadVisual(now, (onlinePicture(now) || positions.isMusic(now.item)) && !media.paused)
   } else {
     unloadVisual()
   }
@@ -1757,7 +1795,7 @@ function switchMode(requested) {
 
 $$('#player-mode [data-mode]').forEach(button => button.addEventListener('click', () => {
   if (state.now) state.now.explicitMode = true
-  switchMode(button.dataset.mode)
+  switchMode(button.dataset.mode, true)
 }))
 
 const floating = floatingPlayer(ui.player, animate)
@@ -2271,10 +2309,11 @@ function rememberPlayer() {
 function start(item, { download, keepPosition = 0, queued = null, mode = state.mode, expand = state.expanded, paused = false, restored = false, resume = false, autoplaySeed, station, explicitMode = false } = {}) {
   // A file can also supply the media for an online Home or queue item.
   // Only an explicit local session replaces the online controls and queue.
-  const file = download || downloads.get(item.id)
+  // An audio playlist may reference a video already saved separately.
+  const file = downloads.get(item.id) || download
   if (state.offline || !navigator.onLine) {
     if (!file) return notify('Contenuto non scaricato.')
-    download = file
+    download ??= file
   }
   quickRequest?.abort()
   if (queueEntry(item)) recent.length = 0
@@ -2319,6 +2358,7 @@ function start(item, { download, keepPosition = 0, queued = null, mode = state.m
     visual, quality: 0, qualities: [], visualSeek: null,
     visualAttempts: 0, mediaAttempts: 0, wantsPlayback: !paused, clock: new PlaybackClock()
   }
+  updateDownloadMode()
   // Replace the source directly to keep the system window open across tracks.
   if (visual && pip.active()) loadVisual(state.now)
   else unloadVisual()
@@ -2457,8 +2497,8 @@ function playPicture(now) {
   ui.video.play().catch(error => {
     if (state.now !== now || ticket !== now.visualTicket || !now.visual || !now.wantsPlayback ||
         now.visualFailed || !pictureVisible() || error.name === 'AbortError') return
-    if (error.name === 'NotAllowedError') playbackBlocked(now)
-    else recoverVisual(now)
+    if (error.name === 'NotAllowedError') return onlinePicture(now) ? returnToDownload() : playbackBlocked(now)
+    recoverVisual(now)
   })
 }
 
@@ -2588,7 +2628,8 @@ ui.video.addEventListener('error', () => {
 })
 
 function reportPlayback(now, media, event) {
-  if (now.file && (media === ui.audio || now.file.visual)) return
+  // Optional diagnostics must not redirect local playback to a login screen.
+  if (now.download || (now.file && (media === ui.audio || now.file.visual))) return
   const mode = media === ui.audio ? 'audio' : now.visualMode
   const format = media.src.includes('/index.m3u8') ? 'hls' : media.src.includes('?codecs=') ? 'direct' : 'mp4'
   api('/media/issue', { method: 'POST', body: {

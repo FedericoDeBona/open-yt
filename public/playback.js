@@ -10,6 +10,16 @@ export function playbackMode(requested, desktop, item, expanded) {
   return desktop ? 'video' : requested
 }
 
+// A resize or reconnect must never start using data for an audio download.
+export function downloadMode(requested, { item, visual, file }, expanded, online, manual) {
+  if (!file.visual && (!online || (!manual && !visual))) return 'audio'
+  return playbackMode(requested, false, item, expanded)
+}
+
+export function onlinePicture(now) {
+  return !!(now?.download && now.visual && !now.file.visual)
+}
+
 // Audio can fire playing and immediately pause to wait for the first frame.
 // Give both tracks priority, but keep the page usable on a stalled start.
 export function prioritizePlayback(now, audio, video) {
@@ -241,7 +251,7 @@ export function retryPicture(now, video) {
 // second one. Keep that clock running until the user restarts it manually,
 // even if the picture needs another seek after the first frame.
 export function shouldWaitForPicture(now, video, audio) {
-  return now.visual && !now.visualFailed && !now.visualRetry && !now.audioWaiting &&
+  return now.visual && !onlinePicture(now) && !now.visualFailed && !now.visualRetry && !now.audioWaiting &&
     !now.autoResumed && !now.rejoining && (!pictureReady(video) || !!now.cancelFrame) &&
     !!now.mediaStarted && !now.alignTimer && !audio.paused && now.wantsPlayback
 }

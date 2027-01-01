@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  AudioRecovery, PlaybackClock, startMode, playbackMode, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
+  AudioRecovery, PlaybackClock, startMode, playbackMode, downloadMode, onlinePicture, checkedDuration, reachedContentEnd, videoQuality, holdPlayback, audioAdvanced,
   shouldWaitForPicture, pictureSource, watchFirstFrame, retryPicture, watchPictureReady, pictureStalled, suspendPicture, resumePicture, catchUpRate,
   preferNativeHls, sourcePath, directQueueAudio, audioPath, retryOnMediaEvent, prioritizePlayback
 } from '../public/playback.js'
@@ -11,6 +11,30 @@ import { hlsIndex } from '../src/hls.js'
 function buffered(...slices) {
   return { length: slices.length, start: i => slices[i][0], end: i => slices[i][1] }
 }
+
+test('downloaded audio needs an explicit switch and connectivity for an online picture', () => {
+  const now = { item: {}, download: {}, file: { audio: {} }, visual: false }
+  assert.equal(downloadMode('video', now, true, false, true), 'audio')
+  assert.equal(downloadMode('video', now, true, true, false), 'audio')
+  assert.equal(downloadMode('video', now, true, true, true), 'video')
+  assert.equal(onlinePicture(now), false)
+  now.visual = true
+  assert.equal(onlinePicture(now), true)
+  assert.equal(downloadMode('audio', now, true, true, true), 'audio')
+  assert.equal(downloadMode('video', now, true, false, false), 'audio')
+  now.item.fromMusic = true
+  assert.equal(downloadMode('video', now, false, true, false), 'audio')
+  now.file.visual = {}
+  assert.equal(downloadMode('video', now, true, false, true), 'video')
+  assert.equal(onlinePicture(now), false)
+})
+
+test('a stalled online picture cannot hold the local audio clock', () => {
+  const now = { visual: true, download: {}, file: { audio: {} }, wantsPlayback: true, mediaStarted: 1 }
+  assert.equal(shouldWaitForPicture(now, { readyState: 1 }, { paused: false }), false)
+  now.file.visual = {}
+  assert.equal(shouldWaitForPicture(now, { readyState: 1 }, { paused: false }), true)
+})
 
 test('buffering counts only playable ranges for the active tracks', () => {
   const audio = buffered([0, 15], [20, 36])
