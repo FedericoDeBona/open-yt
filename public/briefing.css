@@ -417,7 +417,7 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
 #news-series .dialog-heading { margin-bottom: 0; padding-block: 9px; }
 #news-series h2 { font-size: 20px; }
 #news-series .muted, #news-series .brief-status { font-size: 13px; line-height: 1.4; margin-block: 10px; }
-#news-series .series-filters { display: flex; gap: 16px; border-bottom: 1px solid var(--line); }
+#news-series .series-filters { display: flex; gap: 16px; overflow-x: auto; flex-shrink: 0; border-bottom: 1px solid var(--line); }
 .series-filters button { color: var(--muted); font-size: 13px; min-height: 42px; }
 .series-filters [aria-pressed=true] { color: var(--accent-text); box-shadow: inset 0 -2px; }
 .series-items { overflow-y: auto; overscroll-behavior: contain; flex: 1; scrollbar-width: thin; }
@@ -432,8 +432,8 @@ dialog.contextual.news-section-menu { width: min(394px, 100vw - 20px); }
 .series-option small { margin: 3px 0 0; font-size: 12px; }
 .series-actions { border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 6px; padding-block: 10px; }
 .series-actions button { font-size: 14px; padding-inline: 12px; }
-@media (max-width: 370px) {
-  #news-series .series-filters { gap: 11px; }
-  #brief-channels .brief-modes button:nth-child(2) { flex: 2; }
+@media (max-width: 440px) {
+  #news-series .series-filters { gap: 9px; justify-content: space-between; }
+  #brief-channels .brief-modes button { padding: 4px 2px; }
   #brief-channels .brief-modes button, #news-series .series-filters button { font-size: 12px; }
 }

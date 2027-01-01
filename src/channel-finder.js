@@ -1,4 +1,4 @@
-import { playlistId, playlists } from './briefing-playlists.js'
+import { playlistId, playlists, shortsId } from './briefing-playlists.js'
 import { AppError } from './state.js'
 import { resolveSource, searchYouTube, validChannel } from './account.js'
 
@@ -33,20 +33,29 @@ function reference(query) {
 
 export async function findChannels({ q, mode } = {}, session, search = searchYouTube, resolve = resolveSource, catalog = playlists) {
   const query = typeof q === 'string' ? q.trim() : ''
-  if (!query || !['topic', 'channel', 'playlist', 'catalog'].includes(mode)) throw new AppError(400, 'Inserisci un tema o una fonte.')
+  if (!query || !['topic', 'channel', 'playlist', 'shorts', 'catalog'].includes(mode)) throw new AppError(400, 'Inserisci un tema o una fonte.')
   if (mode === 'catalog') {
     if (!validChannel(query)) throw new AppError(400, 'Canale non valido.')
-    return catalog({ channelId: query })
+    // The channel's public playlist catalogue normally omits generated lists.
+    const [shorts, lists] = await Promise.all([
+      catalog({ ids: [shortsId(query)] }).catch(error => {
+        if (error.status === 404) return []
+        throw error
+      }),
+      catalog({ channelId: query })
+    ])
+    return [...shorts, ...lists.filter(c => !c.shorts)]
   }
   const id = playlistReference(query)
   if (id) {
     const rows = await catalog({ ids: [id] })
-    if (!rows.length) throw new AppError(404, 'Playlist o podcast pubblico non trovato.')
+    if (!rows.length || (mode === 'shorts' && !rows[0].shorts)) throw new AppError(404, 'Raccolta pubblica non trovata.')
     return rows
   }
   const ref = reference(query)
   if (ref) {
     const channel = await resolve(ref)
+    if (mode === 'shorts' || /\/shorts\/?(?:[?#]|$)/.test(query)) return catalog({ ids: [shortsId(channel.id)] })
     if (mode === 'playlist' || /\/(?:podcasts|playlists)\/?(?:[?#]|$)/.test(query)) return [{ ...channel, browseSeries: true }]
     return [channel]
   }
@@ -65,6 +74,8 @@ export async function findChannels({ q, mode } = {}, session, search = searchYou
     if (mode === 'topic') candidates.get(channel.id).examples.push(item.title)
   }
   // Prefer authors with several relevant videos, breaking ties in YouTube order.
-  return [...candidates.values()].sort((a, b) => b.examples.length - a.examples.length)
+  const channels = [...candidates.values()].sort((a, b) => b.examples.length - a.examples.length)
     .slice(0, 10).map(row => ({ ...row, examples: row.examples.slice(0, 2) }))
+  if (mode === 'shorts' && channels.length) return catalog({ ids: channels.map(c => shortsId(c.id)) })
+  return channels
 }

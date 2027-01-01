@@ -179,3 +179,78 @@ test('a playlist added directly can overlap a channel, survives its removal, and
   await assert.rejects(feed.add(channel, 'playlist'), { status: 400 })
   await assert.rejects(feed.add('WL', 'playlist'), { status: 400 })
 })
+
+const shorts = 'UUSH' + 'a'.repeat(22)
+const shortRow = { ...series(shorts), name: 'Shorts', shorts: true }
+
+test('Shorts search and channel /shorts links resolve the public collection, not the whole channel', async () => {
+  const search = async (q, session, cursor, type) => {
+    assert.equal(type, 'channel')
+    return { items: [{ id: channel, name: q }, { id: guest, name: 'No Shorts' }] }
+  }
+  const catalog = args => playlists(args, async (resource, params) => {
+    assert.equal(resource, 'playlists')
+    if (params.channelId) return { items: [row(one), row(two)] }
+    assert.ok(params.id.split(',').includes(shorts))
+    return { items: [row(shorts)] }
+  })
+  const find = (q, mode) => findChannels({ q, mode }, 'session', search, async () => ({ id: channel }), catalog)
+  for (const [q, mode] of [['Chora', 'shorts'], ['@chora', 'shorts'], ['youtube.com/@chora/shorts?x', 'channel'],
+    ['https://m.youtube.com/channel/' + channel + '/shorts/', 'playlist']]) {
+    const [result, extra] = await find(q, mode)
+    assert.equal(extra, undefined)
+    assert.equal(result.id, shorts)
+    assert.equal(result.name, 'Shorts')
+    assert.equal(result.shorts, true)
+    assert.equal(result.channelId, channel)
+  }
+  assert.deepEqual((await find(channel, 'catalog')).map(s => s.id), [shorts, one, two])
+  await assert.rejects(find('https://youtube.com.evil/@chora/shorts', 'shorts'), { status: 400 })
+  const hidden = { ...row(shorts), status: { privacyStatus: 'private' } }
+  const unrelated = { ...row(shorts), snippet: { channelId: guest, title: 'Shorts' } }
+  assert.deepEqual(await playlists({ ids: [shorts] }, async () => ({ items: [hidden, unrelated] })), [])
+})
+
+test('Shorts scan uses the generated list, validates the publisher and pages through retries without reading the full archive', async () => {
+  const item = (videoId, date) => ({ contentDetails: { videoId, videoPublishedAt: new Date(date).toISOString() } })
+  const pages = [[item('short', now), item('guest', now)], [item('old', since - 1)], [item('retry', since - 2)]]
+  const results = await playlistUploads(shorts, since, new Set(['retry']), false, async (resource, params) => {
+    if (resource === 'playlists') return { items: [row(shorts)] }
+    if (resource === 'playlistItems') {
+      assert.equal(params.playlistId, shorts)
+      assert.ok(pages.length)
+      return { items: pages.shift(), nextPageToken: String(pages.length) }
+    }
+    assert.equal(resource, 'videos')
+    assert.equal(params.id, 'short,guest,retry')
+    return { items: params.id.split(',').map(id => ({
+      id, status: { privacyStatus: 'public' }, contentDetails: { duration: 'PT1M35S' },
+      snippet: { channelId: id === 'guest' ? guest : channel, title: id, liveBroadcastContent: 'none',
+        publishedAt: new Date(id === 'retry' ? since - 2 : now).toISOString() }
+    })) }
+  })
+  assert.deepEqual(results.map(x => x.id), ['short', 'retry'])
+})
+
+test('Shorts can replace a channel, coexist with a podcast and be removed without losing shared stories', async () => {
+  const store = fixture(undefined, {
+    catalog: async ({ ids }) => ids.map(id => id === shorts ? shortRow : { ...series(id), podcast: true }),
+    episodes: async id => [video('shared'), video(id)]
+  })
+  let feed = store.open()
+  await feed.add(channel)
+  await feed.refresh()
+  await feed.selectSeries(channel, [shorts])
+  await feed.refresh()
+  assert.deepEqual(feed.view().channels.map(c => c.id), [shorts])
+  assert.deepEqual(new Set(feed.view().videos.map(v => v.id)), new Set(['shared', shorts]))
+  await feed.selectSeries(channel, [shorts, one])
+  await feed.refresh()
+  feed = store.open()
+  assert.ok(feed.view().channels.find(c => c.shorts))
+  const shared = edition(feed.view()).find(a => a.parts[0].videoId === 'shared').parts[0].video
+  assert.deepEqual(shared.series, ['Shorts', 'Stories'])
+  assert.equal(store.calls.filter(id => id === 'shared').length, 1)
+  feed.remove(shorts)
+  assert.deepEqual(new Set(feed.view().videos.map(v => v.id)), new Set(['shared', one]))
+})

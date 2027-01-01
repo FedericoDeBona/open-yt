@@ -212,7 +212,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
   topic.setAttribute('aria-label', 'Suggerisci per tema')
   const direct = button('Canali', () => choose('channel'))
   const series = button('Playlist e podcast', () => choose('playlist'))
-  modes.append(direct, series, topic)
+  const shorts = button('Shorts', () => choose('shorts'))
+  modes.append(direct, series, shorts, topic)
   function choose(value) {
     mode = value
     search++
@@ -223,12 +224,13 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     topic.setAttribute('aria-pressed', String(mode === 'topic'))
     direct.setAttribute('aria-pressed', String(mode === 'channel'))
     series.setAttribute('aria-pressed', String(mode === 'playlist'))
-    input.placeholder = { topic: 'Es. geopolitica', channel: 'Nome, @ o link', playlist: 'Titolo o link' }[mode]
+    shorts.setAttribute('aria-pressed', String(mode === 'shorts'))
+    input.placeholder = { topic: 'Es. geopolitica', channel: 'Nome, @ o link', playlist: 'Titolo o link', shorts: 'Nome, @ o link del canale' }[mode]
     input.setAttribute('aria-label', mode === 'playlist' ? 'Titolo, @canale o link della playlist o del podcast' : input.placeholder)
   }
   choose(mode)
-  const intro = node('p', 'muted', 'Segui un canale intero o scegli singole serie. Le iscrizioni YouTube restano invariate.')
-  const privacy = node('p', 'muted', 'Analizzo tutti i video pubblici conclusi delle ultime 48 ore, inclusi gli Shorts. Se al primo controllo non ne trovo, recupero una sola volta l’ultima pubblicazione disponibile. Controllo ogni fonte a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
+  const intro = node('p', 'muted', 'Il canale intero include gli Shorts. Con Scegli serie puoi seguire solo gli Shorts o abbinarli a playlist e podcast. Le iscrizioni YouTube restano invariate.')
+  const privacy = node('p', 'muted', 'Analizzo i video pubblici conclusi delle fonti scelte nelle ultime 48 ore. Se al primo controllo non ne trovo, recupero una sola volta l’ultima pubblicazione disponibile. Controllo ogni fonte a intervalli di 45–75 minuti. Uso Chiedi con il tuo account YouTube, il modello configurato e fonti web. Cerco immagini di contesto su Wikimedia usando i temi delle notizie. Se servono sottotitoli, i servizi esterni, incluso Apify, possono ricevere il link del video pubblico.')
   const heading = node('div', 'dialog-heading')
   const title = node('h2', '', 'Fonti delle notizie')
   title.id = 'brief-channel-title'
@@ -257,7 +259,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
       const result = await api('/briefing/find?' + new URLSearchParams({ q: input.value, mode }))
       if (search !== token) return
       matches = result.channels
-      feedback.textContent = matches.length ? '' : 'Nessun risultato. Prova un nome o un link.'
+      feedback.textContent = matches.length ? '' : mode === 'shorts' ? 'Nessuna raccolta Shorts pubblica trovata.' : 'Nessun risultato. Prova un nome o un link.'
       if (panel.open && matches[0]?.browseSeries) picker.open(matches[0], data.channels)
       renderChannels()
     } catch (error) {
@@ -271,23 +273,26 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
   function channelRow(channel, selected) {
     const playlist = channel.kind === 'playlist'
     const owner = playlist ? { id: channel.channelId, name: channel.channelName } : channel
+    const label = channel.shorts ? 'Shorts di ' + owner.name : channel.name
     const whole = playlist && data.channels.some(c => c.id === owner.id)
     const row = node('div', playlist ? 'brief-channel brief-series' : 'brief-channel')
     const name = button('', () => {
+      if (channel.shorts) return picker.open(owner, data.channels, channel)
       panel.close()
       if (playlist) openPlaylist(channel)
       else openChannel(channel)
     }, null, 'brief-name')
     const copy = node('span')
-    copy.append(node('strong', '', channel.name))
-    const hint = channel.error || (playlist ? (channel.podcast ? 'Podcast' : 'Playlist') + ' · ' + channel.channelName
+    copy.append(node('strong', '', channel.shorts ? owner.name : channel.name))
+    const hint = channel.error || (channel.shorts ? (whole ? 'Shorts · Inclusi nel canale intero' : 'Shorts')
+      : playlist ? (channel.podcast ? 'Podcast' : 'Playlist') + ' · ' + channel.channelName
       : channel.examples?.join(' · ') || channel.handle)
     if (hint) copy.append(node('small', '', hint))
-    name.append(avatar(channel, channel.name), copy)
+    name.append(avatar(channel, label), copy)
     const added = data.channels.some(c => c.id === channel.id)
     const action = button(selected ? 'Rimuovi' : added ? 'Già presente' : whole ? 'Scegli' : 'Aggiungi', async () => {
       if (!selected && whole) return picker.open(owner, data.channels, channel)
-      if (selected && !confirm('Smettere di seguire ' + channel.name + ' nelle News?')) return
+      if (selected && !confirm('Smettere di seguire ' + label + ' nelle News?')) return
       action.disabled = true
       try {
         const response = await api('/briefing/channels' + (selected ? '/' + channel.id : ''),
@@ -295,7 +300,7 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
         if (box.isConnected) {
           update(response)
           schedule()
-          feedback.textContent = (selected ? 'Fonte rimossa · ' : 'Fonte aggiunta · ') + channel.name
+          feedback.textContent = (selected ? 'Fonte rimossa · ' : 'Fonte aggiunta · ') + label
         }
       } catch (error) {
         action.disabled = false
@@ -303,10 +308,11 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
       }
     }, null, 'text-button')
     action.disabled = !selected && added
-    action.setAttribute('aria-label', action.textContent + ' ' + channel.name)
+    action.setAttribute('aria-label', action.textContent + ' ' + label)
     row.append(name, action)
     if (!playlist || selected || !whole) {
-      const browse = button(playlist && selected ? 'Modifica serie' : 'Scegli serie', () => picker.open(owner, data.channels), null, 'series-browse')
+      const browse = button(playlist && selected ? 'Modifica serie' : 'Scegli serie',
+        () => picker.open(owner, data.channels, channel.shorts ? channel : undefined), null, 'series-browse')
       browse.setAttribute('aria-label', browse.textContent + ' di ' + owner.name)
       browse.setAttribute('aria-haspopup', 'dialog')
       row.append(browse)
@@ -334,7 +340,8 @@ export function briefingView({ api, list, node, avatar, playItem, openChannel, o
     const caption = 'Video monitorati · ' + data.videos.length + (failures ? ' · ' + failures + ' in attesa di un nuovo tentativo' : '')
     recordings.replaceChildren(node('summary', '', caption), ...data.videos.map(videoRow))
     sources.replaceChildren()
-    for (const [label, rows] of [['Playlist e podcast', data.channels.filter(c => c.kind === 'playlist')],
+    for (const [label, rows] of [['Shorts', data.channels.filter(c => c.shorts)],
+      ['Playlist e podcast', data.channels.filter(c => c.kind === 'playlist' && !c.shorts)],
       ['Canali interi', data.channels.filter(c => c.kind !== 'playlist')]]) {
       if (rows.length) sources.append(node('h3', '', label + ' · ' + rows.length), ...rows.map(c => channelRow(c, true)))
     }

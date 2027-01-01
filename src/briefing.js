@@ -513,7 +513,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
   // Never drop existing coverage on a failed page or stale selection.
   async function selectSeries(channelId, ids) {
     if (!validChannel(channelId) || !Array.isArray(ids) || !ids.length || !ids.every(playlistId)) {
-      throw new AppError(400, 'Scegli almeno una playlist o un podcast.')
+      throw new AppError(400, 'Scegli gli Shorts, una playlist o un podcast.')
     }
     const selected = new Set(ids)
     const owned = c => c.id === channelId || c.channelId === channelId
@@ -555,7 +555,7 @@ export function createBriefing({ transcripts, account = activeMediaAccount, uplo
     checking = (async () => {
       for (const channel of channels) {
         if (!state.channels.includes(channel)) continue
-        progress = 'Controllo ' + channel.name
+        progress = 'Controllo ' + (channel.shorts ? 'gli Shorts di ' + channel.channelName : channel.name)
         const work = await scanChannel({ state, channel, manual, now, random, save, detach,
           uploads: channel.kind === 'playlist' ? episodes : uploads })
         for (const v of work) if (!processing.has(v.id)) queue.set(v.id, v)

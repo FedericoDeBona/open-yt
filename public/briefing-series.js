@@ -27,7 +27,7 @@ export function seriesPicker({ node, button, avatar, api, save }) {
   document.body.append(panel)
 
   let owner, selected, original, catalog, mode, loading, saving, whole
-  const types = [['all', 'Tutte'], ['podcast', 'Podcast'], ['playlist', 'Playlist'], ['selected', 'Scelte']]
+  const types = [['all', 'Tutte'], ['shorts', 'Shorts'], ['podcast', 'Podcast'], ['playlist', 'Playlist'], ['selected', 'Scelte']]
   for (const [key, name] of types) {
     const tab = button(name, () => {
       mode = key
@@ -56,12 +56,13 @@ export function seriesPicker({ node, button, avatar, api, save }) {
     const query = normalize(search.value)
     for (const tab of filters.children) tab.setAttribute('aria-pressed', String(mode === tab.dataset.key))
     let shown = 0
-    for (const { id, title, podcast, row } of catalog) {
-      const match = mode === 'all' || (mode === 'selected' ? selected.has(id) : podcast === (mode === 'podcast'))
+    for (const { id, title, type, row } of catalog) {
+      const match = mode === 'all' || (mode === 'selected' ? selected.has(id) : type === mode)
       row.hidden = !match || !title.includes(query)
       if (!row.hidden) shown++
     }
-    message.textContent = shown ? '' : catalog.length ? 'Nessuna serie corrispondente.' : 'Nessuna serie pubblica disponibile.'
+    message.textContent = shown ? '' : mode === 'shorts' && !query ? 'Nessuna raccolta Shorts pubblica per questo canale.'
+      : catalog.length ? 'Nessuna serie corrispondente.' : 'Nessuna serie pubblica disponibile.'
     items.scrollTop = 0
     count()
   }
@@ -81,11 +82,12 @@ export function seriesPicker({ node, button, avatar, api, save }) {
       }
     }
     const copy = node('span')
-    const kind = c.podcast ? 'Podcast' : 'Playlist'
-    const details = c.itemCount == null ? kind : kind + ' · ' + c.itemCount + ' video'
+    const type = c.shorts ? 'shorts' : c.podcast ? 'podcast' : 'playlist'
+    const kind = c.shorts ? 'Tutti gli Shorts del canale' : c.podcast ? 'Podcast' : 'Playlist'
+    const details = c.itemCount == null ? kind : kind + ' · ' + c.itemCount.toLocaleString('it-IT') + ' video'
     copy.append(node('strong', '', c.name), node('small', '', details))
     row.append(checkbox, avatar(c, c.name), copy)
-    return { id: c.id, title: normalize(c.name), podcast: c.podcast, row }
+    return { id: c.id, title: normalize(c.name), type, row }
   }
 
   async function apply() {
@@ -93,7 +95,7 @@ export function seriesPicker({ node, button, avatar, api, save }) {
     saving = true
     close.disabled = submit.disabled = true
     items.inert = filters.inert = search.disabled = true
-    message.textContent = 'Controllo gli episodi delle serie scelte…'
+    message.textContent = 'Controllo i video delle fonti scelte…'
     try {
       await save(channel, [...selected])
       panel.close()
@@ -117,11 +119,11 @@ export function seriesPicker({ node, button, avatar, api, save }) {
     title.textContent = channel.name
     hint.textContent = whole
       ? 'Nelle News, le serie che scegli sostituiranno il canale intero.'
-      : 'Scegli quali playlist e podcast seguire nelle News.'
+      : 'Puoi seguire gli Shorts, le playlist e i podcast di questo canale.'
     submit.textContent = whole ? 'Segui solo queste' : 'Salva selezione'
     search.value = ''
     items.replaceChildren()
-    message.textContent = 'Cerco playlist e podcast…'
+    message.textContent = 'Cerco Shorts, playlist e podcast…'
     search.disabled = filters.inert = true
     count()
     panel.showModal()

@@ -159,7 +159,9 @@ L’autoplay segue la radio, salta i doppioni riconoscibili e al termine cerca u
 
 ## News
 
-Apri **News → + Fonti** per seguire un canale, una playlist pubblica o un podcast. Puoi cercare un canale per nome, indirizzo o @handle e chiedere suggerimenti per tema. Con **Scegli serie** puoi seguire solo le raccolte che ti interessano. Le iscrizioni a YouTube restano invariate.
+Apri **News → + Fonti** per seguire un canale, i suoi Shorts, una playlist pubblica o un podcast. Puoi cercare un canale per nome, indirizzo o @handle e chiedere suggerimenti per tema. Le iscrizioni a YouTube restano invariate.
+
+Il canale intero include già gli Shorts. Per seguire solo questi video apri **Shorts**, cerca il canale e premi **Aggiungi**. Puoi anche incollare il link alla scheda Shorts del canale. Se segui già il canale intero, usa **Scegli serie**, spunta **Shorts** e conferma con **Segui solo queste**. Puoi selezionare anche playlist e podcast dello stesso canale e cambiare la scelta con **Modifica serie**. News analizza una sola volta i video presenti in più raccolte.
 
 Il primo controllo include tutti i video pubblici delle ultime 48 ore. Se la fonte non ne ha pubblicati, il server recupera una sola volta l’ultima uscita disponibile. I controlli successivi sono automatici e scaglionati ogni 45–75 minuti, anche con l’app chiusa. Se un controllo fallisce, il successivo riparte dall’ultimo controllo riuscito. L’analisi usa Chiedi a YouTube, il modello configurato e, quando servono, i [servizi di trascrizione](#trascrizioni). Può consumare quota e credito dei servizi.
 
