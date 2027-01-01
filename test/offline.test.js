@@ -107,3 +107,74 @@ test('the progress label shows one percentage, speed and time remaining', () => 
   assert.match(transferStatus({ bytes: 1e6, total: 4e6, rate: 1e6 }), /1 MB\/s · circa 3 s/)
   assert.match(transferStatus({ bytes: 4e6, total: 4e6, rate: 1e6 }), /Salvataggio/)
 })
+
+const block = 1024 * 1024
+const checkpoint = () => ({ height: 720, parts: {
+  audio: { type: 'audio/mp4', bytes: 42, size: 42 },
+  visual: { type: 'video/mp4', bytes: block, size: block + 3, tag: '"first"' }
+} })
+const tail = (extra = {}) => new Response('end', { status: 206, headers: {
+  'content-length': 3, 'content-type': 'video/mp4', 'x-video-height': 720, etag: '"first"',
+  'content-range': 'bytes 1048576-1048578/1048579', ...extra
+} })
+
+test('resume reuses finished audio, reports committed bytes and writes the video suffix at its original index', async t => {
+  const entry = checkpoint()
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    assert.equal(url, 'v')
+    assert.deepEqual(headers, { Range: 'bytes=1048576-', 'If-Match': '"first"' })
+    return tail()
+  })
+  const progress = [], chunks = []
+  await downloadTracks(entry, { audio: 'a', visual: 'v' }, new AbortController(),
+    (bytes, total) => progress.push([bytes, total]), (_, kind, response, report, part) =>
+      writeTrack(response, kind, (i, data) => chunks.push([i, Buffer.from(data).toString()]), report, part.bytes))
+  assert.equal(fetch.mock.callCount(), 1)
+  assert.deepEqual(progress[0], [block + 42, block + 45])
+  assert.deepEqual(progress.at(-1), [block + 45, block + 45])
+  assert.deepEqual(chunks, [[1, 'end']])
+  assert.deepEqual(entry.audio, { type: 'audio/mp4', size: 42 })
+  assert.equal(entry.visual.size, block + 3)
+})
+
+test('a replaced source restarts only the affected track from byte zero', async t => {
+  for (const status of [412, 416, 200]) {
+    const entry = checkpoint()
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+      assert.equal(url, 'v')
+      if (headers?.Range && status !== 200) return new Response(null, { status })
+      return new Response('fresh', { headers: {
+        'content-length': 5, 'content-type': 'video/mp4', 'x-video-height': 720, etag: '"new"'
+      } })
+    })
+    await downloadTracks(entry, { audio: 'a', visual: 'v' }, new AbortController(), () => {},
+      (_, kind, response, report, part) => writeTrack(response, kind, i => assert.equal(i, 0), report, part.bytes))
+    assert.equal(fetch.mock.callCount(), status === 200 ? 1 : 2)
+    assert.equal(entry.visual.size, 5)
+    assert.equal(entry.size, 47)
+    fetch.mock.restore()
+  }
+})
+
+test('a mismatched suffix never appends to a checkpoint', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch')
+  for (const headers of [{ etag: '"new"' }, { 'content-length': 4 }, { 'content-type': 'video/webm' },
+    { 'content-range': 'bytes 1048575-1048577/1048579' }]) {
+    fetch.mock.mockImplementation(async () => tail(headers))
+    await assert.rejects(downloadTracks(checkpoint(), { visual: 'v' }, new AbortController(), () => {},
+      (_, kind, response, report, part) => writeTrack(response, kind, assert.fail, report, part.bytes)),
+    /cambiato|non disponibile/)
+  }
+})
+
+test('a hung fetch times out without waiting for the browser to detect a broken connection', async t => {
+  const timer = global.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (callback, ms) => {
+    assert.equal(ms, 45000)
+    return timer(callback, 1)
+  })
+  t.mock.method(globalThis, 'fetch', (_, { signal }) => new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason))
+  }))
+  await assert.rejects(downloadTracks({}, { audio: 'a' }, new AbortController(), assert.fail), { name: 'TimeoutError' })
+})

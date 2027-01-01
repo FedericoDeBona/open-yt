@@ -2,6 +2,7 @@ import { storyboard } from './storyboards.js'
 import { extractedSelection } from './formats.js'
 import { isShort } from './shorts.js'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
@@ -305,13 +306,26 @@ async function* mediaBody(response, stream, mode, signal) {
 const downloadPart = 1024 * 1024
 const downloadWindow = 3
 
-async function* downloadBody(first, stream, mode, total, signal) {
+// A refreshed signed URL can still represent the same file. Only share a
+// validator across URLs when the source provides a version identifier.
+function downloadTag(stream, response, total, id, mode) {
+  const params = stream.url.searchParams
+  const etag = response.headers.get('etag')
+  const modified = response.headers.get('last-modified')
+  const version = params.get('lmt')
+  const identity = [id, mode, stream.type, total, params.get('itag'), params.get('xtags'),
+    stream.audioTrack, etag, modified, version]
+  if (!version && !modified && !etag?.startsWith('"')) identity.push(stream.url.href)
+  return '"' + createHash('sha256').update(JSON.stringify(identity)).digest('hex') + '"'
+}
+
+async function* downloadBody(first, stream, mode, { start: initial, total }, signal) {
   const etag = first.headers.get('etag')
   const modified = first.headers.get('last-modified')
   async function load(start) {
     const end = Math.min(start + downloadPart, total) - 1
     const range = 'bytes=' + start + '-' + end
-    const response = start === 0 ? first : await openMedia(stream, range, signal)
+    const response = start === initial ? first : await openMedia(stream, range, signal)
     const part = mediaRange(response)
     if (response.status !== 206 || part?.start !== start || part.end !== end || part.total !== total ||
         (etag && response.headers.get('etag') !== etag) ||
@@ -330,7 +344,7 @@ async function* downloadBody(first, stream, mode, total, signal) {
     return data
   }
 
-  let next = 0
+  let next = initial
   const pending = []
   while (pending.length || next < total) {
     signal.throwIfAborted()
@@ -348,8 +362,10 @@ async function* downloadBody(first, stream, mode, total, signal) {
 export async function relayMedia(req, res, id, mode, account, playlist = false, profile = '', height = 0, track = '') {
   const segment = req.params.segment
   if (segment && !/^\d{1,15}-\d{1,15}$/.test(segment)) throw new AppError(416, 'Frammento non valido.')
-  const download = req.query.download === '1' && req.method === 'GET' && !playlist && !segment && !req.get('range')
-  const range = download ? 'bytes=0-' + (downloadPart - 1)
+  const resume = /^bytes=(\d{1,15})-$/.exec(req.get('range'))
+  const download = req.query.download === '1' && req.method === 'GET' && !playlist && !segment && (!req.get('range') || resume)
+  const offset = Number(resume?.[1] || 0)
+  const range = download ? 'bytes=' + offset + '-' + Math.min(999999999999999, offset + downloadPart - 1)
     : playlist ? 'bytes=0-131071' : segment ? 'bytes=' + segment : req.get('range')
   if (range && !/^bytes=(?:\d{1,15}-\d{0,15}|-\d{1,15})$/.test(range)) {
     throw new AppError(416, 'Intervallo di riproduzione non valido.')
@@ -408,17 +424,26 @@ export async function relayMedia(req, res, id, mode, account, playlist = false, 
     if (mode === 'visual' && stream.item?.height) res.set('X-Video-Height', String(stream.item.height))
     res.set({ 'Accept-Ranges': 'bytes', 'Content-Type': stream.type || (mode === 'audio' ? 'audio/mp4' : 'video/mp4'), 'Cache-Control': 'private, no-store' })
     // A server ignoring Range may still return a complete 200 response.
-    if (download && upstream.status === 206) {
+    if (download && upstream.status !== 416) {
       const first = mediaRange(upstream)
-      if (!first || !matchesRange(upstream, range)) {
+      if (!first || (upstream.status === 206 && !matchesRange(upstream, range))) {
         await upstream.body?.cancel()
         throw new AppError(502, 'Intervallo iniziale non valido.', 'media_range_mismatch')
       }
-      res.status(200).set('Content-Length', String(first.total))
-      try {
-        return await pipeline(downloadBody(upstream, stream, mode, first.total, controller.signal), res)
-      } finally {
-        controller.abort()
+      const tag = downloadTag(stream, upstream, first.total, id, mode)
+      if (req.get('if-match') && req.get('if-match') !== tag) {
+        await upstream.body?.cancel()
+        return res.status(412).end()
+      }
+      res.set('ETag', tag)
+      if (upstream.status === 206) {
+        res.status(resume ? 206 : 200).set('Content-Length', String(first.total - first.start))
+        if (resume) res.set('Content-Range', 'bytes ' + first.start + '-' + (first.total - 1) + '/' + first.total)
+        try {
+          return await pipeline(downloadBody(upstream, stream, mode, first, controller.signal), res)
+        } finally {
+          controller.abort()
+        }
       }
     }
     for (const header of ['content-length', 'content-range']) {

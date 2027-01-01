@@ -10,7 +10,10 @@ async function transaction(stores, mode, run) {
       request.result.createObjectStore('items', { keyPath: 'key' })
       request.result.createObjectStore('chunks')
     }
-    request.onerror = () => reject(request.error)
+    request.onerror = () => {
+      opening = null
+      reject(request.error)
+    }
     request.onsuccess = () => {
       request.result.onclose = () => { opening = null }
       resolve(request.result)
@@ -19,13 +22,14 @@ async function transaction(stores, mode, run) {
   const db = await opening
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, mode)
-    tx.onabort = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error || new DOMException('Download interrotto.', 'AbortError'))
     const result = run(tx)
     tx.oncomplete = () => resolve(result?.result)
   })
 }
 
 const read = (store, key) => transaction(store, 'readonly', tx => tx.objectStore(store).get(key))
+export const readEntry = key => read('items', key)
 export const entries = () => transaction('items', 'readonly', tx => tx.objectStore('items').getAll())
 export const saveEntry = entry => transaction('items', 'readwrite', tx => tx.objectStore('items').put(entry))
 
@@ -42,20 +46,22 @@ export function removeEntries(keys) {
   })
 }
 
-export async function writeTrack(response, kind, write, progress) {
-  const size = Number(response.headers.get('content-length'))
+export async function writeTrack(response, kind, write, progress, start = 0) {
+  const length = Number(response.headers.get('content-length'))
+  const size = start + length
   const range = response.headers.get('content-range')
   const type = response.headers.get('content-type')?.split(';')[0]
-  if (!response.ok || !response.body || !Number.isSafeInteger(size) || size <= 0 ||
-      (response.status === 206 && range !== 'bytes 0-' + (size - 1) + '/' + size) ||
+  if (!response.ok || !response.body || !Number.isSafeInteger(size) || length <= 0 ||
+      start < 0 || start % chunkSize !== 0 || (start && response.status !== 206) ||
+      (response.status === 206 && range !== 'bytes ' + start + '-' + (size - 1) + '/' + size) ||
       !['mp4', 'webm'].some(ext => type === (kind === 'audio' ? 'audio/' : 'video/') + ext)) {
     await response.body?.cancel()
     throw new Error('Formato non disponibile per il download.')
   }
-  progress(0, size)
+  progress(start, size)
   const reader = response.body.getReader()
-  let offset = 0, index = 0, used = 0
-  let chunk = new Uint8Array(Math.min(size, chunkSize))
+  let offset = start, index = start / chunkSize, used = 0
+  let chunk = new Uint8Array(Math.min(length, chunkSize))
   try {
     while (true) {
       const { value, done } = await reader.read()
@@ -75,16 +81,35 @@ export async function writeTrack(response, kind, write, progress) {
       }
       progress(offset, size)
     }
-    if (offset !== size) throw new Error('Download incompleto. Riprova.')
+    if (offset !== size) throw new TypeError('Download incompleto. Riprova.')
     return { type, size }
   } finally {
     await reader.cancel().catch(() => {})
   }
 }
 
-export function storeTrack(key, kind, response, progress) {
-  return writeTrack(response, kind, (index, chunk) => transaction('chunks', 'readwrite',
-    tx => tx.objectStore('chunks').put(chunk, [key, kind, index])), progress)
+// Commit the offset and its data together. Merge inside the transaction
+// because audio and video writers can finish chunks at the same time.
+export function storeTrack(key, kind, response, progress, part) {
+  return writeTrack(response, kind, async (index, chunk) => {
+    const bytes = index * chunkSize + chunk.length
+    await transaction(['items', 'chunks'], 'readwrite', tx => {
+      const items = tx.objectStore('items')
+      const chunks = tx.objectStore('chunks')
+      const request = items.get(key)
+      request.onsuccess = () => {
+        const entry = request.result
+        if (!entry || entry.ready) return tx.abort()
+        if (index === 0 && entry.parts[kind]) {
+          chunks.delete(IDBKeyRange.bound([key, kind], [key, kind, []]))
+        }
+        chunks.put(chunk, [key, kind, index])
+        entry.parts[kind] = { type: part.type, tag: part.tag, size: part.size, bytes }
+        entry.size = part.total
+        items.put(entry)
+      }
+    })
+  }, progress, part.bytes)
 }
 
 export function byteRange(header, size) {

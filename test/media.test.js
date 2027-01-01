@@ -31,8 +31,8 @@ async function setup(t, respond, url = origin + '/file') {
     server.close(resolve)
     server.closeAllConnections()
   }))
-  const play = (mode = 'visual', method = 'GET', range = 'bytes=10-11') => clientFetch('http://127.0.0.1:' + server.address().port + '/' + mode, {
-    method, headers: range ? { range } : {}
+  const play = (mode = 'visual', method = 'GET', range = 'bytes=10-11', headers = {}) => clientFetch('http://127.0.0.1:' + server.address().port + '/' + mode, {
+    method, headers: { ...headers, ...(range && { range }) }
   })
   return { play, upstream, account, log }
 }
@@ -344,4 +344,31 @@ test('cancelling an offline download aborts the bounded prefetch window', { time
   await response.body.cancel()
   await Promise.all(stopped)
   assert.ok(upstream.mock.callCount() <= 4)
+})
+
+test('resuming a download validates the representation and prefetches only the requested suffix', async t => {
+  const size = block * 3 + 9
+  let version = '"initial"'
+  const { play, upstream } = await setup(t, (_, { headers }) => {
+    const [start, end] = headers.range.slice(6).split('-').map(Number)
+    return rangeResponse(start, Math.min(end, size - 1), size, version)
+  })
+  const full = await play('visual?download=1', 'GET', null)
+  const tag = full.headers.get('etag')
+  assert.match(tag, /^"[0-9a-f]{64}"$/)
+  const data = Buffer.from(await full.arrayBuffer())
+  const calls = upstream.mock.callCount()
+  const resume = () => play('visual?download=1', 'GET', 'bytes=' + block + '-', { 'If-Match': tag })
+  const suffix = await resume()
+  assert.equal(suffix.status, 206)
+  assert.equal(suffix.headers.get('content-length'), String(size - block))
+  assert.equal(suffix.headers.get('content-range'), 'bytes ' + block + '-' + (size - 1) + '/' + size)
+  assert.equal(suffix.headers.get('etag'), tag)
+  assert.deepEqual(Buffer.from(await suffix.arrayBuffer()), data.subarray(block))
+  assert.deepEqual(upstream.mock.calls.slice(calls).map(c => c.arguments[1].headers.range), [
+    'bytes=1048576-2097151', 'bytes=2097152-3145727', 'bytes=3145728-3145736'
+  ])
+  version = '"changed"'
+  assert.equal((await resume()).status, 412)
+  assert.equal(upstream.mock.callCount(), calls + 4)
 })

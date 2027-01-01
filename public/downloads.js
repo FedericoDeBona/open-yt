@@ -1,5 +1,5 @@
 import { album, exclusiveFiles, localTrack, playlistPlan, remaining, saveTracks, withCooldown } from './download-playlists.js'
-import { entries, saveEntry, removeEntry, removeEntries, storeTrack } from './offline-store.js'
+import { entries, readEntry, saveEntry, removeEntry, removeEntries, storeTrack } from './offline-store.js'
 import { sourcePath } from './playback.js'
 import { glyph } from './icons.js'
 
@@ -24,45 +24,101 @@ export function transferStatus({ stage, bytes, total, rate }) {
   return parts.join(' · ')
 }
 
-// Wait for both lengths before writing. On failure cancel the other reader
-// and wait for its last IndexedDB transaction before removing partial data.
+const committed = entry => Object.values(entry.parts || {}).reduce((sum, part) => sum + part.bytes, 0)
+
+// Only append a verified suffix of the same representation. If a signed
+// source changed, replace that track from zero, leaving its sibling alone.
+async function openTrack(url, kind, entry, signal) {
+  const prior = entry.parts?.[kind]
+  if (prior && prior.bytes === prior.size) return { kind, ...prior }
+  let bytes = prior?.tag ? prior.bytes : 0
+  let response = await fetch(url, { signal, headers: bytes ? {
+    Range: 'bytes=' + bytes + '-', 'If-Match': prior.tag
+  } : {} })
+  if (bytes && [412, 416].includes(response.status)) {
+    await response.body?.cancel()
+    response = await fetch(url, { signal })
+    bytes = 0
+  }
+  if (!response.ok) throw Object.assign(new Error('Formato non disponibile per il download.'), { status: response.status })
+  if (kind === 'visual' && Number(response.headers.get('X-Video-Height')) !== entry.height) {
+    throw new Error('Risoluzione non più disponibile. Scegli un’altra qualità.')
+  }
+  if (response.status === 200) bytes = 0
+  const tag = response.headers.get('etag')
+  const type = response.headers.get('content-type')?.split(';')[0]
+  const size = bytes + Number(response.headers.get('content-length'))
+  if (!Number.isSafeInteger(size) || size <= bytes) throw new Error('Dimensione del file non disponibile.')
+  if (bytes && (tag !== prior.tag || type !== prior.type || size !== prior.size)) {
+    throw new Error('Il file è cambiato durante il download.')
+  }
+  return { kind, response, size, bytes, type, tag }
+}
+
 export async function downloadTracks(entry, urls, controller, report, store = storeTrack) {
   const { signal } = controller
-  const kinds = Object.keys(urls)
-  const open = async kind => {
-    const response = await fetch(urls[kind], { signal })
-    if (!response.ok) throw Object.assign(new Error('Formato non disponibile per il download.'), { status: response.status })
-    if (kind === 'visual' && Number(response.headers.get('X-Video-Height')) !== entry.height) {
-      throw new Error('Risoluzione non più disponibile. Scegli un’altra qualità.')
-    }
-    const size = Number(response.headers.get('content-length'))
-    if (!Number.isSafeInteger(size) || size <= 0) throw new Error('Dimensione del file non disponibile.')
-    return { kind, response, size, bytes: 0 }
+  const timers = new Map()
+  function watchdog(kind) {
+    clearTimeout(timers.get(kind))
+    timers.set(kind, setTimeout(() => controller.abort(
+      new DOMException('Connessione interrotta.', 'TimeoutError')), 45000))
   }
-  let pending = kinds.map(open)
+  let pending = Object.keys(urls).map(async kind => {
+    watchdog(kind)
+    return openTrack(urls[kind], kind, entry, signal)
+  })
   try {
     const tracks = await Promise.all(pending)
     entry.size = tracks.reduce((sum, track) => sum + track.size, 0)
+    const received = () => tracks.reduce((sum, track) => sum + track.bytes, 0)
     const storage = await navigator.storage?.estimate?.().catch(() => null)
-    if (storage && storage.quota - storage.usage < entry.size) {
+    if (storage && storage.quota - storage.usage < entry.size - received()) {
       throw new DOMException('Spazio insufficiente.', 'QuotaExceededError')
     }
     signal.throwIfAborted()
-    report(0, entry.size)
+    report(received(), entry.size)
     pending = tracks.map(async track => {
-      entry[track.kind] = await store(entry.key, track.kind, track.response, bytes => {
-        signal.throwIfAborted()
-        track.bytes = bytes
-        report(tracks.reduce((sum, part) => sum + part.bytes, 0), entry.size)
-      })
+      const { kind, response, size, bytes, type, tag } = track
+      if (response) {
+        entry[kind] = await store(entry.key, kind, response, current => {
+          signal.throwIfAborted()
+          watchdog(kind)
+          track.bytes = current
+          report(received(), entry.size)
+        }, { bytes, type, tag, size, total: entry.size })
+      } else entry[kind] = { size, type }
+      clearTimeout(timers.get(kind))
     })
     await Promise.all(pending)
     signal.throwIfAborted()
   } catch (error) {
     controller.abort(error)
     await Promise.allSettled(pending)
-    throw error
+    throw signal.reason
+  } finally {
+    for (const timer of timers.values()) clearTimeout(timer)
   }
+}
+
+function waitForNetwork(signal, delay) {
+  signal.throwIfAborted()
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(finish, delay)
+    function visible() {
+      if (!document.hidden) finish()
+    }
+    function finish() {
+      clearTimeout(timer)
+      window.removeEventListener('online', finish)
+      document.removeEventListener('visibilitychange', visible)
+      signal.removeEventListener('abort', finish)
+      if (signal.aborted) reject(signal.reason)
+      else resolve()
+    }
+    window.addEventListener('online', finish)
+    document.addEventListener('visibilitychange', visible)
+    signal.addEventListener('abort', finish)
+  })
 }
 
 export function offlineOwner() {
@@ -149,38 +205,67 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   const list = document.querySelector('#list')
   const saved = new Map()
   const jobs = new Map()
+  const partials = new Map()
   const groups = new Map()
   const expanded = new Set()
-  let owner, selected, request
+  let owner, selected, request, recoveryTimer
 
   async function refresh() {
     const all = await entries()
     saved.clear()
+    partials.clear()
     groups.clear()
     for (const entry of all) {
       if (entry.owner !== owner) continue
       if (entry.tracks) groups.set(entry.key, entry)
       else if (entry.ready) saved.set(entry.item.id, entry)
+      else if (entry.parts) partials.set(entry.item.id, entry)
       else if (navigator.locks) {
-        // A tab may have closed mid-download. Never reap another tab's work.
+        // Legacy downloads have no offsets or validators.
         await navigator.locks.request(lockName(entry.item.id), { ifAvailable: true }, async lock => {
-          if (lock && !(await entries()).find(row => row.key === entry.key)?.ready) await removeEntry(entry.key)
+          if (lock && !(await readEntry(entry.key))?.ready) await removeEntry(entry.key)
         })
       }
     }
     render()
   }
 
+  async function recover() {
+    clearTimeout(recoveryTimer)
+    if (!owner || owner !== offlineOwner() || !navigator.onLine || !navigator.locks) return
+    const unfinished = [...partials.values()].filter(entry => entry.pending && !entry.playlistOnly && !jobs.has(entry.item.id))
+    const batches = [...groups.values()].filter(group => group.pending && !jobs.has(group.key))
+    if (!unfinished.length && !batches.length) return
+    if (state.offline) {
+      // The first online event can precede usable Internet access.
+      try {
+        const session = await api('/session?account=1', { signal: AbortSignal.timeout?.(12000) })
+        if (!session.authenticated || session.account?.progressKey !== owner) return
+      } catch {
+        recoveryTimer = setTimeout(() => recover().catch(() => {}), 10000)
+        return
+      }
+    }
+    for (const entry of unfinished) begin(entry.item, entry.height, entry)
+    for (const group of batches) beginGroup(group, true)
+  }
+
+  window.addEventListener('online', () => recover().catch(() => {}))
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) refresh().then(recover).catch(() => {})
+  })
   async function connect(key) {
     owner = key
     localStorage.setItem(ownerKey, key)
     if (navigator.serviceWorker?.controller) {
       await refresh()
+      recover().catch(() => {})
       if (!state.offline && navigator.onLine) ensureWorker().catch(() => {})
     }
   }
 
   async function logout() {
+    clearTimeout(recoveryTimer)
     localStorage.removeItem(ownerKey)
     for (const job of jobs.values()) job.controller.abort()
     for (const name of Object.keys(localStorage)) {
@@ -299,47 +384,46 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     }
   }
 
-  async function beginGroup(group) {
+  async function beginGroup(group, restored = false) {
     if (jobs.has(group.key)) return
-    openGroup(group)
+    if (!restored) openGroup(group)
     const job = { item: group.item, stage: 'In coda…', controller: new AbortController(), views: [] }
     const { signal } = job.controller
     jobs.set(group.key, job)
-    showJob(job)
+    if (!restored) showJob(job)
     render()
     navigator.storage?.persist?.().catch(() => {})
     let message
     try {
-      await ensureWorker()
+      if (!navigator.serviceWorker?.controller) await ensureWorker()
       await navigator.locks.request('nannitube-playlists', { signal }, async () => {
         await refresh()
         signal.throwIfAborted()
         if (!owner || group.owner !== owner || offlineOwner() !== owner) throw new Error('Accedi di nuovo per scaricare.')
+        if (restored && !groups.get(group.key)?.pending) return
         const tracks = remaining(group.tracks, saved)
         // Persist the order before the first transfer. After an interruption,
         // the missing set can be reconstructed from committed audio files.
+        group.pending = true
         group.ready = Date.now()
         await saveEntry(group)
         groups.set(group.key, group)
-        const failed = await saveTracks(tracks, signal, async (item, index) => {
-          job.label = (index + 1) + ' di ' + tracks.length + ' · ' + item.title
-          const show = text => {
-            job.stage = text
+        try {
+          const failed = await saveTracks(tracks, signal, async (item, index) => {
+            job.label = (index + 1) + ' di ' + tracks.length + ' · ' + item.title
+            job.stage = 'Preparazione…'
+            job.waiting = ''
             job.bytes = job.total = job.rate = 0
             update(job)
-          }
-          await withCooldown(async () => {
-            show('Preparazione…')
-            const child = { item, height: 0, bytes: 0, controller: new AbortController(), batch: job }
-            const abort = () => child.controller.abort()
-            signal.addEventListener('abort', abort, { once: true })
-            try {
-              await navigator.locks.request(lockName(item.id), { signal }, lock => transfer(child, lock))
-            } finally { signal.removeEventListener('abort', abort) }
-          }, signal, () => show('Pausa di un minuto. Ripresa automatica…'))
-        })
-        message = failed.length ? 'File non scaricati · ' + failed.length
-          : album(group.item.id) ? 'Album disponibile offline' : 'Playlist disponibile offline'
+            const child = { item, height: 0, bytes: 0, controller: job.controller, batch: job }
+            await navigator.locks.request(lockName(item.id), { signal }, lock => transfer(child, lock))
+          })
+          message = failed.length ? 'File non scaricati · ' + failed.length
+            : album(group.item.id) ? 'Album disponibile offline' : 'Playlist disponibile offline'
+        } finally {
+          group.pending = false
+          if (offlineOwner() === owner) await saveEntry(group)
+        }
       })
     } catch (error) {
       message = signal.aborted ? 'Download interrotto. I brani completati restano disponibili.'
@@ -347,6 +431,7 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
         : error.name === 'TypeError' ? 'Connessione interrotta. Riprova quando torni online.' : error.message
     } finally {
       jobs.delete(group.key)
+      if (!message) return render()
       const count = remaining(group.tracks, saved).length
       if (selected === group.key) {
         content.replaceChildren(node('p', count ? 'muted' : 'download-ready', message))
@@ -360,12 +445,13 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   function render() {
     if (state.section !== 'downloads') return
     const rows = [...saved.values()].sort((a, b) => b.ready - a.ready)
-    const total = rows.reduce((sum, row) => sum + row.size, 0)
+    const total = rows.reduce((sum, row) => sum + row.size, 0) +
+      [...partials.values()].reduce((sum, row) => sum + committed(row), 0)
     const header = node('div', 'download-summary')
     header.append(glyph('download'), node('strong', '', space(total) + ' su questo dispositivo'))
     if (state.offline) header.append(action('Torna online', 'refresh', () => location.replace('/')))
     list.replaceChildren(header)
-    if (!rows.length && !jobs.size && !groups.size) {
+    if (!rows.length && !jobs.size && !groups.size && !partials.size) {
       list.append(node('p', 'muted', 'Nessun download. Scegli “Scarica” dal menu di un video, un brano o una playlist.'))
     }
     for (const job of jobs.values()) {
@@ -379,6 +465,29 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     for (const group of [...groups.values()].sort((a, b) => b.ready - a.ready)) {
       for (const track of group.tracks) grouped.add(track.id)
       if (!jobs.has(group.key)) list.append(groupRow(group))
+    }
+    for (const entry of partials.values()) {
+      const { item } = entry
+      if (jobs.has(item.id) || (entry.playlistOnly && grouped.has(item.id))) continue
+      const row = node('div', 'download-row')
+      const copy = node('div', 'download-copy')
+      copy.append(node('strong', '', item.title), node('small', '',
+        'In pausa · ' + label(entry.height) + ' · ' + space(committed(entry)) + (entry.size ? ' di ' + space(entry.size) : '')))
+      row.append(copy)
+      if (!state.offline) row.append(action('Riprendi', 'download', () => choose(item)))
+      const remove = action('', 'clear', async () => {
+        if (!confirm('Eliminare il download parziale di “' + item.title + '”?')) return
+        try {
+          await navigator.locks.request(lockName(item.id), { ifAvailable: true }, async lock => {
+            if (!lock) return notify('Download in corso in un’altra scheda.')
+            if (!(await readEntry(entry.key))?.ready) await removeEntry(entry.key)
+            await refresh()
+          })
+        } catch { notify('Eliminazione non riuscita.') }
+      })
+      remove.setAttribute('aria-label', 'Elimina download parziale · ' + item.title)
+      row.append(remove)
+      list.append(row)
     }
     for (const entry of rows) {
       if (entry.playlistOnly && grouped.has(entry.item.id)) continue
@@ -423,19 +532,19 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
   function update(job) {
     if (job.batch) {
       const { total, bytes, rate } = job
-      return update(Object.assign(job.batch, { total, bytes, rate }))
+      return update(Object.assign(job.batch, { total, bytes, rate, waiting: job.waiting }))
     }
     for (const wrap of job.views) {
       const bar = wrap.firstChild
       if (job.total) bar.value = job.bytes / job.total
       else bar.removeAttribute('value')
-      wrap.lastChild.textContent = [job.label, transferStatus(job)].filter(Boolean).join(' · ')
+      wrap.lastChild.textContent = [job.label, job.waiting, (job.waiting && !job.total) ? '' : transferStatus(job)].filter(Boolean).join(' · ')
     }
   }
 
   function showJob(job) {
     content.replaceChildren(progress(job),
-      node('p', 'muted', 'Tieni NanniTube aperto fino al termine. Puoi chiudere questa finestra.'),
+      node('p', 'muted', 'Puoi chiudere questa finestra. Se la rete cade o l’app viene sospesa, il download riprenderà automaticamente.'),
       action('Annulla download', 'close', () => job.controller.abort()))
   }
 
@@ -454,6 +563,8 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
       content.replaceChildren(node('p', 'muted', 'Collegati a Internet per scaricare questo contenuto.'))
       return
     }
+    const partial = partials.get(item.id)
+    if (partial) return begin(item, partial.height)
     const controller = request = new AbortController()
     const options = node('div', 'download-options')
     const status = node('p', 'muted', 'Verifica delle risoluzioni…')
@@ -471,70 +582,131 @@ export function createDownloads({ api, node, notify, positions, state, codecs, l
     } catch { status.textContent = 'Risoluzioni video non disponibili. Puoi riprovare più tardi.' }
   }
 
-  async function transfer(job, lock) {
+  async function attempt(job, entry) {
+    const { item, controller } = job
+    const reader = new AbortController()
+    const abort = () => reader.abort(controller.signal.reason)
+    const offline = () => reader.abort(new DOMException('Connessione assente.', 'NetworkError'))
+    const urls = {}
+    for (const kind of entry.height ? ['audio', 'visual'] : ['audio']) {
+      const path = sourcePath(ticket(), item.id, kind, false, 0, codecs[kind], kind === 'visual' ? entry.height : 0, '', entry.lang)
+      urls[kind] = path + (path.includes('?') ? '&' : '?') + 'download=1'
+    }
+    const samples = []
+    job.waiting = ''
+    job.rate = 0
+    const sample = () => {
+      const now = performance.now()
+      while (samples.length > 1 && samples[1].at <= now - 5000) samples.shift()
+      samples.push({ bytes: job.bytes, at: now })
+      const elapsed = now - samples[0].at
+      job.rate = elapsed >= 750 ? 1000 * (job.bytes - samples[0].bytes) / elapsed : 0
+      update(job)
+    }
+    const timer = setInterval(sample, 500)
+    controller.signal.addEventListener('abort', abort, { once: true })
+    window.addEventListener('offline', offline)
+    try {
+      await downloadTracks(entry, urls, reader, (bytes, total) => {
+        job.bytes = bytes
+        job.total = total
+        if (!job.updated || bytes === total || Date.now() - job.updated > 150) {
+          job.updated = Date.now()
+          update(job)
+        }
+      })
+    } finally {
+      clearInterval(timer)
+      controller.signal.removeEventListener('abort', abort)
+      window.removeEventListener('offline', offline)
+    }
+  }
+
+  async function transfer(job, lock, restored) {
+    if (!lock && restored) return
     if (!lock) throw new Error('Download già in corso in un’altra scheda.')
     const { item, height, controller } = job
     const { signal } = controller
     if (!owner || offlineOwner() !== owner) throw new Error('Accedi di nuovo per scaricare.')
     if (!job.batch) {
-      await ensureWorker()
+      if (!navigator.serviceWorker?.controller) await ensureWorker()
       await refresh()
     }
     signal.throwIfAborted()
     if (saved.has(item.id)) return saved.get(item.id)
-    const entry = { key: crypto.randomUUID(), owner, item: positions.playerItem(item), height, size: 0, playlistOnly: !!job.batch }
-    const lang = language()
+    let entry = partials.get(item.id)
+    if (restored && (!entry?.pending || restored.key !== entry.key)) return
+    entry ??= { key: crypto.randomUUID(), owner, item: positions.playerItem(item), height, size: 0,
+      lang: language(), playlistOnly: !!job.batch, parts: {} }
+    entry.pending = true
+    if (!job.batch) entry.playlistOnly = false
+    await saveEntry(entry)
+    partials.set(item.id, entry)
     try {
-      await saveEntry(entry)
-      const urls = {}
-      for (const kind of height ? ['audio', 'visual'] : ['audio']) {
-        const path = sourcePath(ticket(), item.id, kind, false, 0, codecs[kind], kind === 'visual' ? height : 0, '', lang)
-        urls[kind] = path + (path.includes('?') ? '&' : '?') + 'download=1'
-      }
-      const samples = []
-      const sample = () => {
-        const now = performance.now()
-        while (samples.length > 1 && samples[1].at <= now - 5000) samples.shift()
-        samples.push({ bytes: job.bytes, at: now })
-        const elapsed = now - samples[0].at
-        job.rate = elapsed >= 750 ? 1000 * (job.bytes - samples[0].bytes) / elapsed : 0
-        update(job)
-      }
-      const timer = setInterval(sample, 500)
-      try {
-        await downloadTracks(entry, urls, controller, (bytes, total) => {
-          job.bytes = bytes
-          job.total = total
-          if (!bytes || bytes === total || Date.now() - job.updated > 150) {
-            job.updated = Date.now()
+      let failures = 0
+      for (;;) {
+        signal.throwIfAborted()
+        if (offlineOwner() !== entry.owner) throw new Error('Account cambiato.')
+        try {
+          if (!navigator.onLine) throw new DOMException('Connessione assente.', 'NetworkError')
+          await withCooldown(() => attempt(job, entry), signal, () => {
+            job.rate = 0
+            job.waiting = 'Pausa di un minuto. Ripresa automatica…'
             update(job)
-          }
-        })
-      } finally {
-        clearInterval(timer)
+          })
+          break
+        } catch (error) {
+          signal.throwIfAborted()
+          const network = ['TypeError', 'NetworkError', 'TimeoutError', 'AbortError'].includes(error.name)
+          if (!network && (![408, 500, 502, 503, 504].includes(error.status) || failures >= 2)) throw error
+          const current = await readEntry(entry.key)
+          if (!current) throw error
+          if (committed(current) > committed(entry)) failures = 0
+          entry = current
+          partials.set(item.id, entry)
+          job.bytes = committed(entry)
+          job.total = entry.size
+          job.rate = 0
+          job.waiting = 'In attesa della connessione · Ripresa automatica'
+          update(job)
+          await waitForNetwork(signal, Math.min(30000, 1500 * 2 ** failures++))
+        }
       }
+      signal.throwIfAborted()
       if (offlineOwner() !== entry.owner) throw new Error('Account cambiato.')
-      entry.ready = Date.now()
-      await saveEntry(entry)
-      saved.set(item.id, entry)
-      return entry
+      const complete = { ...entry, ready: Date.now() }
+      delete complete.parts
+      delete complete.pending
+      await saveEntry(complete)
+      partials.delete(item.id)
+      saved.set(item.id, complete)
+      return complete
     } catch (error) {
-      controller.abort(error)
-      await removeEntry(entry.key)
+      const current = await readEntry(entry.key)
+      if (current && !signal.aborted && offlineOwner() === entry.owner && committed(current)) {
+        current.pending = false
+        await saveEntry(current)
+        partials.set(item.id, current)
+      } else {
+        partials.delete(item.id)
+        await removeEntry(entry.key)
+      }
       throw error
     }
   }
 
-  async function begin(item, height) {
-    request?.abort()
+  async function begin(item, height, restored) {
+    if (jobs.has(item.id)) return
+    if (!restored) request?.abort()
     const job = { item, height, bytes: 0, stage: 'Preparazione…', controller: new AbortController(), views: [] }
     jobs.set(item.id, job)
-    showJob(job)
+    if (!restored) showJob(job)
     render()
     navigator.storage?.persist?.().catch(() => {})
     try {
       if (!navigator.locks) throw new Error('Questo browser non supporta i download offline.')
-      const entry = await navigator.locks.request(lockName(item.id), { ifAvailable: true }, lock => transfer(job, lock))
+      const entry = await navigator.locks.request(lockName(item.id), { ifAvailable: true }, lock => transfer(job, lock, restored))
+      if (!entry) return
       if (selected === item.id) showSaved(entry)
       else notify('Download completato · ' + item.title)
     } catch (error) {

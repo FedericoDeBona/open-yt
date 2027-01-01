@@ -132,17 +132,19 @@ For updates, run `git pull --ff-only`, `npm ci` and `npm test` from the checkout
 
 ## Offline playback
 
-Choose **Scarica** on the player, or long press or right-click an item and choose **Scarica**. Select **Solo audio** or one of the available video resolutions up to 1080p. Keep NanniTube open until the transfer finishes. Audio and video download together. A single progress bar shows total bytes, speed and estimated time remaining. You can close the dialog and check progress or cancel in **Account → Download**. On desktop, **Download** is also in the sidebar.
+Choose **Scarica** on the player, or long press or right-click an item and choose **Scarica**. Select **Solo audio** or one of the available video resolutions up to 1080p. Audio and video download together. A single progress bar shows total bytes, speed and estimated time remaining. You can close the dialog and check progress or cancel in **Account → Download**. On desktop, **Download** is also in the sidebar.
 
 To save an album or playlist, choose the download icon on its page or **Scarica album** / **Scarica playlist** in its menu. Select **Scarica tutto** to download the audio of all available tracks in order, including pages beyond the first 100 entries. Repeated tracks use one local file. A mix saves the selection available at that time. Run the command again to pick up later playlist changes.
 
-In **Download**, expand a collection to play it in order, start at a track or remove the collection. Previously downloaded files and tracks shared with another collection survive removal. If a batch stops, **Completa** retries the missing files while keeping finished tracks. Keep the app open during the transfer.
+In **Download**, expand a collection to play it in order, start at a track or remove the collection. Previously downloaded files and tracks shared with another collection survive removal. If a batch stops, **Completa** retries the missing files while keeping finished tracks.
+
+On a connection loss, downloads wait and retry automatically. If the browser suspends or closes the app, reopen it with the same account and browser profile to continue. The browser may stop transferring in the background. Each track resumes from its last committed 1 MiB block. Finished tracks are reused. If the source has changed or cannot serve a verified range, only the affected track restarts from zero. **Annulla** discards the current partial file. Completed files remain available.
 
 Open the same browser profile or installed app without a network connection to see your downloads. Choose an item to resume playback. While online, start from **Download** to use the local copy. Playback history is queued locally after four seconds of playback and sent with a valid session when connectivity returns or the next time you open the app. Music keeps its resume point on the device. **Torna online** reopens the full app.
 
 Downloads require HTTPS or localhost, module service workers, IndexedDB and Web Locks. The service worker caches the public app shell. Only explicitly downloaded tracks are stored in IndexedDB, in 1 MiB chunks. For offline transfers the server reads up to three 1 MiB ranges per track concurrently, verifies each range and sends them in order without keeping a media library. API responses and login redirects stay out of the service worker cache. A file without a verifiable length cannot be downloaded.
 
-Anyone with access to the browser profile can use the offline collection. Signing out through **Esci da questo browser** deletes local downloads and pending history. Clearing site data or running low on storage can also remove files. A cancelled or interrupted individual file must be restarted.
+Anyone with access to the browser profile can use the offline collection. Signing out through **Esci da questo browser** deletes local downloads and pending history. Clearing site data or running low on storage can also remove files.
 
 ## Optional AI features
 
